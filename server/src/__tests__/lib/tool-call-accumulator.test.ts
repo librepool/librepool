@@ -33,6 +33,20 @@ describe('ToolCallAccumulator (#2149)', () => {
     for (const c of calls) expect(() => JSON.parse(c.args)).not.toThrow();
   });
 
+  it('records a late-arriving id so a later id-only fragment lands on its own call (#383)', () => {
+    const acc = new ToolCallAccumulator();
+    acc.add({ index: 0, function: { name: 'read', arguments: '' } });
+    acc.add({ index: 0, id: 'call_a', function: { arguments: '{"path":' } });
+    // A second call opens in between, then an id-only fragment for the first.
+    acc.add({ index: 1, id: 'call_b', function: { name: 'write', arguments: '' } });
+    acc.add({ id: 'call_a', function: { arguments: '"a.txt"}' } });
+
+    const calls = acc.entries();
+    expect(calls).toHaveLength(2);
+    expect(calls[0]).toMatchObject({ id: 'call_a', name: 'read', args: '{"path":"a.txt"}' });
+    expect(calls[1]).toMatchObject({ id: 'call_b', name: 'write', args: '' });
+  });
+
   it('still merges normal OpenAI-style streamed fragments by index', () => {
     const acc = new ToolCallAccumulator();
     acc.add({ index: 0, id: 'call_a', function: { name: 'get_weather', arguments: '' } });

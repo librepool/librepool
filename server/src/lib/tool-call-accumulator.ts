@@ -96,7 +96,12 @@ export class ToolCallAccumulator {
     }
     if (key == null) key = idx ?? this.lastOpenKey ?? 0;
     const acc = openOrCreate(key);
-    if (tc.id && !acc.id) acc.id = tc.id;
+    if (tc.id && !acc.id) {
+      acc.id = tc.id;
+      // A call created id-less adopts its id here (rule 3); record it so the
+      // next id-only fragment lands on this call instead of the last one opened.
+      this.idKey.set(tc.id, key);
+    }
     if (name && name !== acc.name) acc.name += name;
     if (args) acc.args += args;
     return acc;
