@@ -319,11 +319,20 @@ export function ProviderList({ onAddKey }: { onAddKey: (platform?: Platform) => 
   // toggles one `custom:<endpoint-scope>` entry per base URL it serves; the
   // default (unnamed) Custom group keeps the platform-wide 'custom' entry,
   // which still bypasses every custom endpoint on the server.
+  // Mirrors shouldBypassProxy's server-side scoping (server/src/lib/proxy.ts).
+  const groupBypassEntries = (group: ProviderGroup): string[] => {
+    if (group.platform !== 'custom' || !group.customGroup) return [group.platform]
+    const scopes = group.keys
+      .map(k => (k.baseUrl ?? '').trim().replace(/\/+$/, ''))
+      .filter(Boolean)
+    return scopes.length > 0 ? scopes.map(scope => `custom:${scope.toLowerCase()}`) : ['custom']
+  }
+  const groupBypassed = (group: ProviderGroup): boolean =>
+    groupBypassEntries(group).every(entry => bypassPlatforms.includes(entry))
+
   const toggleBypass = useMutation({
-    mutationFn: ({ platform, customGroup, scopes }: { platform: string; customGroup?: string | null; scopes?: string[] }) => {
-      const entries = platform === 'custom' && customGroup && scopes?.length
-        ? scopes.map(scope => `custom:${scope.toLowerCase()}`)
-        : [platform]
+    mutationFn: (group: ProviderGroup) => {
+      const entries = groupBypassEntries(group)
       const bypassed = entries.every(e => bypassPlatforms.includes(e))
       const next = bypassed
         ? bypassPlatforms.filter(p => !entries.includes(p))
@@ -629,14 +638,8 @@ export function ProviderList({ onAddKey }: { onAddKey: (platform?: Platform) => 
                         )}
                         {proxyEnabled && (
                           <DropdownMenuCheckboxItem
-                            checked={!bypassPlatforms.includes(group.platform)}
-                            onCheckedChange={(checked) => toggleBypass.mutate({
-                              platform: group.platform,
-                              customGroup: group.customGroup,
-                              scopes: group.platform === 'custom' && group.customGroup
-                                ? [...new Set(group.keys.map(k => k.baseUrl?.trim().replace(/\/+$/, '')).filter(Boolean))]
-                                : undefined,
-                            })}
+                            checked={!groupBypassed(group)}
+                            onCheckedChange={() => toggleBypass.mutate(group)}
                             closeOnClick={false}
                           >
                             {t('keys.routeViaProxy')}
