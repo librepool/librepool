@@ -1167,7 +1167,7 @@
     "removeKey": "Вийміть ключ із цього пристрою",
     "manageHint": "Керування підпискою відкриває платіжний портал Stripe: скасуйте, оновіть картку або завантажте рахунки-фактури. Видалення ключа лише деактивує цей пристрій; ваша покупка залишається недоторканою.",
     "licenseKey": "Ліцензійний ключ",
-    "licenseKeyPlaceholder": "fla_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+    "licenseKeyPlaceholder": "lp_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
     "activate": "активувати",
     "activating": "Активація…",
     "keyHint": "Ваш ключ міститься в електронному листі про покупку та на сторінці після оформлення замовлення. Загубив?",

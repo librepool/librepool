@@ -1167,7 +1167,7 @@
     "removeKey": "Bu cihazdan açarı çıxar",
     "manageHint": "Abunəliyi idarə etmək Stripe-nin ödəniş portalını açır: kartınızı ləğv edin, yeniləyin və ya fakturaları yükləyin. Açarı çıxarmaq yalnız bu cihazı deaktiv edir; Sizin alışınız toxunulmazdır.",
     "licenseKey": "Lisenziya açarı",
-    "licenseKeyPlaceholder": "fla_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+    "licenseKeyPlaceholder": "lp_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
     "activate": "Aktivləşdir",
     "activating": "Aktivləşdirirəm...",
     "keyHint": "Açarınız alış e-poçtunda və ödənişdən sonrakı səhifədədir. İtirdin?",

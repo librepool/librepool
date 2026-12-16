@@ -1167,7 +1167,7 @@
     "removeKey": "قم بإزالة المفتاح من هذا الجهاز",
     "manageHint": "إدارة الاشتراك تفتح بوابة الفوترة الخاصة بـ Stripe: قم بإلغاء بطاقتك أو تحديثها أو تنزيل الفواتير. تؤدي إزالة المفتاح إلى إلغاء تنشيط هذا الجهاز فقط؛ عملية الشراء الخاصة بك لم تمس.",
     "licenseKey": "مفتاح الترخيص",
-    "licenseKeyPlaceholder": "fla_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+    "licenseKeyPlaceholder": "lp_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
     "activate": "تفعيل",
     "activating": "جارٍ التنشيط…",
     "keyHint": "مفتاحك موجود في البريد الإلكتروني الخاص بالشراء وفي صفحة ما بعد الخروج. فقدت ذلك؟",

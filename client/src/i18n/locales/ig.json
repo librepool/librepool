@@ -1167,7 +1167,7 @@
     "removeKey": "Wepu igodo na ngwaọrụ a",
     "manageHint": "Jikwaa ndenye aha na-emepe ọnụ ụzọ ịgba ụgwọ Stripe: kagbuo, melite kaadị gị, ma ọ bụ budata akwụkwọ ọnụahịa. Iwepu igodo na-eme ka ngwaọrụ a kwụsị ọrụ; emetụghị ịzụrụ gị.",
     "licenseKey": "Igodo ikike",
-    "licenseKeyPlaceholder": "fla_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+    "licenseKeyPlaceholder": "lp_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
     "activate": "Mee ka ọ rụọ ọrụ",
     "activating": "Na-arụ ọrụ…",
     "keyHint": "Igodo gị dị na email ịzụrụ ihe yana na ibe akwụkwọ ndenye ọpụpụ. Echefuola ya?",

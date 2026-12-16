@@ -1167,7 +1167,7 @@
     "removeKey": "Xóa khóa khỏi thiết bị này",
     "manageHint": "Quản lý đăng ký sẽ mở cổng thanh toán của Stripe: hủy, cập nhật thẻ của bạn hoặc tải xuống hóa đơn. Việc tháo chìa khóa chỉ làm vô hiệu hóa thiết bị này; giao dịch mua hàng của bạn không bị ảnh hưởng.",
     "licenseKey": "Mã cấp phép",
-    "licenseKeyPlaceholder": "fla_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+    "licenseKeyPlaceholder": "lp_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
     "activate": "Kích hoạt",
     "activating": "Đang kích hoạt…",
     "keyHint": "Chìa khóa của bạn nằm trong email mua hàng và trên trang sau thanh toán. Mất nó?",

@@ -1167,7 +1167,7 @@
     "removeKey": "यो यन्त्रबाट कुञ्जी हटाउनुहोस्",
     "manageHint": "सदस्यता प्रबन्ध गर्नुहोस् Stripe बिलिङ पोर्टल खोल्छ: रद्द गर्नुहोस्, तपाईंको कार्ड अपडेट गर्नुहोस्, वा इनभ्वाइसहरू डाउनलोड गर्नुहोस्। कुञ्जी हटाउँदा मात्र यो यन्त्र निस्क्रिय पार्दछ; तपाईंको खरीद अछुतो छ।",
     "licenseKey": "इजाजतपत्र कुञ्जी",
-    "licenseKeyPlaceholder": "fla_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+    "licenseKeyPlaceholder": "lp_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
     "activate": "सक्रिय पार्नुहोस्",
     "activating": "सक्रिय पार्दैछ...",
     "keyHint": "तपाईंको कुञ्जी तपाईंको खरीद ईमेलमा र पोस्ट-चेकआउट पृष्ठमा छ। यो हरायो?",

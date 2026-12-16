@@ -1167,7 +1167,7 @@
     "removeKey": "ამოიღეთ გასაღები ამ მოწყობილობიდან",
     "manageHint": "გამოწერის მართვა ხსნის Stripe-ის ბილინგის პორტალს: გააუქმეთ, განაახლეთ თქვენი ბარათი ან ჩამოტვირთეთ ინვოისები. გასაღების ამოღება მხოლოდ ამ მოწყობილობის დეაქტივაციას ახდენს; თქვენი შენაძენი ხელუხლებელია.",
     "licenseKey": "ლიცენზიის გასაღები",
-    "licenseKeyPlaceholder": "fla_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+    "licenseKeyPlaceholder": "lp_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
     "activate": "გააქტიურება",
     "activating": "მიმდინარეობს გააქტიურება…",
     "keyHint": "თქვენი გასაღები არის შესყიდვის ელფოსტაში და შეკვეთის შემდგომ გვერდზე. დაკარგე?",

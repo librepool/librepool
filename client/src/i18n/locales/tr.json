@@ -1167,7 +1167,7 @@
     "removeKey": "Anahtarı bu cihazdan kaldır",
     "manageHint": "Aboneliği yönet seçeneği Stripe faturalandırma portalını açar. Buradan iptal edebilir, kartınızı güncelleyebilir veya faturaları indirebilirsiniz. Anahtarı kaldırmak yalnızca bu cihazı devre dışı bırakır; satın alma işleminizi etkilemez.",
     "licenseKey": "Lisans anahtarı",
-    "licenseKeyPlaceholder": "fla_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+    "licenseKeyPlaceholder": "lp_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
     "activate": "Etkinleştir",
     "activating": "Etkinleştiriliyor…",
     "keyHint": "Anahtarınız satın alma e-postanızda ve ödeme sonrası sayfasındadır. Kaybettiniz mi?",

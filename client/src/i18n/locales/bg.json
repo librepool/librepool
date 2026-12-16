@@ -1167,7 +1167,7 @@
     "removeKey": "Извадете ключа от това устройство",
     "manageHint": "Управление на абонамент отваря портала за фактуриране на Stripe: анулирайте, обновете картата си или изтеглете фактури. Премахването на ключа само деактивира това устройство; Вашата покупка остава непокътната.",
     "licenseKey": "Лицензионен ключ",
-    "licenseKeyPlaceholder": "fla_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+    "licenseKeyPlaceholder": "lp_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
     "activate": "Активирай",
     "activating": "Активирам...",
     "keyHint": "Ключът ви е в имейла за покупка и на страницата след плащане. Изгуби го?",

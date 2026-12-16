@@ -1167,7 +1167,7 @@
     "removeKey": "Remover a chave deste dispositivo",
     "manageHint": "Gerir subscrição abre o portal de faturação da Stripe: cancele, atualize o seu cartão ou descarregue faturas. Remover a chave apenas desativa este dispositivo; A sua compra está intacta.",
     "licenseKey": "Chave de licença",
-    "licenseKeyPlaceholder": "fla_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+    "licenseKeyPlaceholder": "lp_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
     "activate": "Ativar",
     "activating": "Ativar...",
     "keyHint": "A sua chave está no email de compra e na página pós-checkout. Perdeste a cabeça?",

@@ -190,7 +190,7 @@ export default function PremiumPage() {
                   <Input
                     value={keyInput}
                     onChange={(e) => setKeyInput(e.target.value)}
-                    placeholder="fla_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX"
+                    placeholder={t('premium.licenseKeyPlaceholder')}
                     className="font-mono text-xs"
                     autoComplete="off"
                     aria-invalid={activateAttempted && !keyInput.trim()}

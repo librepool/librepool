@@ -1167,7 +1167,7 @@
     "removeKey": "Ondoa ufunguo kwenye kifaa hiki",
     "manageHint": "Kudhibiti usajili hufungua tovuti ya malipo ya Stripe: ghairi, sasisha kadi yako, au pakua ankara. Kuondoa ufunguo kunazima kifaa hiki tu; ununuzi wako haujaguswa.",
     "licenseKey": "Kitufe cha leseni",
-    "licenseKeyPlaceholder": "fla_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+    "licenseKeyPlaceholder": "lp_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
     "activate": "Washa",
     "activating": "Inawasha...",
     "keyHint": "Ufunguo wako upo kwenye barua pepe yako ya ununuzi na kwenye ukurasa wa baada ya kulipa. Umeipoteza?",

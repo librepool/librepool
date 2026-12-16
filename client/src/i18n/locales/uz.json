@@ -1167,7 +1167,7 @@
     "removeKey": "Ushbu qurilmadan kalitni olib tashlang",
     "manageHint": "Obunani boshqarish Stripe billing portalini ochadi: bekor qiling, kartangizni yangilang yoki hisob-fakturalarni yuklab oling. Kalitni olib tashlash faqat ushbu qurilmani o'chiradi; xaridingiz daxlsiz.",
     "licenseKey": "Litsenziya kaliti",
-    "licenseKeyPlaceholder": "fla_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+    "licenseKeyPlaceholder": "lp_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
     "activate": "Faollashtirish",
     "activating": "Faollashtirilmoqda…",
     "keyHint": "Sizning kalitingiz xaridingiz elektron pochtasida va to'lovdan keyingi sahifada. Yo'qotdingizmi?",

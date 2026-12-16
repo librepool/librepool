@@ -1167,7 +1167,7 @@
     "removeKey": "Usuń klucz z tego urządzenia",
     "manageHint": "Zarządzaj subskrypcją otwiera portal rozliczeniowy Stripe: anuluj, zaktualizuj swoją kartę lub pobierz faktury. Wyjęcie klucza powoduje jedynie dezaktywację tego urządzenia; Twój zakup pozostaje nietknięty.",
     "licenseKey": "Klucz licencyjny",
-    "licenseKeyPlaceholder": "fla_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+    "licenseKeyPlaceholder": "lp_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
     "activate": "Aktywuj",
     "activating": "Aktywuję…",
     "keyHint": "Twój klucz znajduje się w e-mailu dotyczącym zakupu i na stronie po dokonaniu płatności. Zgubiłeś to?",

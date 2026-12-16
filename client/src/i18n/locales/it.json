@@ -1167,7 +1167,7 @@
     "removeKey": "Rimuovi chiave da questo dispositivo",
     "manageHint": "Gestisci abbonamento apre il portale di fatturazione Stripe: annulla, aggiorna la tua carta o scarica le fatture. Rimuovere la chiave disattiva solo questo dispositivo; il tuo acquisto rimane intatto.",
     "licenseKey": "Chiave di licenza",
-    "licenseKeyPlaceholder": "fla_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+    "licenseKeyPlaceholder": "lp_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
     "activate": "Attiva",
     "activating": "Attivazione…",
     "keyHint": "La tua chiave è nell'email di acquisto e nella pagina post-checkout. L'hai persa?",

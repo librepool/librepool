@@ -1167,7 +1167,7 @@
     "removeKey": "کلید را از این دستگاه بردارید",
     "manageHint": "مدیریت اشتراک، درگاه صورت‌حساب Stripe را باز می‌کند: لغو، به‌روزرسانی کارت یا بارگیری فاکتورها. با برداشتن کلید فقط این دستگاه غیرفعال می شود. خرید شما دست نخورده است",
     "licenseKey": "کلید مجوز",
-    "licenseKeyPlaceholder": "fla_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+    "licenseKeyPlaceholder": "lp_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
     "activate": "فعال کنید",
     "activating": "در حال فعال سازی…",
     "keyHint": "کلید شما در ایمیل خرید و در صفحه پس از تسویه حساب موجود است. گمش کردی؟",

@@ -1167,7 +1167,7 @@
     "removeKey": "このデバイスからキーを削除します",
     "manageHint": "サブスクリプションの管理では、Stripe の請求ポータルが開きます。キャンセル、カードの更新、または請求書のダウンロードが可能です。キーを削除すると、このデバイスが非アクティブ化されるだけです。あなたの購入はそのままです。",
     "licenseKey": "ライセンスキー",
-    "licenseKeyPlaceholder": "fla_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+    "licenseKeyPlaceholder": "lp_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
     "activate": "アクティブ化する",
     "activating": "アクティブ化中…",
     "keyHint": "キーは購入メールとチェックアウト後のページに記載されています。紛失しましたか？",

@@ -1167,7 +1167,7 @@
     "removeKey": "اس آلہ سے کلید کو ہٹا دیں۔",
     "manageHint": "سبسکرپشن کا نظم کریں Stripe کا بلنگ پورٹل کھلتا ہے: منسوخ کریں، اپنا کارڈ اپ ڈیٹ کریں، یا انوائسز ڈاؤن لوڈ کریں۔ کلید کو ہٹانے سے صرف یہ آلہ غیر فعال ہو جاتا ہے۔ آپ کی خریداری اچھوتی ہے.",
     "licenseKey": "لائسنس کی کلید",
-    "licenseKeyPlaceholder": "fla_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+    "licenseKeyPlaceholder": "lp_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
     "activate": "چالو کریں۔",
     "activating": "فعال ہو رہا ہے…",
     "keyHint": "آپ کی کلید آپ کی خریداری کے ای میل میں اور چیک آؤٹ کے بعد کے صفحہ پر ہے۔ اسے کھو دیا؟",

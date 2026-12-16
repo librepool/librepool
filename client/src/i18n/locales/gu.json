@@ -1167,7 +1167,7 @@
     "removeKey": "આ ઉપકરણમાંથી કી દૂર કરો",
     "manageHint": "સબ્સ્ક્રિપ્શન મેનેજ કરો Stripe નું બિલિંગ પોર્ટલ ખોલે છે: રદ કરો, તમારું કાર્ડ અપડેટ કરો અથવા ઇન્વૉઇસ ડાઉનલોડ કરો. કી દૂર કરવાથી માત્ર આ ઉપકરણ નિષ્ક્રિય થાય છે; તમારી ખરીદી અસ્પૃશ્ય છે.",
     "licenseKey": "લાઇસન્સ કી",
-    "licenseKeyPlaceholder": "fla_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+    "licenseKeyPlaceholder": "lp_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
     "activate": "સક્રિય કરો",
     "activating": "સક્રિય કરી રહ્યું છે...",
     "keyHint": "તમારી કી તમારા ખરીદીના ઈમેલમાં અને પોસ્ટ-ચેકઆઉટ પેજ પર છે. તે ગુમાવ્યું?",

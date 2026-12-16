@@ -1167,7 +1167,7 @@
     "removeKey": "Yọ bọtini kuro lati ẹrọ yii",
     "manageHint": "Ṣakoso ṣiṣe alabapin ṣi ọna abawọle ìdíyelé Stripe: fagilee, ṣe imudojuiwọn kaadi rẹ, tabi ṣe igbasilẹ awọn risiti. Yiyọ bọtini kuro nikan ma ṣiṣẹ ẹrọ yii; rẹ ra ni untouched.",
     "licenseKey": "Bọtini iwe-aṣẹ",
-    "licenseKeyPlaceholder": "fla_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+    "licenseKeyPlaceholder": "lp_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
     "activate": "Mu ṣiṣẹ",
     "activating": "Muu ṣiṣẹ…",
     "keyHint": "Bọtini rẹ wa ninu imeeli rira rẹ ati lori oju-iwe isanwo-lẹhin. O padanu rẹ?",

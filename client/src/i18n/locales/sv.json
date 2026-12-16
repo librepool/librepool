@@ -1167,7 +1167,7 @@
     "removeKey": "Ta bort nyckeln från denna enhet",
     "manageHint": "Hantera prenumerationen öppnar Stripe faktureringsportal: avboka, uppdatera ditt kort eller ladda ner fakturor. Att ta bort nyckeln inaktiverar endast denna enhet; Ditt köp är orört.",
     "licenseKey": "Licensnyckel",
-    "licenseKeyPlaceholder": "fla_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+    "licenseKeyPlaceholder": "lp_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
     "activate": "Aktivera",
     "activating": "Aktiverar...",
     "keyHint": "Din nyckel finns i din köpmejl och på sidan efter utcheckningen. Tappade du bort det?",

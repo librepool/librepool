@@ -1167,7 +1167,7 @@
     "removeKey": "මෙම උපාංගයෙන් යතුර ඉවත් කරන්න",
     "manageHint": "දායකත්වය කළමනාකරණය කිරීම Stripe හි බිල්පත් ද්වාරය විවෘත කරයි: අවලංගු කරන්න, ඔබේ කාඩ්පත යාවත්කාලීන කරන්න, හෝ ඉන්වොයිසි බාගන්න. යතුර ඉවත් කිරීම පමණක් මෙම උපාංගය අක්රිය කරයි; ඔබේ මිලදී ගැනීම නොගැලපේ.",
     "licenseKey": "බලපත්ර යතුර",
-    "licenseKeyPlaceholder": "fla_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+    "licenseKeyPlaceholder": "lp_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
     "activate": "සක්රිය කරන්න",
     "activating": "සක්‍රිය කරමින්...",
     "keyHint": "ඔබගේ යතුර ඔබගේ මිලදී ගැනීමේ විද්‍යුත් තැපෑලෙහි සහ පසු පිරික්සුම් පිටුවෙහි ඇත. නැති වුණාද?",

@@ -1167,7 +1167,7 @@
     "removeKey": "Alisin ang key mula sa device na ito",
     "manageHint": "Pamahalaan ang subscription para buksan ang billing portal ng Stripe: kanselahin, i-update ang iyong card, o mag-download ng mga invoice. Ang pagtanggal ng key ay nagde-deactivate lamang ng device na ito; Hindi naapektuhan ang iyong binili.",
     "licenseKey": "Susi ng lisensya",
-    "licenseKeyPlaceholder": "fla_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+    "licenseKeyPlaceholder": "lp_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
     "activate": "I-activate",
     "activating": "Ina-activate...",
     "keyHint": "Ang iyong susi ay nasa iyong purchase email at nasa post-checkout page. Nawala?",

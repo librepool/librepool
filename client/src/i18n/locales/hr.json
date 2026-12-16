@@ -1167,7 +1167,7 @@
     "removeKey": "Uklonite ključ s ovog uređaja",
     "manageHint": "Upravljanje pretplatom otvara Stripe-ov portal za naplatu: otkažite, ažurirajte karticu ili preuzmite račune. Vađenje ključa samo deaktivira ovaj uređaj; Vaša kupnja ostaje netaknuta.",
     "licenseKey": "Licencni ključ",
-    "licenseKeyPlaceholder": "fla_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+    "licenseKeyPlaceholder": "lp_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
     "activate": "Aktiviraj",
     "activating": "Aktiviram...",
     "keyHint": "Vaš ključ nalazi se u e-mailu za kupnju i na stranici nakon plaćanja. Izgubio kontrolu?",

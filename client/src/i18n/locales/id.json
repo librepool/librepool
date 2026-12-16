@@ -1167,7 +1167,7 @@
     "removeKey": "Hapus kunci dari perangkat ini",
     "manageHint": "Kelola langganan membuka portal penagihan Stripe: batalkan, perbarui kartu Anda, atau unduh faktur. Menghapus kunci hanya akan menonaktifkan perangkat ini; pembelian Anda tidak tersentuh.",
     "licenseKey": "Kunci lisensi",
-    "licenseKeyPlaceholder": "fla_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+    "licenseKeyPlaceholder": "lp_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
     "activate": "Aktifkan",
     "activating": "Mengaktifkan…",
     "keyHint": "Kunci Anda ada di email pembelian dan di halaman pasca-checkout. Kehilangannya?",

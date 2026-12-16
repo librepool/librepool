@@ -1167,7 +1167,7 @@
     "removeKey": "Αφαιρέστε το κλειδί από αυτήν τη συσκευή",
     "manageHint": "Η Διαχείριση συνδρομής ανοίγει την πύλη χρέωσης του Stripe: ακυρώστε, ενημερώστε την κάρτα σας ή κατεβάστε τιμολόγια. Η αφαίρεση του κλειδιού απενεργοποιεί μόνο αυτήν τη συσκευή. Η αγορά σας είναι ανέγγιχτη.",
     "licenseKey": "Κλειδί άδειας χρήσης",
-    "licenseKeyPlaceholder": "fla_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+    "licenseKeyPlaceholder": "lp_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
     "activate": "Ενεργοποίηση",
     "activating": "Ενεργοποίηση...",
     "keyHint": "Το κλειδί σας βρίσκεται στο email αγοράς και στη σελίδα μετά την ολοκλήρωση της αγοράς. Το χάσατε;",

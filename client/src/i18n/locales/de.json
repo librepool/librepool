@@ -1167,7 +1167,7 @@
     "removeKey": "Entfernen Sie den Schlüssel von diesem Gerät",
     "manageHint": "Abonnement verwalten öffnet das Abrechnungsportal von Stripe: Kündigen, Ihre Karte aktualisieren oder Rechnungen herunterladen. Durch das Abziehen des Schlüssels wird dieses Gerät lediglich deaktiviert; Ihr Kauf bleibt unberührt.",
     "licenseKey": "Lizenzschlüssel",
-    "licenseKeyPlaceholder": "fla_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+    "licenseKeyPlaceholder": "lp_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
     "activate": "Aktivieren",
     "activating": "Aktivieren…",
     "keyHint": "Ihr Schlüssel befindet sich in Ihrer Kauf-E-Mail und auf der Post-Checkout-Seite. Verloren?",

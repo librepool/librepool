@@ -1167,7 +1167,7 @@
     "removeKey": "ቁልፉን ከዚህ መሣሪያ ያስወግዱ",
     "manageHint": "የደንበኝነት ምዝገባን አስተዳድር Stripe የሂሳብ አከፋፈል ፖርታል ይከፍታል ካርድዎን ይሰርዙ፣ ያዘምኑ ወይም ደረሰኞችን ያውርዱ። ቁልፉን ማስወገድ ይህንን መሳሪያ ብቻ ያቦዝነዋል; ግዢዎ ያልተነካ ነው።",
     "licenseKey": "የፍቃድ ቁልፍ",
-    "licenseKeyPlaceholder": "fla_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+    "licenseKeyPlaceholder": "lp_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
     "activate": "አግብር",
     "activating": "በማንቃት ላይ...",
     "keyHint": "ቁልፍዎ በግዢ ኢሜልዎ እና በድህረ-ተመዝግቦ መውጫ ገጽ ላይ ነው። አጣው?",

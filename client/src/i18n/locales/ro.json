@@ -1167,7 +1167,7 @@
     "removeKey": "Scoate cheia de pe acest dispozitiv",
     "manageHint": "Gestionează abonamentul deschide portalul de facturare al Stripe: anulează, actualizează cardul sau descarcă facturile. Scoaterea cheii dezactivează doar acest dispozitiv; achiziția ta rămâne neatinsă.",
     "licenseKey": "Cheia licenței",
-    "licenseKeyPlaceholder": "fla_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+    "licenseKeyPlaceholder": "lp_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
     "activate": "Activează",
     "activating": "Activare...",
     "keyHint": "Cheia ta este în adresa de email de achiziție și pe pagina de după finalizarea comenzii. Ai pierdut-o?",

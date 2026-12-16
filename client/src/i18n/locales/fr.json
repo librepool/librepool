@@ -1167,7 +1167,7 @@
     "removeKey": "Retirer la clé de cet appareil",
     "manageHint": "« Gérer l'abonnement » ouvre le portail de facturation Stripe : annuler, mettre à jour votre carte ou télécharger vos factures. Retirer la clé ne désactive que cet appareil ; votre achat reste intact.",
     "licenseKey": "Clé de licence",
-    "licenseKeyPlaceholder": "fla_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+    "licenseKeyPlaceholder": "lp_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
     "activate": "Activer",
     "activating": "Activation…",
     "keyHint": "Votre clé figure dans votre e-mail d'achat et sur la page de confirmation. Égarée ?",

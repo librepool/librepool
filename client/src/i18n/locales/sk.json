@@ -1167,7 +1167,7 @@
     "removeKey": "Odstráňte kľúč z tohto zariadenia",
     "manageHint": "Spravovať predplatné otvára fakturačný portál Stripe: zrušiť, aktualizovať kartu alebo stiahnuť faktúry. Odstránením kľúča sa toto zariadenie iba deaktivuje; Váš nákup zostáva nedotknutý.",
     "licenseKey": "Licenčný kľúč",
-    "licenseKeyPlaceholder": "fla_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+    "licenseKeyPlaceholder": "lp_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
     "activate": "Aktivovať",
     "activating": "Aktivujem...",
     "keyHint": "Váš kľúč je v nákupnom e-maile a na stránke po odbavení. Stratil si to?",

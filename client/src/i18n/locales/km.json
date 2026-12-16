@@ -1167,7 +1167,7 @@
     "removeKey": "ដកកូនសោចេញពីឧបករណ៍នេះ",
     "manageHint": "ការគ្រប់គ្រងការជាវបើកទ្វារចូលវិក្កយបត្ររបស់ Stripe៖ បោះបង់, ធ្វើបច្ចុប្បន្នភាពកាតរបស់អ្នក, ឬទាញយកវិក្កយបត្រ។ ការដកកូនសោចេញគ្រាន់តែបិទឧបករណ៍នេះ; ការទិញរបស់អ្នកនៅតែដដែល។",
     "licenseKey": "កូនសោអាជ្ញាប័ណ្ណ",
-    "licenseKeyPlaceholder": "fla_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+    "licenseKeyPlaceholder": "lp_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
     "activate": "បើកប្រើ",
     "activating": "កំពុងបើកដំណើរការ...",
     "keyHint": "កូនសោររបស់អ្នកស្ថិតនៅក្នុងអ៊ីមែលទិញ និងនៅលើទំព័របន្ទាប់ពីបង់ប្រាក់។ បាត់វា?",

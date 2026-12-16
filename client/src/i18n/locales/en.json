@@ -1226,7 +1226,7 @@
     "removeKey": "Remove key from this device",
     "manageHint": "Manage subscription opens Stripe's billing portal: cancel, update your card, or download invoices. Removing the key only deactivates this device; your purchase is untouched.",
     "licenseKey": "License key",
-    "licenseKeyPlaceholder": "fla_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+    "licenseKeyPlaceholder": "lp_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
     "activate": "Activate",
     "activating": "Activating…",
     "keyHint": "Your key is in your purchase email and on the post-checkout page. Lost it?",

@@ -1167,7 +1167,7 @@
     "removeKey": "นำกุญแจออกจากอุปกรณ์นี้",
     "manageHint": "จัดการการสมัครสมาชิกจะเปิดพอร์ทัลการเรียกเก็บเงินของ Stripe: ยกเลิก อัปเดตบัตรของคุณ หรือดาวน์โหลดใบแจ้งหนี้ การถอดกุญแจจะเป็นการปิดใช้งานอุปกรณ์นี้เท่านั้น การซื้อของคุณไม่มีใครแตะต้อง",
     "licenseKey": "รหัสใบอนุญาต",
-    "licenseKeyPlaceholder": "fla_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+    "licenseKeyPlaceholder": "lp_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
     "activate": "เปิดใช้งาน",
     "activating": "กำลังเปิดใช้งาน...",
     "keyHint": "รหัสของคุณอยู่ในอีเมลการซื้อและในหน้าชำระเงินหลังการชำระเงิน ลืมมันไปเหรอ?",

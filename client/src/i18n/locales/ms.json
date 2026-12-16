@@ -1167,7 +1167,7 @@
     "removeKey": "Buang kunci dari peranti ini",
     "manageHint": "Urus langganan membuka portal pengebilan Stripe: batalkan, kemas kini kad anda, atau muat turun invois. Mengeluarkan kunci hanya akan mematikan peranti ini; Pembelian anda tidak disentuh.",
     "licenseKey": "Kunci lesen",
-    "licenseKeyPlaceholder": "fla_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+    "licenseKeyPlaceholder": "lp_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
     "activate": "Aktifkan",
     "activating": "Mengaktifkan...",
     "keyHint": "Kunci anda ada dalam emel pembelian dan di halaman selepas pembayaran. Hilang?",

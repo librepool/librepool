@@ -1167,7 +1167,7 @@
     "removeKey": "या डिव्हाइसवरून की काढा",
     "manageHint": "सदस्यता व्यवस्थापित करा Stripe चे बिलिंग पोर्टल उघडते: रद्द करा, तुमचे कार्ड अपडेट करा किंवा इन्व्हॉइस डाउनलोड करा. की काढून टाकल्याने हे उपकरण केवळ निष्क्रिय होते; तुमची खरेदी अस्पर्शित आहे.",
     "licenseKey": "परवाना की",
-    "licenseKeyPlaceholder": "fla_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+    "licenseKeyPlaceholder": "lp_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
     "activate": "सक्रिय करा",
     "activating": "सक्रिय करत आहे...",
     "keyHint": "तुमची की तुमच्या खरेदी ईमेलमध्ये आणि पोस्ट-चेकआउट पृष्ठावर आहे. ते हरवले?",

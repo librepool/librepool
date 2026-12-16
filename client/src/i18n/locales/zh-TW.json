@@ -1167,7 +1167,7 @@
     "removeKey": "從本裝置移除金鑰",
     "manageHint": "管理訂閱會開啟 Stripe 的帳單入口網站：取消訂閱、更新付款方式或下載發票。移除金鑰僅停用本裝置，不會影響您的購買。",
     "licenseKey": "授權金鑰",
-    "licenseKeyPlaceholder": "fla_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+    "licenseKeyPlaceholder": "lp_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
     "activate": "啟用",
     "activating": "啟用中...",
     "keyHint": "您的金鑰可在購買郵件與結帳後頁面找到。遺失了？",

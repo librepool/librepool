@@ -1167,7 +1167,7 @@
     "removeKey": "이 기기에서 키 삭제",
     "manageHint": "구독 관리를 클릭하면 Stripe의 청구 포털이 열립니다. 취소, 카드 업데이트 또는 송장 다운로드가 가능합니다. 키를 제거하면 이 장치만 비활성화됩니다. 귀하의 구매는 그대로 유지됩니다.",
     "licenseKey": "라이센스 키",
-    "licenseKeyPlaceholder": "fla_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+    "licenseKeyPlaceholder": "lp_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
     "activate": "활성화",
     "activating": "활성화 중…",
     "keyHint": "키는 구매 이메일과 결제 후 페이지에 있습니다. 잃어버렸나요?",

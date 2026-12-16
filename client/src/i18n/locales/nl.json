@@ -1167,7 +1167,7 @@
     "removeKey": "Verwijder de sleutel van dit apparaat",
     "manageHint": "Abonnement beheren opent Stripe's factureringsportaal: annuleren, je kaart bijwerken of facturen downloaden. Het verwijderen van de sleutel schakelt dit apparaat alleen uit; Je aankoop blijft onaangeroerd.",
     "licenseKey": "Licentiesleutel",
-    "licenseKeyPlaceholder": "fla_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+    "licenseKeyPlaceholder": "lp_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
     "activate": "Activeer",
     "activating": "Activeren...",
     "keyHint": "Je sleutel staat in je aankoopmail en op de pagina na afrekenen. Kwijtgeraakt?",

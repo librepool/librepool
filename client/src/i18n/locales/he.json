@@ -1167,7 +1167,7 @@
     "removeKey": "הסר מפתח מהמכשיר הזה",
     "manageHint": "ניהול מנוי פותח את פורטל החיוב של Stripe: לבטל, לעדכן את הכרטיס, או להוריד חשבוניות. הסרת המפתח רק מבטלת את המכשיר הזה; הרכישה שלך לא נפגעה.",
     "licenseKey": "מפתח רישיון",
-    "licenseKeyPlaceholder": "fla_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+    "licenseKeyPlaceholder": "lp_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
     "activate": "הפעל",
     "activating": "מפעיל...",
     "keyHint": "המפתח שלך נמצא במייל הרכישה ובדף שלאחר התשלום. איבדת את זה?",

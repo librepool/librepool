@@ -1167,7 +1167,7 @@
     "removeKey": "Poista avain tästä laitteesta",
     "manageHint": "Hallinnoi tilausta avaa Stripe:n laskutusportaalin: peruuta, päivitä korttisi tai lataa laskut. Avaimen poistaminen poistaa vain tämän laitteen käytöstä; Ostoksesi on koskematon.",
     "licenseKey": "Lisenssiavain",
-    "licenseKeyPlaceholder": "fla_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+    "licenseKeyPlaceholder": "lp_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
     "activate": "Aktivoi",
     "activating": "Aktivoidaan...",
     "keyHint": "Avaimesi löytyy ostosähköpostistasi ja jälkikassasivulta. Kadotitko sen?",

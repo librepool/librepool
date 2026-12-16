@@ -1167,7 +1167,7 @@
     "removeKey": "Fjern nøglen fra denne enhed",
     "manageHint": "Administrer abonnementet åbner Stripe faktureringsportal: annuller, opdater dit kort eller download fakturaer. Fjernelse af nøglen deaktiverer kun denne enhed; Dit køb er uberørt.",
     "licenseKey": "Licensnøgle",
-    "licenseKeyPlaceholder": "fla_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+    "licenseKeyPlaceholder": "lp_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
     "activate": "Aktiver",
     "activating": "Aktiverer...",
     "keyHint": "Din nøgle er i din købsmail og på post-checkout-siden. Mistet den?",

@@ -1167,7 +1167,7 @@
     "removeKey": "Išimkite raktą iš šio įrenginio",
     "manageHint": "Valdyti prenumeratą atidaro Stripe atsiskaitymo portalą: atšaukite, atnaujinkite kortelę arba atsisiųskite sąskaitas faktūras. Ištraukus raktą, šis įrenginys tik deaktyvuojamas; Jūsų pirkinys liko nepaliestas.",
     "licenseKey": "Licencijos raktas",
-    "licenseKeyPlaceholder": "fla_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+    "licenseKeyPlaceholder": "lp_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
     "activate": "Aktyvuoti",
     "activating": "Aktyvuojama...",
     "keyHint": "Jūsų raktas yra pirkimo el. pašte ir po atsiskaitymo puslapyje. Praradai?",

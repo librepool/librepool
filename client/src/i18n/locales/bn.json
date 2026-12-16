@@ -1167,7 +1167,7 @@
     "removeKey": "এই ডিভাইস থেকে কী সরান",
     "manageHint": "সদস্যতা পরিচালনা করুন Stripe এর বিলিং পোর্টাল খোলে: বাতিল করুন, আপনার কার্ড আপডেট করুন বা চালান ডাউনলোড করুন। কী অপসারণ শুধুমাত্র এই ডিভাইস নিষ্ক্রিয়; আপনার ক্রয় অস্পৃশ্য.",
     "licenseKey": "লাইসেন্স কী",
-    "licenseKeyPlaceholder": "fla_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+    "licenseKeyPlaceholder": "lp_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
     "activate": "সক্রিয় করুন",
     "activating": "সক্রিয় করা হচ্ছে...",
     "keyHint": "আপনার কী আপনার ক্রয় ইমেলে এবং পোস্ট-চেকআউট পৃষ্ঠায় রয়েছে। হারিয়ে গেছে?",

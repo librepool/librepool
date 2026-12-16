@@ -1167,7 +1167,7 @@
     "removeKey": "Távolítsa el a kulcsot erről az eszközről",
     "manageHint": "Előfizetés kezelése megnyitja Stripe számlázási portálját: töröld, frissítsd a kártyádat, vagy töltsd le a számlákat. A kulcs eltávolítása csak ezt az eszközt deaktiválja; A vásárlásod érintetlen.",
     "licenseKey": "Licenckulcs",
-    "licenseKeyPlaceholder": "fla_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+    "licenseKeyPlaceholder": "lp_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
     "activate": "Aktiválás",
     "activating": "Aktiválva...",
     "keyHint": "A kulcsod a vásárlási e-mailben és a fizetés utáni oldalon található. Elvesztetted?",
