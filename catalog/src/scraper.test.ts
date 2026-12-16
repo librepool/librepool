@@ -144,6 +144,12 @@ test('llmtr filter: zero prompt+completion pricing AND CHAT_COMPLETIONS', () => 
   assert.equal(isLlmtrFreeModel(entry('liquid/lfm-2.5-embedding-350m-free', { prompt: '0', completion: '0' }, ['EMBEDDINGS'])), false);
   // No pricing at all — unclear, excluded (conservative).
   assert.equal(isLlmtrFreeModel(entry('x/y', undefined, ['CHAT_COMPLETIONS'])), false);
+  // #417: null / empty prices must not read as explicit zero (Number(null) is 0).
+  assert.equal(isLlmtrFreeModel(entry('x/null', { prompt: null, completion: null }, ['CHAT_COMPLETIONS'])), false);
+  assert.equal(isLlmtrFreeModel(entry('x/empty', { prompt: '', completion: '' }, ['CHAT_COMPLETIONS'])), false);
+  assert.equal(isLlmtrFreeModel(entry('x/half1', { prompt: '0', completion: null }, ['CHAT_COMPLETIONS'])), false);
+  assert.equal(isLlmtrFreeModel(entry('x/half2', { prompt: null, completion: '0' }, ['CHAT_COMPLETIONS'])), false);
+  assert.equal(isLlmtrFreeModel(entry('x/blank', { prompt: '  ', completion: '0' }, ['CHAT_COMPLETIONS'])), false);
 });
 
 test('airforce filter: tier free AND supports_chat; prices are not the signal', () => {

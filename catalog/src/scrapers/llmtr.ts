@@ -25,10 +25,19 @@ import type { ModelListEntry, OpenAICompatibleScraperOptions } from './openai-co
 
 export const LLMTR_BASE_URL = 'https://llmtr.com/v1';
 
+function isExplicitZero(value: unknown): boolean {
+  // Number(null), Number('') and Number(false) are 0, so absence must never
+  // read as an explicit zero price; only a number or a non-empty numeric
+  // string can be zero (#417).
+  if (typeof value === 'number') return Number.isFinite(value) && value === 0;
+  if (typeof value === 'string' && value.trim() !== '') return Number(value) === 0;
+  return false;
+}
+
 function isZeroPrice(pricing: unknown): boolean {
   if (!pricing || typeof pricing !== 'object') return false;
   const p = pricing as { prompt?: unknown; completion?: unknown };
-  return Number(p.prompt) === 0 && Number(p.completion) === 0;
+  return isExplicitZero(p.prompt) && isExplicitZero(p.completion);
 }
 
 export function isLlmtrFreeModel(entry: ModelListEntry): boolean {
