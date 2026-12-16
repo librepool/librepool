@@ -52,6 +52,9 @@ export async function runDockerUpdate(
   let versionBefore: string | null = null
   try {
     versionBefore = await deps.fetchVersion().catch(() => null)
+    // The dialog can close while that read is in flight; asking the server to
+    // replace the running container after the user closed it is not acceptable.
+    if (signal.cancelled) return
     await deps.apply()
   } catch {
     if (!signal.cancelled) setPhase('failed')

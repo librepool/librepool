@@ -51,6 +51,21 @@ describe('runDockerUpdate (#2385)', () => {
     expect(h.reload).toHaveBeenCalledTimes(1)
   })
 
+  it('does not apply once the dialog closed during the pre-apply version read (#397)', async () => {
+    const h = harness([next])
+    const signal = { cancelled: false }
+    const apply = vi.fn(async () => ({}))
+    h.deps.apply = apply
+    h.deps.fetchVersion = async () => {
+      signal.cancelled = true // the user closes the dialog while it resolves
+      return '1.0.0'
+    }
+    await runDockerUpdate(h.setPhase, signal, h.deps)
+    expect(apply).not.toHaveBeenCalled()
+    expect(h.phases).toEqual(['starting'])
+    expect(h.reload).not.toHaveBeenCalled()
+  })
+
   it('stops polling when cancelled, for example when the dialog closes', async () => {
     const h = harness([old])
     const signal = { cancelled: false }
