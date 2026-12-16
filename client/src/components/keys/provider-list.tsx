@@ -22,6 +22,7 @@ import type { ApiKey, ApiKeyModel, Platform } from '../../../../shared/types'
 import { formatSqliteUtcToLocalTime } from '@/lib/utils'
 import { useI18n } from '@/i18n'
 import { toast } from '@/lib/toast'
+import { invalidateKeyQueries } from '@/lib/keys'
 import { keyMatchesQuery } from '@/lib/key-search'
 import { copyText } from '@/lib/clipboard'
 import {
@@ -144,13 +145,8 @@ export function ProviderList({ onAddKey }: { onAddKey: (platform?: Platform) => 
   const deleteKey = useMutation({
     mutationFn: (id: number) => apiFetch(`/api/keys/${id}`, { method: 'DELETE' }),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['keys'] })
+      invalidateKeyQueries(queryClient)
       invalidateSearchQueries(queryClient)
-      queryClient.invalidateQueries({ queryKey: ['health'] })
-      queryClient.invalidateQueries({ queryKey: ['fallback'] })
-      // Deleting the last key of a platform flips it back to unconfigured in
-      // the checklist strip.
-      queryClient.invalidateQueries({ queryKey: ['keys-providers'] })
     },
   })
 

@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { apiFetch } from '@/lib/api'
+import { invalidateKeyQueries } from '@/lib/keys'
 import { invalidateSearchQueries } from '@/lib/search'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -76,11 +77,8 @@ export function ImportKeysSection({ onImported }: { onImported?: () => void } = 
         body: JSON.stringify({ keys }),
       }),
     onSuccess: (data) => {
-      queryClient.invalidateQueries({ queryKey: ['keys'] })
+      invalidateKeyQueries(queryClient)
       invalidateSearchQueries(queryClient)
-      queryClient.invalidateQueries({ queryKey: ['health'] })
-      queryClient.invalidateQueries({ queryKey: ['fallback'] })
-      queryClient.invalidateQueries({ queryKey: ['keys-providers'] })
       // The dialog closes on success, so surface the imported/failed counts as
       // a toast.
       if (onImported) {

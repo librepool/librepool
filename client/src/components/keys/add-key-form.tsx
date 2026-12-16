@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { apiFetch } from '@/lib/api'
+import { invalidateKeyQueries } from '@/lib/keys'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
@@ -115,11 +116,8 @@ export function AddKeyForm({ onSuccess, initialPlatform }: { onSuccess: (offer?:
     mutationFn: (body: { platform: string; key: string; label?: string }) =>
       apiFetch<{ id: number; notice?: string | null }>('/api/keys', { method: 'POST', body: JSON.stringify(body) }),
     onSuccess: (data, variables) => {
-      queryClient.invalidateQueries({ queryKey: ['keys'] })
+      invalidateKeyQueries(queryClient)
       invalidateSearchQueries(queryClient)
-      queryClient.invalidateQueries({ queryKey: ['health'] })
-      queryClient.invalidateQueries({ queryKey: ['fallback'] })
-      queryClient.invalidateQueries({ queryKey: ['keys-providers'] })
       toast.success(t('keys.keyAdded'))
       // Server notice when the key is for a platform with no models in the
       // current catalog tier yet (#438) — surfaced as a toast now that the
@@ -138,9 +136,8 @@ export function AddKeyForm({ onSuccess, initialPlatform }: { onSuccess: (offer?:
         '/api/keys/import-selected', { method: 'POST', body: JSON.stringify(body) },
       ),
     onSuccess: (data) => {
-      for (const key of ['keys', 'health', 'fallback', 'keys-providers', 'search-engines', 'search-status']) {
-        queryClient.invalidateQueries({ queryKey: [key] })
-      }
+      invalidateKeyQueries(queryClient)
+      invalidateSearchQueries(queryClient)
       toast.success(t('keys.importResult', { imported: data.imported, failed: data.total - data.imported }))
       onSuccess()
     },

@@ -1,6 +1,7 @@
 import { useMemo, useState, type FormEvent } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { apiFetch } from '@/lib/api'
+import { invalidateKeyQueries } from '@/lib/keys'
 import { invalidateSearchQueries } from '@/lib/search'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogPopup, DialogTitle } from '@/components/ui/dialog'
@@ -137,7 +138,7 @@ export function EditKeyDialog({
     mutationFn: (body: UpdateBody) =>
       apiFetch(`/api/keys/${apiKey.id}`, { method: 'PATCH', body: JSON.stringify(body) }),
     onSuccess: () => {
-      for (const key of ['keys', 'health', 'fallback']) queryClient.invalidateQueries({ queryKey: [key] })
+      invalidateKeyQueries(queryClient)
       invalidateSearchQueries(queryClient)
       onOpenChange(false)
     },
