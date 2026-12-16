@@ -1277,7 +1277,21 @@ export async function validateLicenseKey(key: string, timeoutMs = FETCH_TIMEOUT_
       body: JSON.stringify({ key }),
       signal: AbortSignal.timeout(timeoutMs),
     });
-    return (await res.json()) as LicenseActivation;
+    const body = await res.json() as Partial<LicenseActivation>;
+    // The catalog answers 200 { valid, ... } for a verdict and 400
+    // { valid:false, reason:'missing_key' } for an empty key; any other non-2xx
+    // (500, 404, proxy 502) is an outage, not a judgement. It resolves as
+    // unreachable (null) so the key is not reported as rejected (#411).
+    const documentedRejection = res.status === 400 && typeof body.valid === 'boolean';
+    if (!res.ok && !documentedRejection) {
+      console.warn(`[catalog-sync] license activation failed: HTTP ${res.status}`);
+      return null;
+    }
+    if (typeof body.valid !== 'boolean') {
+      console.warn('[catalog-sync] license activation returned an unexpected body');
+      return null;
+    }
+    return body as LicenseActivation;
   } catch (err) {
     console.warn(`[catalog-sync] license activation unreachable: ${describeFetchError(err)}`);
     return null;

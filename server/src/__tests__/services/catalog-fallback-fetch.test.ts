@@ -82,4 +82,30 @@ describe('validateLicenseKey', () => {
     await expect(validateLicenseKey('fla_TESTKEY')).resolves.toBeNull();
     expect(warn.mock.calls.some(c => String(c[0]).includes('license activation unreachable: net::ERR_CONNECTION_REFUSED'))).toBe(true);
   });
+
+  // #411: a 500/404 JSON error body from the catalog (or a proxy in front of
+  // it) was parsed as a LicenseActivation, so a key the service never judged
+  // was reported as rejected.
+  it('returns null for a 500 or 404 JSON error body instead of a rejection', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    for (const status of [500, 404, 502]) {
+      vi.stubGlobal('fetch', vi.fn(async () => json({ error: status === 500 ? 'internal_error' : 'not_found' }, status)));
+      await expect(validateLicenseKey('fla_TESTKEY'), String(status)).resolves.toBeNull();
+    }
+    expect(warn.mock.calls.some(c => String(c[0]).includes('license activation failed: HTTP 500'))).toBe(true);
+  });
+
+  it('keeps the documented 200 rejection and the 400 missing_key rejection', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => json({ valid: false, plan: null, status: 'expired', expiresAt: null, reason: 'expired' })));
+    await expect(validateLicenseKey('fla_TESTKEY')).resolves.toMatchObject({ valid: false, reason: 'expired' });
+
+    vi.stubGlobal('fetch', vi.fn(async () => json({ valid: false, plan: null, status: null, expiresAt: null, reason: 'missing_key' }, 400)));
+    await expect(validateLicenseKey('')).resolves.toMatchObject({ valid: false, reason: 'missing_key' });
+  });
+
+  it('returns null for a 200 body without a boolean valid field', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.stubGlobal('fetch', vi.fn(async () => json({ ok: true })));
+    await expect(validateLicenseKey('fla_TESTKEY')).resolves.toBeNull();
+  });
 });
