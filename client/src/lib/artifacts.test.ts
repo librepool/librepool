@@ -59,4 +59,9 @@ describe('sandbox', () => {
     expect(ARTIFACT_SANDBOX).not.toContain('allow-same-origin')
     expect(ARTIFACT_SANDBOX).not.toContain('allow-top-navigation')
   })
+
+  it('denies popups and pointer lock #374', () => {
+    expect(ARTIFACT_SANDBOX).not.toContain('allow-popups')
+    expect(ARTIFACT_SANDBOX).not.toContain('allow-pointer-lock')
+  })
 })

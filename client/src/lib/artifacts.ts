@@ -73,7 +73,7 @@ export function artifactSrcDoc(artifact: Artifact): string {
 /** Sandbox flags for the preview: scripts may run (a page without JS is not
  *  much of a preview) but the frame is a separate origin with no access to
  *  the dashboard, its storage or its session. Never add allow-same-origin. */
-export const ARTIFACT_SANDBOX = 'allow-scripts allow-forms allow-modals allow-popups allow-pointer-lock'
+export const ARTIFACT_SANDBOX = 'allow-scripts allow-forms allow-modals'
 
 export function artifactMimeType(kind: ArtifactKind): string {
   return kind === 'svg' ? 'image/svg+xml' : 'text/html'
