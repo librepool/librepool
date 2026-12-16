@@ -10,8 +10,15 @@ const PATH_KEYS = ['path', 'file_path', 'filepath', 'file', 'target'];
 // offset/limit, `str_replace_editor` view uses view_range).
 const RANGE_KEYS = ['offset', 'limit', 'start_line', 'end_line', 'line_start', 'line_end', 'view_range', 'lines', 'range'];
 
+// A shell read's flags sit between the command and its path (`head -n 20 f`,
+// `head -20 f`, `cat -n f`, `sed -n '1,3p' f`); they are consumed here so the
+// captured group is the path, never `-n file` or `20 file`.
+const READ_FLAGS = String.raw`(?:\s+(?:-[ncm]\s+\S+|-[0-9]+|-[a-zA-Z]+(?:=\S+)?))*`;
+
 function commandPath(command: string): string | null {
-  const match = command.match(/(?:^|[;&|]\s*)(?:cat|sed\s+-n\s+\S+|head(?:\s+-\S+)*|tail(?:\s+-\S+)*)\s+["']?([^"'|;&\n]+)["']?/);
+  const match = command.match(new RegExp(
+    String.raw`(?:^|[;&|]\s*)(?:cat|head|tail|sed)${READ_FLAGS}\s+["']?([^"'|;&\n]+)["']?`,
+  ));
   return match?.[1]?.trim() ?? null;
 }
 

@@ -263,6 +263,29 @@ describe('dedup and read-lifecycle together (#2244)', () => {
     expect(partsOnly.messages[2].content).toBe(PARA_A);
     expect(partsOnly.messages[4].content).toBe(PARA_B);
   });
+
+  it('reads the path past the flags of head/cat -n, so a later full read supersedes them (#402)', () => {
+    const shell = (command: string, content: string) => toolTurn('bash', { command }, content);
+    // Distinct text in each result: read-lifecycle is what is under test, not dedup.
+    const messages = [
+      user('Look at the guide.'),
+      ...shell(`head -n 1 ${PATH}`, PARA_A),
+      ...shell(`cat -n ${PATH}`, PARA_B),
+      user('Summarise it.'),
+    ];
+    const result = compressRequest(messages, { config: config('standard'), recordStats: false });
+    // The head -n 1 read returned only part of the file, so the full cat knows
+    // more and marks it stale.
+    const readLifecycle = result.stats.stages.find(stage => stage.engine === 'read-lifecycle');
+    expect(readLifecycle?.details).toMatchObject({ readsSuperseded: 1 });
+    expect(result.messages[2].content).toContain('[read superseded');
+
+    // Two partial reads of the same file do not supersede each other.
+    const partials = [messages[0], messages[1], messages[2], ...shell(`head -20 ${PATH}`, PARA_C)];
+    const kept = compressRequest(partials, { config: config('standard'), recordStats: false });
+    expect(kept.messages[2].content).toBe(PARA_A);
+    expect(kept.messages[4].content).toBe(PARA_C);
+  });
 });
 
 // Other pairs in MODE_ENGINES where a lossy engine runs after dedup and could
