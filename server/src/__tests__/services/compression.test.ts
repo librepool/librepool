@@ -24,6 +24,7 @@ import {
   encodeJsonTable,
 } from '../../services/compression/engines/jsoncompact.js';
 import { clearCompressionStats, getCompressionStats } from '../../services/compression/stats.js';
+import { collapseRuns } from '../../services/compression/engines/toolfilter.js';
 import type { CompressionConfig, CompressionMode } from '../../services/compression/types.js';
 import goldenCorpus from '../fixtures/compression-golden.json';
 import { computeCacheKey } from '../../services/cache.js';
@@ -248,6 +249,22 @@ describe('compression engines', () => {
     expect(result.messages[0].content).toContain('[[json-table:v1');
     expect(result.stats.enginesApplied).toContain('jsoncompact');
     expect(result.stats.discardedByGate).toEqual([]);
+  });
+
+  it('never emits a "0 identical lines omitted" marker for a min:2 run (#400)', () => {
+    // The schema allows collapseRuns.min 2, but a 2-line run has nothing to omit.
+    expect(collapseRuns(['same', 'same'], 2)).toEqual(['same', 'same']);
+    expect(collapseRuns(['same', 'same', 'same'], 2)).toEqual([
+      'same',
+      '[… 1 identical lines omitted …]',
+      'same',
+    ]);
+    expect(collapseRuns(['a', 'a', 'a', 'a', 'b'], 2)).toEqual([
+      'a',
+      '[… 2 identical lines omitted …]',
+      'a',
+      'b',
+    ]);
   });
 
   it('filters long tool output while preserving every error, stack, number, path, and diff hunk', () => {
