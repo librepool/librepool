@@ -612,7 +612,7 @@ export default function PlaygroundPage() {
     setConversationId(null)
     writeActiveConversationId(null)
     setMessages([])
-    setAttachments([])
+    clearStagedAttachments()
     followRef.current = true
   }
 
@@ -631,7 +631,7 @@ export default function PlaygroundPage() {
     const conversation = await getConversation(id)
     createRef.current = null
     setMessages(conversation.messages)
-    setAttachments([])
+    clearStagedAttachments()
     pickModel(conversation.model ?? 'auto')
     updateSystemPrompt(conversation.systemPrompt ?? '')
     adoptConversation(conversation.id, conversation.title)
@@ -833,18 +833,34 @@ export default function PlaygroundPage() {
     await save(flush(false))
   }
 
+  // The authoritative attachment list during async staging: render-time
+  // `attachments` is stale while an earlier staging call is still awaiting its
+  // reads, so caps checked against it can be doubled by a concurrent call (#449).
+  const attachmentsRef = useRef<Attachment[]>([])
+  const attachmentIdSeq = useRef(0)
+  // Staging is serialized (#449): two overlapping calls each spent the full
+  // count/byte budget and could mint colliding ids.
+  const stageQueueRef = useRef<Promise<void>>(Promise.resolve())
+
+  const setStagedAttachments = (next: Attachment[]) => {
+    attachmentsRef.current = next
+    setAttachments(next)
+  }
+  const clearStagedAttachments = () => setStagedAttachments([])
+
   // Stage dropped/pasted/picked files. Every rejection is reported by name so a
   // silently missing attachment is impossible; accepted files are added in one
   // batch after the async reads settle.
-  const addFiles = async (files: File[]) => {
-    if (files.length === 0) return
+  const stageFiles = async (files: File[]) => {
     const accepted: Attachment[] = []
-    let imageBytes = pendingImages.reduce((sum, url) => sum + dataUrlBytes(url), 0)
+    const staged = attachmentsRef.current
+    let imageBytes = staged.filter(a => a.kind === 'image').reduce((sum, a) => sum + dataUrlBytes(a.dataUrl ?? ''), 0)
     // Text files share one per-message budget, because they all land in the prompt.
-    let textBytes = attachedTextBytes(attachments)
+    let textBytes = attachedTextBytes(staged)
+    let count = staged.length
 
     for (const file of files) {
-      if (attachments.length + accepted.length >= MAX_ATTACHMENTS) {
+      if (count >= MAX_ATTACHMENTS) {
         toast.error(t('playground.attachTooMany', { count: MAX_ATTACHMENTS }))
         break
       }
@@ -861,11 +877,13 @@ export default function PlaygroundPage() {
             continue
           }
           imageBytes += dataUrlBytes(dataUrl)
-          accepted.push({ id: `${Date.now()}-${accepted.length}-${file.name}`, kind, name: file.name, dataUrl })
+          count += 1
+          accepted.push({ id: `a-${++attachmentIdSeq.current}-${file.name}`, kind, name: file.name, dataUrl })
         } else {
           const text = await readTextAttachment(file, textBytes)
           textBytes += file.size
-          accepted.push({ id: `${Date.now()}-${accepted.length}-${file.name}`, kind, name: file.name, text })
+          count += 1
+          accepted.push({ id: `a-${++attachmentIdSeq.current}-${file.name}`, kind, name: file.name, text })
         }
       } catch (err) {
         const reason = err instanceof AttachmentError ? err.reason : 'unreadable'
@@ -880,10 +898,17 @@ export default function PlaygroundPage() {
             : t('playground.attachTooLarge', { name: file.name, max: formatBytes(MAX_IMAGE_BYTES) }))
       }
     }
-    if (accepted.length > 0) setAttachments(prev => [...prev, ...accepted])
+    if (accepted.length > 0) setStagedAttachments([...staged, ...accepted])
   }
 
-  const removeAttachment = (id: string) => setAttachments(prev => prev.filter(a => a.id !== id))
+  const addFiles = (files: File[]) => {
+    if (files.length === 0) return
+    stageQueueRef.current = stageQueueRef.current.then(() => stageFiles(files))
+  }
+
+  const removeAttachment = (id: string) => {
+    setStagedAttachments(attachmentsRef.current.filter(a => a.id !== id))
+  }
 
   const handleSend = async () => {
     const text = input.trim()
@@ -902,7 +927,7 @@ export default function PlaygroundPage() {
     followRef.current = true
     setMessages(newMessages)
     setInput('')
-    setAttachments([])
+    clearStagedAttachments()
     setLoading(true)
     inputRef.current?.focus()
 
