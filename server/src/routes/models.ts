@@ -361,10 +361,13 @@ modelsRouter.patch('/:id', (req: Request, res: Response) => {
     }
 
     if (disablesModel || enablesModel || parsed.data.fallbackEnabled !== undefined) {
-      const next = disablesModel ? 0 : (enablesModel || parsed.data.fallbackEnabled) ? 1 : 0;
+      // An explicit fallbackEnabled in the same request wins over enabled.
+      const next = disablesModel ? 0
+        : parsed.data.fallbackEnabled !== undefined ? (parsed.data.fallbackEnabled ? 1 : 0)
+          : enablesModel ? 1 : 0;
       db.prepare('UPDATE fallback_config SET enabled = ? WHERE model_db_id = ?')
         .run(next, id);
-      if (enablesModel) {
+      if (enablesModel && parsed.data.fallbackEnabled === undefined) {
         // Disabling cleared profile_models in every profile (#399); re-enabling
         // has to clear them back or the model is listed enabled and never routed.
         db.prepare('UPDATE profile_models SET enabled = 1 WHERE model_db_id = ?').run(id);

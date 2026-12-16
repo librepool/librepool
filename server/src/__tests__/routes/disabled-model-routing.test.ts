@@ -210,6 +210,11 @@ describe('disabled models are never routed (#634)', () => {
     }, authHeaders());
     expect(served.status).toBe(200);
     expect(lastServedModel()).toBe('alpha-model');
+
+    // An explicit fallbackEnabled in the same request still wins.
+    expect((await request('PATCH', `/api/models/${alphaId}`, { enabled: true, fallbackEnabled: false })).status).toBe(200);
+    expect(chainRow().enabled).toBe(0);
+    expect(profileRow().enabled).toBe(0);
   });
 
   describe('auto chain building', () => {
