@@ -314,11 +314,20 @@ export function ProviderList({ onAddKey }: { onAddKey: (platform?: Platform) => 
     },
   })
 
+  // #452: every custom endpoint group shares the platform id 'custom', so a
+  // platform-wide bypass entry flipped all of them at once. A named group
+  // toggles one `custom:<endpoint-scope>` entry per base URL it serves; the
+  // default (unnamed) Custom group keeps the platform-wide 'custom' entry,
+  // which still bypasses every custom endpoint on the server.
   const toggleBypass = useMutation({
-    mutationFn: (platform: string) => {
-      const next = bypassPlatforms.includes(platform)
-        ? bypassPlatforms.filter(p => p !== platform)
-        : [...bypassPlatforms, platform]
+    mutationFn: ({ platform, customGroup, scopes }: { platform: string; customGroup?: string | null; scopes?: string[] }) => {
+      const entries = platform === 'custom' && customGroup && scopes?.length
+        ? scopes.map(scope => `custom:${scope.toLowerCase()}`)
+        : [platform]
+      const bypassed = entries.every(e => bypassPlatforms.includes(e))
+      const next = bypassed
+        ? bypassPlatforms.filter(p => !entries.includes(p))
+        : [...new Set([...bypassPlatforms, ...entries])]
       return apiFetch('/api/settings/proxy', { method: 'PUT', body: JSON.stringify({ bypassPlatforms: next }) })
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['proxy-url'] }),
@@ -621,7 +630,13 @@ export function ProviderList({ onAddKey }: { onAddKey: (platform?: Platform) => 
                         {proxyEnabled && (
                           <DropdownMenuCheckboxItem
                             checked={!bypassPlatforms.includes(group.platform)}
-                            onCheckedChange={() => toggleBypass.mutate(group.platform)}
+                            onCheckedChange={(checked) => toggleBypass.mutate({
+                              platform: group.platform,
+                              customGroup: group.customGroup,
+                              scopes: group.platform === 'custom' && group.customGroup
+                                ? [...new Set(group.keys.map(k => k.baseUrl?.trim().replace(/\/+$/, '')).filter(Boolean))]
+                                : undefined,
+                            })}
                             closeOnClick={false}
                           >
                             {t('keys.routeViaProxy')}
