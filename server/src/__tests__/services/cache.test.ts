@@ -90,10 +90,10 @@ describe('response cache', () => {
 
     it("does not serve one profile another profile's answer (#373)", () => {
       const messages = [msg('user', 'hello')];
-      expect(computeCacheKey({ callerScope: 'unified', model: 'auto', messages, callerScope: 'profile:1' }))
-        .not.toBe(computeCacheKey({ callerScope: 'unified', model: 'auto', messages, callerScope: 'profile:2' }))
-      expect(computeCacheKey({ callerScope: 'unified', model: 'auto', messages, callerScope: 'unified' }))
-        .not.toBe(computeCacheKey({ callerScope: 'unified', model: 'auto', messages, callerScope: 'profile:1' }))
+      expect(computeCacheKey({ model: 'auto', messages, callerScope: 'profile:1' }))
+        .not.toBe(computeCacheKey({ model: 'auto', messages, callerScope: 'profile:2' }))
+      expect(computeCacheKey({ model: 'auto', messages, callerScope: 'unified' }))
+        .not.toBe(computeCacheKey({ model: 'auto', messages, callerScope: 'profile:1' }))
     })
 
     it('changes when sampling params change', () => {
