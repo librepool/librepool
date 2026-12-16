@@ -8,7 +8,10 @@ import type { CompressionEngine, ToolCallOrigin } from '../types.js';
 
 // eslint-disable-next-line no-control-regex -- matching ANSI escapes is the point.
 const ANSI_RE = /\u001b\[[0-?]*[ -/]*[@-~]/g;
-export const ERROR_GUARD_RE = /\b(?:error|exception|fatal|failed|failure|traceback|panic|assert(?:ion)?|not ok|✗|×)\b/i;
+// Error markers a tool result must never lose. The word terms are bounded so
+// "terror" does not match, but \b needs a word character on one side and ✗/×
+// are not word characters — they are matched as bare symbols instead.
+export const ERROR_GUARD_RE = /\b(?:error|exception|fatal|failed|failure|traceback|panic|assert(?:ion)?|not ok)\b|[✗×]/i;
 
 function safeRegex(source: string, flags = 'i'): RegExp | null {
   try {

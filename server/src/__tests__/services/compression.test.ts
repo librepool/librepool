@@ -24,6 +24,7 @@ import {
   encodeJsonTable,
 } from '../../services/compression/engines/jsoncompact.js';
 import { clearCompressionStats, getCompressionStats } from '../../services/compression/stats.js';
+import { ERROR_GUARD_RE } from '../../services/compression/engines/toolfilter.js';
 import type { CompressionConfig, CompressionMode } from '../../services/compression/types.js';
 import goldenCorpus from '../fixtures/compression-golden.json';
 import { computeCacheKey } from '../../services/cache.js';
@@ -287,6 +288,21 @@ describe('compression engines', () => {
     ], { config: config('standard'), recordStats: false });
     expect(result.messages[1].content).toContain('[read superseded');
     expect(result.messages[3].content).toBe(file);
+  });
+
+  it('keeps an ERROR_GUARD_RE line whose only error marker is ✗/× (#403)', () => {
+    // 40 filler lines push the ✗ line out of an aggressive head/tail window, so
+    // it can only survive through mustKeep.
+    const lines = Array.from({ length: 40 }, (_, i) => `line ${i}`);
+    lines.splice(20, 0, '✗ build');
+    const marker = '✗ build';
+    const result = compressRequest([
+      msg('tool', lines.join('\n'), { tool_call_id: 'c1' }),
+    ], { config: config('aggressive'), recordStats: false });
+    expect(ERROR_GUARD_RE.test(marker)).toBe(true);
+    expect(ERROR_GUARD_RE.test('× broken')).toBe(true);
+    expect(ERROR_GUARD_RE.test('terror')).toBe(false);
+    expect(result.messages[0].content).toContain(marker);
   });
 
   it('freezes a recurring system prefix on its third appearance', () => {
