@@ -191,6 +191,27 @@ describe('disabled models are never routed (#634)', () => {
     });
   });
 
+  it('re-enabling a catalog-disabled model restores its chain and profile rows (#399)', async () => {
+    const db = getDb();
+    const profileId = activeProfileId()!;
+    const chainRow = () => db.prepare('SELECT enabled FROM fallback_config WHERE model_db_id = ?').get(alphaId) as { enabled: number };
+    const profileRow = () => db.prepare('SELECT enabled FROM profile_models WHERE profile_id = ? AND model_db_id = ?').get(profileId, alphaId) as { enabled: number };
+
+    expect((await request('PATCH', `/api/models/${alphaId}`, { enabled: false })).status).toBe(200);
+    expect(chainRow().enabled).toBe(0);
+    expect(profileRow().enabled).toBe(0);
+
+    expect((await request('PATCH', `/api/models/${alphaId}`, { enabled: true })).status).toBe(200);
+    expect(chainRow().enabled).toBe(1);
+    expect(profileRow().enabled).toBe(1);
+
+    const served = await request('POST', '/v1/chat/completions', {
+      messages: [{ role: 'user', content: 'hello' }],
+    }, authHeaders());
+    expect(served.status).toBe(200);
+    expect(lastServedModel()).toBe('alpha-model');
+  });
+
   describe('auto chain building', () => {
     // 'auto:smart' & friends rank the whole catalog instead of following the
     // chain's ORDER. They must still drop what the operator switched off.
