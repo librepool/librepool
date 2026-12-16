@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   buildGroups,
+  formatContext,
   formatTokens,
   groupMatchesQuery,
   isGroupDepleted,
@@ -432,5 +433,16 @@ describe('formatTokens (#37)', () => {
     expect(formatTokens(1000)).toBe('1.0K')
     expect(formatTokens(1_500_000)).toBe('1.5M')
     expect(formatTokens(1_500_000_000)).toBe('1.5B')
+  })
+
+  it('promotes to the next unit instead of printing 1000.0 of the smaller one (#406)', () => {
+    expect(formatTokens(999_949)).toBe('999.9K')
+    expect(formatTokens(999_950)).toBe('1.0M')
+    expect(formatTokens(999_999)).toBe('1.0M')
+    expect(formatTokens(999_949_999)).toBe('999.9M')
+    expect(formatTokens(999_999_999)).toBe('1.0B')
+    expect(formatContext(999_499)).toBe('999K')
+    expect(formatContext(999_500)).toBe('1M')
+    expect(formatContext(1_000_000)).toBe('1M')
   })
 })
