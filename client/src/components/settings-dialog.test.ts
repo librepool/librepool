@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { readdirSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -48,5 +49,27 @@ describe('settings dialog i18n', () => {
     for (const [, , tKey] of sections) {
       expect(typeof lookup(`settings.${tKey}`), `missing settings.${tKey}`).toBe('string')
     }
+  })
+})
+
+// #390: a machine-translation pass can leave its own label in a value
+// ("Saukewa: " = "Translation:"). Nothing else scans value content.
+describe('locale values carry no translation artifact', () => {
+  it('no locale value begins with a translation label', () => {
+    const offenders: string[] = []
+    for (const file of readdirSync(path.join(here, '../i18n/locales'))) {
+      if (!file.endsWith('.json')) continue
+      const walk = (value: unknown, key: string): void => {
+        if (typeof value === 'string') {
+          if (/^\s*(?:Saukewa|Translation|traduction|traduccion|traducao|übersetzung|перевод)\s*:/i.test(value)) offenders.push(`${file}:${key}`)
+          return
+        }
+        if (value && typeof value === 'object') {
+          for (const [k, v] of Object.entries(value)) walk(v, key ? `${key}.${k}` : k)
+        }
+      }
+      walk(JSON.parse(readFileSync(path.join(here, '../i18n/locales', file), 'utf8')), '')
+    }
+    expect(offenders).toEqual([])
   })
 })

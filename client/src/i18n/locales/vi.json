@@ -490,6 +490,8 @@
     "adding": "Đang thêm…",
     "selectProvider": "Chọn nhà cung cấp…",
     "accountId": "ID tài khoản",
+"speechFlowKeyId": "Key ID",
+"speechFlowKeySecret": "Key secret",
     "projectId": "ID dự án",
     "label": "Nhãn",
     "noKeyNeeded": "(không cần chìa khóa)",

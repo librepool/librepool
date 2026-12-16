@@ -490,6 +490,8 @@
     "adding": "شامل کیا جا رہا ہے…",
     "selectProvider": "ایک فراہم کنندہ کو منتخب کریں…",
     "accountId": "اکاؤنٹ کی شناخت",
+"speechFlowKeyId": "Key ID",
+"speechFlowKeySecret": "Key secret",
     "projectId": "پروجیکٹ آئی ڈی",
     "label": "لیبل",
     "noKeyNeeded": "(کوئی چابی کی ضرورت نہیں)",

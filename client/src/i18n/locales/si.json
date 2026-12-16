@@ -490,6 +490,8 @@
     "adding": "එකතු කරමින්...",
     "selectProvider": "සපයන්නෙකු තෝරන්න...",
     "accountId": "ගිණුම් හැඳුනුම්පත",
+"speechFlowKeyId": "Key ID",
+"speechFlowKeySecret": "Key secret",
     "projectId": "ව්‍යාපෘති ID",
     "label": "ලේබලය",
     "noKeyNeeded": "(යතුරක් අවශ්‍ය නොවේ)",

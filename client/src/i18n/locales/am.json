@@ -490,6 +490,8 @@
     "adding": "በማከል ላይ...",
     "selectProvider": "አቅራቢ ይምረጡ...",
     "accountId": "የመለያ መታወቂያ",
+"speechFlowKeyId": "Key ID",
+"speechFlowKeySecret": "Key secret",
     "projectId": "የፕሮጀክት መለያ",
     "label": "መለያ",
     "noKeyNeeded": "(ምንም ቁልፍ አያስፈልግም)",

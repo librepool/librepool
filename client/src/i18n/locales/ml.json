@@ -490,6 +490,8 @@
     "adding": "ചേർക്കുന്നു...",
     "selectProvider": "ഒരു ദാതാവിനെ തിരഞ്ഞെടുക്കുക...",
     "accountId": "അക്കൗണ്ട് ഐഡി",
+"speechFlowKeyId": "Key ID",
+"speechFlowKeySecret": "Key secret",
     "projectId": "പ്രോജക്റ്റ് ID",
     "label": "ലേബൽ",
     "noKeyNeeded": "(താക്കോൽ ആവശ്യമില്ല)",

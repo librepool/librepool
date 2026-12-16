@@ -490,6 +490,8 @@
     "adding": "Ekleniyor…",
     "selectProvider": "Bir sağlayıcı seçin…",
     "accountId": "Hesap Kimliği",
+"speechFlowKeyId": "Key ID",
+"speechFlowKeySecret": "Key secret",
     "projectId": "Proje kimliği",
     "label": "Etiket",
     "noKeyNeeded": "(anahtara gerek yok)",

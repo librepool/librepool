@@ -272,9 +272,12 @@ export function splitsWithoutMember(splits: readonly SplitEntry[], row: Override
 }
 
 export function formatTokens(n: number): string {
-  if (n >= 1_000_000_000) return `${(n / 1_000_000_000).toFixed(1)}B`
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`
+  // Round to the displayed precision first, then pick the unit: a value just
+  // under a boundary (999_950 → 1000.0K) must promote to the next unit instead
+  // of printing 1000.0 of the smaller one.
+  if (n >= 999_950_000) return `${(n / 1_000_000_000).toFixed(1)}B`
+  if (n >= 999_950) return `${(n / 1_000_000).toFixed(1)}M`
+  if (n >= 1000) return `${(n / 1_000).toFixed(1)}K`
   return String(n)
 }
 
@@ -292,7 +295,8 @@ export function formatPercent(value: number): string {
 // Compact context-window label (whole-number K/M, base 1000): 8000 → "8K",
 // 128000 → "128K", 1_000_000 → "1M". Used by the catalog context badge/filter.
 export function formatContext(n: number): string {
-  if (n >= 1_000_000) return `${Math.round(n / 1_000_000)}M`
+  // Same boundary rule as formatTokens: 999_500 rounds to 1000K, so promote it.
+  if (n >= 999_500) return `${Math.round(n / 1_000_000)}M`
   if (n >= 1_000) return `${Math.round(n / 1_000)}K`
   return String(n)
 }

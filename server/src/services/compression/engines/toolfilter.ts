@@ -47,13 +47,18 @@ function mustKeep(line: string): boolean {
   return result;
 }
 
-function collapseRuns(lines: string[], minimum: number): string[] {
+// Only runs that actually omit something collapse: the marker replaces the
+// lines between the first and last, so a run of 2 would emit the same line
+// twice around "0 identical lines omitted". The schema allows min 2, so the
+// floor stays at 3 regardless.
+export function collapseRuns(lines: string[], minimum: number): string[] {
+  const floor = Math.max(minimum, 3);
   const output: string[] = [];
   for (let index = 0; index < lines.length;) {
     let end = index + 1;
     while (end < lines.length && lines[end] === lines[index]) end += 1;
     const count = end - index;
-    if (count >= minimum && !mustKeep(lines[index])) {
+    if (count >= floor && !mustKeep(lines[index])) {
       output.push(lines[index], `[… ${count - 2} identical lines omitted …]`, lines[end - 1]);
     } else {
       output.push(...lines.slice(index, end));

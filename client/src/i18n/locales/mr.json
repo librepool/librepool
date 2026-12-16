@@ -490,6 +490,8 @@
     "adding": "जोडत आहे...",
     "selectProvider": "प्रदाता निवडा...",
     "accountId": "खाते आयडी",
+"speechFlowKeyId": "Key ID",
+"speechFlowKeySecret": "Key secret",
     "projectId": "प्रकल्प आयडी",
     "label": "लेबल",
     "noKeyNeeded": "(किल्लीची गरज नाही)",

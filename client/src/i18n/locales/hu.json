@@ -490,6 +490,8 @@
     "adding": "Hozzátéve...",
     "selectProvider": "Válassz szolgáltatót...",
     "accountId": "Számlaazonosító",
+"speechFlowKeyId": "Key ID",
+"speechFlowKeySecret": "Key secret",
     "projectId": "Projektazonosító",
     "label": "Kiadó",
     "noKeyNeeded": "(kulcs nincs szükséges)",

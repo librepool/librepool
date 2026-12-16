@@ -490,6 +490,8 @@
     "adding": "در حال افزودن…",
     "selectProvider": "انتخاب ارائه دهنده…",
     "accountId": "شناسه حساب",
+"speechFlowKeyId": "Key ID",
+"speechFlowKeySecret": "Key secret",
     "projectId": "شناسه پروژه",
     "label": "برچسب بزنید",
     "noKeyNeeded": "(بدون نیاز به کلید)",

@@ -490,6 +490,8 @@
     "adding": "Добавям...",
     "selectProvider": "Изберете доставчик...",
     "accountId": "Идентификация на акаунта",
+"speechFlowKeyId": "Key ID",
+"speechFlowKeySecret": "Key secret",
     "projectId": "Идентификатор на проекта",
     "label": "Лейбъл",
     "noKeyNeeded": "(не е нужен ключ)",

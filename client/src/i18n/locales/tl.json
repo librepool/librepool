@@ -490,6 +490,8 @@
     "adding": "Dagdag pa...",
     "selectProvider": "Pumili ng provider...",
     "accountId": "Account ID",
+"speechFlowKeyId": "Key ID",
+"speechFlowKeySecret": "Key secret",
     "projectId": "ID ng proyekto",
     "label": "Label",
     "noKeyNeeded": "(hindi kailangan ng susi)",
