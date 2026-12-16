@@ -130,7 +130,12 @@ describe('WrappedDialog', () => {
     routeApi(() => Promise.reject(new Error('unexpected')), { preview: { ...PREVIEW, payload: null } })
     await renderDialog(true)
     await flush()
-    const close = document.body.querySelector('button[aria-label]')!
+    // Scope to the dialog's own close button: the first labeled button in the
+    // body could belong to anything else that renders into the portal.
+    const dialog = document.body.querySelector('[data-slot="dialog-popup"]')!
+    expect(dialog).not.toBeNull()
+    const close = [...dialog.querySelectorAll('button')]
+      .find(button => button.getAttribute('aria-label'))!
     expect(close.getAttribute('aria-label')).toBe('Dismiss')
     expect(close.getAttribute('aria-label')).not.toContain('.')
   })
