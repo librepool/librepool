@@ -436,6 +436,41 @@ test('POST /v1/portal works for a canceled or expired key, so a lapsed buyer can
   assert.equal(s.fake.portalCreated.length, 3);
 });
 
+test('POST /v1/portal leaves the real license row untouched', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'librepool-portal-'));
+  const store = new LicenseStore(path.join(dir, 'licenses.json'));
+  const { key } = store.issue({ stripeCustomerId: 'cus_real_1', stripeSubscriptionId: 'sub_real_1' });
+  const before = JSON.stringify(store.find(key));
+  const fake = makeHttpFakeStripe();
+  const kp = generateKeypair();
+  const stripeConfig: StripeConfig = {
+    secretKey: 'sk_test_fake',
+    priceId: 'price_test_19yr',
+    webhookSecret: 'whsec_test_fake',
+    portalUrl: null,
+    successUrl: 'https://example.test/premium/success',
+    cancelUrl: 'https://example.test/premium/cancel',
+    portalReturnUrl: null,
+  };
+  const server = http.createServer(createFeedHandler({
+    catalogStore: new CatalogStore(seed()),
+    licenseStore: store,
+    privateKey: crypto.createPrivateKey({ key: kp.privatePem, format: 'pem' }),
+    stripeConfig,
+    stripeClient: fake.client,
+  }));
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  const addr = server.address();
+  if (!addr || typeof addr === 'string') throw new Error('no address');
+  const res = await fetch(`http://127.0.0.1:${addr.port}/v1/portal`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key }),
+  });
+  assert.equal(res.status, 200);
+  assert.equal(fake.portalCreated.length, 1);
+  assert.equal(JSON.stringify(store.find(key)), before);
+});
+
 test('POST /v1/portal rejects an unknown key', async (t) => {
   const s = await startStripeServer();
   t.after(s.close);
