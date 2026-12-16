@@ -20,9 +20,13 @@ const RANGE_KEYS = ['offset', 'limit', 'start_line', 'end_line', 'line_start', '
 // look like a script.
 const READ_FLAGS = String.raw`(?:\s+(?:-[ncm]\s+(?:'[^']*'|"[^"]*"|\d[\w,.$/~]*)|--?[a-zA-Z0-9][\w-]*(?:=\S+)?|--))*`;
 
+// sed reads with -n (suppressed auto-print); `sed 's/a/b/' f` and `sed -i … f`
+// are transforms, not reads, and their first operand is the script, not a path.
+const SED_READ = String.raw`sed(?=\s+-[a-zA-Z]*n(?![a-zA-Z]))`;
+
 function commandPath(command: string): string | null {
   const match = command.match(new RegExp(
-    String.raw`(?:^|[;&|]\s*)(?:cat|head|tail|sed)${READ_FLAGS}\s+["']?([^"'|;&\n]+)["']?`,
+    String.raw`(?:^|[;&|]\s*)(?:cat|head|tail|${SED_READ})${READ_FLAGS}\s+["']?([^"'|;&\n]+)["']?`,
   ));
   return match?.[1]?.trim() ?? null;
 }

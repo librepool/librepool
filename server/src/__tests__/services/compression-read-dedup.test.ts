@@ -288,6 +288,15 @@ describe('dedup and read-lifecycle together (#2244)', () => {
       expect(stage?.details, command).toMatchObject({ readsSuperseded: 1 });
     }
 
+    // A transform is not a read: `sed 's/a/b/' f` and `sed -i … f` must not
+    // record the script as a path (and an in-place edit is a write, not a read).
+    for (const command of [`sed 's/a/b/' ${PATH}`, `sed -i 's/a/b/' ${PATH}`]) {
+      const transform = [messages[0], ...shell(command, PARA_A), ...shell(`cat ${PATH}`, PARA_B)];
+      const compressed = compressRequest(transform, { config: config('standard'), recordStats: false });
+      const stage = compressed.stats.stages.find(s => s.engine === 'read-lifecycle');
+      expect(stage?.details, command).toMatchObject({ readsSuperseded: 0 });
+    }
+
     // Two partial reads of the same file do not supersede each other.
     const partials = [messages[0], messages[1], messages[2], ...shell(`head -20 ${PATH}`, PARA_C)];
     const kept = compressRequest(partials, { config: config('standard'), recordStats: false });
