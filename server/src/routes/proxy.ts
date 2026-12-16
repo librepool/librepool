@@ -2434,7 +2434,11 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
     .update('librepool:kado:v1:' + (auth.kind === 'profile' ? 'profile:' + auth.profileId : 'local-owner')).digest('hex') } : {};
   const cacheKey = (requestedModel !== 'kado' && cacheActive(cacheDirective) && isCacheableTemperature(temperature))
     ? computeCacheKey({
-        model: requestedModel, messages, temperature, top_p, max_tokens, tools, tool_choice, parallel_tool_calls,
+        model: requestedModel,
+        // Same split as callerScopedSessionKey: a profile's request must not be
+        // served another profile's cached `auto` answer (#373).
+        callerScope: auth.kind === 'profile' ? `profile:${auth.profileId}` : 'unified',
+        messages, temperature, top_p, max_tokens, tools, tool_choice, parallel_tool_calls,
         // Normalized stop (providerSafeStop), i.e. what is actually forwarded.
         stop,
         // The knobs below are NOT in chatCompletionSchema, so zod strips them
