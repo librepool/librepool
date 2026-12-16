@@ -61,8 +61,8 @@ describe('inlineTextAttachment', () => {
   it('widens the fence for a 512 KB file with many backtick runs (#384)', () => {
     // 256,000 runs of one backtick: past V8's argument limit for a spread.
     const inline = inlineTextAttachment('big.txt', '`\n'.repeat(256_000))
-    // One-backtick runs: the fence stays the default three backticks.
-    expect(inline.startsWith('big.txt:\n```')).toBe(true)
+    // One-backtick runs: the fence stays exactly the default three backticks.
+    expect(inline.split('\n')[1]).toMatch(/^```[a-z]*$/)
     expect(inline.length).toBeGreaterThan(512_000)
   })
 
