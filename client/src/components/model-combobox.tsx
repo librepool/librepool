@@ -68,12 +68,17 @@ export function ModelCombobox({
   const optionId = (index: number) => `${listboxId}-option-${index}`
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
-  const [active, setActive] = useState(0)
+  const [cursor, setCursor] = useState(0)
 
   const q = query.trim().toLowerCase()
   const filtered = q
     ? options.filter(o => `${o.label} ${o.sub ?? ''} ${o.value} ${(o.platforms ?? []).join(' ')}`.toLowerCase().includes(q))
     : options
+  // Callers change `options` while the popover stays open (AddKeyForm's "Hide
+  // added" checkbox, lists filled asynchronously), so the stored cursor is
+  // clamped to the current list instead of trusted: a stale index would leave
+  // nothing highlighted and make Enter a no-op.
+  const active = filtered.length === 0 ? 0 : Math.max(0, Math.min(cursor, filtered.length - 1))
   const triggerLabel = options.find(o => o.value === value)?.label ?? value
 
   function pick(v: string) {
@@ -85,10 +90,10 @@ export function ModelCombobox({
   function onKeyDown(e: React.KeyboardEvent) {
     if (e.key === 'ArrowDown') {
       e.preventDefault()
-      setActive(a => Math.min(a + 1, filtered.length - 1))
+      setCursor(Math.min(active + 1, filtered.length - 1))
     } else if (e.key === 'ArrowUp') {
       e.preventDefault()
-      setActive(a => Math.max(a - 1, 0))
+      setCursor(Math.max(active - 1, 0))
     } else if (e.key === 'Enter' && filtered[active]) {
       e.preventDefault()
       pick(filtered[active].value)
@@ -101,7 +106,7 @@ export function ModelCombobox({
       onOpenChange={o => {
         setOpen(o)
         if (!o) setQuery('')
-        else setActive(0)
+        else setCursor(0)
       }}
     >
       <PopoverTrigger
@@ -123,7 +128,7 @@ export function ModelCombobox({
             value={query}
             onChange={e => {
               setQuery(e.target.value)
-              setActive(0)
+              setCursor(0)
             }}
             placeholder={placeholder}
             aria-label={placeholder}
@@ -151,7 +156,7 @@ export function ModelCombobox({
                   type="button"
                   role="option"
                   aria-selected={o.value === value}
-                  onMouseEnter={() => setActive(i)}
+                  onMouseEnter={() => setCursor(i)}
                   onClick={() => pick(o.value)}
                   className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-colors hover:bg-accent hover:text-accent-foreground ${
                     o.value === value ? 'bg-accent/50' : i === active ? 'bg-muted' : ''

@@ -65,6 +65,32 @@ describe('ModelCombobox combobox semantics (#387)', () => {
     expect(input.getAttribute('aria-activedescendant')).toBe(options[1].id)
   })
 
+  // #386: options can shrink while the popover is open (a header checkbox, an
+  // async refill). A cursor past the end left nothing highlighted and Enter
+  // did nothing.
+  it('keeps the cursor usable when the options shrink under it', async () => {
+    const shrunk = [{ value: 'groq', label: 'Groq' }]
+    const render = (opts: { value: string; label: string }[]) => (
+      <ModelCombobox value="groq" options={opts} onSelect={ON_SELECT} ariaLabel="Model" placeholder="Search" emptyText="No match" triggerPlaceholder="Pick" />
+    )
+    await act(async () => { mount(render(OPTIONS)) })
+    await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="Model"]')!.click() })
+
+    const input = document.querySelector<HTMLInputElement>('input[role="combobox"]')!
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+    })
+    // The list shrinks under the cursor (index 1 no longer exists).
+    await act(async () => { mount(render(shrunk)) })
+
+    const options = [...document.querySelectorAll<HTMLElement>('[role="option"]')]
+    expect(options).toHaveLength(1)
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    })
+    expect(ON_SELECT).toHaveBeenCalledWith('groq')
+  })
+
   it('announces the empty result state', async () => {
     await act(async () => {
       mount(<ModelCombobox value="groq" options={OPTIONS} onSelect={ON_SELECT} ariaLabel="Model" placeholder="Search" emptyText="No match" triggerPlaceholder="Pick" />)
