@@ -421,6 +421,31 @@ test('POST /v1/portal with a key with no customer id and no fallback returns bil
   assert.equal(body.error, 'billing_portal_no_customer');
 });
 
+test('POST /v1/portal works for a canceled or expired key, so a lapsed buyer can resubscribe', async (t) => {
+  const s = await startStripeServer();
+  t.after(s.close);
+  for (const status of ['canceled', 'expired', 'refunded'] as const) {
+    s.store.updateBySubscription('sub_http_1', { status });
+    const res = await fetch(`${s.base}/v1/portal`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: s.key }),
+    });
+    assert.equal(res.status, 200, status);
+    const body = await res.json() as { url: string };
+    assert.equal(body.url, 'https://billing.stripe.com/session/http-test');
+  }
+  assert.equal(s.fake.portalCreated.length, 3);
+});
+
+test('POST /v1/portal rejects an unknown key', async (t) => {
+  const s = await startStripeServer();
+  t.after(s.close);
+  const res = await fetch(`${s.base}/v1/portal`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'lp_not_a_real_key' }),
+  });
+  assert.equal(res.status, 400);
+  assert.deepEqual(s.fake.portalCreated, []);
+});
+
 test('POST /v1/stripe/webhook checkout.session.completed issues a license and emails the key; replay is a duplicate', async (t) => {
   const s = await startStripeServer();
   t.after(s.close);

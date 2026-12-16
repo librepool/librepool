@@ -158,7 +158,9 @@ export function createFeedHandler(deps: FeedServiceDeps): (req: http.IncomingMes
       if (req.method === 'POST' && url.pathname === '/v1/portal') {
         const body = jsonBody(await readBody(req));
         const key = typeof body.key === 'string' ? body.key : '';
-        if (!key || !licenseStore.activate(key).valid) {
+        // A lapsed customer still needs the portal to update their card or
+        // resubscribe, so check that the key exists, not that it is valid.
+        if (!key || !licenseStore.find(key)) {
           sendJson(400, { error: 'That key is not active.' });
           return;
         }
