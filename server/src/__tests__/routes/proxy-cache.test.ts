@@ -3,6 +3,8 @@ import type { Express } from 'express';
 import { createApp } from '../../app.js';
 import { initDb, getDb, getUnifiedApiKey } from '../../db/index.js';
 import { clearCache } from '../../services/cache.js';
+import { encrypt } from '../../lib/crypto.js';
+import { hashClientProfileKey, mintClientProfileKey } from '../../lib/system-prompt.js';
 import { mintDashboardToken, isGatedApiPath } from '../helpers/auth.js';
 
 let dashToken = '';
@@ -212,6 +214,38 @@ describe('Response cache (proxy integration)', () => {
     const repeat = await chat({ top_k: 1 });
     expect(repeat.headers.get('x-librepool-cache')).toBe('HIT');
     expect(counter.calls).toBe(5);
+  });
+
+  // #373: the lookup happens before routing and the key carried no caller, so
+  // one principal's cached `auto` answer was replayed to another principal
+  // whose chain/limits could have routed it elsewhere. Each caller must have
+  // its own cache entry (its own repeat still hits).
+  it('keeps one client profile out of another profile cached auto answer', async () => {
+    const db = getDb();
+    const makeProfile = (name: string) => {
+      const key = mintClientProfileKey();
+      const enc = encrypt(key);
+      db.prepare(`
+        INSERT INTO client_profiles (name, token_hash, encrypted_key, iv, auth_tag, enabled)
+        VALUES (?, ?, ?, ?, ?, 1)
+      `).run(name, hashClientProfileKey(key), enc.encrypted, enc.iv, enc.authTag);
+      return key;
+    };
+    const profileA = makeProfile('cache-a');
+    const profileB = makeProfile('cache-b');
+
+    const counter = mockGroq('four');
+    const call = (key: string) => request(app, 'POST', '/v1/chat/completions', {
+      model: 'auto', messages: [{ role: 'user', content: 'what is 2+2?' }],
+    }, { Authorization: `Bearer ${key}` });
+
+    expect((await call(profileA)).status).toBe(200);
+    expect((await call(profileB)).status).toBe(200);
+    // B was not served A's entry: both requests reached the provider.
+    expect(counter.calls).toBe(2);
+    // A's own repeat is still a cache hit.
+    expect((await call(profileA)).status).toBe(200);
+    expect(counter.calls).toBe(2);
   });
 
   it('X-LibrePool-Cache: off bypasses the cache on both read and write', async () => {

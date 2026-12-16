@@ -166,7 +166,7 @@ export interface CacheKeyInput {
   // different answers under `model:auto` (their chains differ), so the key must
   // carry the caller, mirroring callerScopedSessionKey. Without it the second
   // caller is served the first caller's routed answer.
-  callerScope?: string;
+  callerScope: string;
   messages: ChatMessage[];
   temperature?: number;
   top_p?: number;
@@ -212,7 +212,7 @@ export function computeCacheKey(input: CacheKeyInput): string {
     v: 5, // v5: caller scope folded in, so one profile's `auto` answer is never
           // replayed to another profile whose chain resolves `auto` elsewhere
     model: normModel(input.model),
-    callerScope: input.callerScope ?? 'unified',
+    callerScope: input.callerScope,
     messages: input.messages,
     temperature: input.temperature,
     top_p: defaultableNumber(input.top_p, 1),

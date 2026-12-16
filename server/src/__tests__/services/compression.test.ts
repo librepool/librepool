@@ -391,8 +391,8 @@ describe('compression engines', () => {
 
   it('keeps compression modes/config versions isolated in response-cache keys', () => {
     const messages = [msg('user', 'same prompt')];
-    expect(computeCacheKey({ model: 'auto', messages, compression: 'off:v1' }))
-      .not.toBe(computeCacheKey({ model: 'auto', messages, compression: 'lossless:v1' }));
+    expect(computeCacheKey({ callerScope: 'unified', model: 'auto', messages, compression: 'off:v1' }))
+      .not.toBe(computeCacheKey({ callerScope: 'unified', model: 'auto', messages, compression: 'lossless:v1' }));
   });
 
   it('runs the scrubbed coding-agent golden corpus with no lossless gate violations', () => {

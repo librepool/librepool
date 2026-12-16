@@ -72,34 +72,34 @@ describe('response cache', () => {
   describe('computeCacheKey', () => {
     it('is stable regardless of object key order', () => {
       const messages = [msg('user', 'hello')];
-      const a = computeCacheKey({ model: 'auto', messages, temperature: 0.2, top_p: 1 });
-      const b = computeCacheKey({ messages, top_p: 1, temperature: 0.2, model: 'auto' });
+      const a = computeCacheKey({ callerScope: 'unified', model: 'auto', messages, temperature: 0.2, top_p: 1 });
+      const b = computeCacheKey({ callerScope: 'unified', messages, top_p: 1, temperature: 0.2, model: 'auto' });
       expect(a).toBe(b);
     });
 
     it('treats omitted model and "auto" as the same bucket', () => {
       const messages = [msg('user', 'hello')];
-      expect(computeCacheKey({ model: undefined, messages }))
-        .toBe(computeCacheKey({ model: 'auto', messages }));
+      expect(computeCacheKey({ callerScope: 'unified', model: undefined, messages }))
+        .toBe(computeCacheKey({ callerScope: 'unified', model: 'auto', messages }));
     });
 
     it('changes when the prompt changes', () => {
-      expect(computeCacheKey({ model: 'auto', messages: [msg('user', 'a')] }))
-        .not.toBe(computeCacheKey({ model: 'auto', messages: [msg('user', 'b')] }));
+      expect(computeCacheKey({ callerScope: 'unified', model: 'auto', messages: [msg('user', 'a')] }))
+        .not.toBe(computeCacheKey({ callerScope: 'unified', model: 'auto', messages: [msg('user', 'b')] }));
     });
 
     it("does not serve one profile another profile's answer (#373)", () => {
       const messages = [msg('user', 'hello')];
-      expect(computeCacheKey({ model: 'auto', messages, callerScope: 'profile:1' }))
-        .not.toBe(computeCacheKey({ model: 'auto', messages, callerScope: 'profile:2' }))
-      expect(computeCacheKey({ model: 'auto', messages, callerScope: 'unified' }))
-        .not.toBe(computeCacheKey({ model: 'auto', messages, callerScope: 'profile:1' }))
+      expect(computeCacheKey({ callerScope: 'unified', model: 'auto', messages, callerScope: 'profile:1' }))
+        .not.toBe(computeCacheKey({ callerScope: 'unified', model: 'auto', messages, callerScope: 'profile:2' }))
+      expect(computeCacheKey({ callerScope: 'unified', model: 'auto', messages, callerScope: 'unified' }))
+        .not.toBe(computeCacheKey({ callerScope: 'unified', model: 'auto', messages, callerScope: 'profile:1' }))
     })
 
     it('changes when sampling params change', () => {
       const messages = [msg('user', 'hello')];
-      expect(computeCacheKey({ model: 'auto', messages, temperature: 0 }))
-        .not.toBe(computeCacheKey({ model: 'auto', messages, temperature: 0.9 }));
+      expect(computeCacheKey({ callerScope: 'unified', model: 'auto', messages, temperature: 0 }))
+        .not.toBe(computeCacheKey({ callerScope: 'unified', model: 'auto', messages, temperature: 0.9 }));
     });
 
     // Explicit-but-default-valued sampling params must NOT change the key: a
@@ -107,8 +107,8 @@ describe('response cache', () => {
     // frequency_penalty:0 must hit the same entry as one that omits them.
     it('ignores explicit default-valued sampling params', () => {
       const messages = [msg('user', 'hello')];
-      const minimal = computeCacheKey({ model: 'auto', messages, temperature: 0.2 });
-      const verbose = computeCacheKey({
+      const minimal = computeCacheKey({ callerScope: 'unified', model: 'auto', messages, temperature: 0.2 });
+      const verbose = computeCacheKey({ callerScope: 'unified',
         model: 'auto',
         messages,
         temperature: 0.2,
@@ -122,21 +122,21 @@ describe('response cache', () => {
 
     it('still keys non-default sampling param values', () => {
       const messages = [msg('user', 'hello')];
-      const baseline = computeCacheKey({ model: 'auto', messages, temperature: 0.2 });
-      expect(computeCacheKey({ model: 'auto', messages, temperature: 0.2, top_p: 0.9 }))
+      const baseline = computeCacheKey({ callerScope: 'unified', model: 'auto', messages, temperature: 0.2 });
+      expect(computeCacheKey({ callerScope: 'unified', model: 'auto', messages, temperature: 0.2, top_p: 0.9 }))
         .not.toBe(baseline);
-      expect(computeCacheKey({ model: 'auto', messages, temperature: 0.2, presence_penalty: 0.5 }))
+      expect(computeCacheKey({ callerScope: 'unified', model: 'auto', messages, temperature: 0.2, presence_penalty: 0.5 }))
         .not.toBe(baseline);
-      expect(computeCacheKey({ model: 'auto', messages, temperature: 0.2, frequency_penalty: 0.5 }))
+      expect(computeCacheKey({ callerScope: 'unified', model: 'auto', messages, temperature: 0.2, frequency_penalty: 0.5 }))
         .not.toBe(baseline);
-      expect(computeCacheKey({ model: 'auto', messages, temperature: 0.2, n: 2 }))
+      expect(computeCacheKey({ callerScope: 'unified', model: 'auto', messages, temperature: 0.2, n: 2 }))
         .not.toBe(baseline);
     });
 
     it('distinguishes a pinned model from auto', () => {
       const messages = [msg('user', 'hello')];
-      expect(computeCacheKey({ model: 'gpt-oss-120b', messages }))
-        .not.toBe(computeCacheKey({ model: 'auto', messages }));
+      expect(computeCacheKey({ callerScope: 'unified', model: 'gpt-oss-120b', messages }))
+        .not.toBe(computeCacheKey({ callerScope: 'unified', model: 'auto', messages }));
     });
 
     // Tools policy: a tool-bearing request is cacheable, but its tool set is
@@ -146,14 +146,14 @@ describe('response cache', () => {
       const messages = [msg('user', 'call a tool')];
       const toolsA = [{ type: 'function', function: { name: 'Read' } }];
       const toolsB = [{ type: 'function', function: { name: 'Write' } }];
-      expect(computeCacheKey({ model: 'auto', messages, tools: toolsA }))
-        .not.toBe(computeCacheKey({ model: 'auto', messages, tools: toolsB }));
+      expect(computeCacheKey({ callerScope: 'unified', model: 'auto', messages, tools: toolsA }))
+        .not.toBe(computeCacheKey({ callerScope: 'unified', model: 'auto', messages, tools: toolsB }));
       // Same tools + same prompt collapse to the same key.
-      expect(computeCacheKey({ model: 'auto', messages, tools: toolsA }))
-        .toBe(computeCacheKey({ model: 'auto', messages, tools: toolsA }));
+      expect(computeCacheKey({ callerScope: 'unified', model: 'auto', messages, tools: toolsA }))
+        .toBe(computeCacheKey({ callerScope: 'unified', model: 'auto', messages, tools: toolsA }));
       // A tools request differs from the tool-free version of the same prompt.
-      expect(computeCacheKey({ model: 'auto', messages, tools: toolsA }))
-        .not.toBe(computeCacheKey({ model: 'auto', messages }));
+      expect(computeCacheKey({ callerScope: 'unified', model: 'auto', messages, tools: toolsA }))
+        .not.toBe(computeCacheKey({ callerScope: 'unified', model: 'auto', messages }));
     });
 
     // Collision guard for the remaining sampling/format knobs: requests that
@@ -162,48 +162,48 @@ describe('response cache', () => {
     // json_object request replayed a cached plain-text reply).
     it('changes when response_format changes (json_object vs none)', () => {
       const messages = [msg('user', 'give me data')];
-      expect(computeCacheKey({ model: 'auto', messages, response_format: { type: 'json_object' } }))
-        .not.toBe(computeCacheKey({ model: 'auto', messages }));
-      expect(computeCacheKey({ model: 'auto', messages, response_format: { type: 'json_object' } }))
-        .not.toBe(computeCacheKey({ model: 'auto', messages, response_format: { type: 'text' } }));
+      expect(computeCacheKey({ callerScope: 'unified', model: 'auto', messages, response_format: { type: 'json_object' } }))
+        .not.toBe(computeCacheKey({ callerScope: 'unified', model: 'auto', messages }));
+      expect(computeCacheKey({ callerScope: 'unified', model: 'auto', messages, response_format: { type: 'json_object' } }))
+        .not.toBe(computeCacheKey({ callerScope: 'unified', model: 'auto', messages, response_format: { type: 'text' } }));
     });
 
     it('changes when stop, seed, or n change', () => {
       const messages = [msg('user', 'hello')];
-      const base = computeCacheKey({ model: 'auto', messages });
-      expect(computeCacheKey({ model: 'auto', messages, stop: ['\n'] })).not.toBe(base);
-      expect(computeCacheKey({ model: 'auto', messages, stop: 'END' }))
-        .not.toBe(computeCacheKey({ model: 'auto', messages, stop: 'STOP' }));
-      expect(computeCacheKey({ model: 'auto', messages, seed: 42 })).not.toBe(base);
-      expect(computeCacheKey({ model: 'auto', messages, seed: 42 }))
-        .not.toBe(computeCacheKey({ model: 'auto', messages, seed: 43 }));
-      expect(computeCacheKey({ model: 'auto', messages, n: 2 })).not.toBe(base);
+      const base = computeCacheKey({ callerScope: 'unified', model: 'auto', messages });
+      expect(computeCacheKey({ callerScope: 'unified', model: 'auto', messages, stop: ['\n'] })).not.toBe(base);
+      expect(computeCacheKey({ callerScope: 'unified', model: 'auto', messages, stop: 'END' }))
+        .not.toBe(computeCacheKey({ callerScope: 'unified', model: 'auto', messages, stop: 'STOP' }));
+      expect(computeCacheKey({ callerScope: 'unified', model: 'auto', messages, seed: 42 })).not.toBe(base);
+      expect(computeCacheKey({ callerScope: 'unified', model: 'auto', messages, seed: 42 }))
+        .not.toBe(computeCacheKey({ callerScope: 'unified', model: 'auto', messages, seed: 43 }));
+      expect(computeCacheKey({ callerScope: 'unified', model: 'auto', messages, n: 2 })).not.toBe(base);
     });
 
     it('changes when penalties, logit_bias, or logprobs knobs change', () => {
       const messages = [msg('user', 'hello')];
-      const base = computeCacheKey({ model: 'auto', messages });
-      expect(computeCacheKey({ model: 'auto', messages, presence_penalty: 0.5 })).not.toBe(base);
-      expect(computeCacheKey({ model: 'auto', messages, frequency_penalty: 0.5 })).not.toBe(base);
-      expect(computeCacheKey({ model: 'auto', messages, logit_bias: { '50256': -100 } })).not.toBe(base);
-      expect(computeCacheKey({ model: 'auto', messages, logprobs: true })).not.toBe(base);
-      expect(computeCacheKey({ model: 'auto', messages, logprobs: true, top_logprobs: 5 }))
-        .not.toBe(computeCacheKey({ model: 'auto', messages, logprobs: true }));
+      const base = computeCacheKey({ callerScope: 'unified', model: 'auto', messages });
+      expect(computeCacheKey({ callerScope: 'unified', model: 'auto', messages, presence_penalty: 0.5 })).not.toBe(base);
+      expect(computeCacheKey({ callerScope: 'unified', model: 'auto', messages, frequency_penalty: 0.5 })).not.toBe(base);
+      expect(computeCacheKey({ callerScope: 'unified', model: 'auto', messages, logit_bias: { '50256': -100 } })).not.toBe(base);
+      expect(computeCacheKey({ callerScope: 'unified', model: 'auto', messages, logprobs: true })).not.toBe(base);
+      expect(computeCacheKey({ callerScope: 'unified', model: 'auto', messages, logprobs: true, top_logprobs: 5 }))
+        .not.toBe(computeCacheKey({ callerScope: 'unified', model: 'auto', messages, logprobs: true }));
     });
 
     it('changes when top_k, min_p, repetition_penalty, or parallel_tool_calls change', () => {
       // These are forwarded upstream as extended sampling params, so two
       // requests differing only in one of them ask for different answers.
       const messages = [msg('user', 'hello')];
-      const base = computeCacheKey({ model: 'auto', messages });
-      expect(computeCacheKey({ model: 'auto', messages, top_k: 40 })).not.toBe(base);
-      expect(computeCacheKey({ model: 'auto', messages, top_k: 40 }))
-        .not.toBe(computeCacheKey({ model: 'auto', messages, top_k: 1 }));
-      expect(computeCacheKey({ model: 'auto', messages, min_p: 0.1 })).not.toBe(base);
-      expect(computeCacheKey({ model: 'auto', messages, repetition_penalty: 1.2 })).not.toBe(base);
-      expect(computeCacheKey({ model: 'auto', messages, parallel_tool_calls: false })).not.toBe(base);
+      const base = computeCacheKey({ callerScope: 'unified', model: 'auto', messages });
+      expect(computeCacheKey({ callerScope: 'unified', model: 'auto', messages, top_k: 40 })).not.toBe(base);
+      expect(computeCacheKey({ callerScope: 'unified', model: 'auto', messages, top_k: 40 }))
+        .not.toBe(computeCacheKey({ callerScope: 'unified', model: 'auto', messages, top_k: 1 }));
+      expect(computeCacheKey({ callerScope: 'unified', model: 'auto', messages, min_p: 0.1 })).not.toBe(base);
+      expect(computeCacheKey({ callerScope: 'unified', model: 'auto', messages, repetition_penalty: 1.2 })).not.toBe(base);
+      expect(computeCacheKey({ callerScope: 'unified', model: 'auto', messages, parallel_tool_calls: false })).not.toBe(base);
       // Absent knobs still hash like before.
-      expect(computeCacheKey({
+      expect(computeCacheKey({ callerScope: 'unified',
         model: 'auto', messages,
         top_k: undefined, min_p: undefined, repetition_penalty: undefined, parallel_tool_calls: undefined,
       }))
@@ -212,22 +212,22 @@ describe('response cache', () => {
 
     it('changes with the reasoning effort or thinking budget, and only when sent (#2028)', () => {
       const messages = [msg('user', 'think about it')];
-      const base = computeCacheKey({ model: 'gemini-2.5-flash', messages });
-      const medium = computeCacheKey({ model: 'gemini-2.5-flash', messages, reasoning_effort: 'medium' });
+      const base = computeCacheKey({ callerScope: 'unified', model: 'gemini-2.5-flash', messages });
+      const medium = computeCacheKey({ callerScope: 'unified', model: 'gemini-2.5-flash', messages, reasoning_effort: 'medium' });
       expect(medium).not.toBe(base);
-      expect(computeCacheKey({ model: 'gemini-2.5-flash', messages, reasoning_effort: 'high' })).not.toBe(medium);
-      const budget = computeCacheKey({ model: 'gemini-2.5-flash', messages, reasoning_effort: 'medium', thinking_budget: 4096 });
+      expect(computeCacheKey({ callerScope: 'unified', model: 'gemini-2.5-flash', messages, reasoning_effort: 'high' })).not.toBe(medium);
+      const budget = computeCacheKey({ callerScope: 'unified', model: 'gemini-2.5-flash', messages, reasoning_effort: 'medium', thinking_budget: 4096 });
       expect(budget).not.toBe(medium);
-      expect(computeCacheKey({ model: 'gemini-2.5-flash', messages, reasoning_effort: 'medium', thinking_budget: 2048 }))
+      expect(computeCacheKey({ callerScope: 'unified', model: 'gemini-2.5-flash', messages, reasoning_effort: 'medium', thinking_budget: 2048 }))
         .not.toBe(budget);
       // A request without either knob hashes exactly as before.
-      expect(computeCacheKey({ model: 'gemini-2.5-flash', messages, reasoning_effort: undefined, thinking_budget: undefined }))
+      expect(computeCacheKey({ callerScope: 'unified', model: 'gemini-2.5-flash', messages, reasoning_effort: undefined, thinking_budget: undefined }))
         .toBe(base);
     });
 
     it('identical requests with the new knobs present collapse to the same key', () => {
       const messages = [msg('user', 'give me data')];
-      const full = () => computeCacheKey({
+      const full = () => computeCacheKey({ callerScope: 'unified',
         model: 'auto', messages, temperature: 0.1,
         response_format: { type: 'json_object' },
         stop: ['END', 'STOP'], n: 1, seed: 42,
@@ -236,11 +236,11 @@ describe('response cache', () => {
       });
       expect(full()).toBe(full());
       // Key-order independence holds for the new fields too.
-      expect(computeCacheKey({ seed: 42, stop: 'END', model: 'auto', messages } as any))
-        .toBe(computeCacheKey({ model: 'auto', messages, stop: 'END', seed: 42 }));
+      expect(computeCacheKey({ callerScope: 'unified', seed: 42, stop: 'END', model: 'auto', messages } as any))
+        .toBe(computeCacheKey({ callerScope: 'unified', model: 'auto', messages, stop: 'END', seed: 42 }));
       // And absent knobs still hash like before (undefined dropped, not null-ed).
-      expect(computeCacheKey({ model: 'auto', messages, seed: undefined }))
-        .toBe(computeCacheKey({ model: 'auto', messages }));
+      expect(computeCacheKey({ callerScope: 'unified', model: 'auto', messages, seed: undefined }))
+        .toBe(computeCacheKey({ callerScope: 'unified', model: 'auto', messages }));
     });
   });
 
@@ -250,7 +250,7 @@ describe('response cache', () => {
     });
 
     it('returns the stored body on a hit', () => {
-      const key = computeCacheKey({ model: 'auto', messages: [msg('user', 'hi')] });
+      const key = computeCacheKey({ callerScope: 'unified', model: 'auto', messages: [msg('user', 'hi')] });
       store(key, 'cached answer');
       const hit = getCachedResponse(key);
       expect(hit).not.toBeNull();
@@ -263,7 +263,7 @@ describe('response cache', () => {
     });
 
     it('overwrites and refreshes an existing entry', () => {
-      const key = computeCacheKey({ model: 'auto', messages: [msg('user', 'hi')] });
+      const key = computeCacheKey({ callerScope: 'unified', model: 'auto', messages: [msg('user', 'hi')] });
       store(key, 'first');
       store(key, 'second');
       expect((getCachedResponse(key)!.body as any).choices[0].message.content).toBe('second');
@@ -271,7 +271,7 @@ describe('response cache', () => {
     });
 
     it('skips an unserializable body rather than throwing', () => {
-      const key = computeCacheKey({ model: 'auto', messages: [msg('user', 'hi')] });
+      const key = computeCacheKey({ callerScope: 'unified', model: 'auto', messages: [msg('user', 'hi')] });
       const circular: any = {};
       circular.self = circular;
       storeCachedResponse(key, {
@@ -285,7 +285,7 @@ describe('response cache', () => {
   describe('TTL expiry', () => {
     it('treats an entry older than the TTL as a miss and deletes it', () => {
       process.env.RESPONSE_CACHE_TTL_SECONDS = '1';
-      const key = computeCacheKey({ model: 'auto', messages: [msg('user', 'hi')] });
+      const key = computeCacheKey({ callerScope: 'unified', model: 'auto', messages: [msg('user', 'hi')] });
       const t0 = 1_000_000;
       store(key, 'stale', t0);
       // 2s later, past the 1s TTL → miss.
@@ -296,7 +296,7 @@ describe('response cache', () => {
 
     it('serves an entry still within the TTL', () => {
       process.env.RESPONSE_CACHE_TTL_SECONDS = '60';
-      const key = computeCacheKey({ model: 'auto', messages: [msg('user', 'hi')] });
+      const key = computeCacheKey({ callerScope: 'unified', model: 'auto', messages: [msg('user', 'hi')] });
       const t0 = 1_000_000;
       store(key, 'fresh', t0);
       expect(getCachedResponse(key, t0 + 30_000)).not.toBeNull();
@@ -305,7 +305,7 @@ describe('response cache', () => {
 
   describe('hit accounting', () => {
     it('counts hits and tallies saved tokens', () => {
-      const key = computeCacheKey({ model: 'auto', messages: [msg('user', 'hi')] });
+      const key = computeCacheKey({ callerScope: 'unified', model: 'auto', messages: [msg('user', 'hi')] });
       store(key, 'answer');
       getCachedResponse(key);
       getCachedResponse(key);
@@ -325,7 +325,7 @@ describe('response cache', () => {
       // the point under test is eviction by count, not TTL expiry.
       const base = 1_700_000_000_000;
       const keys = ['a', 'b', 'c', 'd', 'e'].map(t =>
-        computeCacheKey({ model: 'auto', messages: [msg('user', t)] }));
+        computeCacheKey({ callerScope: 'unified', model: 'auto', messages: [msg('user', t)] }));
       keys.forEach((k, i) => store(k, `v${i}`, base + i));
 
       expect(getCacheStats().entries).toBe(3);
@@ -339,12 +339,12 @@ describe('response cache', () => {
       process.env.RESPONSE_CACHE_MAX_ENTRIES = '3';
       const base = 1_700_000_000_000;
       const keys = ['a', 'b', 'c'].map(t =>
-        computeCacheKey({ model: 'auto', messages: [msg('user', t)] }));
+        computeCacheKey({ callerScope: 'unified', model: 'auto', messages: [msg('user', t)] }));
       keys.forEach((k, i) => store(k, `v${i}`, base + i)); // a,b,c
       // Touch 'a' so it becomes most-recently-used; 'b' is now the coldest.
       expect(getCachedResponse(keys[0]!, base + 5)).not.toBeNull();
       // Insert a 4th → evicts the LRU, which is now 'b', NOT 'a'.
-      const d = computeCacheKey({ model: 'auto', messages: [msg('user', 'd')] });
+      const d = computeCacheKey({ callerScope: 'unified', model: 'auto', messages: [msg('user', 'd')] });
       store(d, 'v3', base + 6);
       expect(getCachedResponse(keys[0]!, base + 7)).not.toBeNull(); // 'a' survived
       expect(getCachedResponse(keys[1]!, base + 7)).toBeNull();     // 'b' evicted
@@ -353,8 +353,8 @@ describe('response cache', () => {
 
   describe('clearCache', () => {
     it('removes every entry', () => {
-      store(computeCacheKey({ model: 'auto', messages: [msg('user', 'x')] }), 'x');
-      store(computeCacheKey({ model: 'auto', messages: [msg('user', 'y')] }), 'y');
+      store(computeCacheKey({ callerScope: 'unified', model: 'auto', messages: [msg('user', 'x')] }), 'x');
+      store(computeCacheKey({ callerScope: 'unified', model: 'auto', messages: [msg('user', 'y')] }), 'y');
       expect(clearCache()).toBe(2);
       expect(getCacheStats().entries).toBe(0);
     });
@@ -414,7 +414,7 @@ describe('response cache', () => {
     });
 
     it('replays the exact SSE frames on a streaming hit', () => {
-      const key = computeCacheKey({ model: 'auto', messages: [msg('user', 'stream me')] });
+      const key = computeCacheKey({ callerScope: 'unified', model: 'auto', messages: [msg('user', 'stream me')] });
       storeCachedStreamResponse(key, {
         frames: frames('streamed answer'),
         platform: 'groq',
@@ -431,7 +431,7 @@ describe('response cache', () => {
     });
 
     it('keeps JSON and streaming entries separate for the same key', () => {
-      const key = computeCacheKey({ model: 'auto', messages: [msg('user', 'both')] });
+      const key = computeCacheKey({ callerScope: 'unified', model: 'auto', messages: [msg('user', 'both')] });
       store(key, 'json answer');
       storeCachedStreamResponse(key, {
         frames: frames('stream answer'),
@@ -443,7 +443,7 @@ describe('response cache', () => {
     });
 
     it('rejects an empty frame list (nothing to replay)', () => {
-      const key = computeCacheKey({ model: 'auto', messages: [msg('user', 'empty')] });
+      const key = computeCacheKey({ callerScope: 'unified', model: 'auto', messages: [msg('user', 'empty')] });
       storeCachedStreamResponse(key, {
         frames: [],
         platform: 'groq', modelId: 'm', keyId: 1, promptTokens: 1, completionTokens: 1,
@@ -452,7 +452,7 @@ describe('response cache', () => {
     });
 
     it('counts streaming hits in the aggregated stats and clearCache clears both', () => {
-      const key = computeCacheKey({ model: 'auto', messages: [msg('user', 'stats')] });
+      const key = computeCacheKey({ callerScope: 'unified', model: 'auto', messages: [msg('user', 'stats')] });
       storeCachedStreamResponse(key, {
         frames: frames('a'), platform: 'groq', modelId: 'm', keyId: 1, promptTokens: 10, completionTokens: 5,
       });
@@ -467,7 +467,7 @@ describe('response cache', () => {
     });
 
     it('counts streaming lookups in lookupHits / lookupMisses (dashboard hit rate)', () => {
-      const key = computeCacheKey({ model: 'auto', messages: [msg('user', 'rate')] });
+      const key = computeCacheKey({ callerScope: 'unified', model: 'auto', messages: [msg('user', 'rate')] });
       // Two misses: an absent key, then an expired entry.
       expect(getCachedStreamResponse(key)).toBeNull();
       storeCachedStreamResponse(key, {
@@ -487,7 +487,7 @@ describe('response cache', () => {
     });
 
     it('skips a stream that outgrew the replay byte ceiling', () => {
-      const key = computeCacheKey({ model: 'auto', messages: [msg('user', 'huge')] });
+      const key = computeCacheKey({ callerScope: 'unified', model: 'auto', messages: [msg('user', 'huge')] });
       const huge = 'x'.repeat(STREAM_CACHE_MAX_BYTES + 1);
       storeCachedStreamResponse(key, {
         frames: [`data: ${huge}\n\n`],
@@ -500,7 +500,7 @@ describe('response cache', () => {
     it('shares one RESPONSE_CACHE_MAX_ENTRIES budget with the JSON store', () => {
       process.env.RESPONSE_CACHE_MAX_ENTRIES = '3';
       const base = 1_700_000_000_000;
-      const k = (t: string) => computeCacheKey({ model: 'auto', messages: [msg('user', t)] });
+      const k = (t: string) => computeCacheKey({ callerScope: 'unified', model: 'auto', messages: [msg('user', t)] });
       store(k('j1'), 'v1', base + 1);
       store(k('j2'), 'v2', base + 2);
       storeCachedStreamResponse(k('s1'), {
@@ -547,8 +547,8 @@ describe('response cache', () => {
   describe('hit rate', () => {
     it('counts every lookup, so an eviction cannot drag the rate down', () => {
       process.env.RESPONSE_CACHE_MAX_ENTRIES = '1';
-      const a = computeCacheKey({ model: 'auto', messages: [msg('user', 'a')] });
-      const b = computeCacheKey({ model: 'auto', messages: [msg('user', 'b')] });
+      const a = computeCacheKey({ callerScope: 'unified', model: 'auto', messages: [msg('user', 'a')] });
+      const b = computeCacheKey({ callerScope: 'unified', model: 'auto', messages: [msg('user', 'b')] });
 
       store(a, 'answer a');
       expect(getCachedResponse(a)).not.toBeNull(); // 1 hit
@@ -567,7 +567,7 @@ describe('response cache', () => {
 
     it('counts misses, including a lookup that found an expired entry', () => {
       process.env.RESPONSE_CACHE_TTL_SECONDS = '60';
-      const key = computeCacheKey({ model: 'auto', messages: [msg('user', 'rate')] });
+      const key = computeCacheKey({ callerScope: 'unified', model: 'auto', messages: [msg('user', 'rate')] });
       const t0 = 5_000_000;
 
       expect(getCachedResponse(key, t0)).toBeNull(); // cold miss
@@ -589,7 +589,7 @@ describe('response cache', () => {
     });
 
     it('resets the tallies when the cache is flushed', () => {
-      const key = computeCacheKey({ model: 'auto', messages: [msg('user', 'flush-rate')] });
+      const key = computeCacheKey({ callerScope: 'unified', model: 'auto', messages: [msg('user', 'flush-rate')] });
       store(key, 'answer');
       getCachedResponse(key);
       expect(getCacheStats().hitRate).toBe(1);
@@ -613,7 +613,7 @@ describe('response cache', () => {
       (getDb().prepare('SELECT COUNT(*) AS n FROM response_cache').get() as { n: number }).n;
 
     it('survives a restart: store -> reload from DB -> hit', () => {
-      const key = computeCacheKey({ model: 'auto', messages: [msg('user', 'persisted')] });
+      const key = computeCacheKey({ callerScope: 'unified', model: 'auto', messages: [msg('user', 'persisted')] });
       store(key, 'persisted answer');
       expect(getCacheStats().entries).toBe(1);
 
@@ -630,7 +630,7 @@ describe('response cache', () => {
 
     it('persists nothing while the cache is off', () => {
       process.env.RESPONSE_CACHE = 'false';
-      const key = computeCacheKey({ model: 'auto', messages: [msg('user', 'unpersisted')] });
+      const key = computeCacheKey({ callerScope: 'unified', model: 'auto', messages: [msg('user', 'unpersisted')] });
       store(key, 'answer');
       __flushPersistenceForTests();
       expect(rowCount()).toBe(0);
@@ -638,7 +638,7 @@ describe('response cache', () => {
 
     it('persists nothing when RESPONSE_CACHE_PERSIST is off', () => {
       process.env.RESPONSE_CACHE_PERSIST = 'false';
-      const key = computeCacheKey({ model: 'auto', messages: [msg('user', 'memory-only')] });
+      const key = computeCacheKey({ callerScope: 'unified', model: 'auto', messages: [msg('user', 'memory-only')] });
       store(key, 'answer');
       __flushPersistenceForTests();
       expect(rowCount()).toBe(0);
@@ -647,7 +647,7 @@ describe('response cache', () => {
     });
 
     it('carries the rolling hit count across a restart', () => {
-      const key = computeCacheKey({ model: 'auto', messages: [msg('user', 'counted')] });
+      const key = computeCacheKey({ callerScope: 'unified', model: 'auto', messages: [msg('user', 'counted')] });
       store(key, 'answer');
       getCachedResponse(key);
       getCachedResponse(key);
@@ -663,7 +663,7 @@ describe('response cache', () => {
 
     it('does not reload entries expired before startup', () => {
       process.env.RESPONSE_CACHE_TTL_SECONDS = '60';
-      const key = computeCacheKey({ model: 'auto', messages: [msg('user', 'stale-persisted')] });
+      const key = computeCacheKey({ callerScope: 'unified', model: 'auto', messages: [msg('user', 'stale-persisted')] });
       const t0 = 1_000_000;
       store(key, 'stale', t0);
 
@@ -679,7 +679,7 @@ describe('response cache', () => {
       process.env.RESPONSE_CACHE_MAX_ENTRIES = '2';
       const base = 1_700_000_000_000;
       const keys = ['p1', 'p2', 'p3'].map(t =>
-        computeCacheKey({ model: 'auto', messages: [msg('user', t)] }));
+        computeCacheKey({ callerScope: 'unified', model: 'auto', messages: [msg('user', t)] }));
       // Stored with the cap raised so all three reach the table, then reloaded
       // under the cap — the load path has its own bound, separate from the LRU.
       process.env.RESPONSE_CACHE_MAX_ENTRIES = '10';
@@ -697,8 +697,8 @@ describe('response cache', () => {
 
     it('drops the row when the LRU evicts the entry', () => {
       process.env.RESPONSE_CACHE_MAX_ENTRIES = '1';
-      const first = computeCacheKey({ model: 'auto', messages: [msg('user', 'evicted')] });
-      const second = computeCacheKey({ model: 'auto', messages: [msg('user', 'survivor')] });
+      const first = computeCacheKey({ callerScope: 'unified', model: 'auto', messages: [msg('user', 'evicted')] });
+      const second = computeCacheKey({ callerScope: 'unified', model: 'auto', messages: [msg('user', 'survivor')] });
       store(first, 'gone');
       store(second, 'kept');
       __flushPersistenceForTests();
@@ -713,7 +713,7 @@ describe('response cache', () => {
 
     it('drops the row when a read finds the entry expired', () => {
       process.env.RESPONSE_CACHE_TTL_SECONDS = '60';
-      const key = computeCacheKey({ model: 'auto', messages: [msg('user', 'ttl-row')] });
+      const key = computeCacheKey({ callerScope: 'unified', model: 'auto', messages: [msg('user', 'ttl-row')] });
       const t0 = 2_000_000;
       store(key, 'stale', t0);
       __flushPersistenceForTests();
@@ -733,7 +733,7 @@ describe('response cache', () => {
       afterEach(() => { vi.useRealTimers(); });
 
       it('writes many hits in one debounced pass', () => {
-        const key = computeCacheKey({ model: 'auto', messages: [msg('user', 'batched')] });
+        const key = computeCacheKey({ callerScope: 'unified', model: 'auto', messages: [msg('user', 'batched')] });
         const t0 = 5_000_000;
         store(key, 'answer', t0);
         __flushPersistenceForTests();
@@ -750,7 +750,7 @@ describe('response cache', () => {
       });
 
       it('clearCache() drops pending counts so they never land on a re-stored entry', () => {
-        const key = computeCacheKey({ model: 'auto', messages: [msg('user', 'cleared-pending')] });
+        const key = computeCacheKey({ callerScope: 'unified', model: 'auto', messages: [msg('user', 'cleared-pending')] });
         store(key, 'old answer');
         __flushPersistenceForTests();
         getCachedResponse(key);
@@ -767,7 +767,7 @@ describe('response cache', () => {
       });
 
       it('a re-store drops the old entry\'s pending count', () => {
-        const key = computeCacheKey({ model: 'auto', messages: [msg('user', 'restored-pending')] });
+        const key = computeCacheKey({ callerScope: 'unified', model: 'auto', messages: [msg('user', 'restored-pending')] });
         store(key, 'old answer');
         __flushPersistenceForTests();
         getCachedResponse(key);
@@ -789,7 +789,7 @@ describe('response cache', () => {
     });
 
     it('clearCache() purges SQLite too, so a restart does not resurrect entries', () => {
-      const key = computeCacheKey({ model: 'auto', messages: [msg('user', 'flushed')] });
+      const key = computeCacheKey({ callerScope: 'unified', model: 'auto', messages: [msg('user', 'flushed')] });
       store(key, 'answer');
       __flushPersistenceForTests();
       expect(rowCount()).toBe(1);
