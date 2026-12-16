@@ -11,9 +11,11 @@ const PATH_KEYS = ['path', 'file_path', 'filepath', 'file', 'target'];
 const RANGE_KEYS = ['offset', 'limit', 'start_line', 'end_line', 'line_start', 'line_end', 'view_range', 'lines', 'range'];
 
 // A shell read's flags sit between the command and its path (`head -n 20 f`,
-// `head -20 f`, `cat -n f`, `sed -n '1,3p' f`); they are consumed here so the
-// captured group is the path, never `-n file` or `20 file`.
-const READ_FLAGS = String.raw`(?:\s+(?:-[ncm]\s+\S+|-[0-9]+|-[a-zA-Z]+(?:=\S+)?))*`;
+// `head -n20 f`, `head -c100 f`, `head --lines=20 f`, `cat -n f`,
+// `sed -n '1,3p' f`); they are consumed here so the captured group is the
+// path, never `-n file` or `20 file`. A bare `-n`/`-c`/`-m`/`-e` takes a value
+// only when the next token is a number or a quoted script — `cat -n f` keeps f.
+const READ_FLAGS = String.raw`(?:\s+(?:-[ncm]\s+(?:'[^']*'|"[^"]*"|\d+)|--?[a-zA-Z0-9][\w-]*(?:=\S+)?|--))*`;
 
 function commandPath(command: string): string | null {
   const match = command.match(new RegExp(

@@ -280,6 +280,14 @@ describe('dedup and read-lifecycle together (#2244)', () => {
     expect(readLifecycle?.details).toMatchObject({ readsSuperseded: 1 });
     expect(result.messages[2].content).toContain('[read superseded');
 
+    // Attached-value and long flags are consumed too: head -n20 / -c100 / --lines=20.
+    for (const command of [`head -n20 ${PATH}`, `head -c100 ${PATH}`, `head --lines=20 ${PATH}`]) {
+      const read = [messages[0], ...shell(command, PARA_A), ...shell(`cat ${PATH}`, PARA_B)];
+      const compressed = compressRequest(read, { config: config('standard'), recordStats: false });
+      const stage = compressed.stats.stages.find(s => s.engine === 'read-lifecycle');
+      expect(stage?.details, command).toMatchObject({ readsSuperseded: 1 });
+    }
+
     // Two partial reads of the same file do not supersede each other.
     const partials = [messages[0], messages[1], messages[2], ...shell(`head -20 ${PATH}`, PARA_C)];
     const kept = compressRequest(partials, { config: config('standard'), recordStats: false });
