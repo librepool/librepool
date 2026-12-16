@@ -91,6 +91,40 @@ describe('ModelCombobox combobox semantics (#387)', () => {
     expect(ON_SELECT).toHaveBeenCalledWith('groq')
   })
 
+  // #386: arrowing through an empty list must not skew the first arrow key
+  // after the list refills — row 0 must be active and Enter must pick it.
+  // (No ArrowUp in the sequence: it would reset the cursor to 0 and mask a
+  // stored -1, which is the path this test exists to guard.)
+  it('anchors the cursor to row 0 after arrowing through an empty list', async () => {
+    await act(async () => {
+      mount(<ModelCombobox value="groq" options={OPTIONS} onSelect={ON_SELECT} ariaLabel="Model" placeholder="Search" emptyText="No match" triggerPlaceholder="Pick" />)
+    })
+    await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="Model"]')!.click() })
+    const input = document.querySelector<HTMLInputElement>('input[role="combobox"]')!
+
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'zzz')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(document.querySelectorAll('[role="option"]')).toHaveLength(0)
+    for (const key of ['ArrowDown', 'ArrowDown']) {
+      await act(async () => {
+        input.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))
+      })
+    }
+
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'gr')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const first = document.querySelector<HTMLElement>('[role="option"]')!
+    expect(input.getAttribute('aria-activedescendant')).toBe(first.id)
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    })
+    expect(ON_SELECT).toHaveBeenCalledWith('groq')
+  })
+
   it('announces the empty result state', async () => {
     await act(async () => {
       mount(<ModelCombobox value="groq" options={OPTIONS} onSelect={ON_SELECT} ariaLabel="Model" placeholder="Search" emptyText="No match" triggerPlaceholder="Pick" />)
