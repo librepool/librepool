@@ -69,7 +69,7 @@ async function sourceFiles(directory) {
 for (const file of await sourceFiles(sourceRoot)) {
   const text = await readFile(file, 'utf8')
   const label = path.relative(sourceRoot, file)
-  for (const match of text.matchAll(/\bt\(\s*'([^']+)'/g)) {
+  for (const match of text.matchAll(/\bt\(\s*['"]([^'"]+)['"]/g)) {
     const key = match[1]
     // A literal ending in "." is a dynamic prefix (`t('agents.descriptions.' + id)`).
     const known = key.endsWith('.')

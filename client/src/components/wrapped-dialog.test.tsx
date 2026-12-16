@@ -126,6 +126,15 @@ describe('WrappedDialog', () => {
     expect(document.body.textContent).not.toContain('Make my Wrapped')
   })
 
+  it('the close button has an accessible name, not the raw key (#362)', async () => {
+    routeApi(() => Promise.reject(new Error('unexpected')), { preview: { ...PREVIEW, payload: null } })
+    await renderDialog(true)
+    await flush()
+    const close = document.body.querySelector('button[aria-label]')!
+    expect(close.getAttribute('aria-label')).toBe('Dismiss')
+    expect(close.getAttribute('aria-label')).not.toContain('.')
+  })
+
   it('the Analytics button reads "2026 Wrapped" with a NEW badge', async () => {
     const onClick = vi.fn()
     await act(async () => {
