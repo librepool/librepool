@@ -91,6 +91,44 @@ describe('ModelCombobox combobox semantics (#387)', () => {
     expect(ON_SELECT).toHaveBeenCalledWith('groq')
   })
 
+  // #386: with no matches, arrow keys must not push the stored cursor to -1 —
+  // a negative cursor survives the clamp and skews the first arrow key after a
+  // refill, so the interaction has to stay anchored at row 0.
+  it('keeps the cursor anchored while arrowing through an empty list', async () => {
+    await act(async () => {
+      mount(
+        <ModelCombobox value="groq" options={OPTIONS} onSelect={ON_SELECT} ariaLabel="Model" placeholder="Search" emptyText="No match" triggerPlaceholder="Pick" />,
+      )
+    })
+    await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="Model"]')!.click() })
+    const input = document.querySelector<HTMLInputElement>('input[role="combobox"]')!
+
+    // Empty the list, then arrow through it.
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'zzz')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(document.querySelectorAll('[role="option"]')).toHaveLength(0)
+    for (const key of ['ArrowDown', 'ArrowDown', 'ArrowUp']) {
+      await act(async () => {
+        input.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))
+      })
+    }
+
+    // Refill: the cursor must still resolve to the first rendered row.
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'gr')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const first = document.querySelector<HTMLElement>('[role="option"]')!
+    expect(input.getAttribute('aria-activedescendant')).toBe(first.id)
+
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    })
+    expect(ON_SELECT).toHaveBeenCalledWith('groq')
+  })
+
   it('announces the empty result state', async () => {
     await act(async () => {
       mount(<ModelCombobox value="groq" options={OPTIONS} onSelect={ON_SELECT} ariaLabel="Model" placeholder="Search" emptyText="No match" triggerPlaceholder="Pick" />)

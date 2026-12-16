@@ -90,10 +90,12 @@ export function ModelCombobox({
   function onKeyDown(e: React.KeyboardEvent) {
     if (e.key === 'ArrowDown') {
       e.preventDefault()
-      setCursor(Math.min(active + 1, filtered.length - 1))
+      // An empty list cannot move the cursor: storing -1 here would make the
+      // first ArrowDown after an async refill skip row 0.
+      setCursor(filtered.length === 0 ? 0 : Math.min(active + 1, filtered.length - 1))
     } else if (e.key === 'ArrowUp') {
       e.preventDefault()
-      setCursor(Math.max(active - 1, 0))
+      setCursor(filtered.length === 0 ? 0 : Math.max(active - 1, 0))
     } else if (e.key === 'Enter' && filtered[active]) {
       e.preventDefault()
       pick(filtered[active].value)
