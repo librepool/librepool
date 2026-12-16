@@ -14,14 +14,17 @@ export function hashPassword(password: string): string {
 export function verifyPassword(password: string, stored: string): boolean {
   const parts = stored.split('$');
   if (parts.length !== 3 || parts[0] !== 'scrypt') return false;
+  // A damaged row must deny, never fail open: an empty hash decoded to a
+  // zero-length key and timingSafeEqual(empty, empty) accepted any password.
+  if (parts[1].length !== SALT_BYTES * 2 || parts[2].length !== KEYLEN * 2) return false;
+  if (!/^[0-9a-f]+$/i.test(parts[1]) || !/^[0-9a-f]+$/i.test(parts[2])) return false;
   const salt = Buffer.from(parts[1], 'hex');
   const expected = Buffer.from(parts[2], 'hex');
   let actual: Buffer;
   try {
-    actual = crypto.scryptSync(password, salt, expected.length);
+    actual = crypto.scryptSync(password, salt, KEYLEN);
   } catch {
     return false;
   }
-  // Constant-time compare; lengths match by construction (both KEYLEN).
-  return actual.length === expected.length && crypto.timingSafeEqual(actual, expected);
+  return crypto.timingSafeEqual(actual, expected);
 }
