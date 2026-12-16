@@ -1,4 +1,4 @@
-import { Fragment, useState, type ReactNode } from 'react'
+import { Fragment, useId, useState, type ReactNode } from 'react'
 import { ChevronsUpDown, Check, Search } from 'lucide-react'
 import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover'
 import { Tooltip } from '@/components/tooltip'
@@ -61,6 +61,11 @@ export function ModelCombobox({
   ariaInvalid?: boolean
 }) {
   const { t } = useI18n()
+  // One listbox id per picker instance: several ModelComboboxes render side by
+  // side (Platform picker, model picker, endpoint picker), and
+  // aria-controls/aria-activedescendant must not point at another one's list.
+  const listboxId = `combobox-${useId().replace(/:/g, '')}-listbox`
+  const optionId = (index: number) => `${listboxId}-option-${index}`
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [active, setActive] = useState(0)
@@ -122,13 +127,17 @@ export function ModelCombobox({
             }}
             placeholder={placeholder}
             aria-label={placeholder}
+            role="combobox"
+            aria-expanded="true"
+            aria-controls={listboxId}
+            aria-activedescendant={filtered[active] ? optionId(active) : undefined}
             className="h-9 w-full bg-transparent text-sm outline-none placeholder:text-muted-foreground"
           />
         </div>
         {header}
-        <div className="max-h-72 overflow-y-auto p-1">
+        <div id={listboxId} role="listbox" aria-label={ariaLabel} className="max-h-72 overflow-y-auto p-1">
           {filtered.length === 0 ? (
-            <div className="px-2 py-6 text-center text-xs text-muted-foreground">{emptyText}</div>
+            <div role="status" className="px-2 py-6 text-center text-xs text-muted-foreground">{emptyText}</div>
           ) : (
             filtered.map((o, i) => (
               <Fragment key={o.value}>
@@ -138,14 +147,17 @@ export function ModelCombobox({
                   </div>
                 )}
                 <button
+                  id={optionId(i)}
                   type="button"
+                  role="option"
+                  aria-selected={o.value === value}
                   onMouseEnter={() => setActive(i)}
                   onClick={() => pick(o.value)}
                   className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-colors hover:bg-accent hover:text-accent-foreground ${
                     o.value === value ? 'bg-accent/50' : i === active ? 'bg-muted' : ''
                   }`}
                 >
-                  <Check className={`size-4 shrink-0 ${o.value === value ? 'opacity-100' : 'opacity-0'}`} />
+                  <Check aria-hidden="true" className={`size-4 shrink-0 ${o.value === value ? 'opacity-100' : 'opacity-0'}`} />
                   <span className={`min-w-0 flex-1 truncate ${o.note ? 'opacity-50' : ''}`} title={o.label}>{o.label}</span>
                   {o.note && (
                     <span className="rounded px-1 py-0.5 text-[9px] font-semibold uppercase leading-none tracking-wide bg-amber-500/15 text-amber-600 dark:text-amber-400">
