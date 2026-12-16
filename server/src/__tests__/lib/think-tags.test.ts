@@ -157,26 +157,42 @@ describe('extractThinkTagsFromStream', () => {
     expect(out[1].choices[0].delta.content).toBe('world');
   });
 
-  it('unclosed tag at stream end: held bytes flush as a final reasoning chunk', async () => {
+  // #455: the upstream's finish frame is the last frame many clients read, so
+  // the bytes the filter still holds must ride along WITH it — a tail chunk
+  // after finish_reason is dropped by those clients.
+  it('unclosed tag at stream end: held bytes flush INTO the finish frame', async () => {
     const out = await collect(extractThinkTagsFromStream(gen([
       chunk({ content: '<think>abc</thi' }),
       chunk({}, 'length'),
     ])));
-    const tail = out[out.length - 1];
-    expect(tail.choices[0].delta.reasoning_content).toBe('</thi');
+    expect(out).toHaveLength(2);
+    const finish = out[out.length - 1];
+    expect(finish.choices[0].finish_reason).toBe('length');
+    expect(finish.choices[0].delta.reasoning_content).toBe('</thi');
     const reasoning = out.map(c => c.choices?.[0]?.delta?.reasoning_content ?? '').join('');
     expect(reasoning).toBe('abc</thi');
     expect(out.map(c => c.choices?.[0]?.delta?.content ?? '').join('')).toBe('');
   });
 
-  it('an undecided opening prefix flushes as a final content chunk', async () => {
+  it('an undecided opening prefix flushes INTO the finish frame', async () => {
     const out = await collect(extractThinkTagsFromStream(gen([
       chunk({ content: '<thi' }),
       chunk({}, 'stop'),
     ])));
-    const tail = out[out.length - 1];
-    expect(tail.choices[0].delta.content).toBe('<thi');
-    expect(tail.choices[0].delta.reasoning_content).toBeUndefined();
+    expect(out).toHaveLength(2);
+    const finish = out[out.length - 1];
+    expect(finish.choices[0].finish_reason).toBe('stop');
+    expect(finish.choices[0].delta.content).toBe('<thi');
+    expect(finish.choices[0].delta.reasoning_content).toBeUndefined();
+  });
+
+  it('a stream that ends without a finish frame still flushes a tail chunk', async () => {
+    const out = await collect(extractThinkTagsFromStream(gen([
+      chunk({ content: '<think>abc</thi' }),
+    ])));
+    expect(out).toHaveLength(2);
+    expect(out[1].choices[0].delta.reasoning_content).toBe('</thi');
+    expect(out[1].choices[0].finish_reason).toBeNull();
   });
 
   it('passes non-content frames (tool calls, usage) through untouched', async () => {

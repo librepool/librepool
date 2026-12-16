@@ -156,9 +156,11 @@ export function extractThinkFromMessage(msg: { content?: unknown; reasoning_cont
  * Streaming wrapper: rewrites `choices[0].delta.content` through the filter,
  * emitting extracted reasoning as `delta.reasoning_content` on the same
  * chunk. Chunks without text (role preambles, tool_call deltas, usage frames,
- * native reasoning deltas) pass through untouched. When the source ends with
- * held bytes (unclosed tag / undecided prefix) a final synthetic chunk
- * carries them, so text is never lost.
+ * native reasoning deltas) pass through untouched. Held bytes (unclosed tag /
+ * undecided prefix) are merged INTO the upstream's finish frame when there is
+ * one — many clients stop reading at `finish_reason` and would drop a tail
+ * chunk that came after it (#455) — and otherwise ride on a final synthetic
+ * chunk, so text is never lost.
  */
 export async function* extractThinkTagsFromStream(
   source: AsyncGenerator<ChatCompletionChunk>,
@@ -170,11 +172,31 @@ export async function* extractThinkTagsFromStream(
     if (chunk?.id) meta = { id: chunk.id, model: chunk.model, created: chunk.created };
     const choice = chunk?.choices?.[0];
     const raw = choice?.delta?.content;
+    const finishing = choice?.finish_reason != null;
     if (typeof raw !== 'string' || raw.length === 0) {
+      // A finish frame carries no content but is the last frame many clients
+      // read, so the bytes the filter still holds must ride along with it
+      // (#455) rather than in a synthetic chunk after it.
+      if (finishing) {
+        const tail = filter.flush();
+        if (tail.content.length > 0) choice.delta.content = tail.content;
+        if (tail.reasoning.length > 0) choice.delta.reasoning_content = tail.reasoning;
+      }
       yield chunk;
       continue;
     }
     const { content, reasoning } = filter.push(raw);
+    if (finishing) {
+      const tail = filter.flush();
+      if (tail.content.length > 0 || tail.reasoning.length > 0) {
+        choice.delta.content = content + tail.content;
+        choice.delta.reasoning_content = reasoning.length > 0
+          ? (choice.delta.reasoning_content ? choice.delta.reasoning_content + reasoning : reasoning) + tail.reasoning
+          : tail.reasoning;
+        yield chunk;
+        continue;
+      }
+    }
     if (content === raw && reasoning.length === 0) {
       // Fast path (passthrough state): forward untouched.
       yield chunk;
