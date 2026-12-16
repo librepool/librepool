@@ -119,3 +119,14 @@ test('PowerShell bootstrap resolves the project root without an explicit argumen
   const generatedEnv = await readFile(join(fixture, '.env'), 'utf8');
   assert.match(generatedEnv, /^ENCRYPTION_KEY=[0-9a-f]{64}\r?\nPORT=3001\r?\n$/);
 });
+
+// #359: npm install may rewrite package-lock.json, so the bootstrap could
+// dirty the tracked tree and install off-lockfile versions while its own
+// freshness stamp tracked that lockfile.
+test('bootstrap scripts install exactly the locked tree', async () => {
+  for (const script of ['dev-bootstrap.sh', 'dev-bootstrap.ps1']) {
+    const text = await readFile(join(projectRoot, 'scripts', script), 'utf8');
+    assert.ok(!/npm install\b/.test(text), `${script} still runs npm install`);
+    assert.match(text, /npm ci\b/, `${script} does not run npm ci`);
+  }
+});

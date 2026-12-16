@@ -71,9 +71,9 @@ Push-Location $ProjectRoot
 try {
     if (-not (Test-Path -LiteralPath $nodeModules) -or $installedLockHash -ne $lockHash) {
         Write-Host 'Installing dependencies...'
-        & npm install
+        & npm ci
         if ($LASTEXITCODE -ne 0) {
-            throw "npm install failed with exit code $LASTEXITCODE."
+            throw "npm ci failed with exit code $LASTEXITCODE."
         }
 
         $lockHash = Get-LockHash -Path $lockfile

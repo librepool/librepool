@@ -60,7 +60,7 @@ cd "$project_root"
 
 if [[ ! -d "$node_modules" || "$installed_lock_hash" != "$lock_hash" ]]; then
   echo 'Installing dependencies...'
-  npm install
+  npm ci
   lock_hash="$(lock_hash_for "$lockfile")"
   printf '%s' "$lock_hash" > "$lock_stamp"
 else
