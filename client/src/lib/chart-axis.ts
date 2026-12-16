@@ -94,8 +94,11 @@ export interface CategoryAxisProps {
 
 /** Truncate `value` to `max` characters, spending the last one on an ellipsis. */
 export function truncateAxisLabel(value: string, max: number = MAX_AXIS_LABEL): string {
-  if (value.length <= max) return value
-  return value.slice(0, max - 1) + '…'
+  // Count and slice by code points so a cut never leaves half a surrogate pair
+  // behind (the SVG tick would render U+FFFD) (#426).
+  const chars = Array.from(value)
+  if (chars.length <= max) return value
+  return chars.slice(0, max - 1).join('') + '…'
 }
 
 /**

@@ -107,6 +107,31 @@ describe('truncateAxisLabel', () => {
     const once = truncateAxisLabel('anthropic-compatible-very-long-relay-host')
     expect(truncateAxisLabel(once)).toBe(once)
   })
+
+  // #426: slicing by UTF-16 code units can split a surrogate pair; the SVG
+  // tick then renders U+FFFD.
+  it('never splits an astral character', () => {
+    const lone = (text: string): boolean => {
+      for (let i = 0; i < text.length; i++) {
+        const c = text.charCodeAt(i)
+        if (c >= 0xd800 && c <= 0xdbff) {
+          const next = text.charCodeAt(i + 1)
+          if (!(next >= 0xdc00 && next <= 0xdfff)) return true
+          i++
+        } else if (c >= 0xdc00 && c <= 0xdfff) return true
+      }
+      return false
+    }
+    // max counts code points: 'x'*16 + 2 emoji = 18 code points fits, 17 does not
+    expect(truncateAxisLabel('x'.repeat(16) + '😀😀', 18)).toBe('x'.repeat(16) + '😀😀')
+    const cut = truncateAxisLabel('x'.repeat(16) + '😀😀', 17)
+    expect(cut).toBe('x'.repeat(16) + '…')
+    expect(lone(cut)).toBe(false)
+    const emojiCut = truncateAxisLabel('😀'.repeat(40), 8)
+    expect(Array.from(emojiCut).length).toBe(8)
+    expect(emojiCut).toBe('😀'.repeat(7) + '…')
+    expect(lone(emojiCut)).toBe(false)
+  })
 })
 
 describe('verticalCategoryAxisProps (#890, errors-by-category)', () => {
