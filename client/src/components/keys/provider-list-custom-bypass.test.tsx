@@ -24,6 +24,7 @@ const apiKey = (over: Partial<ApiKey>): ApiKey => ({
 const keys: ApiKey[] = [
   apiKey({ id: 1, platform: 'custom', label: 'Work relay', maskedKey: 'work…0001', baseUrl: 'https://work.example/v1', groupLabel: 'Work' }),
   apiKey({ id: 2, platform: 'custom', label: 'Home relay', maskedKey: 'home…0002', baseUrl: 'https://home.example/v1', groupLabel: 'Home' }),
+  apiKey({ id: 3, platform: 'custom', label: 'Loose relay', maskedKey: 'loose…0003', baseUrl: 'https://loose.example/v1', groupLabel: null }),
 ]
 
 let root: Root
@@ -88,7 +89,13 @@ async function openGroupMenu(groupLabel: string) {
   const row = header!.closest('div.flex.items-center')!
   const trigger = [...row.querySelectorAll<HTMLButtonElement>('button[aria-label="Provider actions"]')][0]
   expect(trigger, groupLabel).toBeTruthy()
-  expect(triggers.length).toBe(2)
+  expect(triggers.length).toBeGreaterThanOrEqual(3)
+  // A menu left open from a previous step would swallow this trigger click as
+  // a toggle-to-close.
+  if (document.querySelector('[role="menu"]')) {
+    await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+    await flush()
+  }
   await act(async () => { trigger.click() })
   await flush()
 }
@@ -107,6 +114,28 @@ function savedBypass(): string[] | null {
 }
 
 describe('ProviderList custom endpoint "Route via proxy" (#452)', () => {
+  // The default (unnamed) Custom group keeps the platform-wide 'custom' entry:
+  // toggling it must write ['custom'] and leave the named groups' scoped
+  // entries untouched.
+  it('the default unnamed Custom group toggles the platform-wide entry', async () => {
+    bypassPlatforms = ['custom:https://work.example/v1']
+    await mount()
+
+    await openGroupMenu('Custom (OpenAI-compatible)')
+    const platformWide = routeViaProxy()!
+    expect(platformWide.getAttribute('aria-checked')).toBe('true')
+    await act(async () => { platformWide.click() })
+    await flush()
+
+    expect([...savedBypass()!].sort()).toEqual(['custom', 'custom:https://work.example/v1'])
+
+    // Back to routed: only the platform-wide entry goes, the named scope stays.
+    await openGroupMenu('Custom (OpenAI-compatible)')
+    await act(async () => { routeViaProxy()!.click() })
+    await flush()
+    expect(savedBypass()).toEqual(['custom:https://work.example/v1'])
+  }, 15_000)
+
   it('toggling one group toggles only its own endpoint scope', async () => {
     await mount()
     expect(bypassPlatforms).toEqual([])
