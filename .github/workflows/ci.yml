@@ -6,6 +6,12 @@ on:
   pull_request:
     branches: [main]
 
+# Superseded PR runs are pure waste (#365); main pushes keep their own run
+# because each commit's check result is a merge decision.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
     name: Test & build (Node ${{ matrix.node-version }})
