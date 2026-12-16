@@ -10767,32 +10767,6 @@
       }
     },
     {
-      "contextWindow": 1048576,
-      "displayName": "Muse Ember 1.1",
-      "enabled": true,
-      "intelligenceRank": 500,
-      "limits": {
-        "rpd": null,
-        "rpm": 150,
-        "tpd": null,
-        "tpm": 3000000
-      },
-      "modelId": "muse-ember-1.1",
-      "monthlyTokenBudget": null,
-      "platform": "meta",
-      "premiumSince": "2026-12-12T00:00:00.000Z",
-      "sizeLabel": "Medium",
-      "speedRank": 5,
-      "supportsTools": true,
-      "supportsVision": true,
-      "benchmarks": {
-        "llmstats": 20.57,
-        "sourceDate": "2026-12-13T05:45:01.825742Z",
-        "aa": 41,
-        "benchlm": 67.3
-      }
-    },
-    {
       "contextWindow": null,
       "displayName": "DeepSeek V4.1 Flash 1017",
       "enabled": true,
@@ -11909,6 +11883,86 @@
       "speedRank": 5,
       "supportsTools": true,
       "supportsVision": false
+    },
+    {
+      "contextWindow": 100000,
+      "displayName": "ScaleDown: Toolcall Fast (free)",
+      "enabled": true,
+      "intelligenceRank": 500,
+      "limits": {
+        "rpd": null,
+        "rpm": null,
+        "tpd": null,
+        "tpm": null
+      },
+      "modelId": "scaledown/toolcall-fast:free",
+      "monthlyTokenBudget": null,
+      "platform": "kilo",
+      "premiumSince": "2026-12-16T00:00:00.000Z",
+      "sizeLabel": "Medium",
+      "speedRank": 5,
+      "supportsTools": true,
+      "supportsVision": false
+    },
+    {
+      "contextWindow": 100000,
+      "displayName": "ScaleDown: Toolcall Fast (free)",
+      "enabled": true,
+      "intelligenceRank": 500,
+      "limits": {
+        "rpd": null,
+        "rpm": null,
+        "tpd": null,
+        "tpm": null
+      },
+      "modelId": "scaledown/toolcall-fast:free",
+      "monthlyTokenBudget": null,
+      "platform": "openrouter",
+      "premiumSince": "2026-12-16T00:00:00.000Z",
+      "sizeLabel": "Medium",
+      "speedRank": 5,
+      "supportsTools": true,
+      "supportsVision": false
+    },
+    {
+      "contextWindow": 1048576,
+      "displayName": "DeepSeek V4.1 Flash 1214",
+      "enabled": true,
+      "intelligenceRank": 500,
+      "limits": {
+        "rpd": null,
+        "rpm": null,
+        "tpd": null,
+        "tpm": null
+      },
+      "modelId": "deepseek-v4.1-flash-1214",
+      "monthlyTokenBudget": null,
+      "platform": "navy",
+      "premiumSince": "2026-12-16T00:00:00.000Z",
+      "sizeLabel": "Medium",
+      "speedRank": 5,
+      "supportsTools": true,
+      "supportsVision": true
+    },
+    {
+      "contextWindow": 1048576,
+      "displayName": "DeepSeek: DeepSeek V4.1 Flash 1214 (Free)",
+      "enabled": true,
+      "intelligenceRank": 500,
+      "limits": {
+        "rpd": null,
+        "rpm": null,
+        "tpd": null,
+        "tpm": null
+      },
+      "modelId": "deepseek/deepseek-v4.1-flash-1214-free",
+      "monthlyTokenBudget": null,
+      "platform": "orcarouter",
+      "premiumSince": "2026-12-16T00:00:00.000Z",
+      "sizeLabel": "Medium",
+      "speedRank": 5,
+      "supportsTools": true,
+      "supportsVision": true
     }
   ],
   "quirks": [
@@ -12006,7 +12060,7 @@
       "priority": 4
     }
   ],
-  "version": "2026.12.15.142500",
+  "version": "2026.12.16.142500",
   "videoModels": [
     {
       "displayName": "Seedance 1 Pro",
