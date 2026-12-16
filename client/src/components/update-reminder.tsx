@@ -191,7 +191,7 @@ export function UpdateReminder() {
       <button
         type="button"
         onClick={() => openUpdates()}
-        className="flex min-w-0 items-center gap-2 rounded-full outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+        className="-my-2 -ml-4 flex min-w-0 items-center gap-2 rounded-full py-2 pl-4 outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
       >
         <CircleArrowUp className="size-4 shrink-0 text-primary" aria-hidden />
         {/* Only the label may shorten: the version is the point of the pill.
