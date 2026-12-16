@@ -9,6 +9,7 @@ import { BLOCKRUN_BASE_URL } from '../providers/blockrun.js';
 import { SILVR_BASE_URL } from '../providers/silvr.js';
 import { tanodLabels, tanodStatus } from '../providers/tanod.js';
 import { parseRetryAfterMs, parseStatedRetryMs } from '../providers/base.js';
+import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
 import { RetryHintTracker } from '../lib/retry-hint.js';
 import { getClientContext } from '../lib/client-context.js';
 import { proxyFetch } from '../lib/proxy.js';
@@ -191,7 +192,9 @@ function formatMismatch(format: CustomDecisionFormat, got: unknown): DecisionErr
   try {
     sample = typeof got === 'string' ? got : JSON.stringify(got) ?? '';
   } catch { /* leave it empty */ }
-  sample = sample.trim().slice(0, 120);
+  // The upstream body is untrusted text — a relay that echoes its credential
+  // or a URL with a token must not have it stored or returned (#447).
+  sample = sanitizeProviderErrorMessage(sample.trim().slice(0, 120));
   return new DecisionError(
     `custom decision endpoint did not answer in the ${FORMAT_LABEL[format]} format` +
       (sample ? ` (got ${sample})` : '') +
@@ -247,8 +250,10 @@ async function upstream(url: string, platform: string, init: RequestInit, signal
     // header Retry-After wins, then a back-off stated in the error BODY
     // (Gemini RetryInfo, prose "try again in 45 seconds"). Dropping the body
     // hint demotes an exact promise to the 60s heuristic and to no hint.
+    // The RETRY-AFTER hint is read from the raw body; the TEXT carried into
+    // the message (and from there every log and response) is redacted (#447).
     throw new DecisionError(
-      `${platform} ${res.status}: ${text.slice(0, 200)}`,
+      `${platform} ${res.status}: ${sanitizeProviderErrorMessage(text)}`,
       res.status,
       undefined,
       parseRetryAfterMs(res.headers?.get('retry-after') ?? null) ?? statedBodyRetryMs(text),

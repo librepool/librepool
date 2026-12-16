@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import type { Express } from 'express';
 import { createApp } from '../../app.js';
-import { initDb, getUnifiedApiKey } from '../../db/index.js';
+import { initDb, getDb, getUnifiedApiKey } from '../../db/index.js';
 import { clearAllCooldowns } from '../../services/ratelimit.js';
 import { mintDashboardToken } from '../helpers/auth.js';
 import { seedDecisionModels } from '../helpers/decision-models.js';
@@ -183,6 +183,40 @@ describe('custom decision providers (#1777)', () => {
     expect(res.body.error.message).toMatch(/decision error/);
     expect(res.body).not.toHaveProperty('answers');
     expect(calls).toHaveLength(1);
+  });
+
+  // #447: a decision provider that echoes its credential (or a URL with a
+  // token) in a 400 answer must not persist it in decision_requests.error or
+  // return it to the caller — chat, search, embeddings and rerank already
+  // pass their error text through sanitizeProviderErrorMessage; decisions did
+  // not.
+  it('redacts a provider-echoed credential and URL from the decision error', async () => {
+    expect((await registerDecision(app, 'decide-secret')).status).toBe(201);
+    const raw = 'Invalid token: Bearer sk-supersecret at https://relay.example/v1?token=123';
+    mockDecide(() => ({ status: 400, json: { error: raw } }));
+    const res = await call(app, 'POST', '/v1/decisions', {
+      body: {
+        state: 'fix: TypeError',
+        questions: { tier: { type: 'choice', instructions: 'Which tier?', criteria: { light: 'chat', code: 'coding' } } },
+      },
+    });
+    // The caller sees a redacted body, never the echoed secret or URL.
+    const message = String(res.body?.error?.message ?? '');
+    expect(message).not.toContain(raw);
+    expect(message).not.toContain('sk-supersecret');
+    expect(message).not.toContain('https://relay.example/v1?token=123');
+    expect(message).toContain('[redacted]');
+    expect(message).toContain('[redacted-url]');
+
+    // decision_requests.error holds the redacted text, not the raw body.
+    const rows = getDb().prepare(`SELECT error FROM decision_requests WHERE platform = 'custom'`).all() as { error: string | null }[];
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) {
+      const text = String(row.error ?? '');
+      expect(text).not.toContain('sk-supersecret');
+      expect(text).not.toContain('relay.example/v1?token=123');
+      expect(text).toContain('[redacted]');
+    }
   });
 
   it('rejects a decision value outside the question options instead of returning it', async () => {
