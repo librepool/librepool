@@ -122,7 +122,7 @@ export function ProviderList({ onAddKey }: { onAddKey: (platform?: Platform) => 
   // Provider (or, for a custom endpoint, key) whose models are being test-fired,
   // and the target a hand-typed model is being added to. Both came over from
   // the retired Providers page; everything else that page did already lived here.
-  const [testTarget, setTestTarget] = useState<{ platform: string; keyId?: number; label: string } | null>(null)
+  const [testTarget, setTestTarget] = useState<{ platform: string; keyId?: number; label: string; endpointScope?: string | null } | null>(null)
   const [addModelTarget, setAddModelTarget] = useState<{ platform: string; keyId?: number } | null>(null)
   const { data: keys = [], isLoading } = useQuery<ApiKey[]>({
     queryKey: ['keys'],
@@ -925,7 +925,7 @@ export function ProviderList({ onAddKey }: { onAddKey: (platform?: Platform) => 
                                     <Button
                                       variant="ghost"
                                       size="icon-xs"
-                                      onClick={() => setTestTarget({ platform: 'custom', keyId: k.id, label: k.label || k.baseUrl! })}
+                                      onClick={() => setTestTarget({ platform: 'custom', keyId: k.id, label: k.label || k.baseUrl!, endpointScope: k.endpointScope })}
                                       aria-label={t('keys.testModels')}
                                     >
                                       <FlaskConical className="size-3" />
@@ -1113,6 +1113,7 @@ export function ProviderList({ onAddKey }: { onAddKey: (platform?: Platform) => 
         <TestModelsDialog
           platform={testTarget.platform}
           keyId={testTarget.keyId}
+          endpointScope={testTarget.endpointScope}
           label={testTarget.label}
           onAddProvider={(platform) => {
             setTestTarget(null)

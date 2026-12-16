@@ -28,26 +28,39 @@ function model(over: Partial<Model> & Pick<Model, 'id' | 'platform' | 'modelId'>
   }
 }
 
+const ENDPOINT_SCOPE = 'https://relay.example/v1'
+
 const MODELS: Model[] = [
   model({ id: 1, platform: 'groq', modelId: 'llama-8b', displayName: 'Llama 8B', intelligenceRank: 40 }),
   model({ id: 2, platform: 'groq', modelId: 'llama-70b', displayName: 'Llama 70B', intelligenceRank: 12 }),
   model({ id: 3, platform: 'google', modelId: 'gemini-flash', displayName: 'Gemini Flash', intelligenceRank: 8 }),
-  model({ id: 4, platform: 'custom', modelId: 'relay-a-model', displayName: 'Relay A model', keyId: 7 }),
-  model({ id: 5, platform: 'custom', modelId: 'relay-b-model', displayName: 'Relay B model', keyId: 8 }),
+  // One endpoint (one base_url) pooling two credentials (#382): each model row
+  // is bound to ONE key, but both keys serve both models in routing.
+  model({ id: 4, platform: 'custom', modelId: 'relay-a-model', displayName: 'Relay A model', keyId: 7, endpointScope: ENDPOINT_SCOPE, keyCount: 2 }),
+  model({ id: 5, platform: 'custom', modelId: 'relay-b-model', displayName: 'Relay B model', keyId: 8, endpointScope: ENDPOINT_SCOPE, keyCount: 2 }),
 ]
 
 describe('selectTestableModels', () => {
   it('keeps one provider, smartest first', () => {
     expect(selectTestableModels(MODELS, 'groq').map(m => m.modelId)).toEqual(['llama-70b', 'llama-8b'])
   })
-  it('narrows a custom endpoint to the models bound to that key', () => {
+  it('narrows a custom endpoint to the models bound to that key when no scope is known (legacy)', () => {
     expect(selectTestableModels(MODELS, 'custom', 7).map(m => m.modelId)).toEqual(['relay-a-model'])
+  })
+  // #382: both keys of one endpoint share its model list, so filtering on the
+  // clicked key alone hid half the endpoint.
+  it('lists every model of a custom endpoint, whatever key was clicked', () => {
+    for (const keyId of [7, 8]) {
+      expect(selectTestableModels(MODELS, 'custom', keyId, ENDPOINT_SCOPE).map(m => m.modelId))
+        .toEqual(['relay-a-model', 'relay-b-model'])
+    }
   })
 })
 
 describe('TestModelsDialog', () => {
   let root: Root
   let container: HTMLDivElement
+  let queryClient: QueryClient
   const onOpenChange = vi.fn()
   beforeAll(() => { (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true })
   beforeEach(() => {
@@ -57,19 +70,23 @@ describe('TestModelsDialog', () => {
     vi.mocked(toast.info).mockReset()
     onOpenChange.mockReset()
     container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container)
+    queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 }, mutations: { retry: false } } })
   })
   afterEach(() => { act(() => root.unmount()); container.remove() })
   async function flush() { for (let i = 0; i < 4; i++) await act(async () => { await new Promise(r => setTimeout(r, 0)) }) }
-  async function mount(platform: string, keyId?: number) {
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+  async function mount(platform: string, keyId?: number, endpointScope?: string) {
     act(() => root.render(
       <QueryClientProvider client={queryClient}>
         <I18nProvider initialLocale="en">
-          <TestModelsDialog platform={platform} keyId={keyId} label="Groq" onOpenChange={onOpenChange} />
+          <TestModelsDialog platform={platform} keyId={keyId} endpointScope={endpointScope} label="Groq" onOpenChange={onOpenChange} />
         </I18nProvider>
       </QueryClientProvider>,
     ))
     await flush()
+  }
+  async function remountWithNewMock(platform: string, keyId?: number, endpointScope?: string) {
+    queryClient.invalidateQueries({ queryKey: ['models'] })
+    await mount(platform, keyId, endpointScope)
   }
   const testButtons = () => [...container.querySelectorAll<HTMLButtonElement>('button[aria-label^="Test "]')]
 
@@ -149,6 +166,35 @@ describe('TestModelsDialog', () => {
     expect(container.textContent).not.toContain('Failed')
     expect(toast.info).toHaveBeenCalledTimes(1)
     expect(toast.error).not.toHaveBeenCalled()
+  })
+
+  // #382: both keys of one endpoint share its model list, so filtering on the
+  // clicked key alone hid half the endpoint.
+  it('lists the whole endpoint from either of its keys', async () => {
+    vi.mocked(apiFetch).mockImplementation(async (path: string) => {
+      if (path === '/api/models') return MODELS
+      if (path === '/api/search/engines') return []
+      if (path === '/api/decisions/models') return []
+      return MODELS
+    })
+    for (const keyId of [7, 8]) {
+      await mount('custom', keyId, ENDPOINT_SCOPE)
+      const labels = testButtons().map(b => b.getAttribute('aria-label'))
+      expect(labels, `key ${keyId}`).toEqual([`${'Test Relay A model'}`, 'Test Relay B model'])
+    }
+    // The server's keyCount per row keeps the button enabled; with no usable
+    // key it is 0 and testing must be disabled rather than 429-toasted.
+    await mount('custom', 7, ENDPOINT_SCOPE)
+    expect(testButtons().every(b => !b.disabled)).toBe(true)
+    vi.mocked(apiFetch).mockImplementation(async (path: string) => {
+      if (path === '/api/models') return MODELS.map(m => m.platform === 'custom' ? { ...m, keyCount: 0 } : m)
+      if (path === '/api/search/engines') return []
+      if (path === '/api/decisions/models') return []
+      return []
+    })
+    await remountWithNewMock('custom', 7, ENDPOINT_SCOPE)
+    expect(testButtons().length).toBe(2)
+    expect(testButtons().every(b => b.disabled)).toBe(true)
   })
 
   it('says so when a custom key has no models yet', async () => {

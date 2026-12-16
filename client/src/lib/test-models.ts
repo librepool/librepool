@@ -11,9 +11,25 @@ export const MODEL_TEST_MIN_INTERVAL_MS = 5_000
  *  the react-hooks/purity rule and tests can stub it. */
 export const nowMs = (): number => Date.now()
 
-/** The models the dialog should list, smartest first. Exported for tests. */
-export function selectTestableModels(models: readonly Model[], platform: string, keyId?: number | null): Model[] {
+/**
+ * The models the dialog should list, smartest first. Exported for tests.
+ *
+ * A custom endpoint shares ONE model list across every credential on its
+ * base_url (#382): the router treats them as a pool, so filtering by the single
+ * `keyId` a model row happens to be bound to hides the rest of the endpoint's
+ * models. When the caller knows the endpoint, filter on that instead; the
+ * per-key filter stays for non-custom rows (and legacy custom rows that carry
+ * no endpoint scope).
+ */
+export function selectTestableModels(
+  models: readonly Model[],
+  platform: string,
+  keyId?: number | null,
+  endpointScope?: string | null,
+): Model[] {
+  const scoped = platform === 'custom' && !!endpointScope
   return models
-    .filter(m => m.platform === platform && (keyId == null || m.keyId === keyId))
+    .filter(m => m.platform === platform
+      && (scoped ? m.endpointScope === endpointScope : (keyId == null || m.keyId === keyId)))
     .sort((a, b) => a.intelligenceRank - b.intelligenceRank || a.displayName.localeCompare(b.displayName))
 }
