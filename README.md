@@ -49,7 +49,7 @@ Aggregate free tiers from dozens of providers, plus custom OpenAI-compatible cha
 
 Many AI providers offer a free tier. Each one is small on its own; together they are useful, but every provider has its own SDK, limits and failures. LibrePool puts them behind one OpenAI-compatible endpoint that runs on your machine.
 
-A fresh install includes 108 models from 15 providers and has adapters for 129. More models are meant to arrive through a signed catalog feed, which is not hosted yet.
+A fresh install includes 108 models from 15 providers and has adapters for 129. More models arrive through a signed catalog feed at api.librepool.com, which the router verifies against a pinned key and syncs twice a day.
 
 LibrePool is a fork of [FreeLLMAPI](https://github.com/tashfeenahmed/freellmapi) by Tashfeen Ahmed.
 
@@ -205,7 +205,7 @@ welcome.
 
 ## Premium (live catalog)
 
-Premium is not available yet. The router is free and MIT-licensed. The hosted catalog feed is not running, so the model list comes with the app and changes when you update it.
+Premium is not on sale yet. The router is free and MIT-licensed. The signed catalog feed is hosted at api.librepool.com and every install syncs from it: the free tier gets the monthly snapshot automatically, and a Premium license would refresh it every few days. Either way the model list stays current without updating the app.
 
 ## Using the API
 

@@ -49,7 +49,7 @@ Gộp các gói miễn phí từ hàng chục nhà cung cấp, cùng các endpoi
 
 Nhiều nhà cung cấp AI có gói miễn phí. Từng gói thì nhỏ, gộp lại thì hữu ích, nhưng mỗi nhà cung cấp có SDK, giới hạn và lỗi riêng. LibrePool gom chúng sau một endpoint tương thích OpenAI chạy trên máy của bạn.
 
-Bản cài mới có 108 mô hình từ 15 nhà cung cấp và bộ kết nối cho 129 nhà cung cấp. Các mô hình khác dự kiến được cập nhật qua nguồn catalog có chữ ký, hiện chưa được triển khai.
+Bản cài mới có 108 mô hình từ 15 nhà cung cấp và bộ kết nối cho 129 nhà cung cấp. Các mô hình khác đến qua nguồn catalog có chữ ký tại api.librepool.com; bộ định tuyến xác minh bằng khoá công khai được ghim và đồng bộ hai lần mỗi ngày.
 
 LibrePool là bản fork của [FreeLLMAPI](https://github.com/tashfeenahmed/freellmapi) do Tashfeen Ahmed phát triển.
 
@@ -204,7 +204,7 @@ thêm một ngôn ngữ, hãy sao chép `en.json`, dịch các giá trị, và �
 
 ## Premium (catalog trực tiếp)
 
-Premium chưa được cung cấp. Bộ định tuyến miễn phí, giấy phép MIT. Nguồn catalog chưa hoạt động nên danh sách mô hình đi kèm ứng dụng và thay đổi khi bạn cập nhật ứng dụng.
+Premium chưa được mở bán. Bộ định tuyến miễn phí, giấy phép MIT. Nguồn catalog có chữ ký đã hoạt động tại api.librepool.com và mọi bản cài đều đồng bộ từ đó: bản miễn phí tự động nhận ảnh chụp hằng tháng, còn giấy phép Premium sẽ làm mới nó vài ngày một lần. Dù vậy, danh sách mô hình vẫn luôn được cập nhật mà không cần nâng cấp ứng dụng.
 
 ## Sử dụng API
 
