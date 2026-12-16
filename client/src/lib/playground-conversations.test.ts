@@ -14,9 +14,11 @@ import {
 
 describe('autoTitle', () => {
   it('does not cut a surrogate pair in half (#407)', () => {
-    const title = autoTitle([{ role: 'user', content: 'a'.repeat(39) + '😀' + ' more' }])
+    // 38 a's put the high surrogate at index 38, the cut index (AUTO_TITLE_MAX - 1
+    // is 39): the old slice(0, 39) left half an emoji behind.
+    const title = autoTitle([{ role: 'user', content: 'a'.repeat(38) + '😀' + ' more' }])
     expect(title).not.toMatch(/[\uD800-\uDBFF]$/)
-    expect(title).toBe('a'.repeat(39) + '…')
+    expect(title).toBe('a'.repeat(38) + '…')
   })
 
   it('names a conversation after its opening user message', () => {
