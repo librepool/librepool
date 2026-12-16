@@ -490,6 +490,8 @@
     "adding": "Prideda...",
     "selectProvider": "Pasirinkite paslaugų teikėją...",
     "accountId": "Paskyros ID",
+"speechFlowKeyId": "Key ID",
+"speechFlowKeySecret": "Key secret",
     "projectId": "Projekto ID",
     "label": "Leidykla",
     "noKeyNeeded": "(raktas nereikalingas)",

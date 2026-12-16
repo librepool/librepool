@@ -490,6 +490,8 @@
     "adding": "Додавање…",
     "selectProvider": "Изаберите провајдера…",
     "accountId": "ИД налога",
+"speechFlowKeyId": "Key ID",
+"speechFlowKeySecret": "Key secret",
     "projectId": "ID пројекта",
     "label": "Лабел",
     "noKeyNeeded": "(није потребан кључ)",

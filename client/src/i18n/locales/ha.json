@@ -490,6 +490,8 @@
     "adding": "Ana ƙara…",
     "selectProvider": "Zaɓi mai bada…",
     "accountId": "ID Account",
+"speechFlowKeyId": "Key ID",
+"speechFlowKeySecret": "Key secret",
     "projectId": "ID na aikin",
     "label": "Lakabi",
     "noKeyNeeded": "(babu maɓalli da ake buƙata)",

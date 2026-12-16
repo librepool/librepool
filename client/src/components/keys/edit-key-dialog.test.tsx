@@ -21,6 +21,7 @@ vi.mock('@/components/ui/dialog', () => ({
 let root: Root
 let container: HTMLDivElement
 const key = { id: 7, platform: 'cloudflare', label: 'Work', maskedKey: '***', modelScope: null } as ApiKey
+const speechFlowKey = { id: 9, platform: 'speechflow', label: 'sf', maskedKey: '***', modelScope: null } as ApiKey
 const onOpenChange = vi.fn()
 
 beforeAll(() => {
@@ -53,6 +54,13 @@ async function submit() {
   await flush()
 }
 describe('editing provider credentials', () => {
+  it('labels the SpeechFlow fields through i18n (#395)', () => {
+    mount(<EditKeyDialog apiKey={speechFlowKey} onOpenChange={onOpenChange} />)
+    const placeholders = [...container.querySelectorAll('input')].map(i => i.getAttribute('placeholder'))
+    expect(placeholders).toContain('Key ID')
+    expect(placeholders).toContain('Key secret')
+  })
+
   it('sends both trimmed Cloudflare credential parts in the PATCH request', async () => {
     mount(<EditKeyDialog apiKey={key} onOpenChange={onOpenChange} />)
     enter('input[placeholder="Account ID"]', ' account-123 ')

@@ -490,6 +490,8 @@
     "adding": "Adăugând...",
     "selectProvider": "Alege un furnizor...",
     "accountId": "ID cont",
+"speechFlowKeyId": "Key ID",
+"speechFlowKeySecret": "Key secret",
     "projectId": "ID proiect",
     "label": "Casă de discuri",
     "noKeyNeeded": "(nu e nevoie de cheie)",

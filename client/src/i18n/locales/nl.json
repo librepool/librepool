@@ -490,6 +490,8 @@
     "adding": "En ik voeg toe...",
     "selectProvider": "Kies een zorgverlener...",
     "accountId": "Account-ID",
+"speechFlowKeyId": "Key ID",
+"speechFlowKeySecret": "Key secret",
     "projectId": "Project-ID",
     "label": "Label",
     "noKeyNeeded": "(geen sleutel nodig)",

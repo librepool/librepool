@@ -490,6 +490,8 @@
     "adding": "ထပ်ထည့်နေသည်...",
     "selectProvider": "ပံ့ပိုးသူတစ်ဦးကို ရွေးချယ်ပါ...",
     "accountId": "အကောင့် ID",
+"speechFlowKeyId": "Key ID",
+"speechFlowKeySecret": "Key secret",
     "projectId": "ပရောဂျက် ID",
     "label": "တံဆိပ်",
     "noKeyNeeded": "(သော့မလိုအပ်ပါ)",

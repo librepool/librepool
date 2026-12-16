@@ -490,6 +490,8 @@
     "adding": "Dodajem...",
     "selectProvider": "Odaberite pružatelja usluga...",
     "accountId": "ID računa",
+"speechFlowKeyId": "Key ID",
+"speechFlowKeySecret": "Key secret",
     "projectId": "ID projekta",
     "label": "Izdavačka kuća",
     "noKeyNeeded": "(nije potreban ključ)",

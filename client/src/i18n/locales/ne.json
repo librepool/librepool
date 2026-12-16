@@ -490,6 +490,8 @@
     "adding": "थप्दैछ...",
     "selectProvider": "प्रदायक चयन गर्नुहोस्...",
     "accountId": "खाता आईडी",
+"speechFlowKeyId": "Key ID",
+"speechFlowKeySecret": "Key secret",
     "projectId": "परियोजना ID",
     "label": "लेबुल",
     "noKeyNeeded": "(कुञ्जी आवश्यक पर्दैन)",

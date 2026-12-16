@@ -490,6 +490,8 @@
     "adding": "מוסיף...",
     "selectProvider": "בחר ספק...",
     "accountId": "מזהה חשבון",
+"speechFlowKeyId": "Key ID",
+"speechFlowKeySecret": "Key secret",
     "projectId": "מזהה פרויקט",
     "label": "תווית",
     "noKeyNeeded": "(אין צורך במפתח)",
