@@ -551,6 +551,10 @@ keysRouter.get('/', (_req: Request, res: Response) => {
       // Optional custom-endpoint group label (#1176); null = legacy single
       // "Custom" group.
       groupLabel: row.group_label ?? null,
+      // Endpoint identity for custom rows (#382, #651): the normalized base_url,
+      // the same scope models.endpoint_scope carries, so the client can tell
+      // which endpoint a key belongs to.
+      endpointScope: endpointScopeForBaseUrl(row.base_url),
       monthlyRequestCap: budgetCaps.requestCap,
       monthlyTokenCap: budgetCaps.tokenCap,
       monthlyUsage: {
