@@ -6,10 +6,11 @@ on:
   pull_request:
     branches: [main]
 
-# Superseded PR runs are pure waste (#365); main pushes keep their own run
-# because each commit's check result is a merge decision.
+# Superseded PR runs are pure waste (#365). Main pushes get their own group
+# per commit: GitHub keeps only one pending run per group, so a shared main
+# group would cancel an earlier commit's queued run before it starts.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
