@@ -38,7 +38,9 @@ export function sendButtonInteractive(hasContent: boolean, loading: boolean): bo
 
 /** Auto-grow: the height to give the textarea for its current scroll height,
  *  and whether that counts as "grown" for row alignment. */
-export function composerHeight(scrollHeight: number): { height: number; grown: boolean } {
+export function composerHeight(scrollHeight: number): { height: number; grown: boolean; scrollable: boolean } {
   const height = Math.min(Math.max(0, scrollHeight), COMPOSER_MAX_HEIGHT_PX)
-  return { height, grown: height > COMPOSER_GROWN_PX }
+  // Past the cap the text is taller than the box, so the box must scroll:
+  // hiding the overflow strands the first lines out of reach.
+  return { height, grown: height > COMPOSER_GROWN_PX, scrollable: scrollHeight > COMPOSER_MAX_HEIGHT_PX }
 }

@@ -35,9 +35,14 @@ describe('sendButtonInteractive', () => {
 
 describe('composerHeight', () => {
   it('caps the textarea and reports the grown threshold', () => {
-    expect(composerHeight(40)).toEqual({ height: 40, grown: false })
-    expect(composerHeight(60)).toEqual({ height: 60, grown: true })
-    expect(composerHeight(900)).toEqual({ height: COMPOSER_MAX_HEIGHT_PX, grown: true })
+    expect(composerHeight(40)).toEqual({ height: 40, grown: false, scrollable: false })
+    expect(composerHeight(60)).toEqual({ height: 60, grown: true, scrollable: false })
+    expect(composerHeight(900)).toEqual({ height: COMPOSER_MAX_HEIGHT_PX, grown: true, scrollable: true })
     expect(composerHeight(-5).height).toBe(0)
+  })
+
+  it('only asks for a scrollbar once the text passes the cap (#381)', () => {
+    expect(composerHeight(COMPOSER_MAX_HEIGHT_PX)).toMatchObject({ scrollable: false })
+    expect(composerHeight(COMPOSER_MAX_HEIGHT_PX + 1)).toMatchObject({ scrollable: true, height: COMPOSER_MAX_HEIGHT_PX })
   })
 })

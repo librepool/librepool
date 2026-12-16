@@ -71,7 +71,10 @@ export function LiquidComposer({
   useEffect(() => {
     if (value !== '') return
     const el = inputRef.current
-    if (el) el.style.height = 'auto'
+    if (el) {
+      el.style.height = 'auto'
+      el.style.overflowY = 'hidden'
+    }
   }, [value, inputRef])
   const interactive = sendButtonInteractive(hasContent, loading)
 
@@ -161,6 +164,7 @@ export function LiquidComposer({
               el.style.height = 'auto'
               const next = composerHeight(el.scrollHeight)
               el.style.height = `${next.height}px`
+              el.style.overflowY = next.scrollable ? 'auto' : 'hidden'
               setGrown(next.grown)
             }}
           />
