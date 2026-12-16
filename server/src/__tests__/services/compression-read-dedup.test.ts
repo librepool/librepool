@@ -281,7 +281,7 @@ describe('dedup and read-lifecycle together (#2244)', () => {
     expect(result.messages[2].content).toContain('[read superseded');
 
     // Attached-value and long flags are consumed too: head -n20 / -c100 / --lines=20.
-    for (const command of [`head -n20 ${PATH}`, `head -c100 ${PATH}`, `head --lines=20 ${PATH}`]) {
+    for (const command of [`head -n20 ${PATH}`, `head -c100 ${PATH}`, `head --lines=20 ${PATH}`, `sed -n 1,10p ${PATH}`]) {
       const read = [messages[0], ...shell(command, PARA_A), ...shell(`cat ${PATH}`, PARA_B)];
       const compressed = compressRequest(read, { config: config('standard'), recordStats: false });
       const stage = compressed.stats.stages.find(s => s.engine === 'read-lifecycle');

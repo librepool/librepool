@@ -15,7 +15,10 @@ const RANGE_KEYS = ['offset', 'limit', 'start_line', 'end_line', 'line_start', '
 // `sed -n '1,3p' f`); they are consumed here so the captured group is the
 // path, never `-n file` or `20 file`. A bare `-n`/`-c`/`-m`/`-e` takes a value
 // only when the next token is a number or a quoted script — `cat -n f` keeps f.
-const READ_FLAGS = String.raw`(?:\s+(?:-[ncm]\s+(?:'[^']*'|"[^"]*"|\d+)|--?[a-zA-Z0-9][\w-]*(?:=\S+)?|--))*`;
+// An unquoted sed script (`sed -n 1,10p f`) is digit-led and contains no
+// whitespace or leading dash — consumed too; `cat -n f` keeps f, which does not
+// look like a script.
+const READ_FLAGS = String.raw`(?:\s+(?:-[ncm]\s+(?:'[^']*'|"[^"]*"|\d[\w,.$/~]*)|--?[a-zA-Z0-9][\w-]*(?:=\S+)?|--))*`;
 
 function commandPath(command: string): string | null {
   const match = command.match(new RegExp(
