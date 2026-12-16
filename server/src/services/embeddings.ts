@@ -9,7 +9,7 @@
 // cross-provider redundancy for free.
 import { endpoints, embeddingWidths } from '../providers/daily-gateways.js';
 import { randomUUID } from 'node:crypto';
-import { getDb, getSetting } from '../db/index.js';
+import { getDb, getSetting, setSetting } from '../db/index.js';
 import { secondsUntilNextMonth } from './key-budget.js';
 import { noteBudgetAlerts } from './budget-alerts.js';
 import { parseRetryAfterMs } from '../providers/base.js';
@@ -184,6 +184,23 @@ export function listEmbeddingModels(): EmbeddingModelRow[] {
 
 export function getDefaultFamily(): string {
   return getSetting('embeddings_default_family') ?? 'gemini-embedding-001';
+}
+
+/** Point the default embedding family at a family that can actually serve.
+ *  `auto` routes to the default and `runEmbeddings` only walks enabled rows, so
+ *  a default left on a deleted or fully disabled family turns every auto
+ *  request into a 503. When no family is enabled at all the setting is cleared
+ *  and `getDefaultFamily()` falls back to the built-in default, rather than
+ *  dangling at a name that no longer exists. */
+export function repairDefaultEmbeddingFamily(): void {
+  const db = getDb();
+  const current = getDefaultFamily();
+  if (db.prepare('SELECT 1 FROM embedding_models WHERE family = ? AND enabled = 1 LIMIT 1').get(current)) return;
+  const replacement = db.prepare(
+    'SELECT family FROM embedding_models WHERE enabled = 1 ORDER BY family, priority LIMIT 1',
+  ).get() as { family: string } | undefined;
+  if (replacement) setSetting('embeddings_default_family', replacement.family);
+  else db.prepare("DELETE FROM settings WHERE key = 'embeddings_default_family'").run();
 }
 
 /** Map the request's `model` to a family: 'auto'/empty → default; a family

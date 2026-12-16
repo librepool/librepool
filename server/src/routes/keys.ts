@@ -29,7 +29,7 @@ import { registerCustomModels, registerCustomChatModels } from '../services/cust
 import { registerCustomMediaModel } from '../services/custom-media-register.js';
 import { isSearchPlatform } from '../lib/search-platforms.js';
 import { discoverEndpointModels, probeEndpointModel, classifyModelId, ModelDiscoveryError, type DiscoveredModelKind } from '../services/model-discovery.js';
-import { probeEmbeddingDimensions, registerCustomEmbeddingModel } from '../services/embeddings.js';
+import { probeEmbeddingDimensions, registerCustomEmbeddingModel, repairDefaultEmbeddingFamily } from '../services/embeddings.js';
 import { endpointScopeForBaseUrl, normalizeBaseUrl } from '../lib/endpoint-scope.js';
 import { recordCustomModelTombstone } from '../services/custom-model-tombstone.js';
 import {
@@ -1949,7 +1949,6 @@ keysRouter.delete('/:id', (req: Request, res: Response) => {
     // theirs. Legacy rows (key_id NULL) are swept once no custom keys remain,
     // so they never linger in the fallback chain forever (#189).
     if (row.platform === 'custom') {
-      const defaultEmbedding = db.prepare("SELECT value FROM settings WHERE key = 'embeddings_default_family'").get() as { value: string } | undefined;
       // #926: the scheduled custom-model sync only knows a model by "is it in
       // the table yet". Without a tombstone, a key the operator deleted to get
       // rid of its models would have them all re-registered by the next pass.
@@ -1967,15 +1966,7 @@ keysRouter.delete('/:id', (req: Request, res: Response) => {
         db.prepare("DELETE FROM embedding_models WHERE platform = 'custom'").run();
         db.prepare("DELETE FROM media_models WHERE platform = 'custom'").run();
       }
-      if (defaultEmbedding) {
-        const stillExists = db.prepare('SELECT 1 FROM embedding_models WHERE family = ? LIMIT 1').get(defaultEmbedding.value);
-        if (!stillExists) {
-          const replacement = db.prepare('SELECT family FROM embedding_models ORDER BY family, priority LIMIT 1').get() as { family: string } | undefined;
-          if (replacement) {
-            db.prepare("UPDATE settings SET value = ? WHERE key = 'embeddings_default_family'").run(replacement.family);
-          }
-        }
-      }
+      repairDefaultEmbeddingFamily();
     }
     // #1516: key-bound rows on ANY platform die with their key. The custom
     // branch above already removed this endpoint's rows (plus tombstones and

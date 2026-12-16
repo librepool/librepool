@@ -317,6 +317,51 @@ describe('custom provider modalities', () => {
     expect(def.value).not.toBe('local-delete-family');
   });
 
+  it('deleting the last embedding model of a family clears the default instead of dangling (#398)', async () => {
+    globalThis.fetch = vi.fn(async () => embeddingResponse(3)) as any;
+    // Only our family exists: the catalog seeds have no rows here.
+    getDb().prepare('DELETE FROM embedding_models').run();
+
+    const created = await post(app, '/api/embeddings/custom', {
+      baseUrl: 'http://127.0.0.1:8383/v1',
+      model: 'solo-embed',
+      family: 'solo-family',
+    });
+    expect(created.status).toBe(201);
+    getDb().prepare("UPDATE settings SET value = 'solo-family' WHERE key = 'embeddings_default_family'").run();
+
+    expect((await del(app, `/api/embeddings/custom/${created.body.modelDbId}`)).status).toBe(200);
+
+    const stored = getDb().prepare("SELECT value FROM settings WHERE key = 'embeddings_default_family'").get() as { value: string } | undefined;
+    expect(stored?.value ?? 'gemini-embedding-001').toBe('gemini-embedding-001');
+    const list = await get(app, '/api/embeddings');
+    expect(list.status).toBe(200);
+    expect(list.body.families).toEqual([]);
+    expect(list.body.defaultFamily).toBe('gemini-embedding-001');
+  });
+
+  it('picks an enabled family as replacement, never a disabled-only one (#398)', async () => {
+    globalThis.fetch = vi.fn(async () => embeddingResponse(3)) as any;
+    getDb().prepare('DELETE FROM embedding_models').run();
+    const insert = getDb().prepare(
+      "INSERT INTO embedding_models (family, platform, model_id, display_name, dimensions, priority, enabled) VALUES (?, 'custom', ?, ?, 3, 0, ?)",
+    );
+    insert.run('aaa-disabled', 'aaa-model', 'A', 0);
+    insert.run('mmm-enabled', 'mmm-model', 'M', 1);
+    const created = await post(app, '/api/embeddings/custom', {
+      baseUrl: 'http://127.0.0.1:8384/v1',
+      model: 'zzz-custom',
+      family: 'zzz-default',
+    });
+    expect(created.status).toBe(201);
+    getDb().prepare("UPDATE settings SET value = 'zzz-default' WHERE key = 'embeddings_default_family'").run();
+
+    expect((await del(app, `/api/embeddings/custom/${created.body.modelDbId}`)).status).toBe(200);
+
+    const stored = getDb().prepare("SELECT value FROM settings WHERE key = 'embeddings_default_family'").get() as { value: string } | undefined;
+    expect(stored?.value).toBe('mmm-enabled');
+  });
+
   // The display name is optional on these routes too: unnamed means "call it
   // after the model id", and a later submit that leaves the field blank must
   // not reset a name that is already there (#704).

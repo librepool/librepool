@@ -8,6 +8,7 @@ import { resolveCustomEndpointKey } from '../services/custom-endpoint.js';
 import {
   listEmbeddingModels,
   getDefaultFamily,
+  repairDefaultEmbeddingFamily,
   probeEmbeddingDimensions,
   registerCustomEmbeddingModel,
   asEmbeddingInputType,
@@ -308,10 +309,7 @@ embeddingsRouter.delete('/custom/:id', (req: Request, res: Response) => {
     deleteUnusedCustomEndpointKey(db, row.key_id);
   });
   remove();
-  if (getDefaultFamily() === row.family) {
-    const replacement = db.prepare('SELECT family FROM embedding_models ORDER BY family, priority LIMIT 1').get() as { family: string } | undefined;
-    if (replacement) setSetting('embeddings_default_family', replacement.family);
-  }
+  repairDefaultEmbeddingFamily();
   res.json({ success: true });
 });
 
