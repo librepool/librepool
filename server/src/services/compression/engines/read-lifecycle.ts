@@ -22,7 +22,10 @@ const READ_FLAGS = String.raw`(?:\s+(?:-[ncm]\s+(?:'[^']*'|"[^"]*"|\d[\w,.$/~]*)
 
 // sed reads with -n (suppressed auto-print); `sed 's/a/b/' f` and `sed -i … f`
 // are transforms, not reads, and their first operand is the script, not a path.
-const SED_READ = String.raw`sed(?=\s+-[a-zA-Z]*n(?![a-zA-Z]))`;
+// The flag cluster is consumed here (`-n`, `-rn`, `-En`), followed by the
+// script operand (quoted, or digit-led when unquoted), so the captured group is
+// the file.
+const SED_READ = String.raw`sed(?=\s+-[a-zA-Z]*n)(?:\s+-[a-zA-Z0-9-]+)*\s+(?:'[^']*'|"[^"]*"|\d[^\s]*)`;
 
 function commandPath(command: string): string | null {
   const match = command.match(new RegExp(
