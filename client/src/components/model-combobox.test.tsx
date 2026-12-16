@@ -64,4 +64,21 @@ describe('ModelCombobox combobox semantics (#387)', () => {
     })
     expect(input.getAttribute('aria-activedescendant')).toBe(options[1].id)
   })
+
+  it('announces the empty result state', async () => {
+    await act(async () => {
+      mount(<ModelCombobox value="groq" options={OPTIONS} onSelect={ON_SELECT} ariaLabel="Model" placeholder="Search" emptyText="No match" triggerPlaceholder="Pick" />)
+    })
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="Model"]')!.click()
+    })
+    const input = document.querySelector<HTMLInputElement>('input[role="combobox"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'zzz')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const status = document.querySelector('[role="status"]')!
+    expect(status.textContent).toBe('No match')
+    expect(document.querySelector('[role="option"]')).toBeNull()
+  })
 })
