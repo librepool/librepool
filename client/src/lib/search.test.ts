@@ -112,6 +112,16 @@ describe('searchContextMessage', () => {
     expect(text).not.toContain('a'.repeat(601))
   })
 
+  it('does not cut a surrogate pair at the snippet boundary (#407)', () => {
+    const text = searchContextMessage({
+      query: 'q',
+      provider: 'tavily',
+      engine: 'tavily-search',
+      results: [{ title: 't', url: 'https://x.y', content: 'a'.repeat(599) + '😀 rest', score: 1 }],
+    })
+    expect(text).toContain('a'.repeat(599) + '…')
+  })
+
   it('falls back to the raw string for an unparseable url', () => {
     expect(hostOf('not a url')).toBe('not a url')
   })

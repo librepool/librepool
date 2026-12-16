@@ -5,6 +5,7 @@
 
 import type { SearchPlatform as SharedSearchPlatform } from '@librepool/shared/types'
 import type { QueryClient } from '@tanstack/react-query'
+import { sliceSafe } from './logs'
 
 // Mirrors SEARCH_PLATFORMS in shared/types.ts. The client only imports types
 // from shared, so the list is repeated here; the two assertions below fail the
@@ -149,7 +150,7 @@ export function hostOf(url: string): string {
  */
 export function searchContextMessage(result: SearchResult, maxSnippet = 600): string {
   const lines = result.results.map((hit, i) => {
-    const snippet = hit.content.length > maxSnippet ? `${hit.content.slice(0, maxSnippet)}…` : hit.content
+    const snippet = hit.content.length > maxSnippet ? `${sliceSafe(hit.content, maxSnippet)}…` : hit.content
     return `[${i + 1}] ${hit.title || hostOf(hit.url)} (${hit.url})\n${snippet}`
   })
   return [

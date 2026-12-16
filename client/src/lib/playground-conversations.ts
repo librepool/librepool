@@ -9,6 +9,7 @@
 // Relative, not the `@/` alias: the unit tests run under the standalone
 // vitest config, which does not carry the app's path aliases.
 import { apiFetch } from './api'
+import { sliceSafe } from './logs'
 import { toImageRefs } from './playground-attachments'
 
 export interface FusionPanelEntry {
@@ -121,7 +122,7 @@ export function autoTitle(messages: ChatMessage[]): string {
   const line = first.content.split('\n').map(s => s.trim()).find(Boolean) ?? ''
   const text = line.replace(/\s+/g, ' ').trim()
   if (text.length <= AUTO_TITLE_MAX) return text
-  return `${text.slice(0, AUTO_TITLE_MAX - 1).trimEnd()}…`
+  return `${sliceSafe(text, AUTO_TITLE_MAX - 1).trimEnd()}…`
 }
 
 /**

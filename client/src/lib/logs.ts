@@ -208,7 +208,19 @@ export function isLongMessage(message: string, clamp: number = LOG_MESSAGE_CLAMP
   return message.length > clamp
 }
 
+/**
+ * `text.slice(0, max)` that never leaves half a surrogate pair behind: an emoji
+ * or CJK Extension B character straddling the cut is dropped instead of being
+ * rendered as U+FFFD. Slice positions are code units everywhere else in this
+ * file, so this stays a code-unit cut — it just refuses to split a pair.
+ */
+export function sliceSafe(text: string, max: number): string {
+  if (text.length <= max) return text
+  const cut = text.charCodeAt(max - 1)
+  return text.slice(0, cut >= 0xd800 && cut <= 0xdbff ? max - 1 : max)
+}
+
 /** The clamped form of a long message (ellipsis included). */
 export function clampMessage(message: string, clamp: number = LOG_MESSAGE_CLAMP): string {
-  return isLongMessage(message, clamp) ? `${message.slice(0, clamp)}…` : message
+  return isLongMessage(message, clamp) ? `${sliceSafe(message, clamp)}…` : message
 }

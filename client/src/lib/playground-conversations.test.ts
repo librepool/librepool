@@ -13,6 +13,12 @@ import {
 } from './playground-conversations'
 
 describe('autoTitle', () => {
+  it('does not cut a surrogate pair in half (#407)', () => {
+    const title = autoTitle([{ role: 'user', content: 'a'.repeat(39) + '😀' + ' more' }])
+    expect(title).not.toMatch(/[\uD800-\uDBFF]$/)
+    expect(title).toBe('a'.repeat(39) + '…')
+  })
+
   it('names a conversation after its opening user message', () => {
     expect(autoTitle([
       { role: 'user', content: 'How do I rotate a key?' },

@@ -200,4 +200,9 @@ describe('message clamping', () => {
     expect(isLongMessage(long, 10)).toBe(true)
     expect(clampMessage(long, 10)).toBe('xxxxxxxxxx…')
   })
+
+  it('does not cut a surrogate pair in half (#407)', () => {
+    expect(clampMessage('a'.repeat(399) + '😀', 400)).not.toMatch(/[\uD800-\uDBFF]$/)
+    expect(clampMessage('a'.repeat(399) + '😀', 400)).toBe('a'.repeat(399) + '…')
+  })
 })
