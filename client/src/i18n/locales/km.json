@@ -490,6 +490,8 @@
     "adding": "បន្ថែម...",
     "selectProvider": "ជ្រើសរើសអ្នកផ្តល់សេវា...",
     "accountId": "លេខសម្គាល់គណនី",
+"speechFlowKeyId": "Key ID",
+"speechFlowKeySecret": "Key secret",
     "projectId": "លេខសម្គាល់គម្រោង",
     "label": "ស្លាក",
     "noKeyNeeded": "(មិនចាំបាច់ប្រើសោ)",

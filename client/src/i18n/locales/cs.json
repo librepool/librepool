@@ -490,6 +490,8 @@
     "adding": "Přidávám...",
     "selectProvider": "Vyberte poskytovatele...",
     "accountId": "ID účtu",
+"speechFlowKeyId": "Key ID",
+"speechFlowKeySecret": "Key secret",
     "projectId": "ID projektu",
     "label": "Vydavatelství",
     "noKeyNeeded": "(klíč není potřeba)",

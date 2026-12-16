@@ -490,6 +490,8 @@
     "adding": "Adicionando…",
     "selectProvider": "Selecione um provedor…",
     "accountId": "ID da conta",
+"speechFlowKeyId": "Key ID",
+"speechFlowKeySecret": "Key secret",
     "projectId": "ID do projeto",
     "label": "Rótulo",
     "noKeyNeeded": "(nenhuma chave necessária)",

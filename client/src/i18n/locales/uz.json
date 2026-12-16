@@ -490,6 +490,8 @@
     "adding": "Qo‘shilmoqda…",
     "selectProvider": "Provayderni tanlang…",
     "accountId": "Hisob identifikatori",
+"speechFlowKeyId": "Key ID",
+"speechFlowKeySecret": "Key secret",
     "projectId": "Loyiha ID",
     "label": "Yorliq",
     "noKeyNeeded": "(kalit kerak emas)",

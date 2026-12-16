@@ -490,6 +490,8 @@
     "adding": "Lisään...",
     "selectProvider": "Valitse palveluntarjoaja...",
     "accountId": "Tilin tunnus",
+"speechFlowKeyId": "Key ID",
+"speechFlowKeySecret": "Key secret",
     "projectId": "Projektin tunnus",
     "label": "Levy-yhtiö",
     "noKeyNeeded": "(ei avainta tarvita)",

@@ -51,7 +51,7 @@ Onlarca sağlayıcının ücretsiz kullanım kotalarını ve özel OpenAI uyumlu
 
 Pek çok yapay zekâ sağlayıcısı ücretsiz plan sunar. Tek başına küçük olan bu planlar birlikte işe yarar; ancak her sağlayıcının SDK’sı, sınırları ve hataları farklıdır. LibrePool hepsini kendi bilgisayarınızda çalışan OpenAI uyumlu tek bir uç noktada toplar.
 
-Yeni kurulumda 15 sağlayıcıdan 108 model ve 129 sağlayıcı için bağdaştırıcı bulunur. Diğer modellerin imzalı bir katalog akışıyla gelmesi planlanıyor; bu akış henüz yayında değil.
+Yeni kurulumda 15 sağlayıcıdan 108 model ve 129 sağlayıcı için bağdaştırıcı bulunur. Diğer modeller api.librepool.com üzerindeki imzalı katalog akışıyla gelir; yönlendirici bunu sabitlenmiş bir anahtarla doğrular ve günde iki kez eşitler.
 
 LibrePool, Tashfeen Ahmed’in [FreeLLMAPI](https://github.com/tashfeenahmed/freellmapi) projesinin bir çatalıdır.
 
@@ -202,7 +202,7 @@ Tam dil listesi [`client/src/i18n/locale-config.ts`](./client/src/i18n/locale-co
 
 ## Premium (canlı katalog)
 
-Premium henüz sunulmuyor. Yönlendirici ücretsizdir ve MIT lisanslıdır. Katalog akışı çalışmadığından model listesi uygulamayla gelir ve uygulamayı güncellediğinizde değişir.
+Premium henüz satışta değil. Yönlendirici ücretsizdir ve MIT lisanslıdır. İmzalı katalog akışı api.librepool.com üzerinde çalışıyor ve her kurulum ondan eşitliyor: ücretsiz sürüm aylık anlık görüntüyü otomatik alır, Premium lisans ise onu birkaç günde bir yenilerdi. Her iki durumda da model listesi uygulamayı güncellemeden güncel kalır.
 
 ## API kullanımı
 

@@ -200,6 +200,13 @@ export function AddKeyForm({ onSuccess, initialPlatform }: { onSuccess: (offer?:
             value={platform}
             options={platformOptions}
             onSelect={v => {
+              if (v !== platform) {
+                // A key or pasted list belongs to the provider it was typed
+                // for; carrying it across a switch stored the wrong secret
+                // (and in several mode, both keys as one credential).
+                setApiKey('')
+                setSeveral(false)
+              }
               if (v !== platform && (speechFlow || v === 'speechflow' || ['cloudinary', 'nyckel'].includes(platform) || ['cloudinary', 'nyckel'].includes(v))) { setApiKey(''); setAccountId('') }
               setPlatform(v as Platform)
             }}
@@ -242,11 +249,11 @@ export function AddKeyForm({ onSuccess, initialPlatform }: { onSuccess: (offer?:
         )}
         {needsAccountId && (
           <div className="space-y-1.5">
-            <Label className="text-xs">{speechFlow ? 'keyId' : t('keys.accountId')}</Label>
+            <Label className="text-xs">{speechFlow ? t('keys.speechFlowKeyId') : t('keys.accountId')}</Label>
             <Input
               value={accountId}
               onChange={e => setAccountId(e.target.value)}
-              placeholder={speechFlow ? 'keyId' : 'a1b2c3d4…'}
+              placeholder={speechFlow ? t('keys.speechFlowKeyId') : 'a1b2c3d4…'}
               className="w-[200px] font-mono text-xs"
               aria-invalid={addAttempted && !!accountIdError}
             />
@@ -255,7 +262,7 @@ export function AddKeyForm({ onSuccess, initialPlatform }: { onSuccess: (offer?:
         )}
         <div className="space-y-1.5 flex-1 min-w-[240px]">
           <div className="flex items-center justify-between gap-2">
-            <Label className="text-xs">{needsProjectId ? `${t('keys.apiToken')} (PAT)` : speechFlow ? 'keySecret' : needsAccountId ? t('keys.apiToken') : t('keys.customApiKey')}</Label>
+            <Label className="text-xs">{needsProjectId ? `${t('keys.apiToken')} (PAT)` : speechFlow ? t('keys.speechFlowKeySecret') : needsAccountId ? t('keys.apiToken') : t('keys.customApiKey')}</Label>
             {canPasteSeveral && (
               <button
                 type="button"
@@ -281,7 +288,7 @@ export function AddKeyForm({ onSuccess, initialPlatform }: { onSuccess: (offer?:
               type="password"
               value={apiKey}
               onChange={e => setApiKey(e.target.value)}
-              placeholder={needsProjectId ? 'jamai_pat_…' : isKeyless ? t('keys.keyOptionalPlaceholder') : (speechFlow ? 'keySecret' : needsAccountId ? t('keys.bearerTokenPlaceholder') : t('keys.pasteKeyPlaceholder'))}
+              placeholder={needsProjectId ? 'jamai_pat_…' : isKeyless ? t('keys.keyOptionalPlaceholder') : (speechFlow ? t('keys.speechFlowKeySecret') : needsAccountId ? t('keys.bearerTokenPlaceholder') : t('keys.pasteKeyPlaceholder'))}
               className="font-mono text-xs"
               aria-invalid={addAttempted && !!keyError}
             />

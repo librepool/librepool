@@ -490,6 +490,8 @@
     "adding": "Əlavə edirəm...",
     "selectProvider": "Bir təminatçı seç...",
     "accountId": "Hesab ID-si",
+"speechFlowKeyId": "Key ID",
+"speechFlowKeySecret": "Key secret",
     "projectId": "Layihə ID-si",
     "label": "Etiket",
     "noKeyNeeded": "(açar lazım deyil)",

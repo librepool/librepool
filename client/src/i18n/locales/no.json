@@ -490,6 +490,8 @@
     "adding": "Legger til...",
     "selectProvider": "Velg en leverandør...",
     "accountId": "Konto-ID",
+"speechFlowKeyId": "Key ID",
+"speechFlowKeySecret": "Key secret",
     "projectId": "Prosjekt-ID",
     "label": "Plateselskap",
     "noKeyNeeded": "(ingen nøkkel nødvendig)",

@@ -490,6 +490,8 @@
     "adding": "جارٍ الإضافة…",
     "selectProvider": "اختر مزود…",
     "accountId": "معرف الحساب",
+"speechFlowKeyId": "Key ID",
+"speechFlowKeySecret": "Key secret",
     "projectId": "معرّف المشروع",
     "label": "التسمية",
     "noKeyNeeded": "(لا حاجة للمفتاح)",

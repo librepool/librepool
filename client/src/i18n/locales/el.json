@@ -490,6 +490,8 @@
     "adding": "Προσθέτοντας...",
     "selectProvider": "Επιλέξτε έναν πάροχο...",
     "accountId": "Αναγνωριστικό λογαριασμού",
+"speechFlowKeyId": "Key ID",
+"speechFlowKeySecret": "Key secret",
     "projectId": "Αναγνωριστικό έργου",
     "label": "Ετικέτα",
     "noKeyNeeded": "(δεν χρειάζεται κλειδί)",

@@ -490,6 +490,8 @@
     "adding": "ਜੋੜ ਰਿਹਾ ਹੈ...",
     "selectProvider": "ਇੱਕ ਪ੍ਰਦਾਤਾ ਚੁਣੋ...",
     "accountId": "ਖਾਤਾ ID",
+"speechFlowKeyId": "Key ID",
+"speechFlowKeySecret": "Key secret",
     "projectId": "ਪ੍ਰੋਜੈਕਟ ID",
     "label": "ਲੇਬਲ",
     "noKeyNeeded": "(ਕੋਈ ਕੁੰਜੀ ਦੀ ਲੋੜ ਨਹੀਂ)",

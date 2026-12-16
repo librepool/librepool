@@ -205,7 +205,7 @@ export function EditKeyDialog({
           <div className="space-y-1.5">
             <div className="flex items-center justify-between gap-2">
               <Label className="text-xs" htmlFor="edit-key-value">
-                {speechFlow ? 'keySecret' : needsAccountId ? t('keys.apiToken') : t('keys.customApiKey')}
+                {speechFlow ? t('keys.speechFlowKeySecret') : needsAccountId ? t('keys.apiToken') : t('keys.customApiKey')}
               </Label>
               {!apiKey.keyless && (
                 <code className="font-mono text-[11px] text-muted-foreground">{apiKey.maskedKey}</code>
@@ -216,7 +216,7 @@ export function EditKeyDialog({
               <Input
                 value={accountId}
                 onChange={e => setAccountId(e.target.value)}
-                placeholder={speechFlow ? 'keyId' : t('keys.accountId')}
+                placeholder={speechFlow ? t('keys.speechFlowKeyId') : t('keys.accountId')}
                 className="font-mono text-xs"
                 aria-invalid={attempted && Boolean(credentialError)}
               />
@@ -227,7 +227,7 @@ export function EditKeyDialog({
               autoComplete="new-password"
               value={apiKeyValue}
               onChange={e => setApiKeyValue(e.target.value)}
-              placeholder={apiKey.keyless ? t('keys.keyOptionalPlaceholder') : (speechFlow ? 'keySecret' : needsAccountId ? t('keys.bearerTokenPlaceholder') : t('keys.pasteKeyPlaceholder'))}
+              placeholder={apiKey.keyless ? t('keys.keyOptionalPlaceholder') : (speechFlow ? t('keys.speechFlowKeySecret') : needsAccountId ? t('keys.bearerTokenPlaceholder') : t('keys.pasteKeyPlaceholder'))}
               className="font-mono text-xs"
               aria-invalid={attempted && Boolean(credentialError)}
             />

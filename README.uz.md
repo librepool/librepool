@@ -53,7 +53,7 @@ Bu tarjima ortda qolishi mumkin. Eng so'nggi ma'lumot uchun inglizcha README'ga 
 
 Ko‘plab AI provayderlari bepul tarif beradi. Alohida olganda har biri kichik, birgalikda esa foydali, ammo har birining o‘z SDK’si, cheklovlari va nosozliklari bor. LibrePool ularni kompyuteringizda ishlaydigan OpenAI bilan mos bitta endpoint ortiga jamlaydi.
 
-Yangi o‘rnatishda 15 ta provayderdan 108 ta model va 129 ta provayder uchun adapterlar bor. Qolgan modellar imzolangan katalog orqali kelishi rejalashtirilgan, u hali ishga tushirilmagan.
+Yangi o‘rnatishda 15 ta provayderdan 108 ta model va 129 ta provayder uchun adapterlar bor. Qolgan modellar api.librepool.com manzilidagi imzolangan katalog orqali keladi; router uni qat’iy belgilangan ochiq kalit bilan tekshiradi va kuniga ikki marta sinxronlaydi.
 
 LibrePool — Tashfeen Ahmed yaratgan [FreeLLMAPI](https://github.com/tashfeenahmed/freellmapi) loyihasining forki.
 
@@ -209,7 +209,7 @@ tekshiradi. PR'lar mamnuniyat bilan qabul qilinadi.
 
 ## Premium (jonli katalog)
 
-Premium hali mavjud emas. Router bepul va MIT litsenziyasida. Katalog xizmati ishlamayapti, shuning uchun modellar ro‘yxati ilova bilan keladi va ilova yangilanganda o‘zgaradi.
+Premium hali sotuvda yo‘q. Router bepul va MIT litsenziyasida. Imzolangan katalog xizmati api.librepool.com da ishlaydi va har bir o‘rnatish undan sinxronlanadi: bepul tarif oylik nusxani avtomatik oladi, Premium litsenziya esa uni bir necha kunda bir yangilaydi. Ikkala holatda ham modellar ro‘yxati ilovani yangilamasdan dolzarb bo‘lib qoladi.
 
 ## API'dan foydalanish
 

@@ -490,6 +490,8 @@
     "adding": "Nfi…",
     "selectProvider": "Yan olupese kan…",
     "accountId": "ID iroyin",
+"speechFlowKeyId": "Key ID",
+"speechFlowKeySecret": "Key secret",
     "projectId": "ID iṣẹ́",
     "label": "Aami",
     "noKeyNeeded": "(ko si bọtini nilo)",

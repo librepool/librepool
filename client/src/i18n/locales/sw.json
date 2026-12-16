@@ -490,6 +490,8 @@
     "adding": "Inaongeza...",
     "selectProvider": "Chagua mtoa huduma...",
     "accountId": "Kitambulisho cha Akaunti",
+"speechFlowKeyId": "Key ID",
+"speechFlowKeySecret": "Key secret",
     "projectId": "Kitambulisho cha mradi",
     "label": "Lebo",
     "noKeyNeeded": "(hakuna ufunguo unaohitajika)",

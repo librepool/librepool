@@ -490,6 +490,8 @@
     "adding": "Na-agbakwụnye…",
     "selectProvider": "Họrọ onye na-eweta…",
     "accountId": "NJ akaụntụ",
+"speechFlowKeyId": "Key ID",
+"speechFlowKeySecret": "Key secret",
     "projectId": "ID ọrụ",
     "label": "Labelụ",
     "noKeyNeeded": "(Ọ dịghị igodo achọrọ)",

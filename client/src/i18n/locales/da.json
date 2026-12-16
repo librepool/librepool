@@ -490,6 +490,8 @@
     "adding": "Tilføjer...",
     "selectProvider": "Vælg en udbyder...",
     "accountId": "Konto-ID",
+"speechFlowKeyId": "Key ID",
+"speechFlowKeySecret": "Key secret",
     "projectId": "Projekt-id",
     "label": "Label",
     "noKeyNeeded": "(ingen nøgle nødvendig)",

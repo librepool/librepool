@@ -490,6 +490,8 @@
     "adding": "Добавление…",
     "selectProvider": "Выберите провайдера…",
     "accountId": "Идентификатор аккаунта",
+"speechFlowKeyId": "Key ID",
+"speechFlowKeySecret": "Key secret",
     "projectId": "ID проекта",
     "label": "Этикетка",
     "noKeyNeeded": "(ключ не нужен)",

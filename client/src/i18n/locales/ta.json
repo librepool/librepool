@@ -490,6 +490,8 @@
     "adding": "சேர்க்கிறது…",
     "selectProvider": "வழங்குநரைத் தேர்ந்தெடு…",
     "accountId": "கணக்கு ஐடி",
+"speechFlowKeyId": "Key ID",
+"speechFlowKeySecret": "Key secret",
     "projectId": "திட்ட ID",
     "label": "லேபிள்",
     "noKeyNeeded": "(சாவி தேவையில்லை)",

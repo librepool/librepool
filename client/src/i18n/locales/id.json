@@ -490,6 +490,8 @@
     "adding": "Menambahkan…",
     "selectProvider": "Pilih penyedia…",
     "accountId": "ID Akun",
+"speechFlowKeyId": "Key ID",
+"speechFlowKeySecret": "Key secret",
     "projectId": "ID proyek",
     "label": "Label",
     "noKeyNeeded": "(tidak perlu kunci)",

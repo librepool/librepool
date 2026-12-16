@@ -490,6 +490,8 @@
     "adding": "ემატება…",
     "selectProvider": "აირჩიეთ პროვაიდერი…",
     "accountId": "ანგარიშის ID",
+"speechFlowKeyId": "Key ID",
+"speechFlowKeySecret": "Key secret",
     "projectId": "პროექტის ID",
     "label": "ლეიბლი",
     "noKeyNeeded": "(გასაღები არ არის საჭირო)",
