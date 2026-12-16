@@ -46,6 +46,45 @@ const english = JSON.parse(await readFile(path.join(localeDirectory, 'en.json'),
 const englishEntries = flatten(english)
 const englishKeys = new Set(englishEntries.keys())
 
+// Every literal t() key used in client/src must exist in en.json; a key
+// invented in code is invisible to translators and renders as its own name.
+// Tests use deliberately wrong keys, so they are skipped. Template literals
+// are dynamic by design: their static prefix must be a prefix of at least one
+// real key (t(`strategies.${axis.tKey}`)).
+const sourceRoot = path.resolve(localeDirectory, '..', '..', '..', 'src')
+
+async function sourceFiles(directory) {
+  const entries = await readdir(directory, { withFileTypes: true })
+  const files = []
+  for (const entry of entries) {
+    const entryPath = path.join(directory, entry.name)
+    if (entry.isDirectory()) files.push(...await sourceFiles(entryPath))
+    else if (/\.tsx?$/.test(entry.name) && !entry.name.endsWith('.test.ts') && !entry.name.endsWith('.test.tsx')) {
+      files.push(entryPath)
+    }
+  }
+  return files
+}
+
+for (const file of await sourceFiles(sourceRoot)) {
+  const text = await readFile(file, 'utf8')
+  const label = path.relative(sourceRoot, file)
+  for (const match of text.matchAll(/\bt\(\s*'([^']+)'/g)) {
+    const key = match[1]
+    // A literal ending in "." is a dynamic prefix (`t('agents.descriptions.' + id)`).
+    const known = key.endsWith('.')
+      ? [...englishKeys].some(real => real.startsWith(key))
+      : englishKeys.has(key)
+    if (!known) errors.push(`${label}: t("${key}") is not a key in en.json`)
+  }
+  for (const match of text.matchAll(/\bt\(\s*`([^`]*)`/g)) {
+    const prefix = match[1].split('${')[0]
+    if (prefix.includes('.') && ![...englishKeys].some(key => key.startsWith(prefix))) {
+      errors.push(`${label}: t(\`${prefix}...\`) no key in en.json starts with that prefix`)
+    }
+  }
+}
+
 for (const locale of actualLocales) {
   const dictionary = JSON.parse(
     await readFile(path.join(localeDirectory, `${locale}.json`), 'utf8'),

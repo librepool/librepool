@@ -80,7 +80,7 @@ export function WrappedDialog({
           </DialogTitle>
           <div className="flex items-center gap-2">
             <DialogClose
-              aria-label={t('common.close')}
+              aria-label={t('common.dismiss')}
               className="rounded-lg p-1 text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
             >
               <X className="size-4" />
