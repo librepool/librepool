@@ -147,7 +147,7 @@ describe('FreeModel personal BYOK setup', () => {
 })
 
 describe('JamAI project-scoped PAT', () => {
-  it('requires both fields, masks the PAT, and does not offer bulk paste', async () => {
+it('requires both fields, masks the PAT, and does not offer bulk paste', async () => {
     mount(<AddKeyForm onSuccess={onSuccess} initialPlatform="jamai" />)
     expect(container.textContent).toContain('Project ID')
     expect(container.textContent).toContain('(PAT)')
@@ -168,5 +168,47 @@ describe('JamAI project-scoped PAT', () => {
     await submit()
     expect(posted()).toEqual({ platform: 'jamai', key: 'proj_example:jamai_pat_example' })
     expect(onSuccess).toHaveBeenCalled()
+  })
+})
+
+  // #401: the "paste several" text is a list for one provider. Switching
+  // provider used to leave it in the single-key field, where Save stored
+  // "key1\nkey2" as one credential.
+describe('switching provider out of bulk paste (#401)', () => {
+  function choosePlatform(label: string) {
+    const trigger = container.querySelector<HTMLButtonElement>('button[aria-label="Platform"]')!
+    act(() => trigger.click())
+    const buttons = [...document.querySelectorAll<HTMLButtonElement>('button')]
+    const option = buttons.find(b => b.textContent?.trim() === label) ??
+      buttons.find(b => b.textContent?.includes(label))
+    if (!option) throw new Error('no option ' + label + ' in ' + buttons.map(b => b.textContent?.trim()).join(' / '))
+    act(() => option.click())
+  }
+
+  it('leaves several mode and does not carry the list into the single-key field', async () => {
+    mount(<AddKeyForm onSuccess={onSuccess} initialPlatform="groq" />)
+    const pasteSeveral = [...container.querySelectorAll<HTMLButtonElement>('button')]
+      .find(b => b.textContent?.trim() === 'Paste several')!
+    act(() => pasteSeveral.click())
+    const textarea = container.querySelector<HTMLTextAreaElement>('textarea')!
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(textarea, 'gsk_a\ngsk_b')
+      textarea.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+
+    choosePlatform('Cloudflare')
+
+    expect(container.querySelector('textarea')).toBeNull()
+    expect(keyInput().value).toBe('')
+    expect(container.textContent).toContain('Account ID')
+    await submit()
+    // Cloudflare needs the account id, so nothing posts from the key alone.
+    expect(posted()).toBeUndefined()
+
+    // Switching back to a bulk-capable provider does not restore the old text.
+    choosePlatform('Groq')
+    expect(container.querySelector('textarea')).toBeNull()
+    act(() => [...document.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.trim() === 'Paste several')!.click())
+    expect(container.querySelector<HTMLTextAreaElement>('textarea')!.value).toBe('')
   })
 })

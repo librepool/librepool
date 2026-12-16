@@ -200,6 +200,13 @@ export function AddKeyForm({ onSuccess, initialPlatform }: { onSuccess: (offer?:
             value={platform}
             options={platformOptions}
             onSelect={v => {
+              if (v !== platform) {
+                // A key or pasted list belongs to the provider it was typed
+                // for; carrying it across a switch stored the wrong secret
+                // (and in several mode, both keys as one credential).
+                setApiKey('')
+                setSeveral(false)
+              }
               if (v !== platform && (speechFlow || v === 'speechflow' || ['cloudinary', 'nyckel'].includes(platform) || ['cloudinary', 'nyckel'].includes(v))) { setApiKey(''); setAccountId('') }
               setPlatform(v as Platform)
             }}
