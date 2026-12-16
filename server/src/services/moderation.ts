@@ -16,7 +16,7 @@ import { getClientContext } from '../lib/client-context.js';
 import { decrypt } from '../lib/crypto.js';
 import { parseModelScope, scopeAllows } from '../lib/model-scope.js';
 import { proxyFetch } from '../lib/proxy.js';
-import { checkMonthlyBudget, secondsUntilNextMonth } from './key-budget.js';
+import { reserveMonthlyBudget, secondsUntilNextMonth } from './key-budget.js';
 import { noteBudgetAlerts } from './budget-alerts.js';
 import { markKeyHealthyFromRequest } from './health.js';
 
@@ -220,7 +220,11 @@ export async function runModerations(
     } catch {
       continue;
     }
-    if (!checkMonthlyBudget(row.keyId, 0).allowed) {
+    // Check-and-reserve, the same contract rerank/search/embeddings use: a
+    // bare check lets two concurrent moderations both pass on a nearly-spent
+    // cap, because neither settles a usage row until its call returns.
+    const reservation = reserveMonthlyBudget(row.keyId, 0);
+    if (!reservation.allowed) {
       budgetBlocked = true;
       continue;
     }
@@ -241,6 +245,8 @@ export async function runModerations(
       const e = err instanceof ModerationError ? err : new ModerationError(String(err?.message ?? err), 502);
       logModerationRequest(row, 'error', Date.now() - started, e.message.slice(0, 300));
       lastError = e;
+    } finally {
+      reservation.release();
     }
   }
 

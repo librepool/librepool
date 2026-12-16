@@ -220,6 +220,49 @@ describe('POST /v1/moderations route', () => {
       .toMatchObject({ status: 'healthy', last_healthy_at: expect.any(String) });
   });
 
+  // #396: the gate was a bare check, so two concurrent moderations both read
+  // the same settled usage and both reached the provider. The cap has to be
+  // reserved before dispatch, the way rerank/embeddings/search already do.
+  it('concurrent moderations cannot both spend the last request of a monthly cap', async () => {
+    const key = insertKey('openai');
+    getDb().prepare('UPDATE api_keys SET monthly_request_cap = 1 WHERE id = ?').run(key);
+
+    let release: () => void = () => {};
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const origFetch = global.fetch;
+    let upstreamCalls = 0;
+    vi.spyOn(global, 'fetch').mockImplementation(async (url: any, init?: any) => {
+      const urlStr = typeof url === 'string' ? url : url.toString();
+      if (urlStr.startsWith('http://127.0.0.1')) return origFetch(url, init);
+      upstreamCalls += 1;
+      await gate;
+      return new Response(JSON.stringify({ results: [{ flagged: false }] }), {
+        status: 200, headers: { 'content-type': 'application/json' },
+      });
+    });
+
+    const server = app.listen(0, '127.0.0.1');
+    if (!server.listening) await new Promise<void>(r => server.once('listening', () => r()));
+    const addr = server.address() as { port: number };
+    const send = () => fetch(`http://127.0.0.1:${addr.port}/v1/moderations`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${getUnifiedApiKey()}` },
+      body: JSON.stringify({ input: 'x' }),
+    });
+
+    const first = send();
+    await new Promise(r => setTimeout(r, 50)); // let the first request reserve
+    const second = await send();
+    release();
+    const firstRes = await first;
+    server.close();
+
+    expect(firstRes.status).toBe(200);
+    expect(second.status).toBe(429);
+    expect(Number(second.headers.get('retry-after'))).toBeGreaterThan(0);
+    expect(upstreamCalls).toBe(1);
+  });
+
   it('a key at its monthly cap is not used for moderation; the reply is 429 with Retry-After (#1158)', async () => {
     const key = insertKey('openai');
     getDb().prepare('UPDATE api_keys SET monthly_request_cap = 1 WHERE id = ?').run(key);
