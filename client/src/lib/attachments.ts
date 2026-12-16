@@ -99,7 +99,10 @@ export function fenceLanguage(name: string): string {
 // fence is widened past any run of backticks inside the file so pasted markdown
 // can't break out of it.
 export function inlineTextAttachment(name: string, text: string): string {
-  const longestRun = Math.max(0, ...[...text.matchAll(/`+/g)].map(m => m[0].length))
+  // A loop, not Math.max(...runs): a 512 KB file of alternating backtick and
+  // newline has 256k runs, past V8's argument limit (#384).
+  let longestRun = 0
+  for (const match of text.matchAll(/`+/g)) longestRun = Math.max(longestRun, match[0].length)
   const fence = '`'.repeat(Math.max(3, longestRun + 1))
   return `${name}:\n${fence}${fenceLanguage(name)}\n${text.replace(/\s+$/, '')}\n${fence}`
 }

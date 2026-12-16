@@ -58,6 +58,14 @@ describe('fitWithin', () => {
 })
 
 describe('inlineTextAttachment', () => {
+  it('widens the fence for a 512 KB file with many backtick runs (#384)', () => {
+    // 256,000 runs of one backtick: past V8's argument limit for a spread.
+    const inline = inlineTextAttachment('big.txt', '`\n'.repeat(256_000))
+    // One-backtick runs: the fence stays the default three backticks.
+    expect(inline.startsWith('big.txt:\n```')).toBe(true)
+    expect(inline.length).toBeGreaterThan(512_000)
+  })
+
   it('labels the block with the filename and a language hint', () => {
     expect(fenceLanguage('rows.csv')).toBe('csv')
     expect(inlineTextAttachment('rows.csv', 'a,b\n1,2')).toBe('rows.csv:\n```csv\na,b\n1,2\n```')
