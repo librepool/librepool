@@ -161,6 +161,20 @@ test('updateBySubscription patches status/expiry/cancel flag and audits', () => 
   assert.equal(auditEvents(file).length, 2);
 });
 
+test('updateBySubscription audits update, not activate, when status is unchanged', () => {
+  const { store, file } = tmpStore();
+  const { record } = store.issue({ stripeCustomerId: 'cus_10', stripeSubscriptionId: 'sub_10' });
+  assert.equal(store.findByStripeSubscriptionId('sub_10')!.status, 'active');
+  assert.equal(store.updateBySubscription('sub_10', { status: 'active', cancelAtPeriodEnd: true }), true);
+  let events = auditEvents(file).filter((e) => e.key_hash === record.keyHash);
+  assert.deepEqual(events.map((e) => e.event), ['issue', 'update']);
+  assert.equal(store.findByStripeSubscriptionId('sub_10')!.cancelAtPeriodEnd, true);
+  // A real status transition still audits the transition event.
+  assert.equal(store.updateBySubscription('sub_10', { status: 'canceled' }), true);
+  events = auditEvents(file).filter((e) => e.key_hash === record.keyHash);
+  assert.deepEqual(events.map((e) => e.event), ['issue', 'update', 'cancel']);
+});
+
 test('size counts stored licenses', () => {
   const { store } = tmpStore();
   assert.equal(store.size, 0);
