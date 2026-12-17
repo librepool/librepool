@@ -37,6 +37,17 @@ describe('resolveLaunchModel', () => {
       .toThrow(/fast-coder/);
   });
 
+  it('points at a command that exists when the id is unknown', () => {
+    let message = '';
+    try {
+      resolveLaunchModel('no-such-model', AVAILABLE, FULL);
+    } catch (error) {
+      message = (error as Error).message;
+    }
+    expect(message).toContain('/v1/models');
+    expect(message).not.toContain('list-models');
+  });
+
   it('reports an available model as available', () => {
     expect(resolveLaunchModel('fast-coder', AVAILABLE, FULL))
       .toMatchObject({ id: 'fast-coder', unavailable: false, contextWindow: 131072 });
