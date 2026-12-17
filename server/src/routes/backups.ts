@@ -10,6 +10,7 @@ import {
   listBackups,
   listTables,
   readBackupSchedule,
+  SCHEDULE_TIME_PATTERN,
   restoreBackup,
   writeBackupSchedule,
   type BackupSchedule,
@@ -23,7 +24,7 @@ const createSchema = z.object({
 
 const scheduleSchema = z.object({
   enabled: z.boolean(),
-  time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'time must be HH:mm'),
+  time: z.string().regex(SCHEDULE_TIME_PATTERN, 'time must be HH:mm'),
   intervalDays: z.number().int().min(1).max(365),
   backupPath: z.string().max(2000),
 }).strict();

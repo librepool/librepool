@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { getDb, getSetting, initDb, setSetting } from '../../db/index.js';
 import { NodeScheduler } from '../../lib/scheduler.js';
-import { startBackupScheduler, writeBackupSchedule } from '../../services/backups.js';
+import { readBackupSchedule, startBackupScheduler, writeBackupSchedule } from '../../services/backups.js';
 
 // #1888: the scheduler compared the configured HH:MM to local time but stamped
 // backup_last_run_day with the UTC date, so a non-UTC host ran at the local
@@ -60,6 +60,32 @@ function stepLocalDays(days: number): { runs: string[]; lastRunDay: string | und
   }
   return { runs: scheduledRuns(), lastRunDay: getSetting(LAST_RUN_SETTING) };
 }
+
+// #508: a hand-edited schedule never passed the route's strict HH:mm check, and
+// the reader used a shape-only one — so "99:99" sorted above every real clock
+// time and fired on the first tick instead of falling back to 03:00.
+describe('readBackupSchedule refuses times the route would reject (#508)', () => {
+  beforeAll(() => {
+    process.env.ENCRYPTION_KEY = '0'.repeat(64);
+    initDb(':memory:');
+  });
+
+  const store = (time: string) => setSetting('backup_schedule', JSON.stringify({ enabled: true, time, intervalDays: 1, backupPath: '' }));
+
+  it('falls back to the default time for impossible values', () => {
+    for (const bad of ['99:99', '25:00', '12:60', '7:30']) {
+      store(bad);
+      // '03:00' is DEFAULT_SCHEDULE.time; spelled out so this case depends
+      // only on readBackupSchedule's behaviour.
+      expect(readBackupSchedule().time, bad).toBe('03:00');
+    }
+  });
+
+  it('keeps a valid time', () => {
+    store('07:30');
+    expect(readBackupSchedule().time).toBe('07:30');
+  });
+});
 
 describe('backup scheduler local day (#1888)', () => {
   let dataDir = '';
