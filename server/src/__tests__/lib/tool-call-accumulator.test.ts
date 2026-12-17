@@ -182,6 +182,17 @@ describe('ToolCallAccumulator (#2149)', () => {
     expect(acc.entries().map(c => c.args)).toEqual(['{"path":"a"}', '{"path":"b"}', '{"path":"c"}']);
   });
 
+  it('keeps synthetic keys disjoint from a provider index at the synthetic base (#482)', () => {
+    const acc = new ToolCallAccumulator();
+    acc.add({ index: 1_000_000, id: 'a', function: { name: 'read', arguments: '{"path":"a"}' } });
+    acc.add({ id: 'b', function: { name: 'write', arguments: '{"path":"b"}' } });
+
+    const calls = acc.entries();
+    expect(calls).toHaveLength(2);
+    expect(calls.map(c => c.name)).toEqual(['read', 'write']);
+    expect(calls.map(c => c.args)).toEqual(['{"path":"a"}', '{"path":"b"}']);
+  });
+
   it('returns the call each entry was routed to', () => {
     const acc = new ToolCallAccumulator();
     const a = acc.add({ index: 0, id: 'a', function: { name: 'f', arguments: '' } });

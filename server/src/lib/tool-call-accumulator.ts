@@ -48,6 +48,13 @@ export class ToolCallAccumulator {
   private nextSyntheticKey = 1_000_000;
   private lastOpenKey: number | null = null;
 
+  /** Next synthetic key not already claimed by a provider index (#482). */
+  private allocSyntheticKey(): number {
+    let key = this.nextSyntheticKey++;
+    while (this.accs.has(key)) key = this.nextSyntheticKey++;
+    return key;
+  }
+
   /** True once any tool_call delta frame arrived. */
   sawDeltas = false;
 
@@ -91,7 +98,7 @@ export class ToolCallAccumulator {
     // fragment (providers that mint a new id per chunk), not a new call.
     const freshIdStartsCall = hasId && (idx != null || this.lastOpenKey == null);
     if (key == null && (name || freshIdStartsCall)) {
-      key = idx != null && !this.accs.has(idx) ? idx : this.nextSyntheticKey++;
+      key = idx != null && !this.accs.has(idx) ? idx : this.allocSyntheticKey();
       if (hasId) this.idKey.set(tc.id!, key);
     }
     if (key == null) key = idx ?? this.lastOpenKey ?? 0;
