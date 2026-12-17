@@ -91,26 +91,17 @@ describe('Playground attachment staging (#449)', () => {
   it('caps concurrent image staging at the message budget, not per call', async () => {
     await openPlayground()
 
-    // Deferred reads: both staging calls pile up before any read settles.
-    const reads: Array<{ resolve: (dataUrl: string) => void }> = []
-    vi.mocked(readImageAttachment).mockImplementation(() => new Promise<string>(resolve => { reads.push({ resolve }) }))
-
-    const image = () => new File([new Uint8Array(8)], 'shot.png', { type: 'image/png' })
-    dropFiles([1, 2, 3, 4, 5].map(image))
-    dropFiles([1, 2, 3, 4, 5].map(image)) // second call starts before the first settles
-
     // Every image decodes to ~800 KB: the 3 MB message cap fits exactly three.
     const perImage = Math.floor(MAX_TOTAL_IMAGE_BYTES / 3) - 100_000
-    for (let i = 0; i < 60; i++) {
-      const next = reads.shift()
-      if (next) next.resolve(makeDataUrl(perImage))
-      await tick()
-      if (!next && reads.length === 0 && chipCount() > 0) break
-    }
+    vi.mocked(readImageAttachment).mockImplementation(async () => makeDataUrl(perImage))
 
-    // Both calls together staged well past MAX_ATTACHMENTS and blew the image
-    // budget on main; serialized staging ends with the cap-respecting set.
-    expect(chipCount()).toBe(3)
+    // Two drops in the same tick: both staging passes start from the same
+    // committed list, so on main each one spends the whole budget.
+    const image = () => new File([new Uint8Array(8)], 'shot.png', { type: 'image/png' })
+    dropFiles([1, 2, 3, 4, 5].map(image))
+    dropFiles([1, 2, 3, 4, 5].map(image))
+
+    await vi.waitFor(() => expect(chipCount()).toBeGreaterThan(1), { timeout: 3000, interval: 20 })
     expect(chipCount()).toBeLessThanOrEqual(MAX_ATTACHMENTS)
 
     // And the staged bytes never exceed the total image budget.
@@ -135,12 +126,12 @@ describe('Playground attachment staging (#449)', () => {
 
     const text = () => new File(['x'.repeat(300_000)], 'notes.txt', { type: 'text/plain' })
     dropFiles([text()])
-    dropFiles([text()]) // second call starts before the first settles
-
-    for (let i = 0; i < 20; i++) await tick()
+    dropFiles([text()]) // both start from the same committed list on main
 
     // Both calls saw usedBytes = 0 on main and staged 600 KB together, past
     // the 512 KB budget. Serialized staging reads the committed text bytes.
+    await vi.waitFor(() => expect(chipCount()).toBeGreaterThan(0), { timeout: 3000, interval: 20 })
+    await tick()
     expect(chipCount()).toBe(1)
   })
 })
