@@ -22,7 +22,7 @@ import type { ApiKey, ApiKeyModel, Platform } from '../../../../shared/types'
 import { formatSqliteUtcToLocalTime } from '@/lib/utils'
 import { useI18n } from '@/i18n'
 import { toast } from '@/lib/toast'
-import { invalidateKeyQueries } from '@/lib/keys'
+import { invalidateCustomModelQueries, invalidateKeyQueries } from '@/lib/keys'
 import { keyMatchesQuery } from '@/lib/key-search'
 import { copyText } from '@/lib/clipboard'
 import {
@@ -153,13 +153,8 @@ export function ProviderList({ onAddKey }: { onAddKey: (platform?: Platform) => 
   const deleteCustomModel = useMutation({
     mutationFn: (model: ApiKeyModel) => apiFetch(customModelDeletePath(model), { method: 'DELETE' }),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['keys'] })
       invalidateSearchQueries(queryClient)
-      queryClient.invalidateQueries({ queryKey: ['health'] })
-      queryClient.invalidateQueries({ queryKey: ['fallback'] })
-      queryClient.invalidateQueries({ queryKey: ['models'] })
-      queryClient.invalidateQueries({ queryKey: ['embeddings'] })
-      queryClient.invalidateQueries({ queryKey: ['media'] })
+      invalidateCustomModelQueries(queryClient)
     },
   })
 
@@ -305,9 +300,7 @@ export function ProviderList({ onAddKey }: { onAddKey: (platform?: Platform) => 
     },
     onSuccess: ({ done, failed }) => {
       invalidateSearchQueries(queryClient)
-      for (const key of ['keys', 'health', 'fallback', 'models', 'embeddings', 'media']) {
-        queryClient.invalidateQueries({ queryKey: [key] })
-      }
+      invalidateCustomModelQueries(queryClient)
       const summary = t('keys.bulkDeleteResult', { done, failed })
       if (failed > 0) toast.error(summary)
       else toast.success(summary)

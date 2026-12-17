@@ -9,3 +9,10 @@ const KEY_SET_QUERIES = ['keys', 'health', 'fallback', 'keys-providers', 'keyles
 export function invalidateKeyQueries(client: QueryClient): void {
   for (const queryKey of KEY_SET_QUERIES) void client.invalidateQueries({ queryKey: [queryKey] })
 }
+// Every query a custom-model add/delete can change. Kept together so the
+// Decision page's model list (#468) cannot be forgotten by one mutation.
+const CUSTOM_MODEL_QUERIES = ['keys', 'health', 'fallback', 'models', 'embeddings', 'media', 'decision-models'] as const
+
+export function invalidateCustomModelQueries(client: QueryClient): void {
+  for (const queryKey of CUSTOM_MODEL_QUERIES) void client.invalidateQueries({ queryKey: [queryKey] })
+}
