@@ -335,7 +335,9 @@ export class LicenseStore {
       values.push(patch.expiresAt);
     }
     if (sets.length === 0) return true;
-    const event: LicenseEventName = patch.status !== undefined ? statusToEvent(patch.status) : 'update';
+    const event: LicenseEventName = patch.status !== undefined && patch.status !== rec.status
+      ? statusToEvent(patch.status)
+      : 'update';
     this.inTransaction(() => {
       this.db
         .prepare(`UPDATE licenses SET ${sets.join(', ')} WHERE key_hash = ?`)
