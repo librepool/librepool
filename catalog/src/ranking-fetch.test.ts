@@ -839,6 +839,27 @@ test('BenchLM client: Free-tier 403 restarts at 25-row pages within the window',
   assert.equal(loadBudget(budgetPath, NOW_MS).benchlm.used, 3);
 });
 
+test('BenchLM client: Free-tier restart is not partial when the full listing fits the window', async () => {
+  const dir = tmpDir();
+  const budgetPath = path.join(dir, 'budget.json');
+  const fetchFn: FetchFn = (async (url: string) => {
+    if (url.includes('limit=100')) {
+      return stubResponse(403, { code: 'data_pro_required', rowsPerRead: 25, rowWindow: 100, total: 30 });
+    }
+    const offset = Number(/offset=(\d+)/.exec(url)?.[1] ?? 0);
+    const count = offset === 0 ? 25 : 5;
+    const items = Array.from({ length: count }, (_, i) => ({
+      slug: i === 0 ? 'llama-3-3-70b-versatile' : `model-${offset + i}`,
+      name: i === 0 ? 'Llama 3.3 70B Instruct' : `Model ${offset + i}`,
+      score: 70,
+    }));
+    return stubResponse(200, { items, pagination: { total: 30, ...(offset === 0 ? { nextOffset: 25 } : {}) } });
+  }) as FetchFn;
+  const r = await fetchBenchlm('k', TEST_MAP, { fetchFn, budgetPath, cachePath: path.join(dir, 'c.json'), nowMs: NOW_MS });
+  assert.equal(r.partial, false);
+  assert.equal(r.scores.get('groq:llama-3.3-70b-versatile')?.benchlm, 70);
+});
+
 test('BenchLM client: Free window overflow mid-pagination keeps the rows already fetched', async () => {
   const dir = tmpDir();
   const fetchFn: FetchFn = (async (url: string) => {
