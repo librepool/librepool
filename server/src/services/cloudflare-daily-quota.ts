@@ -65,9 +65,17 @@ export function benchCloudflareAccountId(account: string, durationMs: number, so
   }).map(k => k.id);
   if (keyIds.length === 0) return 0;
 
-  const models = db.prepare(
-    "SELECT model_id FROM models WHERE platform = 'cloudflare' AND enabled = 1",
-  ).all() as { model_id: string }[];
+  // Every modality draws on the same daily neuron pool, but each lives in its
+  // own table: chat rows in `models`, embeddings in `embedding_models`, and
+  // image / video / audio / decision rows in `media_models`. A chat-only list
+  // left those routes walking into the same wall all day (#456).
+  const models = db.prepare(`
+    SELECT model_id FROM models WHERE platform = 'cloudflare' AND enabled = 1
+    UNION
+    SELECT model_id FROM embedding_models WHERE platform = 'cloudflare' AND enabled = 1
+    UNION
+    SELECT model_id FROM media_models WHERE platform = 'cloudflare' AND enabled = 1
+  `).all() as { model_id: string }[];
 
   let benched = 0;
   for (const keyId of keyIds) {
@@ -77,4 +85,34 @@ export function benchCloudflareAccountId(account: string, durationMs: number, so
     }
   }
   return benched;
+}
+
+/**
+ * Milliseconds until the next UTC midnight — when Cloudflare's daily free
+ * allowance refills.
+ */
+export function msUntilUtcMidnight(now = Date.now()): number {
+  const d = new Date(now);
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1) - now;
+}
+
+/**
+ * Bench the whole Cloudflare account after a NON-CHAT route's upstream 429
+ * (#456). Chat reaches the account-wide bench through
+ * applyCooldownForError -> benchCloudflareAccount; embeddings, decision and
+ * media only benched their own model+key, so they kept offering Cloudflare
+ * routes all day against an account whose daily allowance was already spent.
+ *
+ * A daily-neurons 429 always ends at UTC midnight, so that is the bench — the
+ * same boundary cooldownDecisionForError picks for a chat route.
+ */
+export function benchCloudflareAccountForDailyQuota(
+  apiKey: string | null | undefined,
+  err: { status?: number; message?: string } | null | undefined,
+): number {
+  if (typeof apiKey !== 'string') return 0;
+  if (!isCloudflareNeuronsExhausted(err)) return 0;
+  const account = cloudflareAccountId(apiKey);
+  if (!account) return 0;
+  return benchCloudflareAccountId(account, msUntilUtcMidnight(), 'authoritative');
 }

@@ -1,5 +1,5 @@
 import { getDb } from '../db/index.js';
-import { cloudflareAccountId, benchCloudflareAccountId } from './cloudflare-daily-quota.js';
+import { cloudflareAccountId, benchCloudflareAccountId, msUntilUtcMidnight } from './cloudflare-daily-quota.js';
 
 // Cloudflare Workers AI: keep the free neurons free.
 //
@@ -165,11 +165,6 @@ export function getCloudflareDailyNeuronCap(): number | null {
 
 function utcDay(now: number): string {
   return new Date(now).toISOString().slice(0, 10);
-}
-
-export function msUntilUtcMidnight(now = Date.now()): number {
-  const d = new Date(now);
-  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1) - now;
 }
 
 // ── Ledger ──────────────────────────────────────────────────────────────────

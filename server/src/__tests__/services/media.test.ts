@@ -318,6 +318,23 @@ describe('media service', () => {
       expect(JSON.parse(String(init.body))).toEqual({ prompt: 'x' });
     });
 
+    // #456: an image call that spends the account's daily neurons must bench
+    // the account's chat and embedding rows with it.
+    it('a daily-neurons 429 on an image call benches the whole account', async () => {
+      addMedia('cloudflare', '@cf/black-forest-labs/flux-1-schnell', 'image');
+      addKey('cloudflare', 'acct-neurons:token456');
+      const db = getDb();
+      const keyId = (db.prepare("SELECT id FROM api_keys WHERE platform = 'cloudflare'").get() as { id: number }).id;
+      const chatModel = (db.prepare("SELECT model_id FROM models WHERE platform = 'cloudflare' AND enabled = 1").get() as { model_id: string }).model_id;
+      globalThis.fetch = vi.fn(async () => new Response(
+        JSON.stringify({ errors: [{ message: 'you have used up your daily free allocation of 10,000 neurons' }] }), { status: 429 },
+      )) as any;
+
+      await runImageGeneration('@cf/black-forest-labs/flux-1-schnell', { prompt: 'x' }).catch(() => {});
+
+      expect(isOnCooldown('cloudflare', chatModel, keyId)).toBe(true);
+    });
+
     it('Cloudflare: requestStyle multipart sends form-data (FLUX.2 rejects JSON)', async () => {
       addMedia('cloudflare', '@cf/black-forest-labs/flux-2-klein-4b', 'image', 1, null,
         JSON.stringify({ requestStyle: 'multipart' }));

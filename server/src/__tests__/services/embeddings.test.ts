@@ -3,7 +3,7 @@ import type { MockedFunction } from 'vitest';
 import { initDb, getDb } from '../../db/index.js';
 import { encrypt } from '../../lib/crypto.js';
 import { resolveFamily, getDefaultFamily, runEmbeddings } from '../../services/embeddings.js';
-import { clearCooldownsForKey, setCooldown } from '../../services/ratelimit.js';
+import { clearCooldownsForKey, isOnCooldown, setCooldown } from '../../services/ratelimit.js';
 import { stubPublicDns } from '../helpers/dns.js';
 
 // Fake relay hosts must resolve for the URL guard (#1875).
@@ -358,6 +358,21 @@ describe('embeddings service', () => {
       expect(String(fetchMock.mock.calls[0][0])).toContain('/accounts/acct-123/ai/v1/embeddings');
       const headers = (fetchMock.mock.calls[0][1] as RequestInit).headers as Record<string, string>;
       expect(headers.Authorization).toBe('Bearer cf-token-xyz');
+    });
+
+    // #456: Workers AI's daily neuron pool is per ACCOUNT. An exhausted one
+    // reached from the embeddings route must bench the account's chat rows too,
+    // or chat keeps walking the same spent account all day.
+    it('a daily-neurons 429 benches the account\'s chat rows, not just this embedding', async () => {
+      addKey('cloudflare', 'acct-neurons:cf-token-xyz');
+      const db = getDb();
+      const keyId = (db.prepare("SELECT id FROM api_keys WHERE platform = 'cloudflare'").get() as { id: number }).id;
+      const chatModel = (db.prepare("SELECT model_id FROM models WHERE platform = 'cloudflare' AND enabled = 1").get() as { model_id: string }).model_id;
+      mockFetch(async () => new Response(JSON.stringify({ errors: [{ message: 'you have used up your daily free allocation of 10,000 neurons' }] }), { status: 429 }));
+
+      await runEmbeddings('embeddinggemma-300m', ['hello']).catch(() => {});
+
+      expect(isOnCooldown('cloudflare', chatModel, keyId)).toBe(true);
     });
 
     it('normalizes hugging face feature-extraction output', async () => {

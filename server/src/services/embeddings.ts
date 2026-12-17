@@ -24,6 +24,7 @@ import { meterCloudflare, roughTokens } from './cloudflare-neurons.js';
 import { proxyFetch } from '../lib/proxy.js';
 import { bearerAuthHeader } from '../lib/credential.js';
 import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
+import { benchCloudflareAccountForDailyQuota } from './cloudflare-daily-quota.js';
 import { markKeyHealthyFromRequest } from './health.js';
 import { customEndpointKeyIds } from './custom-endpoint.js';
 import type { Db } from '../db/types.js';
@@ -920,6 +921,10 @@ export async function runEmbeddings(model: string | undefined, inputs: string[],
         if (row.platform === 'custom' && e.status === 429) {
           setCooldown(row.platform, row.model_id, credential.id, e.retryAfterMs);
         }
+        // Workers AI's daily neuron pool is per ACCOUNT and embeddings draw on
+        // it too: an exhausted one has to bench the account's chat and media
+        // routes as well (#456).
+        if (row.platform === 'cloudflare') benchCloudflareAccountForDailyQuota(credential.key, e);
         lastError = e;
         hints.record(e.status, e.retryAfterMs);
         if (![401, 402, 403, 429].includes(e.status)) break;

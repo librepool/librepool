@@ -3,7 +3,7 @@ import type { Express } from 'express';
 import { createApp } from '../../app.js';
 import { initDb, getDb, getUnifiedApiKey } from '../../db/index.js';
 import { encrypt } from '../../lib/crypto.js';
-import { benchCloudflareAccount, cloudflareAccountId, isCloudflareNeuronsExhausted } from '../../services/cloudflare-daily-quota.js';
+import { benchCloudflareAccount, benchCloudflareAccountForDailyQuota, cloudflareAccountId, isCloudflareNeuronsExhausted } from '../../services/cloudflare-daily-quota.js';
 import { clearCooldownsForKey, getActiveCooldownsForKeys, isOnCooldown, clearAllCooldowns } from '../../services/ratelimit.js';
 
 // Cloudflare Workers AI's free 10K neurons/day is shared by every model and
@@ -22,9 +22,16 @@ function insertKey(value: string): number {
   ).run(encrypted, iv, authTag).lastInsertRowid);
 }
 
+/** Every enabled Cloudflare model id the bench is expected to cover: chat,
+ *  embeddings and media rows all draw on the same daily neuron pool (#456). */
 function cloudflareModels(): string[] {
-  return (getDb().prepare("SELECT model_id FROM models WHERE platform = 'cloudflare' AND enabled = 1").all() as { model_id: string }[])
-    .map(r => r.model_id);
+  return (getDb().prepare(`
+    SELECT model_id FROM models WHERE platform = 'cloudflare' AND enabled = 1
+    UNION
+    SELECT model_id FROM embedding_models WHERE platform = 'cloudflare' AND enabled = 1
+    UNION
+    SELECT model_id FROM media_models WHERE platform = 'cloudflare' AND enabled = 1
+  `).all() as { model_id: string }[]).map(r => r.model_id);
 }
 
 beforeAll(() => {
@@ -34,6 +41,8 @@ beforeAll(() => {
 
 beforeEach(() => {
   getDb().prepare("DELETE FROM api_keys WHERE platform = 'cloudflare'").run();
+  getDb().prepare("DELETE FROM embedding_models WHERE platform = 'cloudflare'").run();
+  getDb().prepare("DELETE FROM media_models WHERE platform = 'cloudflare'").run();
   clearAllCooldowns();
 });
 
@@ -65,6 +74,44 @@ describe('Cloudflare shared daily neurons allowance', () => {
       expect(isOnCooldown('cloudflare', m, a2)).toBe(true);
       expect(isOnCooldown('cloudflare', m, b1)).toBe(false);
     }
+  });
+
+  // #456: the account's embeddings and image/video/audio/decision rows live in
+  // their own tables, and they draw on the same daily neurons pool.
+  it('benches the account\'s embedding and media rows too, not just chat', () => {
+    const a1 = insertKey('account-a:token-one');
+    const db = getDb();
+    db.prepare("DELETE FROM embedding_models WHERE platform = 'cloudflare'").run();
+    db.prepare("DELETE FROM media_models WHERE platform = 'cloudflare'").run();
+    db.prepare(`INSERT INTO embedding_models (family, platform, model_id, display_name, dimensions, priority, enabled, quota_label)
+      VALUES ('cf-test', 'cloudflare', '@cf/baai/bge-base-en-v1.5', 'BGE Base', 768, 1, 1, '')`).run();
+    db.prepare(`INSERT INTO media_models (platform, model_id, display_name, modality, priority, enabled, quota_label, endpoint_scope)
+      VALUES ('cloudflare', '@cf/black-forest-labs/flux-1-schnell', 'FLUX schnell', 'image', 0, 1, '', '')`).run();
+
+    benchCloudflareAccount('account-a:token-one', DAILY, HOUR, 'authoritative');
+
+    expect(isOnCooldown('cloudflare', '@cf/baai/bge-base-en-v1.5', a1)).toBe(true);
+    expect(isOnCooldown('cloudflare', '@cf/black-forest-labs/flux-1-schnell', a1)).toBe(true);
+    // The chat rows are still covered.
+    for (const m of cloudflareModels()) expect(isOnCooldown('cloudflare', m, a1)).toBe(true);
+  });
+
+  it('a non-chat 429 benches the account until UTC midnight', () => {
+    const a1 = insertKey('account-a:token-one');
+    const before = Date.now();
+    const written = benchCloudflareAccountForDailyQuota('account-a:token-one', DAILY);
+    expect(written).toBeGreaterThan(0);
+
+    const active = getActiveCooldownsForKeys([a1]).get(a1) ?? [];
+    const midnight = Date.UTC(new Date(before).getUTCFullYear(), new Date(before).getUTCMonth(), new Date(before).getUTCDate() + 1);
+    for (const c of active) {
+      expect(c.expiresAtMs).toBeLessThanOrEqual(midnight + 1000);
+      expect(c.expiresAtMs).toBeGreaterThan(before);
+    }
+    // Not a neurons verdict / no account id -> no bench.
+    expect(benchCloudflareAccountForDailyQuota('account-a:token-one', { status: 429, message: 'Too Many Requests' })).toBe(0);
+    expect(benchCloudflareAccountForDailyQuota('no-separator', DAILY)).toBe(0);
+    expect(benchCloudflareAccountForDailyQuota(undefined, DAILY)).toBe(0);
   });
 
   it('ignores transient 429s and other errors', () => {

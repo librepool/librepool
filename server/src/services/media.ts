@@ -42,6 +42,7 @@ import { FreeTtsMediaError, freeTtsSpeech } from './media-freetts.js';
 import { VoiceGatewayMediaError, voiceGatewaySpeech, cartesiaTranscription } from './media-voice-gateways.js';
 import { cpuCanRunSharp } from '../lib/image-normalize.js';
 import { meterCloudflare, type CloudflareNeuronCapError } from './cloudflare-neurons.js';
+import { benchCloudflareAccountForDailyQuota } from './cloudflare-daily-quota.js';
 
 /** Platforms with a media adapter below. catalog-sync gates media rows on this
  *  (decoupled from the chat provider registry — e.g. SiliconFlow is media-only). */
@@ -1699,6 +1700,10 @@ export async function runImageGeneration(
         if ((row.platform === 'custom' || row.platform === 'apify') && e.status === 429 && credential.id != null) {
           setCooldown(row.platform, row.model_id, credential.id, e.retryAfterMs);
         }
+        // A spent Workers AI daily neuron pool is per ACCOUNT, and image
+        // generation draws on it: bench the account's chat / embedding routes
+        // with this one (#456).
+        if (row.platform === 'cloudflare') benchCloudflareAccountForDailyQuota(credential.key, e);
         lastError = e;
         hints.record(e.status, e.retryAfterMs);
         if (row.platform === 'aihorde') {
@@ -1749,6 +1754,7 @@ export async function runVideoGeneration(
       const e = err instanceof MediaError ? err : new MediaError(String(err?.message ?? err), 502);
       logMedia(row, credential.id, 'error', Date.now() - started, e.message.slice(0, 300));
       if (e.status === 429 && credential.id != null) setCooldown(row.platform, row.model_id, credential.id);
+      if (row.platform === 'cloudflare') benchCloudflareAccountForDailyQuota(credential.key, e);
       lastError = e;
       hints.record(e.status, e.retryAfterMs);
       // A caller that hung up gets no second generation charged to its account.
@@ -2283,6 +2289,7 @@ export async function runSpeech(model: string | undefined, params: SpeechParams)
         if (['custom', 'freetts', 'typecast', 'cartesia'].includes(row.platform) && e.status === 429 && credential.id != null) {
           setCooldown(row.platform, row.model_id, credential.id, e.retryAfterMs);
         }
+        if (row.platform === 'cloudflare') benchCloudflareAccountForDailyQuota(credential.key, e);
         lastError = e;
         hints.record(e.status, e.retryAfterMs);
         if (![401, 402, 403, 429].includes(e.status)) break;

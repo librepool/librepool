@@ -19,6 +19,7 @@ import { reserveProviderCredential, type ReservedProviderCredential } from './pr
 import { customEndpointKeyIds } from './custom-endpoint.js';
 import { meterCloudflare, roughTokens, type CloudflareNeuronCapError } from './cloudflare-neurons.js';
 import { isOnCooldown, setCooldown } from './ratelimit.js';
+import { benchCloudflareAccountForDailyQuota } from './cloudflare-daily-quota.js';
 import { markKeyHealthyFromRequest } from './health.js';
 
 // Decision models over the key pool.
@@ -1080,6 +1081,10 @@ export async function runDecision(body: DecisionRequest | ExtractionRequest, opt
         const e = err instanceof DecisionError ? err : new DecisionError(String(err?.message ?? err), 502);
         logDecision(row, credential.id, 'error', Date.now() - started, questionCount, 0, clientAgent, e.message.slice(0, 300));
         coolDown(row, credential.id, e);
+        // A spent Workers AI daily neuron pool is per ACCOUNT, and decision
+        // calls draw on it: bench the account's chat / embedding / media routes
+        // with this one (#456).
+        if (row.platform === 'cloudflare') benchCloudflareAccountForDailyQuota(credential.key, e);
         // A verified configuration that now answers in the wrong format (the
         // server was swapped or reconfigured) goes back to being probed.
         if (row.platform === 'custom' && credential.baseUrl && e.code === DECISION_FORMAT_MISMATCH) {
