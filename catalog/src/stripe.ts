@@ -124,6 +124,16 @@ export function stripeIsConfigured(config: StripeConfig): boolean {
   return Boolean(config.secretKey && config.priceId && config.webhookSecret);
 }
 
+/** Checkout needs the secret key and a price to sell, but not the webhook secret. */
+export function stripeCheckoutConfigured(config: StripeConfig): boolean {
+  return Boolean(config.secretKey && config.priceId);
+}
+
+/** Billing Portal needs only the secret key to open a session for a customer. */
+export function stripePortalConfigured(config: StripeConfig): boolean {
+  return Boolean(config.secretKey);
+}
+
 export const STRIPE_NOT_CONFIGURED = {
   error: 'stripe_not_configured',
   detail: 'Stripe is not wired for this feed service yet (STRIPE_SECRET_KEY / STRIPE_PRICE_ID / STRIPE_WEBHOOK_SECRET are unset). License keys cannot be purchased until checkout is configured — see catalog/README.md.',
@@ -272,7 +282,7 @@ export async function createCheckoutSession(
   config: StripeConfig,
   opts: { email?: string } = {},
 ): Promise<WebhookResult> {
-  if (!stripeIsConfigured(config)) {
+  if (!stripeCheckoutConfigured(config)) {
     return { status: 501, body: { ...STRIPE_NOT_CONFIGURED } };
   }
   if (!client) {
@@ -329,7 +339,7 @@ export async function createPortalSession(
   key: string,
   config: StripeConfig,
 ): Promise<WebhookResult> {
-  if (!stripeIsConfigured(config)) {
+  if (!stripePortalConfigured(config)) {
     return { status: 501, body: { ...STRIPE_NOT_CONFIGURED } };
   }
   if (!client) {
