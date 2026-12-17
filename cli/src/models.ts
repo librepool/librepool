@@ -95,7 +95,7 @@ export function resolveLaunchModel(
     throw new UnknownModelError(
       `No model '${id}' in this gateway's catalog.`
       + (suggestions.length ? ` Did you mean: ${suggestions.join(', ')}?` : '')
-      + ' Run `librepool list-models` to see what is registered.',
+      + ' GET /v1/models on the gateway lists what is registered.',
     );
   }
 
