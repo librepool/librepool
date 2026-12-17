@@ -184,8 +184,8 @@ export function selectProbeCandidates(
     ? `CASE WHEN m.platform IN (${churnPlaceholders}) THEN 0 ELSE 1 END ASC,
        CASE WHEN m.intelligence_rank IS NULL OR m.intelligence_rank <= 0 THEN 1 ELSE 0 END ASC,
        m.intelligence_rank ASC,
-       (p.last_probed_at IS NULL) DESC, p.last_probed_at ASC, m.id ASC, k.id ASC`
-    : `(p.last_probed_at IS NULL) DESC, p.last_probed_at ASC, m.id ASC, k.id ASC`;
+       (p.last_probed_at IS NULL) DESC, julianday(p.last_probed_at) ASC, m.id ASC, k.id ASC`
+    : `(p.last_probed_at IS NULL) DESC, julianday(p.last_probed_at) ASC, m.id ASC, k.id ASC`;
   const rows = db.prepare(`
     SELECT m.id AS modelDbId, m.platform, m.model_id AS modelId, m.endpoint_scope AS endpointScope,
            k.id AS keyId, COALESCE(p.last_probed_at, '') AS lastProbedAt
@@ -324,9 +324,9 @@ export function recordProbeResult(db: Db, candidate: ProbeCandidate, outcome: Pr
     // diagnostic and refresh the timestamp so pacing/backoff can see it.
     // The graded score, sample count and score timestamp are untouched too.
     db.prepare(`
-      UPDATE model_probe_status SET last_error = ?, last_probed_at = datetime('now')
+      UPDATE model_probe_status SET last_error = ?, last_probed_at = ?
        WHERE platform = ? AND model_id = ? AND endpoint_scope = ? AND key_id = ?
-    `).run(outcome.error ?? 'probe error', candidate.platform, candidate.modelId, candidate.endpointScope, candidate.keyId);
+    `).run(outcome.error ?? 'probe error', probedAt.toISOString(), candidate.platform, candidate.modelId, candidate.endpointScope, candidate.keyId);
     return;
   }
   const prev = db.prepare(`
