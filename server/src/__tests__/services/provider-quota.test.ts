@@ -238,6 +238,26 @@ describe('provider-quota: parse from response headers (shared parseRetryAfterMs)
     expect(obs[0]).toMatchObject({ metric: 'tokens', limit: 200000, remaining: 199499, resetAt: null, quotaPoolKey: 'blaze::daily-free' });
   });
 
+  // #507: a header that is non-empty but trims to nothing is not a measured 0.
+  // `Headers.get` only strips HTTP whitespace, so NBSP / ideographic space
+  // survive it and then trim to '' — which Number() reads as a real zero.
+  it('ignores blank-but-not-empty quota headers instead of recording 0', () => {
+    const obs = parseQuotaObservationsFromResponse(new Response(null, { headers: {
+      'x-ratelimit-limit-tokens': '1000000',
+      'x-ratelimit-remaining-tokens': '\u00a0',
+    } }), { platform: 'groq' });
+    expect(obs.some(o => o.remaining === 0)).toBe(false);
+    // The numeric limit still counts; only the blank remainder is dropped.
+    expect(obs).toEqual([expect.objectContaining({ metric: 'tokens', limit: 1000000, remaining: null })]);
+
+    // A request-window header with the same blank value: nothing numeric, only
+    // the "no headers exposed" placeholder (which carries no remaining).
+    const requests = parseQuotaObservationsFromResponse(new Response(null, { headers: {
+      'x-ratelimit-remaining-requests': '\u00a0',
+    } }), { platform: 'groq' });
+    expect(requests.every(o => o.remaining == null)).toBe(true);
+  });
+
   it('records only CLōD\'s observed request window, not an invented daily token quota', () => {
     const obs = parseQuotaObservationsFromResponse(new Response(null, { headers: {
       'x-ratelimit-limit': '5', 'x-ratelimit-remaining': '4', 'x-ratelimit-reset': '1789230900',
