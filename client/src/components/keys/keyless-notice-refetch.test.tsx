@@ -148,4 +148,65 @@ describe('key mutations refresh the no-key notice (#385)', () => {
     // Notice should be empty now
     expect(container.textContent).not.toContain('No-key providers available')
   })
+
+  it('bulk-deleting the last key of a no-key provider refetches the keyless list (#485)', async () => {
+    let keylessFetches = 0
+    let deleted = false
+    vi.mocked(apiFetch).mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === '/api/keys/keyless-available') {
+        keylessFetches++
+        return { providers: deleted ? [] : [{ platform: 'kilo', name: 'Kilo' }] }
+      }
+      if (path === '/api/keys') {
+        return deleted ? [] : [
+          { id: 1, platform: 'kilo', label: 'Kilo key', maskedKey: '***', baseUrl: null, enabled: true, status: 'healthy', keyless: false, exportable: true, createdAt: '2026-10-01 00:00:00', lastCheckedAt: null, lastHealthError: null, modelScopeJson: null },
+        ]
+      }
+      if (path === '/api/keys/1' && init?.method === 'DELETE') {
+        deleted = true
+        return { success: true }
+      }
+      if (path === '/api/health') return { platforms: [], keys: [], quotaStates: [] }
+      if (path === '/api/settings/proxy') return { proxyUrl: '', enabled: false, bypassPlatforms: [], active: false }
+      if (path === '/api/keys/providers') return []
+      if (path === '/api/models') return []
+      if (path.startsWith('/api/keys/')) return {}
+      return { providers: [], keys: [], quotaStates: [] }
+    })
+    client.setQueryData(['keyless-available'], { providers: [{ platform: 'kilo', name: 'Kilo' }] })
+
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <I18nProvider initialLocale="en">
+            <KeylessNotice />
+            <ProviderList onAddKey={() => {}} />
+          </I18nProvider>
+        </QueryClientProvider>,
+      )
+      await new Promise(r => setTimeout(r, 50))
+    })
+    await act(async () => { for (let i = 0; i < 4; i++) await new Promise(r => setTimeout(r, 0)) })
+    expect(container.textContent).toContain('No-key providers available (1)')
+
+    const checkbox = container.querySelector<HTMLInputElement>('input[type="checkbox"][aria-label="Select this key"]')
+    expect(checkbox).toBeTruthy()
+    expect(container.textContent).toContain('Kilo key')
+    await act(async () => { checkbox!.click() })
+    await act(async () => { for (let i = 0; i < 2; i++) await new Promise(r => setTimeout(r, 0)) })
+    const deleteAll = [...container.querySelectorAll<HTMLButtonElement>('button')]
+      .find(b => b.textContent?.trim() === 'Delete all')
+    expect(deleteAll).toBeTruthy()
+    await act(async () => { deleteAll!.click() })
+    const confirm = [...container.querySelectorAll<HTMLButtonElement>('button')]
+      .find(b => b.textContent?.trim() === 'Delete 1?')!
+    await act(async () => {
+      confirm.click()
+      await new Promise(r => setTimeout(r, 30))
+    })
+
+    expect(deleted).toBe(true)
+    expect(keylessFetches).toBeGreaterThan(1)
+    expect(container.textContent).not.toContain('No-key providers available')
+  })
 })
