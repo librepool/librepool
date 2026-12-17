@@ -12,6 +12,7 @@ import {
 } from '../../services/decision.js';
 import { listAllMediaModels } from '../../services/media.js';
 import { seedDecisionModels } from '../helpers/decision-models.js';
+import { megaRankId } from '../../providers/daily-gateways.js';
 
 const realFetch = globalThis.fetch;
 
@@ -43,6 +44,14 @@ const REQUEST = {
     tier: { type: 'choice' as const, instructions: 'Which tier should answer?', criteria: { light: 'chat', code: 'coding' } },
   },
 };
+
+const MEGA_REQUEST = {
+  state: 'Invoice INV-2291: four units at $250.',
+  questions: {
+    relevance: { type: 'choice', instructions: 'Which invoice matches?', criteria: { relevant: 'the matching invoice' } },
+  },
+};
+
 const ANSWERS = { tier: { type: 'choice', choice: 'code', probabilities: { light: 0.02, code: 0.98 }, confidence: 0.96 } };
 
 function logRows() {
@@ -139,6 +148,20 @@ describe('decision service', () => {
       mockFetch(() => json(response));
       await expect(runDecision(REQUEST, { model: 'THX-01' })).rejects.toMatchObject({ status: 502 });
     }
+  });
+
+  // #480: the MegaNova rerank body joined instructions and state with a literal
+  // backslash-n instead of a newline, so the model saw an escaped token glued
+  // between the two instead of a line break.
+  it('joins MegaNova rerank query parts with a real newline', async () => {
+    seed('meganova', megaRankId); addKey('meganova', 'mega-test-key');
+    const fn = mockFetch(() => json({ results: [{ index: 0, relevance_score: 0.9 }] }));
+    expect(await runDecision(MEGA_REQUEST, { model: megaRankId })).toMatchObject({
+      answers: { relevance: { type: 'choice', choice: 'relevant' } },
+    });
+    const body = bodyOf(calls(fn)[0]) as { query: string };
+    expect(body.query).toBe('Which invoice matches?\nInvoice INV-2291: four units at $250.');
+    expect(body.query).not.toContain('\\n');
   });
 
   it('keeps keyless-provider rate limits in the normal cooldown chain', async () => {
