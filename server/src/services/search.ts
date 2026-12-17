@@ -736,7 +736,7 @@ export async function runSearch(query: string, opts: SearchOptions = {}): Promis
       if (opts.signal?.aborted) throw new SearchError('search cancelled by the client', 499);
       const { credential, budgetBlocked } = reserveProviderCredential(
         row,
-        0,
+        estTokens,
         keyId => tried.has(keyId) || isOnCooldown(row.platform, row.model_id, keyId),
       );
       if (!credential) {
