@@ -1,3 +1,4 @@
+import { truncateUnits } from './truncate.js';
 const MAX_PROVIDER_ERROR_LENGTH = 240;
 
 const REDACTIONS: Array<[RegExp, string]> = [
@@ -27,7 +28,7 @@ export function sanitizeProviderErrorMessage(message: unknown): string {
 
   sanitized = sanitized.replace(/\s+/g, ' ').trim();
   if (sanitized.length > MAX_PROVIDER_ERROR_LENGTH) {
-    sanitized = `${sanitized.slice(0, MAX_PROVIDER_ERROR_LENGTH - 3).trimEnd()}...`;
+    sanitized = `${truncateUnits(sanitized, MAX_PROVIDER_ERROR_LENGTH - 3).trimEnd()}...`;
   }
 
   return sanitized;
@@ -45,7 +46,7 @@ const MAX_ATTEMPT_ERROR_SUMMARY_LENGTH = 200;
 export function summarizeAttemptError(message: unknown): string {
   let summary = sanitizeProviderErrorMessage(message);
   if (summary.length > MAX_ATTEMPT_ERROR_SUMMARY_LENGTH) {
-    summary = `${summary.slice(0, MAX_ATTEMPT_ERROR_SUMMARY_LENGTH - 3).trimEnd()}...`;
+    summary = `${truncateUnits(summary, MAX_ATTEMPT_ERROR_SUMMARY_LENGTH - 3).trimEnd()}...`;
   }
   return summary;
 }

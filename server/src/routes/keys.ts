@@ -49,6 +49,7 @@ import { parseModelScope } from '../lib/model-scope.js';
 import { KEY_PROXY_URL_ERROR, KEY_PROXY_URL_MAX, decryptProxyUrl, encryptProxyUrl, isValidKeyProxyUrl, maskProxyUrl } from '../lib/key-proxy.js';
 import { isLoopbackRequest } from '../lib/loopback.js';
 import { availableKeylessProviders, dismissAvailableKeylessProviders, enableAvailableKeylessProviders } from '../services/keyless-defaults.js';
+import { truncateUnits } from '../lib/truncate.js';
 
 export const keysRouter = Router();
 
@@ -173,7 +174,7 @@ const proxyUrlSchema = z.string().max(KEY_PROXY_URL_MAX).refine(isValidKeyProxyU
 const LABEL_MAX = 200;
 function sanitizeLabel(label: string): string {
   // eslint-disable-next-line no-control-regex -- collapsing control chars is the point.
-  return label.replace(/[\r\n\t\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, LABEL_MAX);
+  return truncateUnits(label.replace(/[\r\n\t\u0000-\u001f\u007f]+/g, ' ').trim(), LABEL_MAX);
 }
 // Defensive read for exports: rows stored by older builds can still hold a
 // newline, and an export must never write one into a label position.
