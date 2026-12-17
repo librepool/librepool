@@ -375,7 +375,7 @@ const ADAPTERS: Record<string, Adapter> = {
     if(q.type!=='choice' || !q.criteria || Array.isArray(q.criteria) || typeof q.criteria !== 'object') throw new DecisionError('Named text choices required',400);
     const choices=Object.entries(q.criteria);
     if(!choices.length || choices.some(([,v])=>v!=null && typeof v!=='string')) throw new DecisionError('Text choices required',400);
-    const result=await upstream(endpoints.meganova+'/rerank','meganova',{method:'POST',redirect:'error',headers:{Authorization:'Bearer '+cred.key,'Content-Type':'application/json'},body:JSON.stringify({model,query:[q.instructions,body.state].filter(Boolean).join('\\n'),documents:choices.map(([k,v])=>v?k+': '+v:k),top_n:1})},signal);
+    const result=await upstream(endpoints.meganova+'/rerank','meganova',{method:'POST',redirect:'error',headers:{Authorization:'Bearer '+cred.key,'Content-Type':'application/json'},body:JSON.stringify({model,query:[q.instructions,body.state].filter(Boolean).join('\n'),documents:choices.map(([k,v])=>v?k+': '+v:k),top_n:1})},signal);
     const ranks=parseMegaRanks(result,choices.length);
     if(!ranks) throw new DecisionError('Invalid MegaNova ranking',502);
     return {answers:{[id]:{type:'choice',choice:choices[ranks[0]!.index]![0]}},usage:{input_tokens:0,output_tokens:0}};
