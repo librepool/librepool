@@ -69,6 +69,33 @@ const chatFail = (message: string) => vi.fn(async () => { throw new Error(messag
 const noJitter = () => 0;
 
 describe('candidate selection', () => {
+  it('orders mixed ISO and legacy SQLite timestamps by actual time (#509)', () => {
+    const db = getDb();
+    addModel(1, 'iso-midnight');
+    addModel(2, 'legacy-23h');
+    db.prepare(`
+      INSERT INTO model_probe_status (platform, model_id, endpoint_scope, key_id, status, last_probed_at)
+      VALUES ('probe-test', 'iso-midnight', '', 1, 'working', '2026-12-16T00:00:00.000Z'),
+             ('probe-test', 'legacy-23h', '', 1, 'error', '2026-12-16 23:00:00')
+    `).run();
+    const now = Date.parse('2026-12-18T00:00:00.000Z');
+    expect(selectProbeCandidates(db, 2, now).map(p => p.modelId))
+      .toEqual(['iso-midnight', 'legacy-23h']);
+  });
+
+  it('records an inconclusive probe timestamp in the same ISO format (#509)', () => {
+    const db = getDb();
+    addModel(1, 'm1');
+    db.prepare(`
+      INSERT INTO model_probe_status (platform, model_id, endpoint_scope, key_id, status, last_probed_at)
+      VALUES ('probe-test', 'm1', '', 1, 'working', '2026-12-16T00:00:00.000Z')
+    `).run();
+    recordProbeResult(db, candidate(), { status: 'error', error: 'x' }, new Date('2026-12-16T10:00:00Z'));
+    const row = db.prepare("SELECT last_probed_at FROM model_probe_status WHERE model_id = 'm1'")
+      .get() as { last_probed_at: string };
+    expect(row.last_probed_at).toBe('2026-12-16T10:00:00.000Z');
+  });
+
   it('probes the stalest evidence first, never-probed before stale', () => {
     const db = getDb();
     addModel(1, 'old');
