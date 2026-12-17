@@ -24,7 +24,8 @@ import {
   encodeJsonTable,
 } from '../../services/compression/engines/jsoncompact.js';
 import { clearCompressionStats, getCompressionStats } from '../../services/compression/stats.js';
-import { collapseRuns, ERROR_GUARD_RE } from '../../services/compression/engines/toolfilter.js';
+import { collapseRuns, ERROR_GUARD_RE, compiledRule } from '../../services/compression/engines/toolfilter.js';
+import { BUILTIN_FILTERS } from '../../services/compression/engines/filter-definitions.js';
 import type { CompressionConfig, CompressionMode } from '../../services/compression/types.js';
 import goldenCorpus from '../fixtures/compression-golden.json';
 import { computeCacheKey } from '../../services/cache.js';
@@ -43,6 +44,13 @@ function config(mode: CompressionMode, patch: Partial<CompressionConfig> = {}): 
 function msg(role: ChatMessage['role'], content: string, extra: Partial<ChatMessage> = {}): ChatMessage {
   return { role, content, ...extra };
 }
+
+describe('toolfilter regex cache (#498)', () => {
+  it('compiles a rule once and reuses it across messages', () => {
+    const rule = BUILTIN_FILTERS.find(r => r.id === 'git-status')!;
+    expect(compiledRule(rule)).toBe(compiledRule(rule));
+  });
+});
 
 describe('compression configuration', () => {
   beforeEach(() => {
