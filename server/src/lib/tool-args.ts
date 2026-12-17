@@ -62,13 +62,27 @@ export function repairToolArguments(args: string, paramSchema?: JsonSchemaish): 
   }
 
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    return changed ? JSON.stringify(parsed) : args;
+    return changed ? safeStringify(parsed, args) : args;
   }
 
-  if (repairInPlace(parsed, paramSchema)) changed = true;
+  if (repairInPlace(parsed, paramSchema, 0)) changed = true;
 
-  return changed ? JSON.stringify(parsed) : args;
+  return changed ? safeStringify(parsed, args) : args;
 }
+
+// JSON.stringify recurses, so a value parsed iteratively from a very deep
+// payload can still overflow; on any failure keep the original arguments.
+function safeStringify(value: unknown, fallback: string): string {
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return fallback;
+  }
+}
+
+// Cap recursion so a deeply nested schema/arguments pair degrades to leaving
+// the deeper levels untouched instead of overflowing the call stack.
+const MAX_REPAIR_DEPTH = 64;
 
 /**
  * Decode `value` against the schema node that describes it, or return
@@ -110,8 +124,8 @@ function decodeIfSchemaSays(value: string, schema: JsonSchemaish | undefined): u
  * the rule — a newly decoded value is itself walked, since a doubly-wrapped
  * payload is exactly what the models that do this produce.
  */
-function repairInPlace(node: unknown, schema: JsonSchemaish | undefined): boolean {
-  if (node === null || typeof node !== 'object') return false;
+function repairInPlace(node: unknown, schema: JsonSchemaish | undefined, depth: number): boolean {
+  if (node === null || typeof node !== 'object' || depth >= MAX_REPAIR_DEPTH) return false;
 
   let changed = false;
 
@@ -127,9 +141,9 @@ function repairInPlace(node: unknown, schema: JsonSchemaish | undefined): boolea
         if (decoded !== undefined) {
           node[i] = decoded;
           changed = true;
-          repairInPlace(decoded, itemSchema);
+          repairInPlace(decoded, itemSchema, depth + 1);
         }
-      } else if (repairInPlace(value, itemSchema)) {
+      } else if (repairInPlace(value, itemSchema, depth + 1)) {
         changed = true;
       }
     }
@@ -148,9 +162,9 @@ function repairInPlace(node: unknown, schema: JsonSchemaish | undefined): boolea
       if (decoded !== undefined) {
         obj[key] = decoded;
         changed = true;
-        repairInPlace(decoded, child);
+        repairInPlace(decoded, child, depth + 1);
       }
-    } else if (repairInPlace(value, child)) {
+    } else if (repairInPlace(value, child, depth + 1)) {
       changed = true;
     }
   }
