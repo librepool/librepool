@@ -216,6 +216,44 @@ describe('extractThinkTagsFromStream', () => {
     expect('reasoning_content' in finish.delta).toBe(false);
   });
 
+  // #510: an OpenAI-compatible finish frame may omit `delta` entirely. Held
+  // bytes must still flush onto it instead of throwing on choice.delta.
+  const finishWithoutDelta = (finish: string): ChatCompletionChunk => ({
+    id: 'c1', object: 'chat.completion.chunk', created: 1, model: 'm',
+    choices: [{ index: 0, finish_reason: finish }],
+  } as unknown as ChatCompletionChunk);
+
+  it('flushes held reasoning onto a finish frame that carries no delta', async () => {
+    const out = await collect(extractThinkTagsFromStream(gen([
+      chunk({ content: '<think>abc</thi' }),
+      finishWithoutDelta('stop'),
+    ])));
+    expect(out).toHaveLength(2);
+    const finish = out[1].choices[0];
+    expect(finish.finish_reason).toBe('stop');
+    expect((finish.delta as { reasoning_content?: string }).reasoning_content).toBe('</thi');
+  });
+
+  it('flushes a held lead prefix as content onto a finish frame that carries no delta', async () => {
+    const out = await collect(extractThinkTagsFromStream(gen([
+      chunk({ content: '<thi' }),
+      finishWithoutDelta('stop'),
+    ])));
+    expect(out).toHaveLength(2);
+    expect(out[1].choices[0].delta).toEqual({ content: '<thi' });
+  });
+
+  it('passes a delta-less finish frame with nothing held straight through', async () => {
+    const plain = finishWithoutDelta('stop');
+    const out = await collect(extractThinkTagsFromStream(gen([
+      chunk({ content: 'Answer done.' }),
+      plain,
+    ])));
+    expect(out).toHaveLength(2);
+    expect(out[1]).toBe(plain);
+    expect(out[1].choices[0].finish_reason).toBe('stop');
+  });
+
   it('passes non-content frames (tool calls, usage) through untouched', async () => {
     const toolChunk = chunk({ tool_calls: [{ index: 0, id: 't1', type: 'function', function: { name: 'f', arguments: '{}' } }] });
     const usageChunk = { id: 'c1', object: 'chat.completion.chunk', created: 1, model: 'm', choices: [], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } } as unknown as ChatCompletionChunk;

@@ -179,8 +179,13 @@ export async function* extractThinkTagsFromStream(
       // (#455) rather than in a synthetic chunk after it.
       if (finishing) {
         const tail = filter.flush();
-        if (tail.content.length > 0) choice.delta.content = tail.content;
-        if (tail.reasoning.length > 0) choice.delta.reasoning_content = tail.reasoning;
+        if (tail.content.length > 0 || tail.reasoning.length > 0) {
+          // The wire allows a finish frame with no delta at all; the flushed
+          // bytes need one to land on (#510).
+          choice.delta ??= {} as ChatCompletionChunk['choices'][0]['delta'];
+          if (tail.content.length > 0) choice.delta.content = tail.content;
+          if (tail.reasoning.length > 0) choice.delta.reasoning_content = tail.reasoning;
+        }
       }
       yield chunk;
       continue;
