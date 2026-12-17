@@ -1121,7 +1121,6 @@ export async function fetchBenchlm(
         freeWindowRetried = true;
         limit = win.limit;
         maxRows = win.maxRows;
-        partial = true;
         offset = 0;
         continue;
       }
