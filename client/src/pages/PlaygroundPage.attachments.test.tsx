@@ -9,19 +9,16 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { I18nProvider } from '@/i18n'
 import { toast } from '@/lib/toast'
+import {
+  AttachmentError, MAX_ATTACHMENTS, MAX_TEXT_BYTES, MAX_TOTAL_IMAGE_BYTES, dataUrlBytes,
+  readImageAttachment, readTextAttachment,
+} from '@/lib/attachments'
 import PlaygroundPage from './PlaygroundPage'
 
 vi.mock('@/lib/attachments', async importOriginal => {
   const actual = await importOriginal<typeof import('@/lib/attachments')>()
-  return {
-    ...actual,
-    readImageAttachment: vi.fn(),
-    readTextAttachment: vi.fn(),
-  }
+  return { ...actual, readImageAttachment: vi.fn(), readTextAttachment: vi.fn() }
 })
-
-import { AttachmentError, MAX_ATTACHMENTS, MAX_TEXT_BYTES, MAX_TOTAL_IMAGE_BYTES, dataUrlBytes } from '@/lib/attachments'
-import { readImageAttachment, readTextAttachment } from '@/lib/attachments'
 
 let root: Root
 let container: HTMLDivElement
@@ -48,37 +45,39 @@ afterEach(() => {
   container.remove()
 })
 
-async function flush() {
-  for (let i = 0; i < 4; i++) await act(async () => { await new Promise(r => setTimeout(r, 0)) })
-}
+/** One macrotask, so React can commit whatever the staging queue scheduled. */
+const tick = () => new Promise(r => setTimeout(r, 0))
 
 async function openPlayground() {
   const client = new QueryClient({ defaultOptions: { queries: { enabled: false } } })
   client.setQueryData(['unified-key'], { apiKey: 'gateway-key' })
-  await act(async () => root.render(
+  act(() => { root.render(
     <QueryClientProvider client={client}>
       <I18nProvider initialLocale="en"><PlaygroundPage /></I18nProvider>
     </QueryClientProvider>,
-  ))
-  await flush()
+  ) })
+  for (let i = 0; i < 6; i++) await tick()
 }
 
 /** The hidden multi-file input the attach menu drives. */
 function fileInput(): HTMLInputElement {
-  const input = container.querySelector<HTMLInputElement>('input[type="file"]')!
+  const input = container.querySelector<HTMLInputElement>('input[type="file"]')
   expect(input, 'file input').toBeTruthy()
-  return input
+  return input!
 }
 
+/**
+ * Drive the page's own drop handler. React's change event for a file input
+ * never fires in jsdom (the input's value never changes), so a drop is the
+ * honest way to stage files here. Not wrapped in act(): the staging queue
+ * resolves in microtasks we interleave with, and overlapping act() calls
+ * deadlock on some Node versions.
+ */
 function dropFiles(files: File[]) {
-  // Drive the page's own drop handler: React's change event for a file input
-  // never fires in jsdom because the input's value never changes.
   const zone = fileInput().parentElement!
-  act(() => {
-    const event = new Event('drop', { bubbles: true, cancelable: true })
-    Object.defineProperty(event, 'dataTransfer', { value: { files } })
-    zone.dispatchEvent(event)
-  })
+  const event = new Event('drop', { bubbles: true, cancelable: true })
+  Object.defineProperty(event, 'dataTransfer', { value: { files } })
+  zone.dispatchEvent(event)
 }
 
 /** The staged-attachment chips: one remove button each. */
@@ -86,9 +85,7 @@ const chipCount = () =>
   container.querySelectorAll('div.flex.flex-wrap button[aria-label="Remove"]').length
 
 /** Data URI of roughly `bytes` decoded bytes. */
-function makeDataUrl(bytes: number): string {
-  return `data:image/png;base64,${'A'.repeat(Math.ceil((bytes * 4) / 3))}`
-}
+const makeDataUrl = (bytes: number) => `data:image/png;base64,${'A'.repeat(Math.ceil((bytes * 4) / 3))}`
 
 describe('Playground attachment staging (#449)', () => {
   it('caps concurrent image staging at the message budget, not per call', async () => {
@@ -101,21 +98,20 @@ describe('Playground attachment staging (#449)', () => {
     const image = () => new File([new Uint8Array(8)], 'shot.png', { type: 'image/png' })
     dropFiles([1, 2, 3, 4, 5].map(image))
     dropFiles([1, 2, 3, 4, 5].map(image)) // second call starts before the first settles
-    await flush() // let the first staging pass reach its first read
 
-    // Every image decodes to 800 KB: the 3 MB message cap fits exactly three.
+    // Every image decodes to ~800 KB: the 3 MB message cap fits exactly three.
     const perImage = Math.floor(MAX_TOTAL_IMAGE_BYTES / 3) - 100_000
-    while (reads.length > 0) {
-      const next = reads.shift()!
-      next.resolve(makeDataUrl(perImage))
-      await flush()
+    for (let i = 0; i < 60; i++) {
+      const next = reads.shift()
+      if (next) next.resolve(makeDataUrl(perImage))
+      await tick()
+      if (!next && reads.length === 0 && chipCount() > 0) break
     }
-    await flush()
 
     // Both calls together staged well past MAX_ATTACHMENTS and blew the image
     // budget on main; serialized staging ends with the cap-respecting set.
-    expect(chipCount()).toBeLessThanOrEqual(MAX_ATTACHMENTS)
     expect(chipCount()).toBe(3)
+    expect(chipCount()).toBeLessThanOrEqual(MAX_ATTACHMENTS)
 
     // And the staged bytes never exceed the total image budget.
     const srcs = [...container.querySelectorAll<HTMLImageElement>('img[src^="data:"]')].map(i => i.src)
@@ -124,8 +120,8 @@ describe('Playground attachment staging (#449)', () => {
     // Ids are unique even when every file has the same name: removing one chip
     // removes exactly one.
     const removeButtons = [...container.querySelectorAll<HTMLButtonElement>('div.flex.flex-wrap button[aria-label="Remove"]')]
-    await act(async () => { removeButtons[0].click() })
-    await flush()
+    act(() => { removeButtons[0].click() })
+    await tick()
     expect(chipCount()).toBe(2)
   })
 
@@ -141,8 +137,7 @@ describe('Playground attachment staging (#449)', () => {
     dropFiles([text()])
     dropFiles([text()]) // second call starts before the first settles
 
-    await flush()
-    await flush()
+    for (let i = 0; i < 20; i++) await tick()
 
     // Both calls saw usedBytes = 0 on main and staged 600 KB together, past
     // the 512 KB budget. Serialized staging reads the committed text bytes.
