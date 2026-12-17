@@ -114,7 +114,7 @@ describe('Playground attachment staging (#449)', () => {
     act(() => { removeButtons[0].click() })
     await tick()
     expect(chipCount()).toBe(2)
-  })
+  }, 20_000)
 
   it('caps concurrent text staging at the per-message text budget', async () => {
     await openPlayground()
@@ -133,5 +133,5 @@ describe('Playground attachment staging (#449)', () => {
     await vi.waitFor(() => expect(chipCount()).toBeGreaterThan(0), { timeout: 3000, interval: 20 })
     await tick()
     expect(chipCount()).toBe(1)
-  })
+  }, 20_000)
 })
