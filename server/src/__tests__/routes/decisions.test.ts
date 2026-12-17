@@ -157,6 +157,36 @@ describe('decision routes', () => {
     expect(sent.questions).toEqual({ answer: { type: 'choice', instructions: 'Which tier?', criteria: { light: null, code: null } } });
   });
 
+  it.each([
+    { model: '@cf/cloudflare/clef-flash', options: ['yes', 'yes'] },
+    { model: 'relay-decision-fixture', options: ['yes', ' yes '] },
+    { model: 'relay-decision-fixture', options: ['yes', 'no', 'yes'] },
+  ])('rejects duplicate preview options for $model before calling a provider', async ({ model, options }) => {
+    if (model === 'relay-decision-fixture') {
+      stubPublicDns();
+      const created = await call(app, 'POST', '/api/media/custom', {
+        body: { baseUrl: 'https://relay.example.com/v1', model, modality: 'decision', apiKey: 'relay-secret' },
+      });
+      expect(created.status).toBe(201);
+    }
+    const upstream = vi.fn(async () => new Response(JSON.stringify({
+      success: true,
+      decision: 'yes',
+      confidence: 0.9,
+      result: { answers: { answer: { type: 'choice', choice: 'yes', confidence: 0.9,
+        probabilities: { yes: 0.9, no: 0.1 } } } },
+    }), { status: 200, headers: { 'content-type': 'application/json' } }));
+    globalThis.fetch = upstream as typeof fetch;
+
+    const res = await call(app, 'POST', '/api/decisions/try', {
+      body: { model, state: 'example text', question: 'Pick one option', options },
+    });
+
+    expect(res.status).toBe(400);
+    expect(res.body.error.message).toBe('Decision options must be unique');
+    expect(upstream).not.toHaveBeenCalled();
+  });
+
   it('dashboard routes need the dashboard session', async () => {
     const res = await call(app, 'GET', '/api/decisions/models', { auth: null });
     expect(res.status).toBe(401);

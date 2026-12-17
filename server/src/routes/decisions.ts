@@ -94,6 +94,10 @@ decisionsRouter.post('/try', async (req: Request, res: Response) => {
     return;
   }
   const { model, state, question, options } = parsed.data;
+  if (new Set(options.map(option => option.trim())).size !== options.length) {
+    res.status(400).json({ error: { message: 'Decision options must be unique' } });
+    return;
+  }
   try {
     const result = await runDecision(
       {
