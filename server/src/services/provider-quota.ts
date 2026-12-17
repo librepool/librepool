@@ -71,8 +71,11 @@ function toSqliteUtc(value: Date | string | number): string {
 }
 
 function parseHeaderNumber(raw: string | null): number | null {
-  if (!raw) return null;
-  const n = Number(raw.trim());
+  // `Headers.get` strips only HTTP whitespace, so a non-empty header can still
+  // trim to '' — which Number() reads as 0. That is not a measured quota (#507).
+  const value = raw?.trim();
+  if (!value) return null;
+  const n = Number(value);
   return Number.isFinite(n) ? n : null;
 }
 
