@@ -89,7 +89,9 @@ test('robots parser: a group naming our user-agent wins over User-agent: *', () 
 });
 
 test('robots parser: an empty User-agent group does not override User-agent: *', () => {
-  const text = 'User-agent: *\nDisallow: /v1/\n\nUser-agent:\nAllow: /\n';
+  // Allow is longer than Disallow so the test fails if the empty group's rules
+  // leak into the wildcard group.
+  const text = 'User-agent: *\nDisallow: /v1/\n\nUser-agent:\nAllow: /v1/models\n';
   assert.equal(isPathAllowed('/v1/models', parseRobotsTxt(text)), false);
 });
 
