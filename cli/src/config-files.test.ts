@@ -4,7 +4,7 @@ import path from 'node:path';
 import { parse } from 'jsonc-parser';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parse as parseYaml } from 'yaml';
-import { applyGeneratedFile, applyGeneratedFiles, renderFile } from './config-files.js';
+import { applyGeneratedFile, applyGeneratedFiles, printDryRunDiff, renderFile } from './config-files.js';
 
 const temporary: string[] = [];
 
@@ -787,5 +787,29 @@ describe('safe config writes', () => {
     }, true);
     expect(result.changed).toBe(true);
     expect(fs.existsSync(target)).toBe(false);
+  });
+});
+
+describe('printDryRunDiff (#481)', () => {
+  const result = (previous: string, rendered: string) => ({
+    path: '/unused/settings.json', changed: previous !== rendered, previous, rendered,
+  });
+
+  it('shows only the appended lines when the old file is a prefix', () => {
+    expect(printDryRunDiff(result('a\nb', 'a\nb\nc'))).toBe(
+      '--- /unused/settings.json\n+++ /unused/settings.json\n@@ line 3 @@\n+c',
+    );
+  });
+
+  it('shows the removed lines when text is deleted at the end', () => {
+    expect(printDryRunDiff(result('a\nb\nc', 'a\nb'))).toBe(
+      '--- /unused/settings.json\n+++ /unused/settings.json\n@@ line 3 @@\n-c',
+    );
+  });
+
+  it('renders no -/+ lines for identical files', () => {
+    expect(printDryRunDiff(result('a\nb', 'a\nb'))).toBe(
+      '--- /unused/settings.json\n+++ /unused/settings.json\n@@ line 3 @@',
+    );
   });
 });
