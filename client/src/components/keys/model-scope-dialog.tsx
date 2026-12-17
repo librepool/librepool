@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { apiFetch } from '@/lib/api'
+import { invalidateKeyQueries } from '@/lib/keys'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogPopup, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
@@ -34,7 +35,7 @@ export function ModelScopeDialog({
     mutationFn: (modelScope: string[] | null) =>
       apiFetch(`/api/keys/${apiKey.id}`, { method: 'PATCH', body: JSON.stringify({ modelScope }) }),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['keys'] })
+      invalidateKeyQueries(queryClient)
       onOpenChange(false)
     },
   })
