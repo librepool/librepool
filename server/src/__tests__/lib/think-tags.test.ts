@@ -64,6 +64,34 @@ describe('extractThinkFromMessage', () => {
     expect(msg.reasoning_content).toBe('native\nmore');
   });
 
+  it('strips an empty <think></think> block without adding reasoning_content', () => {
+    const msg: { content?: unknown; reasoning_content?: string } = { content: '<think></think>answer' };
+    extractThinkFromMessage(msg);
+    expect(msg.content).toBe('answer');
+    expect(msg.reasoning_content).toBeUndefined();
+  });
+
+  it('strips a standalone empty <think></think> to empty content', () => {
+    const msg: { content?: unknown; reasoning_content?: string } = { content: '<think></think>' };
+    extractThinkFromMessage(msg);
+    expect(msg.content).toBe('');
+    expect(msg.reasoning_content).toBeUndefined();
+  });
+
+  it('keeps a whitespace-only think block consistent with the streaming path', () => {
+    const msg: { content?: unknown; reasoning_content?: string } = { content: '<think>  </think>answer' };
+    extractThinkFromMessage(msg);
+    expect(msg.content).toBe('answer');
+    expect(msg.reasoning_content).toBe('  ');
+  });
+
+  it('matches streaming for an unclosed <think> block', () => {
+    const msg: { content?: unknown; reasoning_content?: string } = { content: '<think>answer' };
+    extractThinkFromMessage(msg);
+    expect(msg.content).toBe('');
+    expect(msg.reasoning_content).toBe('answer');
+  });
+
   it('is a no-op for tag-free content and non-string content', () => {
     const plain = { content: 'hello', reasoning_content: undefined as string | undefined };
     extractThinkFromMessage(plain);
