@@ -20,6 +20,15 @@ const TRANSPORT_ERROR_CODES = new Set([
   'EAI_AGAIN', 'ENOTFOUND', 'EHOSTUNREACH', 'ENETUNREACH', 'EADDRNOTAVAIL',
 ]);
 
+// undici also uses UND_ERR_* for argument, abort, and response-shape errors
+// that signal a bug or a client hang-up, not a transient socket failure.
+const NON_TRANSPORT_UNDICI_CODES = new Set([
+  'UND_ERR_ABORT', 'UND_ERR_ABORTED', 'UND_ERR_INVALID_ARG', 'UND_ERR_INVALID_RETURN_VALUE',
+  'UND_ERR_NOT_SUPPORTED', 'UND_ERR_RESPONSE', 'UND_ERR_RESPONSE_STATUS_CODE',
+  'UND_ERR_REQ_CONTENT_LENGTH_MISMATCH', 'UND_ERR_RES_CONTENT_LENGTH_MISMATCH',
+  'UND_ERR_HEADERS_OVERFLOW', 'UND_ERR_HTTP_PARSER',
+]);
+
 const TRANSPORT_MESSAGE_HINTS = [
   'fetch failed', 'other side closed', 'socket hang up', 'terminated',
   'premature close', 'econnreset', 'request aborted',
@@ -47,7 +56,7 @@ export function isTransportError(err: unknown): boolean {
   const links = walkErrorChain(err);
   for (const { code } of links) {
     // undici stamps every transport failure with UND_ERR_* (see error-classify.ts).
-    if (code && (TRANSPORT_ERROR_CODES.has(code) || code.startsWith('UND_ERR_'))) return true;
+    if (code && (TRANSPORT_ERROR_CODES.has(code) || (code.startsWith('UND_ERR_') && !NON_TRANSPORT_UNDICI_CODES.has(code)))) return true;
   }
   const joined = links.map(l => l.message ?? '').join(' | ').toLowerCase();
   return TRANSPORT_MESSAGE_HINTS.some(h => joined.includes(h));
