@@ -164,6 +164,11 @@ export function assertBackupPathAllowed(db: Db, backupPath: string): void {
 /* Schedule                                                           */
 /* ------------------------------------------------------------------ */
 
+/** One HH:mm pattern for the writer and the reader: the reader has to refuse
+ *  every value the route would not accept, or a hand-edited "99:99" fires on
+ *  the first tick instead of falling back to DEFAULT_SCHEDULE.time (#508). */
+export const SCHEDULE_TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
+
 export function readBackupSchedule(): BackupSchedule {
   const raw = getSetting(SCHEDULE_SETTING);
   if (!raw) return { ...DEFAULT_SCHEDULE };
@@ -171,7 +176,7 @@ export function readBackupSchedule(): BackupSchedule {
     const parsed = JSON.parse(raw) as Partial<BackupSchedule>;
     return {
       enabled: parsed.enabled === true,
-      time: typeof parsed.time === 'string' && /^\d{2}:\d{2}$/.test(parsed.time) ? parsed.time : DEFAULT_SCHEDULE.time,
+      time: typeof parsed.time === 'string' && SCHEDULE_TIME_PATTERN.test(parsed.time) ? parsed.time : DEFAULT_SCHEDULE.time,
       intervalDays: typeof parsed.intervalDays === 'number' && parsed.intervalDays >= 1 ? Math.floor(parsed.intervalDays) : DEFAULT_SCHEDULE.intervalDays,
       backupPath: typeof parsed.backupPath === 'string' ? parsed.backupPath : DEFAULT_SCHEDULE.backupPath,
     };
