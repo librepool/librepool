@@ -93,12 +93,14 @@ describe('ModelCombobox combobox semantics (#387)', () => {
 
   // #386: arrowing through an empty list must not skew the first arrow key
   // after the list refills — row 0 must be active and Enter must pick it.
-  // (No ArrowUp in the sequence: it would reset the cursor to 0 and mask a
-  // stored -1, which is the path this test exists to guard.)
+  // The refill arrives as a new `options` list (an async fetch landing) rather
+  // than a keystroke: typing resets the cursor in onChange and would mask a
+  // stored -1, which is the path this test exists to guard.
   it('anchors the cursor to row 0 after arrowing through an empty list', async () => {
-    await act(async () => {
-      mount(<ModelCombobox value="groq" options={OPTIONS} onSelect={ON_SELECT} ariaLabel="Model" placeholder="Search" emptyText="No match" triggerPlaceholder="Pick" />)
-    })
+    const render = (opts: { value: string; label: string }[]) => (
+      <ModelCombobox value="groq" options={opts} onSelect={ON_SELECT} ariaLabel="Model" placeholder="Search" emptyText="No match" triggerPlaceholder="Pick" />
+    )
+    await act(async () => { mount(render(OPTIONS)) })
     await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="Model"]')!.click() })
     const input = document.querySelector<HTMLInputElement>('input[role="combobox"]')!
 
@@ -113,16 +115,15 @@ describe('ModelCombobox combobox semantics (#387)', () => {
       })
     }
 
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'gr')
-      input.dispatchEvent(new Event('input', { bubbles: true }))
-    })
+    // The refill lands as new options while the query is unchanged.
+    await act(async () => { mount(render([...OPTIONS, { value: 'zzz-1', label: 'Zzz One' }])) })
     const first = document.querySelector<HTMLElement>('[role="option"]')!
+    expect(first).toBeTruthy()
     expect(input.getAttribute('aria-activedescendant')).toBe(first.id)
     await act(async () => {
       input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
     })
-    expect(ON_SELECT).toHaveBeenCalledWith('groq')
+    expect(ON_SELECT).toHaveBeenCalledWith('zzz-1')
   })
 
   it('announces the empty result state', async () => {
