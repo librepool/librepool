@@ -565,7 +565,7 @@ export function printDryRunDiff(result: ApplyResult): string {
     return lines.join('\n');
   }
   const prefix = oldLines.findIndex((line, index) => line !== newLines[index]);
-  const changedAt = prefix < 0 ? 0 : prefix;
+  const changedAt = prefix < 0 ? oldLines.length : prefix;
   lines.push(`@@ line ${changedAt + 1} @@`);
   lines.push(...oldLines.slice(changedAt).map(line => `-${line}`));
   lines.push(...newLines.slice(changedAt).map(line => `+${line}`));
