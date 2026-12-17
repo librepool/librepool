@@ -493,12 +493,28 @@ describe('provider quota snapshot reliability', () => {
     expect(getDb().prepare("SELECT confidence FROM provider_quota_observations WHERE source='probe'").get()).toEqual({confidence:0.1});
   });
 
-  it('new balances replace the complete snapshot, including lower confidence and missing reset or limit', () => {
+  it('new balances replace the snapshot but preserve known limit and reset when omitted (#512)', () => {
+    const base={platform:'groq' as const,keyId:4};
+    recordQuotaObservation({...base,limit:100,remaining:50,resetAt:'2026-09-15T13:00:00Z',resetStrategy:'time',source:'header',observedAt:'2026-09-15T11:00:00Z'});
+    recordQuotaObservation({...base,remaining:0,source:'error_body',confidence:0.55,observedAt:'2026-09-15T12:00:00Z'});
+    expect(getQuotaStateForKeys({normalizeExpired:false})[0]).toMatchObject({
+      remaining:0,limit:100,resetAt:'2026-09-15T13:00:00Z',resetStrategy:'time',confidence:0.55,source:'error_body',
+    });
+    recordQuotaObservation({...base,remaining:100,limit:200,resetAt:'2026-09-15T14:00:00Z',resetStrategy:'time',source:'header',observedAt:'2026-09-15T12:30:00Z'});
+    expect(getQuotaStateForKeys({normalizeExpired:false})[0]).toMatchObject({
+      remaining:100,limit:200,resetAt:'2026-09-15T14:00:00Z',
+    });
+    recordQuotaObservation({...base,remaining:42,limit:200,source:'header',observedAt:'2026-09-15T10:00:00Z'});
+    expect(getQuotaStateForKeys({normalizeExpired:false})[0].remaining).toBe(100);
+  });
+
+  it('a limit-only observation leaves the stored balance, reset and timestamp untouched (#512)', () => {
     const base={platform:'groq' as const,keyId:4};
     recordQuotaObservation({...base,limit:100,remaining:50,resetAt:'2026-09-15T13:00:00Z',source:'header',observedAt:'2026-09-15T11:00:00Z'});
-    recordQuotaObservation({...base,remaining:0,source:'error_body',confidence:0.55,observedAt:'2026-09-15T12:00:00Z'});
-    expect(getQuotaStateForKeys({normalizeExpired:false})[0]).toMatchObject({remaining:0,limit:null,resetAt:null,confidence:0.55,source:'error_body'});
-    recordQuotaObservation({...base,remaining:100,limit:100,source:'header',observedAt:'2026-09-15T10:00:00Z'});
-    expect(getQuotaStateForKeys({normalizeExpired:false})[0].remaining).toBe(0);
+    const before = getQuotaStateForKeys({normalizeExpired:false})[0];
+    recordQuotaObservation({...base,limit:500,source:'header',observedAt:'2026-09-15T12:00:00Z'});
+    expect(getQuotaStateForKeys({normalizeExpired:false})[0]).toMatchObject({
+      limit:100,remaining:50,resetAt:before.resetAt,observedAt:before.observedAt,
+    });
   });
 });

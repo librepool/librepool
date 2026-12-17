@@ -441,13 +441,13 @@ export function recordQuotaObservation(input: QuotaObservationInput): ProviderQu
         reset_at, reset_strategy, source, confidence, notes, observed_at, updated_at
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(platform, key_id, quota_pool_key, metric) DO UPDATE SET
-        limit_value = excluded.limit_value,
+        limit_value = COALESCE(excluded.limit_value, provider_quota_state.limit_value),
         remaining_value = excluded.remaining_value,
-        reset_at = excluded.reset_at,
-        reset_strategy = excluded.reset_strategy,
+        reset_at = COALESCE(excluded.reset_at, provider_quota_state.reset_at),
+        reset_strategy = CASE WHEN excluded.reset_at IS NOT NULL THEN excluded.reset_strategy ELSE provider_quota_state.reset_strategy END,
         source = excluded.source,
         confidence = excluded.confidence,
-        notes = excluded.notes,
+        notes = COALESCE(excluded.notes, provider_quota_state.notes),
         observed_at = excluded.observed_at,
         updated_at = excluded.updated_at
       -- Keep a coherent balance snapshot. Empty/limit-only probes must not
