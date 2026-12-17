@@ -23,6 +23,11 @@ describe('isTransportError', () => {
     expect(isTransportError(err)).toBe(true);
   });
 
+  it('matches any UND_ERR_ transport code, including UND_ERR_CLOSED', () => {
+    expect(isTransportError(Object.assign(new Error('socket closed'), { code: 'UND_ERR_CLOSED' }))).toBe(true);
+    expect(isTransportError(Object.assign(new Error('x'), { code: 'UND_ERR_DESTROYED' }))).toBe(true);
+  });
+
   it('matches by message hint when no code is present', () => {
     expect(isTransportError(new Error('terminated'))).toBe(true);
     expect(isTransportError(new TypeError('fetch failed'))).toBe(true);

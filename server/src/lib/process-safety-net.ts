@@ -18,9 +18,6 @@ const TRANSPORT_ERROR_CODES = new Set([
   // Node socket-level codes
   'ECONNRESET', 'ECONNREFUSED', 'ECONNABORTED', 'ETIMEDOUT', 'EPIPE',
   'EAI_AGAIN', 'ENOTFOUND', 'EHOSTUNREACH', 'ENETUNREACH', 'EADDRNOTAVAIL',
-  // undici codes (the late-error culprits)
-  'UND_ERR_SOCKET', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT',
-  'UND_ERR_BODY_TIMEOUT', 'UND_ERR_ABORTED',
 ]);
 
 const TRANSPORT_MESSAGE_HINTS = [
@@ -49,7 +46,8 @@ export function isTransportError(err: unknown): boolean {
   if (err == null) return false;
   const links = walkErrorChain(err);
   for (const { code } of links) {
-    if (code && TRANSPORT_ERROR_CODES.has(code)) return true;
+    // undici stamps every transport failure with UND_ERR_* (see error-classify.ts).
+    if (code && (TRANSPORT_ERROR_CODES.has(code) || code.startsWith('UND_ERR_'))) return true;
   }
   const joined = links.map(l => l.message ?? '').join(' | ').toLowerCase();
   return TRANSPORT_MESSAGE_HINTS.some(h => joined.includes(h));
