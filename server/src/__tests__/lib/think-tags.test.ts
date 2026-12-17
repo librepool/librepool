@@ -195,6 +195,27 @@ describe('extractThinkTagsFromStream', () => {
     expect(out[1].choices[0].finish_reason).toBeNull();
   });
 
+  // #505: the finish-frame merge must APPEND to a provider-native
+  // reasoning_content and must not inject an empty one.
+  it('appends flushed reasoning onto native reasoning_content on the finish frame', async () => {
+    const out = await collect(extractThinkTagsFromStream(gen([
+      chunk({ content: '<think>r' }),
+      chunk({ content: '</thi', reasoning_content: 'native' }, 'stop'),
+    ])));
+    const finish = out[out.length - 1].choices[0];
+    expect(finish.delta.reasoning_content).toBe('native</thi');
+  });
+
+  it('does not inject an empty reasoning_content when only content is flushed', async () => {
+    const out = await collect(extractThinkTagsFromStream(gen([
+      chunk({ content: '  ' }),
+      chunk({ content: ' ' }, 'stop'),
+    ])));
+    const finish = out[out.length - 1].choices[0];
+    expect(finish.delta.content).toBe('   ');
+    expect('reasoning_content' in finish.delta).toBe(false);
+  });
+
   it('passes non-content frames (tool calls, usage) through untouched', async () => {
     const toolChunk = chunk({ tool_calls: [{ index: 0, id: 't1', type: 'function', function: { name: 'f', arguments: '{}' } }] });
     const usageChunk = { id: 'c1', object: 'chat.completion.chunk', created: 1, model: 'm', choices: [], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } } as unknown as ChatCompletionChunk;

@@ -190,9 +190,14 @@ export async function* extractThinkTagsFromStream(
       const tail = filter.flush();
       if (tail.content.length > 0 || tail.reasoning.length > 0) {
         choice.delta.content = content + tail.content;
-        choice.delta.reasoning_content = reasoning.length > 0
-          ? (choice.delta.reasoning_content ? choice.delta.reasoning_content + reasoning : reasoning) + tail.reasoning
-          : tail.reasoning;
+        // Append, never overwrite: a provider that streams native reasoning on
+        // the finish frame keeps it, and an empty tail adds no field (#505).
+        const held = reasoning + tail.reasoning;
+        if (held.length > 0) {
+          choice.delta.reasoning_content = choice.delta.reasoning_content
+            ? choice.delta.reasoning_content + held
+            : held;
+        }
         yield chunk;
         continue;
       }
