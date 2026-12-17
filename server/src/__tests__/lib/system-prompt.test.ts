@@ -8,6 +8,7 @@ import {
   mintClientProfileKey,
   hashClientProfileKey,
   CLIENT_PROFILE_KEY_PREFIX,
+  invalidApiKeyMessage,
 } from '../../lib/system-prompt.js';
 
 // resolveAuth precedence (#411): unified key → default behavior (no enforced
@@ -88,5 +89,21 @@ describe('prependSystemPrompt (#411)', () => {
     const before = [...caller];
     prependSystemPrompt(caller, 'ENFORCED');
     expect(caller).toEqual(before);
+  });
+});
+
+describe('invalidApiKeyMessage (#339)', () => {
+  it('recognises current lp_ and legacy fla_ licence keys in any case', () => {
+    for (const token of ['lp_abc', 'LP_ABC', 'fla_abc', 'FLA_ABC', ' lp_abc ']) {
+      expect(invalidApiKeyMessage(token)).toMatch(/licence key/);
+      expect(invalidApiKeyMessage(token)).toMatch(/lp_/);
+      expect(invalidApiKeyMessage(token)).toMatch(/Unified API key/);
+    }
+  });
+
+  it('leaves every other rejected token with the bare message', () => {
+    for (const token of ['librepool-wrong', 'sk-other', '', undefined]) {
+      expect(invalidApiKeyMessage(token)).toBe('Invalid API key');
+    }
   });
 });

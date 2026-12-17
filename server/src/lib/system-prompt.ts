@@ -55,14 +55,15 @@ interface ProfileRow {
  */
 /**
  * The 401 text for a rejected inference key. A LibrePool licence key
- * (`fla_…`) pasted where the API key belongs is the most common cause, and a
- * bare "Invalid API key" sent people hunting for the wrong problem, so that
- * case names the right key. Only the prefix is checked: the licence key is not
- * looked up or echoed.
+ * (`lp_…`, or the legacy `fla_…`) pasted where the API key belongs is the most
+ * common cause, and a bare "Invalid API key" sent people hunting for the wrong
+ * problem, so that case names the right key. Only the prefix is checked: the
+ * licence key is not looked up or echoed.
  */
 export function invalidApiKeyMessage(token: string | undefined): string {
-  if (token?.trim().toLowerCase().startsWith('fla_')) {
-    return 'Invalid API key: this is your LibrePool licence key (fla_...). It unlocks Premium and is not an API key. '
+  const normalized = token?.trim().toLowerCase() ?? '';
+  if (normalized.startsWith('lp_') || normalized.startsWith('fla_')) {
+    return 'Invalid API key: this is your LibrePool licence key (lp_... or legacy fla_...). It unlocks Premium and is not an API key. '
       + 'Use the Unified API key from the Keys page (it starts with "librepool-"), or click "Connect to LibrePool" on the Agents page.';
   }
   return 'Invalid API key';
