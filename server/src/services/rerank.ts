@@ -8,6 +8,7 @@ import { noteBudgetAlerts } from './budget-alerts.js';
 import { markKeyHealthyFromRequest } from './health.js';
 import { getClientContext } from '../lib/client-context.js';
 import { proxyFetch } from '../lib/proxy.js';
+import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
 
 // Default reranking uses Cohere and operator-provided Jina-compatible endpoints.
 // MegaNova is separate: its named ranker must be enabled in the user's catalog.
@@ -175,7 +176,7 @@ export async function runRerank(model: string | undefined, query: string, docume
     } catch (err: any) {
       lastError = err instanceof RerankError ? err : new RerankError(String(err?.message ?? err), 502);
       logRerankRequest(cand, cand.id, model ?? (cand.platform === 'cohere' ? 'rerank-v3.5' : 'rerank'),
-        'error', 0, Date.now() - started, lastError.message.slice(0, 300));
+        'error', 0, Date.now() - started, sanitizeProviderErrorMessage(lastError.message).slice(0, 300));
     } finally {
       reservation.release();
     }

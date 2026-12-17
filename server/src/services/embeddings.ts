@@ -23,6 +23,7 @@ import {
 import { meterCloudflare, roughTokens } from './cloudflare-neurons.js';
 import { proxyFetch } from '../lib/proxy.js';
 import { bearerAuthHeader } from '../lib/credential.js';
+import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
 import { markKeyHealthyFromRequest } from './health.js';
 import { customEndpointKeyIds } from './custom-endpoint.js';
 import type { Db } from '../db/types.js';
@@ -915,7 +916,7 @@ export async function runEmbeddings(model: string | undefined, inputs: string[],
       } catch (err: any) {
         sawUpstreamFailure = true;
         const e = err instanceof EmbeddingsError ? err : new EmbeddingsError(String(err?.message ?? err), 502);
-        logEmbeddingRequest(row, credential.id, 'error', 0, Date.now() - started, e.message.slice(0, 300));
+        logEmbeddingRequest(row, credential.id, 'error', 0, Date.now() - started, sanitizeProviderErrorMessage(e.message).slice(0, 300));
         if (row.platform === 'custom' && e.status === 429) {
           setCooldown(row.platform, row.model_id, credential.id, e.retryAfterMs);
         }
