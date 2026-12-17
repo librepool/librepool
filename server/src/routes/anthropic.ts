@@ -19,7 +19,7 @@ import { routeOutputBudget } from '../lib/output-cap.js';
 import { resolveTaskType } from '../lib/task-type.js';
 import { repairToolArguments, toolSchemaMap } from '../lib/tool-args.js';
 import { invalidToolArgumentsError, invalidToolCallReasons, isToolArgumentValidationEnabled } from '../lib/tool-validate.js';
-import { rescueInlineToolCalls, startsWithDialectMarker, couldBecomeDialectMarker, containsDialectMarker, startsWithJsonToolCallShape, couldBecomeJsonToolCallShape, indexOfDialectMarker, partialDialectMarkerTail } from '../lib/tool-call-rescue.js';
+import { InlineToolCallStream, rescueInlineToolCalls } from '../lib/tool-call-rescue.js';
 import { ToolCallAccumulator, type ToolCallAcc } from '../lib/tool-call-accumulator.js';
 import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
 import { convertDocumentBlock, documentRejectionMessage } from '../lib/anthropic-documents.js';
@@ -1341,23 +1341,7 @@ async function streamCompletion(
   const toolAcc = new ToolCallAccumulator();
   const thoughtSignatures = new Map<ToolCallAcc, string>();
 
-  // Inline-dialect hold window (#231): the first text is held until it either
-  // matches a tool-call dialect marker (held to the end and rescued into
-  // tool_use blocks) or provably cannot (flushed and streamed normally). This is
-  // also the commit point convergence — message_start is not sent until the
-  // first MEANINGFUL content, so a stream that opens with a dialect marker and
-  // then turns out unparseable fails over invisibly (previously this surface
-  // committed on the first non-empty text and had no dialect rescue at all).
-  let dialectMode: 'undecided' | 'passthrough' | 'dialect' = 'undecided';
-  let heldText = '';
-  // #2117: tool requests also hold an answer that opens like a JSON tool call
-  // (dialect 4), and keep watching for a dialect marker after prose has been
-  // streamed. Without this, "I'll create the file.\n<tool_call>…" or a bare
-  // {"name":"Write",…} reached Claude Code as text with stop_reason end_turn,
-  // so it reported the task done and ran nothing.
-  const toolNames = new Set((ctx.tools ?? []).map(t => t.function.name));
-  const hasTools = toolNames.size > 0;
-  let passthroughTail = ''; // possible start of a marker, held until the next chunk
+  const inline = new InlineToolCallStream(options);
 
   const ensureMessageStart = () => {
     if (messageStarted) return;
@@ -1417,24 +1401,6 @@ async function streamCompletion(
     outputChars += text.length;
   };
 
-  // Passthrough text on a tool request: stream it, but stop at a dialect
-  // marker and hold from there, so the rest can still become tool_use.
-  const emitPassthrough = (text: string) => {
-    if (!hasTools) { emitText(text); return; }
-    const buf = passthroughTail + text;
-    passthroughTail = '';
-    const at = indexOfDialectMarker(buf);
-    if (at !== -1) {
-      if (at > 0) emitText(buf.slice(0, at));
-      heldText = buf.slice(at);
-      dialectMode = 'dialect';
-      return;
-    }
-    const keep = partialDialectMarkerTail(buf);
-    if (buf.length > keep) emitText(buf.slice(0, buf.length - keep));
-    passthroughTail = buf.slice(buf.length - keep);
-  };
-
   try {
     const gen = route.provider.streamChatCompletion(route.apiKey, messages, route.modelId, options);
 
@@ -1491,23 +1457,8 @@ async function streamCompletion(
       const text = typeof choice.delta?.content === 'string' ? choice.delta.content : '';
       if (text.length === 0) continue;
 
-      if (dialectMode === 'passthrough') {
-        emitPassthrough(text);
-      } else {
-        heldText += text;
-        if (dialectMode === 'undecided') {
-          const probe = heldText.trimStart();
-          if (startsWithDialectMarker(probe) || (hasTools && startsWithJsonToolCallShape(probe))) {
-            dialectMode = 'dialect';
-          } else if ((!couldBecomeDialectMarker(probe) && !(hasTools && couldBecomeJsonToolCallShape(probe))) || heldText.length > 256) {
-            dialectMode = 'passthrough';
-            const flush = heldText;
-            heldText = '';
-            emitPassthrough(flush);
-          }
-        }
-        // else: still a strict prefix of a marker — keep holding.
-      }
+      const visible = inline.push(text);
+      if (visible) emitText(visible);
     }
 
     // Assemble buffered tool calls: synthesize missing ids, repair args against
@@ -1523,18 +1474,9 @@ async function streamCompletion(
       }))
       .filter(c => { try { JSON.parse(c.arguments); return c.name.length > 0; } catch { return false; } });
 
-    if (passthroughTail.length > 0) { emitText(passthroughTail); passthroughTail = ''; }
-
-    // Resolve the dialect hold window now the full text is known. Held text was
-    // never emitted, so a dead dialect turn can still fail over when no prose
-    // went out before it. A rescued dialect becomes tool_use blocks; leftover
-    // clean text is emitted as a text block first.
+    const { heldText } = inline;
     if (heldText.length > 0) {
-      const rescue = (hasTools && (dialectMode === 'dialect' || containsDialectMarker(heldText)))
-        ? rescueInlineToolCalls(heldText, toolNames)
-        : { detected: false as const, calls: null, cleanText: heldText };
-      // After prose was streamed there is no failing over: an unparseable
-      // block is sent as the text it was, as before #2117.
+      const rescue = inline.finish(completedCalls.length > 0);
       if (rescue.detected && !rescue.calls && !textBlockOpen) {
         throw new Error(`unparseable inline tool-call dialect from ${route.displayName}: ${heldText.slice(0, 120)}`);
       }
@@ -1550,7 +1492,6 @@ async function streamCompletion(
       } else {
         emitText(heldText);
       }
-      heldText = '';
     }
 
     // Opt-in schema verdict, same rule as the non-streaming surface above and

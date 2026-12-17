@@ -42,12 +42,7 @@ import { routeOutputBudget } from './output-cap.js';
 import { normalizeMessageImages } from './image-normalize.js';
 import { repairToolArguments, toolSchemaMap } from './tool-args.js';
 import { invalidToolArgumentsError, invalidToolCallReasons, isToolArgumentValidationEnabled } from './tool-validate.js';
-import {
-  containsDialectMarker,
-  couldBecomeDialectMarker,
-  rescueInlineToolCalls,
-  startsWithDialectMarker,
-} from './tool-call-rescue.js';
+import { InlineToolCallStream, rescueInlineToolCalls } from './tool-call-rescue.js';
 import { sanitizeProviderErrorMessage } from './error-redaction.js';
 import { newClientAbortError, isUpstreamClassificationOutput } from './error-classify.js';
 import { logRequest } from './request-log.js';
@@ -427,8 +422,7 @@ export async function runInboundChat(
       const toolCallAcc = new ToolCallAccumulator();
       const thoughtSignatures = new Map<ToolCallAcc, string>();
       const rescuedCalls: Array<{ id?: string; name: string; args: string; thoughtSignature?: string }> = [];
-      let dialectMode: 'undecided' | 'passthrough' | 'dialect' = 'undecided';
-      let heldText = '';
+      const inline = new InlineToolCallStream(options);
       // Thinking deltas held until something commit-worthy arrives (#1184) —
       // the same buffer the Anthropic surface keeps: a stream that produces
       // ONLY reasoning stays uncommitted through to stream end and fails over
@@ -479,20 +473,10 @@ export async function runInboundChat(
           if (deltaText) {
             text += deltaText;
             outputTokens += Math.ceil(deltaText.length / 4);
-            if (!wantsTools || dialectMode === 'passthrough') {
+            const visible = inline.push(deltaText);
+            if (visible) {
               commit();
-              wire.sendTextDelta(res, route, deltaText);
-            } else {
-              heldText += deltaText;
-              const probe = heldText.trimStart();
-              if (startsWithDialectMarker(probe)) {
-                dialectMode = 'dialect';
-              } else if (!couldBecomeDialectMarker(probe) || heldText.length > 256) {
-                dialectMode = 'passthrough';
-                commit();
-                wire.sendTextDelta(res, route, heldText);
-                heldText = '';
-              }
+              wire.sendTextDelta(res, route, visible);
             }
           }
           if (typeof deltaReasoning === 'string' && deltaReasoning) {
@@ -515,13 +499,10 @@ export async function runInboundChat(
           }
         }
 
+        const nativeCalls = toolCallAcc.entries();
+        const { heldText } = inline;
         if (heldText) {
-          const rescue = (dialectMode === 'dialect' || containsDialectMarker(heldText))
-            ? rescueInlineToolCalls(
-              heldText,
-              new Set((input.tools ?? []).map(tool => tool.function.name)),
-            )
-            : { detected: false as const, calls: null, cleanText: heldText };
+          const rescue = inline.finish(nativeCalls.length > 0);
           if (rescue.detected && !rescue.calls) {
             throw new Error(`unparseable inline tool-call dialect from ${route.displayName}`);
           }
@@ -536,11 +517,10 @@ export async function runInboundChat(
             commit();
             wire.sendTextDelta(res, route, heldText);
           }
-          heldText = '';
         }
 
         const toolCalls: ChatToolCall[] = [
-          ...toolCallAcc.entries().map(call => ({ ...call, thoughtSignature: thoughtSignatures.get(call) })),
+          ...nativeCalls.map(call => ({ ...call, thoughtSignature: thoughtSignatures.get(call) })),
           ...rescuedCalls,
         ]
           .filter(call => call.name)

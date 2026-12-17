@@ -35,6 +35,8 @@
  *     prompt copy this shape as text)
  */
 
+import type { CompletionOptions } from '../providers/base.js';
+
 export interface RescuedToolCall {
   name: string;
   /** JSON string, exactly like OpenAI's function.arguments */
@@ -131,6 +133,84 @@ export function partialDialectMarkerTail(text: string): number {
   if (from === -1) return 0;
   const tail = text.slice(from);
   return DIALECT_MARKERS.some(m => m.length > tail.length && m.startsWith(tail)) ? tail.length : 0;
+}
+
+/**
+ * One hold window per provider attempt. Only an entire answer can be a JSON
+ * tool call. Explicit markers can also follow prose, even across chunks.
+ */
+export class InlineToolCallStream {
+  private holding: boolean;
+  heldText = '';
+  sentText = false;
+
+  private readonly toolNames: Set<string>;
+  private structured: boolean;
+
+  constructor(options: Pick<CompletionOptions, 'tools' | 'tool_choice' | 'response_format'>, holdAll = false) {
+    this.holding = holdAll;
+    const choice = options.tool_choice ?? 'auto';
+    const names = options.tools?.map(t => t.function.name) ?? [];
+    this.toolNames = new Set(names.filter(name =>
+      choice !== 'none' && (typeof choice !== 'object' || name === choice.function.name),
+    ));
+    this.structured = !!options.response_format;
+  }
+
+  /** Return only the text safe to commit to the client now. */
+  push(text: string): string {
+    if (this.holding) {
+      this.heldText += text;
+      return '';
+    }
+    if (!this.toolNames.size) {
+      this.sentText = true;
+      return text;
+    }
+
+    const buf = this.heldText + text;
+    if (!this.sentText) {
+      if (startsWithDialectMarker(buf) || (!this.structured && startsWithJsonToolCallShape(buf))) {
+        this.holding = true;
+        this.heldText = buf;
+        return '';
+      }
+      if (buf.length <= 256 && (couldBecomeDialectMarker(buf) || (!this.structured && couldBecomeJsonToolCallShape(buf)))) {
+        this.heldText = buf;
+        return '';
+      }
+      // Arrays and quoted strings cannot be whole tool calls. Stream them
+      // as data even if a later chunk contains a literal marker.
+      if (/^\s*(?:```(?:json)?\s*)?(?:\[|")/.test(buf)) this.structured = true;
+    }
+
+    if (this.structured) {
+      this.sentText = true;
+      this.heldText = '';
+      return buf;
+    }
+    const at = indexOfDialectMarker(buf);
+    this.holding = at !== -1;
+    const end = this.holding ? at : buf.length - partialDialectMarkerTail(buf);
+    this.heldText = buf.slice(end);
+    if (end > 0) this.sentText = true;
+    return buf.slice(0, end);
+  }
+
+  finish(hasNativeCalls: boolean): RescueResult {
+    // A structured answer may itself describe a tool. Only an explicit
+    // opening marker can override response_format. Native calls take priority.
+    if (!hasNativeCalls && this.toolNames.size && this.heldText
+      && (!this.structured || startsWithDialectMarker(this.heldText))) {
+      const result = startsWithJsonToolCallShape(this.heldText)
+        ? rescueJsonAnswer(this.heldText, this.toolNames)
+        : rescueInlineToolCalls(this.heldText, this.toolNames);
+      // After visible prose, an invalid marker can be a literal example.
+      // Preserve it instead of failing over mid-answer.
+      if (!this.sentText || result.calls) return result;
+    }
+    return { detected: false, calls: null, cleanText: this.heldText };
+  }
 }
 
 /**
@@ -363,6 +443,11 @@ export function rescueInlineToolCalls(text: string, toolNames: Set<string>): Res
     return { detected: true, calls, cleanText };
   }
 
+  return rescueJsonAnswer(text, toolNames);
+}
+
+// Markers inside a JSON string are data, not separate inline calls.
+function rescueJsonAnswer(text: string, toolNames: Set<string>): RescueResult {
   // Dialect 4: the entire answer is one JSON object naming a known tool —
   // either bare or inside a ```json fence. Strictly schema-gated.
   const trimmed = text.trim();

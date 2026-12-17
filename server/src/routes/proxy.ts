@@ -27,7 +27,7 @@ import { normalizeMessageImages } from '../lib/image-normalize.js';
 import { repairToolArguments, toolSchemaMap } from '../lib/tool-args.js';
 import { invalidToolArgumentsError, invalidToolCallReasons, isToolArgumentValidationEnabled } from '../lib/tool-validate.js';
 import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
-import { rescueInlineToolCalls, startsWithDialectMarker, couldBecomeDialectMarker, containsDialectMarker } from '../lib/tool-call-rescue.js';
+import { InlineToolCallStream, rescueInlineToolCalls } from '../lib/tool-call-rescue.js';
 import { ToolCallAccumulator } from '../lib/tool-call-accumulator.js';
 import { getContextHandoffMode, recordIncomingMessages, maybeInjectContextHandoff, recordSuccessfulModel, hasPriorModel, HANDOFF_MAX_TOKENS } from '../services/context-handoff.js';
 import { isFusionModel, runFusion, fusionConfigSchema, FusionError, FUSION_MODEL_ID } from '../services/fusion.js';
@@ -2825,13 +2825,10 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
         let ttfbMs: number | null = null;
         const attemptStart = Date.now();
 
-        // Hold-window state: 'undecided' until the first text either matches
-        // a dialect marker (→ 'dialect': buffer everything, rescue at end),
-        // carries a structured-output request (→ 'json': buffer everything,
-        // enforce JSON at end) or provably cannot (→ 'passthrough': flush and
-        // stream normally).
-        let mode: 'undecided' | 'passthrough' | 'dialect' | 'json' = 'undecided';
-        let heldText = '';
+        // Structured output (#933) must remain uncommitted until JSON validation.
+        const inline = new InlineToolCallStream(
+          { tools, tool_choice, response_format: samplingParams.response_format }, !!samplingParams.response_format,
+        );
         const preamble: unknown[] = []; // role-only chunks held until flush
         const toolCallAcc = new ToolCallAccumulator();
         let upstreamFinish: string | null = null;
@@ -3001,59 +2998,19 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
               ttfbMs = Date.now() - start;
             }
 
-            if (text.length === 0) {
-              // Role preamble / keep-alive: hold until first payload decides
-              // the mode, forward afterwards. tool_calls and finish_reason are
-              // stripped — both are re-emitted complete at the end (OpenRouter
-              // attaches tool_call deltas to chunks that also carry role/
-              // reasoning keys; forwarding them raw would duplicate the call).
-              // #764: thinking-only chunks still consumed tokens — count them.
-              if (reasoning.length > 0) totalOutputTokens += Math.ceil(reasoning.length / 4);
-              // #1642: long reasoning with nothing sent yet: commit, then stream it live.
-              // Not for response_format: json mode keeps its free failover (#933).
-              if (reasoning.length > 0 && !headerSent && !samplingParams.response_format && Date.now() - attemptStart >= REASONING_HOLD_MAX_MS) flushHeaders();
-              if (choice.delta && Object.keys(choice.delta).some(k => k !== 'content' && k !== 'tool_calls' && choice.delta[k] != null)) {
-                // `usage: undefined` (dropped by JSON.stringify): it was held
-                // above and is re-emitted once, after our finish chunk.
-                const cleaned = { ...anyChunk, usage: undefined, choices: [{ ...choice, delta: { ...choice.delta, tool_calls: undefined }, finish_reason: null }] };
-                if (headerSent) writeChunk(cleaned); else preamble.push(cleaned);
-              }
-              continue;
-            }
-
-            // #764: count reasoning tokens with the same chars/4 estimate so
-            // analytics and rate-limit reflect real consumption of thinking
-            // models (a chunk can carry both reasoning and text).
+            // Count the original text once, even when a marker spans chunks.
             totalOutputTokens += Math.ceil((text.length + reasoning.length) / 4);
+            const visible = text ? inline.push(text) : '';
+            if (visible) flushHeaders();
 
-            if (mode === 'passthrough') {
-              // Same rule as the preamble path: usage rides the held frame,
-              // not this one, so the client sees it exactly once and last.
-              writeChunk({ ...anyChunk, usage: undefined, choices: [{ ...choice, delta: { ...choice.delta, tool_calls: undefined }, finish_reason: null }] });
-              continue;
+            // A held content delta can also carry reasoning or a role. Keep
+            // those fields, but emit calls, finish_reason and usage only at end.
+            if (visible || (choice.delta && Object.keys(choice.delta).some(k => k !== 'content' && k !== 'tool_calls' && choice.delta[k] != null))) {
+              if (reasoning.length > 0 && !headerSent && !samplingParams.response_format && Date.now() - attemptStart >= REASONING_HOLD_MAX_MS) flushHeaders();
+              const delta = { ...choice.delta, content: visible || undefined, tool_calls: undefined };
+              const cleaned = { ...anyChunk, usage: undefined, choices: [{ ...choice, delta, finish_reason: null }] };
+              if (headerSent) writeChunk(cleaned); else preamble.push(cleaned);
             }
-
-            heldText += text;
-            if (mode === 'dialect' || mode === 'json') continue;
-
-            const probe = heldText.trimStart();
-            if (wantsTools && startsWithDialectMarker(probe)) {
-              mode = 'dialect';
-            } else if (samplingParams.response_format) {
-              // Structured-output request (#933): hold ALL text until the
-              // stream ends, then enforce JSON (mirrors the non-stream check
-              // below). Streaming bytes are already committed once headers
-              // flush, so a model that answers in prose despite the forwarded
-              // response_format must be caught here, before any byte leaves —
-              // the client asked for machine-readable output, not an essay.
-              mode = 'json';
-            } else if (!wantsTools || !couldBecomeDialectMarker(probe) || probe.length > 256) {
-              mode = 'passthrough';
-              flushHeaders();
-              writeChunk(mkChunk({ content: heldText }, null));
-              heldText = '';
-            }
-            // else: still a strict prefix of a marker — keep holding.
           }
 
           // — Stream ended cleanly (provider saw [DONE] or a finish_reason) —
@@ -3071,21 +3028,15 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
             }))
             .filter(c => { try { JSON.parse(c.function.arguments); return c.function.name.length > 0; } catch { return false; } });
 
-          // Dialect rescue: the held text is an inline tool call in some
-          // model's private syntax. Parse it into structured calls or treat
-          // the turn as dead (headers were never sent in dialect mode, so
-          // failing over is free).
-          if (wantsTools && (mode === 'dialect' || (mode === 'undecided' && heldText.length > 0 && containsDialectMarker(heldText)))) {
-            const rescue = rescueInlineToolCalls(heldText, new Set((tools ?? []).map(t => t.function.name)));
-            if (rescue.detected) {
-              if (!rescue.calls) throw new Error(`unparseable inline tool-call dialect from ${route.displayName}: ${heldText.slice(0, 120)}`);
-              let rescuedIds = 0;
-              for (const c of rescue.calls) {
-                completedCalls.push({ id: `call_rescued_${++rescuedIds}`, type: 'function', function: { name: c.name, arguments: repairToolArguments(c.arguments, schemas.get(c.name)) } });
-              }
-              heldText = rescue.cleanText;
-              console.log(`[Proxy] Rescued ${rescuedIds} inline tool call(s) from ${route.displayName} into structured tool_calls`);
+          const rescue = inline.finish(completedCalls.length > 0);
+          let heldText = rescue.cleanText;
+          if (rescue.detected) {
+            if (!rescue.calls) throw new Error(`unparseable inline tool-call dialect from ${route.displayName}: ${inline.heldText.slice(0, 120)}`);
+            let rescuedIds = 0;
+            for (const c of rescue.calls) {
+              completedCalls.push({ id: `call_rescued_${++rescuedIds}`, type: 'function', function: { name: c.name, arguments: repairToolArguments(c.arguments, schemas.get(c.name)) } });
             }
+            console.log(`[Proxy] Rescued ${rescuedIds} inline tool call(s) from ${route.displayName} into structured tool_calls`);
           }
 
           // Opt-in schema verdict, taken AFTER the rescue so it covers the
@@ -3101,7 +3052,7 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
           // for the client than forwarding a tool call the schema dislikes.
           // Off-by-default or not, this check must never turn a served answer
           // into a broken one.
-          if (isToolArgumentValidationEnabled() && mode !== 'passthrough' && completedCalls.length > 0) {
+          if (isToolArgumentValidationEnabled() && !inline.sentText && completedCalls.length > 0) {
             const invalid = invalidToolCallReasons(completedCalls, schemas);
             if (invalid.length > 0) throw invalidToolArgumentsError(route.displayName, invalid);
           }
@@ -3112,12 +3063,12 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
           // throw below, which would bench a healthy model+key for 90s and
           // log a provider error for every Ctrl-C during a reasoning model's
           // TTFB window.
-          if (clientGone && mode !== 'passthrough' && heldText.trim().length === 0 && completedCalls.length === 0) {
+          if (clientGone && !inline.sentText && heldText.trim().length === 0 && completedCalls.length === 0) {
             console.log(`[Proxy] client disconnected before first token from ${route.displayName} — dropping attempt without benching`);
             return 'committed';
           }
 
-          const hasText = mode === 'passthrough' || heldText.trim().length > 0;
+          const hasText = inline.sentText || heldText.trim().length > 0;
           if (!hasText && completedCalls.length === 0) {
             // Nothing usable came out — same failover semantics as the
             // non-stream empty-completion path. Headers are only sent here after a
@@ -3150,7 +3101,7 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
           // failing over here is free: skipBench (provider healthy, the MODEL
           // misbehaved) + skipModelForRequest (a sibling key would misbehave
           // identically). Mirrors proxy.ts non-stream.
-          if (mode === 'json' && samplingParams.response_format && completedCalls.length === 0) {
+          if (samplingParams.response_format && completedCalls.length === 0) {
             const enforced = enforceJsonContent(heldText);
             if (!enforced.ok) {
               const truncated = upstreamFinish === 'length';

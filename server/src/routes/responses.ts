@@ -23,7 +23,7 @@ import { resolveTaskType } from '../lib/task-type.js';
 import { normalizeMessageImages } from '../lib/image-normalize.js';
 import { repairToolArguments, toolSchemaMap } from '../lib/tool-args.js';
 import { invalidToolArgumentsError, invalidToolCallReasons, isToolArgumentValidationEnabled } from '../lib/tool-validate.js';
-import { rescueInlineToolCalls, startsWithDialectMarker, couldBecomeDialectMarker, containsDialectMarker } from '../lib/tool-call-rescue.js';
+import { InlineToolCallStream, rescueInlineToolCalls } from '../lib/tool-call-rescue.js';
 import {
   extractApiToken,
   getRequestGroupId,
@@ -1341,12 +1341,7 @@ export async function handleResponses(req: Request, res: Response): Promise<void
         // a null speed for every /v1/responses turn.
         let ttfbMs: number | null = null;
 
-        // Inline-dialect hold window (#231): first text is held until it
-        // either matches a tool-call dialect marker (held to the end and
-        // rescued into function_call items) or provably cannot (flushed and
-        // streamed normally). Mirrors the /chat/completions stream loop.
-        let dialectMode: 'undecided' | 'passthrough' | 'dialect' = 'undecided';
-        let heldText = '';
+        const inline = new InlineToolCallStream(completionOpts);
         let upstreamFinish: string | null = null;
         let upstreamUsage: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number; completion_tokens_details?: { reasoning_tokens?: number } } | undefined;
 
@@ -1392,22 +1387,23 @@ export async function handleResponses(req: Request, res: Response): Promise<void
         // when the model emits tool_calls first, the function_call items own
         // the low indices). Every later text delta/done must reference this
         // same index or the SDK snapshot lookup misroutes the deltas.
-        const openTextItem = (text: string) => {
-          commit();
-          msgItemId = newId('msg');
-          textOutputIndex = outputIndex++;
-          sse('response.output_item.added', {
-            output_index: textOutputIndex,
-            item: { id: msgItemId, type: 'message', status: 'in_progress', role: 'assistant', content: [] },
-          });
-          sse('response.content_part.added', {
-            item_id: msgItemId, output_index: textOutputIndex, content_index: 0,
-            part: { type: 'output_text', text: '', annotations: [] },
-          });
-          if (text) {
-            sse('response.output_text.delta', { item_id: msgItemId, output_index: textOutputIndex, content_index: 0, delta: text });
-            msgText += text;
+        const emitText = (text: string) => {
+          if (!text) return;
+          if (msgItemId === null) {
+            commit();
+            msgItemId = newId('msg');
+            textOutputIndex = outputIndex++;
+            sse('response.output_item.added', {
+              output_index: textOutputIndex,
+              item: { id: msgItemId, type: 'message', status: 'in_progress', role: 'assistant', content: [] },
+            });
+            sse('response.content_part.added', {
+              item_id: msgItemId, output_index: textOutputIndex, content_index: 0,
+              part: { type: 'output_text', text: '', annotations: [] },
+            });
           }
+          sse('response.output_text.delta', { item_id: msgItemId, output_index: textOutputIndex, content_index: 0, delta: text });
+          msgText += text;
         };
 
         try {
@@ -1453,25 +1449,7 @@ export async function handleResponses(req: Request, res: Response): Promise<void
             if (text) {
               totalOutputTokens += Math.ceil((text.length + reasoning.length) / 4);
               if (reasoning.length > 0) totalReasoningTokens += Math.ceil(reasoning.length / 4);
-              if (dialectMode === 'passthrough') {
-                if (msgItemId === null) openTextItem('');
-                sse('response.output_text.delta', {
-                  item_id: msgItemId, output_index: textOutputIndex, content_index: 0, delta: text,
-                });
-                msgText += text;
-              } else {
-                heldText += text;
-                if (dialectMode === 'undecided') {
-                  const probe = heldText.trimStart();
-                  if (startsWithDialectMarker(probe)) {
-                    dialectMode = 'dialect';
-                  } else if (!couldBecomeDialectMarker(probe) || heldText.length > 256) {
-                    dialectMode = 'passthrough';
-                    openTextItem(heldText);
-                    heldText = '';
-                  }
-                }
-              }
+              emitText(inline.push(text));
             } else if (reasoning.length > 0) {
               // #764: thinking-only chunk (no visible text yet) — count tokens.
               totalOutputTokens += Math.ceil(reasoning.length / 4);
@@ -1508,9 +1486,7 @@ export async function handleResponses(req: Request, res: Response): Promise<void
             }
           }
 
-          // Resolve the dialect hold window now that the full text is known.
-          // Held text was never emitted, so a dead dialect turn can still fail
-          // over on the same SSE stream (nothing has been committed yet).
+          const { heldText } = inline;
           // #809 / quota notices: a turn whose whole (still-held, never
           // emitted) text is an upstream classification word or a relay quota
           // notice is a dead turn — fail over like an empty completion.
@@ -1522,9 +1498,7 @@ export async function handleResponses(req: Request, res: Response): Promise<void
             );
           }
           if (heldText.length > 0) {
-            const rescue = (wantsTools && (dialectMode === 'dialect' || containsDialectMarker(heldText)))
-              ? rescueInlineToolCalls(heldText, new Set((tools ?? []).map(t => t.function.name)))
-              : { detected: false as const, calls: null, cleanText: heldText };
+            const rescue = inline.finish(toolAcc.size > 0);
             if (rescue.detected && !rescue.calls) {
               // Unparseable dialect turn: throw so the shared loop cooldowns this
               // model+key and fails over (streamStarted is still false).
@@ -1534,7 +1508,7 @@ export async function handleResponses(req: Request, res: Response): Promise<void
               // Rescued calls become function_call items, exactly as if the
               // provider had streamed them structurally.
               console.log(`[Responses] Rescued ${rescue.calls.length} inline tool call(s) from ${route.displayName}`);
-              if (rescue.cleanText.length > 0 && msgItemId === null) openTextItem(rescue.cleanText);
+              emitText(rescue.cleanText);
               let rescuedIdx = 0;
               for (const c of rescue.calls) {
                 const idx = 1000 + rescuedIdx++; // synthetic accumulator keys, past any provider index
@@ -1549,11 +1523,9 @@ export async function handleResponses(req: Request, res: Response): Promise<void
                   item: { id: acc.itemId, type: 'function_call', status: 'in_progress', call_id: acc.callId, name: acc.name, arguments: '' },
                 });
               }
-            } else if (msgItemId === null) {
-              // Plain short answer that never left the hold window (e.g. "Hi").
-              openTextItem(heldText);
+            } else {
+              emitText(heldText);
             }
-            heldText = '';
           }
 
           // Empty completion — the provider returned 200 with no text AND no
