@@ -331,9 +331,14 @@ profilesRouter.put('/:id/reorder', (req: Request, res: Response) => {
     const marked = new Set((db.prepare(
       'SELECT model_db_id FROM profile_models WHERE profile_id = ? AND disabled_by_retirement = 1',
     ).all(profileId) as { model_db_id: number }[]).map(r => r.model_db_id));
+    // A stale snapshot may name a since-deleted model or the same model twice;
+    // skip unknown ids and collapse duplicates like PUT /api/fallback (#558).
+    const known = new Set((db.prepare('SELECT id FROM models').all() as { id: number }[]).map(m => m.id));
+    const entries = new Map<number, typeof parsed.data[number]>();
+    for (const entry of parsed.data) if (known.has(entry.modelDbId)) entries.set(entry.modelDbId, entry);
     db.prepare('DELETE FROM profile_models WHERE profile_id = ?').run(profileId);
     const insert = db.prepare('INSERT INTO profile_models (profile_id, model_db_id, priority, enabled, disabled_by_retirement) VALUES (?, ?, ?, ?, ?)');
-    for (const entry of parsed.data) {
+    for (const entry of entries.values()) {
       const keepMark = !entry.enabled && marked.has(entry.modelDbId) ? 1 : 0;
       insert.run(profileId, entry.modelDbId, entry.priority, entry.enabled ? 1 : 0, keepMark);
     }
