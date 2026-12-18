@@ -552,9 +552,24 @@ export function getNoProxyRules(): string[] {
  * http://127.0.0.1:11434 sent through the SOCKS proxy resolves at the far end
  * and reaches the REMOTE host's Ollama.
  */
+// #452: custom endpoints all share the platform id 'custom', so a platform
+// entry cannot tell two relays apart. A scoped entry `custom:<base-url>`
+// bypasses only that endpoint (its normalized base URL, matched as a prefix of
+// the request URL). `custom` alone still bypasses every custom endpoint.
+function scopedCustomBypass(url: string): boolean {
+  const lower = url.toLowerCase();
+  for (const entry of _bypassPlatforms) {
+    if (!entry.startsWith('custom:') || entry.length === 7) continue;
+    const scope = entry.slice(7).trim().replace(/\/+$/, '').toLowerCase();
+    if (scope && (lower === scope || lower.startsWith(scope + '/'))) return true;
+  }
+  return false;
+}
+
 function shouldBypassProxy(url: string, platform?: string): boolean {
   if (!_proxyEnabled) return true;
   if (platform && _bypassPlatforms.has(platform.toLowerCase())) return true;
+  if (platform?.toLowerCase() === 'custom' && scopedCustomBypass(url)) return true;
 
   let hostname: string;
   try {

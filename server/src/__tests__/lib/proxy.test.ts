@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { stubPublicDns } from '../helpers/dns.js';
 import { EventEmitter } from 'events';
 import http from 'http';
 import https from 'https';
@@ -534,6 +535,42 @@ describe('proxyFetch routing', () => {
     await proxyFetch('https://api.example.com/v1', { method: 'POST' }, 'groq');
     const [, init] = spy.mock.calls[0];
     expect((init as any)?.dispatcher).toBeUndefined(); // direct, not proxied
+  });
+
+  it('bypasses only the custom endpoint named by a scoped entry (#452)', async () => {
+    // Custom-provider URLs must resolve before the URL guard lets them through.
+    stubPublicDns();
+    applyProxyUrl('http://127.0.0.1:9');
+    applyProxyBypass('custom:https://relay-a.example/v1');
+    const spy = vi.spyOn(global, 'fetch').mockResolvedValue(okResponse());
+    // The named endpoint goes direct (no dispatcher).
+    await proxyFetch('https://relay-a.example/v1/chat/completions', { method: 'POST' }, 'custom');
+    const [, init] = spy.mock.calls[0];
+    expect((init as any)?.dispatcher).toBeUndefined();
+    spy.mockClear();
+    // Trailing slash, spaces and uppercase variants from the editable setting match too.
+    applyProxyBypass('custom: HTTPS://RELAY-A.EXAMPLE/v1/ ');
+    await proxyFetch('https://relay-a.example/v1/chat/completions', { method: 'POST' }, 'custom');
+    expect((spy.mock.calls[0][1] as any)?.dispatcher).toBeUndefined();
+    spy.mockClear();
+    applyProxyBypass('custom:https://relay-a.example/v1');
+    await proxyFetch('https://relay-a.example/v1/chat/completions', { method: 'POST' }, 'custom');
+    expect((spy.mock.calls[0][1] as any)?.dispatcher).toBeUndefined();
+    spy.mockClear();
+    // A sibling endpoint of the same platform still routes through the proxy
+    // (which is 127.0.0.1:9, so the undici attempt fails).
+    await expect(proxyFetch('https://relay-b.example/v1/chat/completions', { method: 'POST' }, 'custom'))
+      .rejects.toThrow();
+    expect(spy).not.toHaveBeenCalled();
+
+    // A URL that merely shares the scope's prefix must not match: relay-a's
+    // scope is `https://relay-a.example/v1`, not `.../v10`.
+    await expect(proxyFetch('https://relay-a.example/v10/chat/completions', { method: 'POST' }, 'custom'))
+      .rejects.toThrow();
+    // And the platform-wide entry still bypasses every custom endpoint.
+    applyProxyBypass('custom');
+    await proxyFetch('https://relay-b.example/v1/chat/completions', { method: 'POST' }, 'custom');
+    expect((spy.mock.calls[0][1] as any)?.dispatcher).toBeUndefined();
   });
 
   it('bypasses the proxy globally when disabled', async () => {
