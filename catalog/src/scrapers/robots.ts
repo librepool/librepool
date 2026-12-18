@@ -13,10 +13,12 @@
  *    trailing `$` anchors the end (RFC 9309 §2.2.2). The longest matching
  *    pattern wins (an Allow longer than a Disallow re-allows that path).
  *    An empty Disallow allows everything.
- *  - No robots.txt (404) or a non-2xx fetch of it means "no restriction".
- *  - A network failure fetching robots.txt is treated as DISALLOWED
- *    (fail closed): the poll is skipped and retried on the next run
- *    rather than polling a host whose current rules we could not read.
+ *  - No robots.txt (404/410, and other 4xx except 403/429) means "no
+ *    restriction".
+ *  - A 5xx or 429 robots.txt response, a 403 access-denied response, or a
+ *    network failure is treated as DISALLOWED (fail closed): the poll is
+ *    skipped and retried on the next run rather than polling a host whose
+ *    current rules we could not read.
  *
  * Note on scope: robots.txt governs crawling for indexing. The providers'
  * `/v1/models` endpoints are public, documented APIs that the router itself
@@ -178,8 +180,16 @@ export async function checkRobotsTxt(
     };
   }
   if (!res.ok) {
-    // No robots.txt (404) or any other non-2xx: no restriction is published.
-    return { allowed: true, reason: `no robots.txt (HTTP ${res.status})` };
+    // 4xx (except 403/429) means robots.txt is unavailable: no restriction.
+    if (res.status >= 400 && res.status < 500 && res.status !== 403 && res.status !== 429) {
+      return { allowed: true, reason: `no robots.txt (HTTP ${res.status})` };
+    }
+    // 5xx/429 are unreachable (RFC 9309 fail closed); 403 is present but
+    // access denied — skip rather than read either as allow-all.
+    return {
+      allowed: false,
+      reason: `${res.status === 403 ? 'robots.txt access denied' : 'robots.txt unavailable'} (HTTP ${res.status}) — poll skipped, will retry next run`,
+    };
   }
   const text = await res.text();
   const rules = parseRobotsTxt(text, userAgent);
