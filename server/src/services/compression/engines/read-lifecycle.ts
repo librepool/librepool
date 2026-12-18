@@ -65,10 +65,13 @@ function originInfo(origin: ToolCallOrigin): OriginInfo | null {
   const path = explicitPath ?? commandPath(command);
   if (!path) return null;
   const range = readRange(args, explicitPath, command);
-  if (READ_TOOLS.has(name) || /\b(?:cat|sed|head|tail)\b/.test(command)) return { kind: 'read', path, range };
+  if (READ_TOOLS.has(name)) return { kind: 'read', path, range };
   // str_replace_editor reads a file with its `view` command.
   if (name === 'str_replace_editor' && args.command === 'view') return { kind: 'read', path, range };
+  // Named write tools before the shell heuristic: their arguments carry file
+  // content that may mention cat/sed/head/tail (#495).
   if (WRITE_TOOLS.has(name)) return { kind: 'write', path, range: '' };
+  if (/\b(?:cat|sed|head|tail)\b/.test(command)) return { kind: 'read', path, range };
   return null;
 }
 
