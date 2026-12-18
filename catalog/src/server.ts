@@ -160,10 +160,11 @@ export function createFeedHandler(deps: FeedServiceDeps): (req: http.IncomingMes
         const key = typeof body.key === 'string' ? body.key : '';
         // A lapsed customer still needs the portal to update their card or
         // resubscribe, so check that the key exists, not that it is valid.
-        // Deliberate tradeoff: a known lapsed key gets a portal/501 while an
-        // unknown key gets 400, so a caller can tell the two apart. A key is
-        // 32 random bytes (base64url), so enumeration is not practical, and the
-        // customer must be able to reach billing at all.
+        // Deliberate, documented tradeoff (key-existence oracle): a known
+        // lapsed key gets a portal/501 while an unknown key gets 400, so a
+        // caller can tell the two apart. A key is 32 random bytes (base64url),
+        // so enumeration is not practical, and the customer must be able to
+        // reach billing at all.
         if (!key || !licenseStore.find(key)) {
           sendJson(400, { error: 'That key is not active.' });
           return;
