@@ -509,6 +509,8 @@ export interface Model {
   source?: 'catalog' | 'custom' | 'discovered';
   keyId?: number | null;
   endpointScope?: string | null;
+  /** Number of enabled keys for this model's platform/endpoint (used to enable/disable test buttons). */
+  keyCount?: number;
 }
 
 // ---- Quirks ----
@@ -576,6 +578,9 @@ export interface ApiKey {
   /** Optional custom-endpoint group label (#1176); null = legacy single
    *  "Custom" group. Only set on platform='custom' rows. */
   groupLabel?: string | null;
+  /** The endpoint scope (normalized base_url) for custom endpoints; used to
+   *  identify which endpoint a key belongs to for model scoping (#382). */
+  endpointScope?: string | null;
   status: KeyStatus;
   enabled: boolean;
   /** This row is the anonymous sentinel of a key-optional platform: there is

@@ -48,8 +48,10 @@ interface Item {
 export interface TestModelsDialogProps {
   /** Platform id, e.g. 'groq' or 'custom'. */
   platform: string
-  /** For custom endpoints: only the models bound to this key. */
+  /** For custom endpoints: only the models bound to this key (legacy). */
   keyId?: number | null
+  /** For custom endpoints: the endpoint scope (normalized base_url) to filter models by endpoint instead of key. */
+  endpointScope?: string | null
   /** Heading shown next to the dialog title (provider name or key label). */
   label: string
   /** Opens Add key (optionally preselected to a provider) from the paused notice. */
@@ -57,7 +59,7 @@ export interface TestModelsDialogProps {
   onOpenChange: (open: boolean) => void
 }
 
-export function TestModelsDialog({ platform, keyId, label, onAddProvider, onOpenChange }: TestModelsDialogProps) {
+export function TestModelsDialog({ platform, keyId, endpointScope, label, onAddProvider, onOpenChange }: TestModelsDialogProps) {
   const { t } = useI18n()
   const { data: models = [], isLoading: modelsLoading } = useQuery<Model[]>({
     queryKey: ['models'],
@@ -74,8 +76,8 @@ export function TestModelsDialog({ platform, keyId, label, onAddProvider, onOpen
 
   const isLoading = modelsLoading || enginesLoading || decisionsLoading
 
-  const chatItems: Item[] = selectTestableModels(models, platform, keyId)
-    .map(m => ({ kind: 'chat', id: m.id, label: m.displayName, sublabel: m.modelId, enabled: m.enabled, keyCount: 1 }))
+  const chatItems: Item[] = selectTestableModels(models, platform, keyId, endpointScope)
+    .map(m => ({ kind: 'chat', id: m.id, label: m.displayName, sublabel: m.modelId, enabled: m.enabled, keyCount: m.keyCount !== undefined ? m.keyCount : 1 }))
 
   const searchItems: Item[] = engines
     .filter(e => e.platform === platform)

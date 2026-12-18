@@ -21,7 +21,7 @@ async function listKeys() {
   });
   const body = await res.json();
   server.close();
-  return { status: res.status, body: body as Array<{ platform: string; baseUrl: string | null; apiUrl: string | null }> };
+  return { status: res.status, body: body as Array<{ platform: string; baseUrl: string | null; apiUrl: string | null; endpointScope: string }> };
 }
 
 function insertKey(platform: string, rawKey: string, baseUrl: string | null = null) {
@@ -64,6 +64,26 @@ describe('GET /api/keys apiUrl (#2020)', () => {
 
     // Cloudflare embeds accountId in its URL path — never expose it in the un-reauthed key list.
     expect(byPlatform.get('cloudflare')?.apiUrl).toBeNull();
+  });
+
+  // #382: the client filters a custom endpoint's models by its endpoint scope,
+  // so GET /api/keys has to carry the same scope models.endpoint_scope does —
+  // otherwise the filter never activates.
+  it('exposes the endpoint scope for custom keys, so the client can group them by endpoint', async () => {
+    insertKey('custom', 'sk-a', 'https://relay-a.example/v1');
+    insertKey('custom', 'sk-b', 'https://relay-a.example/v1');
+    insertKey('custom', 'sk-c', 'https://relay-b.example/v1/');
+    insertKey('groq', 'gsk_test_groq_key');
+
+    const { body } = await listKeys();
+    const customs = body.filter(k => k.platform === 'custom');
+    expect(customs.map(k => k.endpointScope).sort()).toEqual([
+      'https://relay-a.example/v1',
+      'https://relay-a.example/v1',
+      'https://relay-b.example/v1',
+    ]);
+    // A built-in provider has no endpoint scope.
+    expect(body.find(k => k.platform === 'groq')?.endpointScope).toBe('');
   });
 });
 
