@@ -124,6 +124,7 @@ interface SearchEngineRow {
   quota_label: string;
   key_id: number | null;
   meta_json: string | null;
+  endpoint_scope: string;
 }
 
 export function parseSearchMeta(raw: string | null): SearchEngineMeta {
@@ -159,7 +160,7 @@ function readPriorityOverrides(): Record<string, number> {
 
 function allEngineRows(): SearchEngineRow[] {
   return getDb()
-    .prepare(`SELECT id, platform, model_id, display_name, priority, enabled, quota_label, key_id, meta_json
+    .prepare(`SELECT id, platform, model_id, display_name, priority, enabled, quota_label, key_id, meta_json, endpoint_scope
                 FROM media_models WHERE modality = ? ORDER BY priority, id`)
     .all(SEARCH_MODALITY) as SearchEngineRow[];
 }
@@ -828,6 +829,8 @@ export interface SearchEngineView {
   /** premiumSince + 15 days: when a free install receives the engine. */
   freeFrom: string | null;
   isCustom: boolean;
+  /** Custom rows: normalized base_url of the endpoint this engine belongs to. */
+  endpointScope: string;
   keyCount: number;
   healthyKeyCount: number;
   searchesThisMonth: number;
@@ -870,6 +873,7 @@ export function listSearchEngines(): SearchEngineView[] {
       premiumSince,
       freeFrom: Number.isFinite(premiumMs) ? new Date(premiumMs + FREE_LAG_MS).toISOString() : null,
       isCustom: row.platform === 'custom',
+      endpointScope: row.platform === 'custom' ? row.endpoint_scope : '',
       keyCount: keys.length,
       healthyKeyCount: keys.filter(healthy).length,
       searchesThisMonth: monthCounts.get(engineKey(row)) ?? 0,

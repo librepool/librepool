@@ -55,6 +55,7 @@ export interface SearchEngine {
   creditsPerQuery: number | null
   features: { news?: boolean; answer?: boolean; fullContent?: boolean } | null
   premiumSince: string | null
+  endpointScope?: string
   keyCount: number
   healthyKeyCount: number
   searchesThisMonth: number

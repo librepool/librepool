@@ -79,12 +79,16 @@ export function TestModelsDialog({ platform, keyId, endpointScope, label, onAddP
   const chatItems: Item[] = selectTestableModels(models, platform, keyId, endpointScope)
     .map(m => ({ kind: 'chat', id: m.id, label: m.displayName, sublabel: m.modelId, enabled: m.enabled, keyCount: m.keyCount !== undefined ? m.keyCount : 1 }))
 
+  // #566: custom search/decision rows carry their endpoint scope, so a dialog
+  // opened from one custom key must not list another endpoint's rows.
+  const onThisEndpoint = (row: { platform: string; endpointScope?: string | null }) =>
+    row.platform === platform && (platform !== 'custom' || (endpointScope != null && row.endpointScope === endpointScope))
   const searchItems: Item[] = engines
-    .filter(e => e.platform === platform)
+    .filter(onThisEndpoint)
     .map(e => ({ kind: 'search', id: e.id, label: e.displayName, sublabel: e.engineId, enabled: e.enabled, keyCount: e.keyCount }))
 
   const decisionItems: Item[] = decisions
-    .filter(d => d.platform === platform)
+    .filter(onThisEndpoint)
     .map(d => ({ kind: 'decision', id: d.id, label: d.displayName, sublabel: d.modelId, enabled: d.enabled, keyCount: d.keyCount }))
 
   const items = [...chatItems, ...searchItems, ...decisionItems]

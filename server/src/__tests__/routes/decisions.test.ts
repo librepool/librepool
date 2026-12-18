@@ -222,7 +222,7 @@ describe('decision routes', () => {
     expect(created.status).toBe(201);
     const list = await call(app, 'GET', '/api/decisions/models');
     const relay = list.body.find((m: { platform: string }) => m.platform === 'custom');
-    expect(relay).toBeTruthy();
+    expect(relay).toMatchObject({ platform: 'custom', endpointScope: 'https://relay.example.com/v1' });
 
     const called: string[] = [];
     globalThis.fetch = vi.fn((url: unknown) => {

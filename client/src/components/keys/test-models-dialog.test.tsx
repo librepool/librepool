@@ -204,6 +204,38 @@ describe('TestModelsDialog', () => {
     expect(testButtons().every(b => b.disabled)).toBe(true)
   })
 
+  it('lists only the opened custom endpoint\'s search engines and decision models (#566)', async () => {
+    const engine = (id: number, displayName: string, endpointScope: string) => ({
+      id, platform: 'custom', engineId: `engine-${id}`, displayName, priority: 1, enabled: true,
+      quotaLabel: 'custom endpoint', creditsPerQuery: null, features: null, premiumSince: null,
+      keyCount: 1, healthyKeyCount: 1, searchesThisMonth: 0, endpointScope,
+    })
+    const decision = (id: number, displayName: string, endpointScope: string) => ({
+      id, platform: 'custom', modelId: `decision-${id}`, displayName, priority: 1, enabled: true,
+      quotaLabel: 'custom endpoint', contextWindow: null, keyCount: 1, healthyKeyCount: 1,
+      decisionsThisMonth: 0, decisionFormat: 'decide', endpointScope,
+    })
+    const engines = [engine(10, 'Search A', ENDPOINT_SCOPE), engine(11, 'Search B', 'https://relay-b.example/v1')]
+    const decisions = [decision(20, 'Decision A', ENDPOINT_SCOPE), decision(21, 'Decision B', 'https://relay-b.example/v1')]
+    vi.mocked(apiFetch).mockImplementation(async (path: string) => {
+      if (path === '/api/models') return MODELS
+      if (path === '/api/search/engines') return engines
+      if (path === '/api/decisions/models') return decisions
+      return []
+    })
+
+    await mount('custom', 7, ENDPOINT_SCOPE)
+    let labels = testButtons().map(b => b.getAttribute('aria-label'))
+    expect(labels).toContain('Test Search A')
+    expect(labels).toContain('Test Decision A')
+    expect(labels).not.toContain('Test Search B')
+    expect(labels).not.toContain('Test Decision B')
+
+    await remountWithNewMock('groq')
+    labels = testButtons().map(b => b.getAttribute('aria-label'))
+    expect(labels.some(l => l?.includes('Search') || l?.includes('Decision'))).toBe(false)
+  })
+
   it('says so when a custom key has no models yet', async () => {
     vi.mocked(apiFetch).mockImplementation(async (path: string) => {
       if (path === '/api/models') return MODELS

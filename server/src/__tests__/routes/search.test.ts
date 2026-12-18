@@ -193,7 +193,7 @@ describe('search routes', () => {
     });
     expect(created.status).toBe(201);
     const engines = await call(app, 'GET', '/api/search/engines');
-    expect(engines.body.find((e: any) => e.engineId === 'my-searxng')).toMatchObject({ isCustom: true, keyCount: 1 });
+    expect(engines.body.find((e: any) => e.engineId === 'my-searxng')).toMatchObject({ isCustom: true, keyCount: 1, endpointScope: 'https://search.example.com' });
   });
 
   it('serves POST /v1/search from a registered custom relay before any catalog engine (#1777)', async () => {
