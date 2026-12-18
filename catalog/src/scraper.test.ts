@@ -95,6 +95,12 @@ test('robots parser: an empty User-agent group does not override User-agent: *',
   assert.equal(isPathAllowed('/v1/models', parseRobotsTxt(text)), false);
 });
 
+test('robots parser: bare User-agent line during a header block does not drop the group', () => {
+  const text = 'User-agent: LibrePool-scraper\nUser-agent:\nDisallow: /v1/\n';
+  const rules = parseRobotsTxt(text);
+  assert.equal(isPathAllowed('/v1/models', rules), false);
+});
+
 test('robots parser: Allow longer than Disallow re-allows that path', () => {
   const rules = parseRobotsTxt('User-agent: *\nDisallow: /v1/\nAllow: /v1/models\n');
   assert.equal(isPathAllowed('/v1/models', rules), true);
