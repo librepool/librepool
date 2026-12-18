@@ -21,6 +21,37 @@ function safeRegex(source: string, flags = 'i'): RegExp | null {
   }
 }
 
+interface CompiledRule {
+  detect: RegExp[];
+  dropPatterns: Array<{ pattern: RegExp; unless: RegExp | null }>;
+  keepPatterns: RegExp[];
+}
+
+const compiledRules = new WeakMap<ToolFilterRule, CompiledRule>();
+
+/** Compile a rule's regexes once; rule objects are stable across messages. */
+export function compiledRule(rule: ToolFilterRule): CompiledRule {
+  let compiled = compiledRules.get(rule);
+  if (!compiled) {
+    compiled = {
+      detect: rule.detect.content
+        .map(pattern => safeRegex(pattern, 'im'))
+        .filter((pattern): pattern is RegExp => pattern != null),
+      dropPatterns: rule.dropLines
+        .map(drop => ({
+          pattern: safeRegex(drop.pattern),
+          unless: drop.unless ? safeRegex(drop.unless) : null,
+        }))
+        .filter((drop): drop is { pattern: RegExp; unless: RegExp | null } => drop.pattern != null),
+      keepPatterns: rule.keepLines
+        .map(pattern => safeRegex(pattern))
+        .filter((pattern): pattern is RegExp => pattern != null),
+    };
+    compiledRules.set(rule, compiled);
+  }
+  return compiled;
+}
+
 function matches(rule: ToolFilterRule, content: string, origin?: ToolCallOrigin): boolean {
   if (rule.id === 'fallback') return true;
   const name = origin?.name.toLowerCase();
@@ -28,7 +59,7 @@ function matches(rule: ToolFilterRule, content: string, origin?: ToolCallOrigin)
     if (rule.detect.content.length === 0) return true;
     // Generic shell tools still need content-shape detection.
   }
-  return rule.detect.content.some(pattern => safeRegex(pattern, 'im')?.test(content));
+  return compiledRule(rule).detect.some(pattern => pattern.test(content));
 }
 
 function rawMustKeep(line: string): boolean {
@@ -120,16 +151,7 @@ function applyRule(
 ): string {
   mustKeepCache = new Map();
   let lines = (rule.stripAnsi ? content.replace(ANSI_RE, '') : content).split('\n');
-  // Compile every rule pattern once, not once per line.
-  const dropPatterns = rule.dropLines
-    .map(drop => ({
-      pattern: safeRegex(drop.pattern),
-      unless: drop.unless ? safeRegex(drop.unless) : null,
-    }))
-    .filter((drop): drop is { pattern: RegExp; unless: RegExp | null } => drop.pattern != null);
-  const keepPatterns = rule.keepLines
-    .map(pattern => safeRegex(pattern))
-    .filter((pattern): pattern is RegExp => pattern != null);
+  const { dropPatterns, keepPatterns } = compiledRule(rule);
   lines = lines.filter(line => {
     if (mustKeep(line)) return true;
     for (const drop of dropPatterns) {
