@@ -202,7 +202,7 @@ async function upstreamResponse(url: string, platform: string, init: RequestInit
       stated = parseStatedRetryMs(body);
     }
     throw new SearchError(
-      `${platform} ${res.status}: ${body.slice(0, 200)}`,
+      `${platform} ${res.status}: ${sanitizeProviderErrorMessage(body.slice(0, 200))}`,
       res.status,
       undefined,
       parseRetryAfterMs(res.headers?.get('retry-after') ?? null) ?? stated,

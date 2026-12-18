@@ -70,7 +70,7 @@ function candidates(model?: string): RerankCandidate[] {
 
 async function upstreamError(r: Response): Promise<RerankError> {
   const retryAfterMs = parseRetryAfterMs(r.headers?.get('retry-after') ?? null);
-  return new RerankError(`upstream ${r.status}: ${(await r.text()).slice(0, 200)}`, r.status, undefined, retryAfterMs);
+  return new RerankError(`upstream ${r.status}: ${sanitizeProviderErrorMessage((await r.text()).slice(0, 200))}`, r.status, undefined, retryAfterMs);
 }
 
 // Every other inference surface writes its attempts to `requests` (chat via

@@ -64,7 +64,9 @@ describe('non-chat error rows are redacted (#425)', () => {
     addKey('exa');
     globalThis.fetch = vi.fn(async () => echoingError()) as unknown as typeof fetch;
 
-    await expect(runSearch('q')).rejects.toBeTruthy();
+    const err = await runSearch('q').catch(e => e) as Error;
+    expect(err.message).not.toContain(ECHOED_KEY);
+    expect(err.message).not.toContain('super-secret-token');
 
     const rows = errorRows('search');
     expect(rows).toHaveLength(1);
@@ -80,7 +82,9 @@ describe('non-chat error rows are redacted (#425)', () => {
       VALUES ('redaction-test', 'custom', 'embed-small', 'Embed Small', 8, 1, 1, '', ?)`).run(keyId);
     globalThis.fetch = vi.fn(async () => echoingError()) as unknown as typeof fetch;
 
-    await expect(runEmbeddings('redaction-test', ['hello'])).rejects.toBeTruthy();
+    const err = await runEmbeddings('redaction-test', ['hello']).catch(e => e) as Error;
+    expect(err.message).not.toContain(ECHOED_KEY);
+    expect(err.message).not.toContain('super-secret-token');
 
     const rows = errorRows('embedding');
     expect(rows).toHaveLength(1);
@@ -93,7 +97,9 @@ describe('non-chat error rows are redacted (#425)', () => {
     addKey('cohere');
     globalThis.fetch = vi.fn(async () => echoingError()) as unknown as typeof fetch;
 
-    await expect(runRerank(undefined, 'q', ['a'], 1)).rejects.toBeTruthy();
+    const err = await runRerank(undefined, 'q', ['a'], 1).catch(e => e) as Error;
+    expect(err.message).not.toContain(ECHOED_KEY);
+    expect(err.message).not.toContain('super-secret-token');
 
     const rows = errorRows('rerank');
     expect(rows).toHaveLength(1);

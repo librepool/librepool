@@ -171,7 +171,7 @@ export class EmbeddingsError extends Error {
 async function upstreamEmbeddingsError(r: Response): Promise<EmbeddingsError> {
   const retryAfterMs = parseRetryAfterMs(r.headers?.get('retry-after') ?? null);
   return new EmbeddingsError(
-    `upstream ${r.status}: ${(await r.text()).slice(0, 200)}`,
+    `upstream ${r.status}: ${sanitizeProviderErrorMessage((await r.text()).slice(0, 200))}`,
     r.status,
     undefined,
     retryAfterMs,
