@@ -1,4 +1,5 @@
 import { encrypt, decrypt } from '../lib/crypto.js';
+import { sanitizeNullableLabel } from '../lib/label.js';
 import type { Db } from '../db/types.js';
 
 // ── Custom OpenAI-compatible endpoints: keys per endpoint ────────────────────
@@ -152,13 +153,14 @@ export function resolveCustomEndpointKey(
 ): ResolvedEndpointKey {
   const rows = endpointKeyRows(db, baseUrl);
   const stored = rows.map(row => ({ row, secret: plaintextOf(row) }));
+  const safeLabel = sanitizeNullableLabel(label) ?? undefined;
 
   if (!providedKey) {
     const pinned = pinnedKeyId === undefined
       ? undefined
       : stored.find(s => s.row.id === pinnedKeyId);
     const first = pinned ?? stored[0];
-    if (!first) return insertKey(db, baseUrl, NO_KEY, label);
+    if (!first) return insertKey(db, baseUrl, NO_KEY, safeLabel);
     touch(db, first.row.id);
     return { keyId: first.row.id, storedKey: first.secret ?? NO_KEY, created: false };
   }
@@ -179,11 +181,11 @@ export function resolveCustomEndpointKey(
          SET label = COALESCE(?, label), encrypted_key = ?, iv = ?, auth_tag = ?,
              status = 'unknown', enabled = 1
        WHERE id = ?
-    `).run(label ?? null, encrypted, iv, authTag, target.id);
+    `).run(safeLabel ?? null, encrypted, iv, authTag, target.id);
     return { keyId: target.id, storedKey: providedKey, created: false };
   }
 
-  return insertKey(db, baseUrl, providedKey, label);
+  return insertKey(db, baseUrl, providedKey, safeLabel);
 }
 
 /** True when this endpoint already stores this exact secret. Lets a caller tell

@@ -13,6 +13,7 @@ import { getDb, getSetting, setSetting } from '../db/index.js';
 import { secondsUntilNextMonth } from './key-budget.js';
 import { noteBudgetAlerts } from './budget-alerts.js';
 import { parseRetryAfterMs } from '../providers/base.js';
+import { sanitizeNullableLabel } from '../lib/label.js';
 import { RetryHintTracker, retryAfterSeconds } from '../lib/retry-hint.js';
 import { getClientContext } from '../lib/client-context.js';
 import { reserveProviderCredential } from './provider-credential.js';
@@ -460,6 +461,7 @@ export function registerCustomEmbeddingModel(db: Db, reg: CustomEmbeddingRegistr
   }
 
   const endpointKeyIds = customEndpointKeyIds(db, reg.keyId);
+  const displayName = sanitizeNullableLabel(reg.displayName);
   const existingModel = db.prepare(`
     SELECT id, priority, key_id, rpm_limit, rpd_limit, tpm_limit, tpd_limit
       FROM embedding_models
@@ -518,7 +520,7 @@ export function registerCustomEmbeddingModel(db: Db, reg: CustomEmbeddingRegistr
        WHERE id = ?
     `).run(
       reg.family,
-      reg.displayName,
+      displayName,
       reg.dimensions,
       reg.maxInputTokens,
       priority,
@@ -543,7 +545,7 @@ export function registerCustomEmbeddingModel(db: Db, reg: CustomEmbeddingRegistr
   `).run(
     reg.family,
     reg.modelId,
-    reg.displayName ?? reg.modelId,
+    displayName ?? reg.modelId,
     reg.dimensions,
     reg.maxInputTokens,
     priority,

@@ -1,6 +1,7 @@
 import type { Db } from '../db/types.js';
 import { customEndpointKeyIds } from './custom-endpoint.js';
 import { endpointScopeOfKey } from '../lib/endpoint-scope.js';
+import { sanitizeNullableLabel } from '../lib/label.js';
 
 // ── Shared custom MEDIA-model registration (#1051) ───────────────────────────
 //
@@ -46,6 +47,7 @@ export function registerCustomMediaModel(
   const endpointKeyIds = customEndpointKeyIds(db, keyId);
   const endpointScope = endpointScopeOfKey(db, keyId);
   const modelId = entry.modelId;
+  const displayName = sanitizeNullableLabel(entry.displayName);
   const quotaLabel = entry.quotaLabel?.trim() || 'custom endpoint';
   const isDecision = entry.modality === 'decision';
   const decisionFormat = isDecision ? entry.decisionFormat ?? null : null;
@@ -76,7 +78,7 @@ export function registerCustomMediaModel(
              source = 'user',
              decision_format = CASE WHEN ? = 1 THEN COALESCE(?, decision_format) ELSE NULL END
        WHERE id = ?
-    `).run(entry.displayName, entry.modality, priority, quotaLabel, bindKeyId, isDecision ? 1 : 0, decisionFormat, existingModel.id);
+    `).run(displayName, entry.modality, priority, quotaLabel, bindKeyId, isDecision ? 1 : 0, decisionFormat, existingModel.id);
     return { modelDbId: existingModel.id, model: modelId, modality: entry.modality, created: false };
   }
 
@@ -84,6 +86,6 @@ export function registerCustomMediaModel(
     INSERT INTO media_models
       (platform, model_id, display_name, modality, priority, enabled, quota_label, key_id, endpoint_scope, source, decision_format)
     VALUES ('custom', ?, ?, ?, ?, 1, ?, ?, ?, 'user', ?)
-  `).run(modelId, entry.displayName ?? modelId, entry.modality, priority, quotaLabel, bindKeyId, endpointScope, decisionFormat);
+  `).run(modelId, displayName ?? modelId, entry.modality, priority, quotaLabel, bindKeyId, endpointScope, decisionFormat);
   return { modelDbId: Number(model.lastInsertRowid), model: modelId, modality: entry.modality, created: true };
 }
