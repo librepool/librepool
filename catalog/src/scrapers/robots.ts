@@ -8,9 +8,11 @@
  *
  *  - Groups are selected by User-agent: a group naming our user-agent wins
  *    over `User-agent: *`; if no group names us, the `*` groups apply.
- *  - Within the selected groups, Allow/Disallow are prefix rules on the
- *    URL path; the longest matching rule wins (an Allow longer than a
- *    Disallow re-allows that path). An empty Disallow allows everything.
+ *  - Within the selected groups, Allow/Disallow are path patterns on the
+ *    URL path: plain patterns are prefixes, `*` matches any sequence and a
+ *    trailing `$` anchors the end (RFC 9309 §2.2.2). The longest matching
+ *    pattern wins (an Allow longer than a Disallow re-allows that path).
+ *    An empty Disallow allows everything.
  *  - No robots.txt (404) or a non-2xx fetch of it means "no restriction".
  *  - A network failure fetching robots.txt is treated as DISALLOWED
  *    (fail closed): the poll is skipped and retried on the next run
@@ -115,24 +117,34 @@ export function parseRobotsTxt(text: string, userAgent: string = SCRAPER_USER_AG
   return { disallows, allows };
 }
 
-function longestPrefixMatch(pathname: string, prefixes: string[]): number {
-  let best = -1;
-  for (const p of prefixes) {
-    if (p === '') continue;
-    if (pathname.startsWith(p) && p.length > best) best = p.length;
+function ruleMatches(pathname: string, rule: string): boolean {
+  if (rule === '') return false;
+  if (!/[*$]/.test(rule)) return pathname.startsWith(rule);
+  const anchored = rule.endsWith('$');
+  const body = anchored ? rule.slice(0, -1) : rule;
+  const source = body.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*');
+  return new RegExp(`^${source}${anchored ? '$' : ''}`).test(pathname);
+}
+
+function longestRuleMatch(pathname: string, rules: string[]): { rule: string; length: number } | null {
+  let best: { rule: string; length: number } | null = null;
+  for (const rule of rules) {
+    if (ruleMatches(pathname, rule) && (!best || rule.length > best.length)) {
+      best = { rule, length: rule.length };
+    }
   }
   return best;
 }
 
 /**
- * Longest-match rule: the longest Allow/Disallow prefix that matches the
+ * Longest-match rule: the longest Allow/Disallow pattern that matches the
  * path wins; ties go to Allow. No matching rule means allowed.
  */
 export function isPathAllowed(pathname: string, rules: RobotsRules): boolean {
-  const allowLen = longestPrefixMatch(pathname, rules.allows);
-  const disallowLen = longestPrefixMatch(pathname, rules.disallows);
-  if (allowLen === -1 && disallowLen === -1) return true;
-  return allowLen >= disallowLen;
+  const allow = longestRuleMatch(pathname, rules.allows);
+  const disallow = longestRuleMatch(pathname, rules.disallows);
+  if (!allow && !disallow) return true;
+  return !disallow || (allow !== null && allow.length >= disallow.length);
 }
 
 export interface RobotsCheckResult {
@@ -175,7 +187,7 @@ export async function checkRobotsTxt(
   if (isPathAllowed(pathname, rules)) {
     return { allowed: true, reason: 'robots.txt allows this path' };
   }
-  const matched = [...rules.disallows].filter((d) => pathname.startsWith(d)).sort((a, b) => b.length - a.length)[0] ?? '';
+  const matched = longestRuleMatch(pathname, rules.disallows)?.rule ?? '';
   return {
     allowed: false,
     reason: `robots.txt disallows ${pathname} (matched Disallow: ${matched})`,

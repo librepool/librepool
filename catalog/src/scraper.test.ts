@@ -107,6 +107,43 @@ test('robots parser: Allow longer than Disallow re-allows that path', () => {
   assert.equal(isPathAllowed('/v1/other', rules), false);
 });
 
+test('robots parser: * and $ wildcards follow RFC 9309 path patterns (#415)', () => {
+  const v1Star = parseRobotsTxt('User-agent: *\nDisallow: /v1/*\n');
+  assert.equal(isPathAllowed('/v1/models', v1Star), false);
+  assert.equal(isPathAllowed('/v2/models', v1Star), true);
+
+  const jsonOnly = parseRobotsTxt('User-agent: *\nDisallow: /*.json$\n');
+  assert.equal(isPathAllowed('/v1/models.json', jsonOnly), false);
+  assert.equal(isPathAllowed('/v1/models.json/x', jsonOnly), true);
+
+  const mixed = parseRobotsTxt('User-agent: *\nDisallow: /v1/*\nAllow: /v1/models/*\n');
+  assert.equal(isPathAllowed('/v1/other', mixed), false);
+  assert.equal(isPathAllowed('/v1/models/list', mixed), true);
+
+  // A longer literal Allow wins over a shorter wildcard Disallow.
+  const specific = parseRobotsTxt('User-agent: *\nDisallow: /v1/*\nAllow: /v1/models\n');
+  assert.equal(isPathAllowed('/v1/models', specific), true);
+  assert.equal(isPathAllowed('/v1/other', specific), false);
+});
+
+test('checkRobotsTxt: wildcard Disallow blocks the poll and names the matched rule (#415)', async () => {
+  const text = 'User-agent: *\nDisallow: /v1/*\n';
+  const blocked = mockFetch({
+    'https://example.com/robots.txt': { status: 200, text },
+    'https://example.com/v1/models': { status: 200, json: { data: [{ id: 'a-free' }] } },
+  });
+  const check = await checkRobotsTxt('https://example.com/v1/models', blocked.fetchImpl);
+  assert.equal(check.allowed, false);
+  assert.match(check.reason, /matched Disallow: \/v1\/\*/);
+
+  const scraper = new OpenAICompatibleScraper({
+    platform: 'demo', baseUrl: 'https://example.com/v1',
+    freeFilter: () => true, fetchImpl: blocked.fetchImpl,
+  });
+  await assert.rejects(() => scraper.poll(null, []), (err: unknown) => err instanceof RobotsDisallowedError);
+  assert.equal(blocked.calls.some((u) => u.endsWith('/models')), false);
+});
+
 test('robots parser: empty Disallow and missing file mean allowed', () => {
   assert.equal(isPathAllowed('/v1/models', parseRobotsTxt('User-agent: *\nDisallow:\n')), true);
   assert.equal(isPathAllowed('/v1/models', parseRobotsTxt('')), true);
