@@ -192,12 +192,14 @@ describe('applyCatalog', () => {
       INSERT INTO embedding_models (family, platform, model_id, display_name, dimensions, priority, enabled, quota_label, key_id)
       VALUES ('fam-sync-1516', 'groq', 'orphan-sync-embed-1516', 'Orphan Embed', 768, 1, 1, 'test', 999999)
     `).run();
+    setSetting('embeddings_default_family', 'fam-sync-1516');
 
     const counts = applyCatalog(db, catalogOf(existingAsCatalogModels()));
     expect(counts.removed).toBeGreaterThanOrEqual(2);
     expect(db.prepare("SELECT id FROM models WHERE model_id = 'orphan-sync-chat-1516'").get()).toBeUndefined();
     expect(db.prepare('SELECT id FROM fallback_config WHERE model_db_id = ?').get(chat.lastInsertRowid)).toBeUndefined();
     expect(db.prepare("SELECT id FROM embedding_models WHERE model_id = 'orphan-sync-embed-1516'").get()).toBeUndefined();
+    expect(getSetting('embeddings_default_family')).not.toBe('fam-sync-1516');
   });
 
   it('never touches custom-provider models', () => {
