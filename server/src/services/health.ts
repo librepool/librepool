@@ -621,9 +621,29 @@ export function markKeyHealthyFromRequest(keyId: number): void {
 // coincide (or SIGCONT spam can queue several) — concurrent full passes
 // multiply provider validate traffic and let two passes each increment the
 // same genuinely-bad key's failureCount, reaching the auto-disable threshold
-// in fewer wall-clock checks than "3 consecutive checks" intends. A second
-// caller joins the in-flight pass instead of starting another.
-let checkAllInFlight: Promise<HealthPassResult> | null = null;
+// in fewer wall-clock checks than "3 consecutive checks" intends. Callers
+// whose options the active/queued pass honours join it; a stricter force or
+// manual caller queues one follow-up after it so its keys are still probed.
+interface PendingHealthPass {
+  opts: HealthPassOptions;
+  promise: Promise<HealthPassResult>;
+}
+let pendingHealthPasses: PendingHealthPass[] = [];
+let lastScheduledHealthPass: Promise<unknown> | null = null;
+
+function compatiblePass(runOpts: HealthPassOptions, wanted: HealthPassOptions): boolean {
+  // Only share a pass when its seams are identical: a caller supplying its own
+  // check/sleep/clock/completion budget must not silently receive another
+  // pass's callbacks. On top of that, a force/manual caller needs a pass that
+  // already performs those checks (#378).
+  return runOpts.now === wanted.now
+    && runOpts.sleep === wanted.sleep
+    && runOpts.check === wanted.check
+    && runOpts.concurrency === wanted.concurrency
+    && runOpts.minSpacingMs === wanted.minSpacingMs
+    && (!wanted.force || runOpts.force === true)
+    && (!wanted.manual || runOpts.manual === true);
+}
 
 interface HealthKeyRow {
   id: number;
@@ -691,18 +711,26 @@ export function interleaveByProvider<T>(rows: T[], bucketOf: (row: T) => string)
 const realSleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
 
 export function checkAllKeys(opts: HealthPassOptions = {}): Promise<HealthPassResult> {
-  // A caller that arrives mid-pass joins it (including a forced one — the
-  // in-flight pass is already probing, and stacking a second set of validates
-  // on the same providers is the exact behaviour this guard exists to prevent).
-  if (checkAllInFlight) return checkAllInFlight;
-  checkAllInFlight = runHealthPass(opts).finally(() => {
-    checkAllInFlight = null;
+  // Join the earliest running/queued pass whose options cover this caller, so
+  // duplicate force/manual requests coalesce instead of chaining passes.
+  const existing = pendingHealthPasses.find(pass => compatiblePass(pass.opts, opts));
+  if (existing) return existing.promise;
+  const previous = lastScheduledHealthPass;
+  const raw = (previous ? previous.catch(() => undefined) : Promise.resolve())
+    .then(() => runHealthPass(opts));
+  const entry: PendingHealthPass = { opts: { ...opts }, promise: undefined as never };
+  const pass = raw.finally(() => {
+    pendingHealthPasses = pendingHealthPasses.filter(pending => pending !== entry);
+    if (lastScheduledHealthPass === entry.promise) lastScheduledHealthPass = null;
+    // Keep the degraded-mode state machine in step with the latest verdicts
+    // (#904), on rejected passes too so the state cannot stay stale.
+    try { updateDegradationState(); }
+    catch (err) { console.error('[Health] Degradation update failed:', err); }
   });
-  // Keep the degraded-mode state machine in step with the latest verdicts
-  // (#904): a fleet-wide outage should flip the gateway into degraded mode
-  // shortly after the pass that observed it, not after the next request.
-  void checkAllInFlight.then(() => updateDegradationState());
-  return checkAllInFlight;
+  entry.promise = pass;
+  pendingHealthPasses.push(entry);
+  lastScheduledHealthPass = pass;
+  return pass;
 }
 
 async function runHealthPass(opts: HealthPassOptions): Promise<HealthPassResult> {
