@@ -17,13 +17,13 @@ import { ringSnapshot, clearLogs } from '../../lib/server-logs.js';
 
 const realFetch = globalThis.fetch;
 
-function addKey(platform: string, monthlyRequestCap = 0): number {
+function addKey(platform: string, monthlyRequestCap = 0, monthlyTokenCap = 0): number {
   const raw = platform === 'cloudflare' ? 'acct123:cf-token' : `${platform}-test-key`;
   const { encrypted, iv, authTag } = encrypt(raw);
   const row = getDb().prepare(`
-    INSERT INTO api_keys (platform, label, encrypted_key, iv, auth_tag, status, enabled, monthly_request_cap)
-    VALUES (?, 'test', ?, ?, ?, 'healthy', 1, ?)
-  `).run(platform, encrypted, iv, authTag, monthlyRequestCap);
+    INSERT INTO api_keys (platform, label, encrypted_key, iv, auth_tag, status, enabled, monthly_request_cap, monthly_token_cap)
+    VALUES (?, 'test', ?, ?, ?, 'healthy', 1, ?, ?)
+  `).run(platform, encrypted, iv, authTag, monthlyRequestCap, monthlyTokenCap);
   return Number(row.lastInsertRowid);
 }
 
@@ -73,6 +73,24 @@ describe('decision spend lands in the monthly ledger (#1158)', () => {
     // already backs the Decisions page).
     const rows = getDb().prepare('SELECT COUNT(*) AS n FROM requests WHERE key_id = ?').get(key) as { n: number };
     expect(rows.n).toBe(0);
+  });
+
+  it('settles both input and output tokens so the token cap trips after one call (#496)', async () => {
+    const key = addKey('cloudflare', 0, 600);
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({
+      success: true,
+      result: { model: 'clef-flash', answers: ANSWERS, usage: { input_tokens: 5, output_tokens: 500 } },
+    }), { status: 200 }));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    await runDecision(REQUEST);
+    expect(getMonthlyUsage(key)).toEqual({ requests: 1, tokens: 505 });
+
+    const err = await runDecision(REQUEST).catch(e => e) as DecisionError;
+    expect(err).toBeInstanceOf(DecisionError);
+    expect(err.status).toBe(429);
+    expect(err.code).toBe('quota_exceeded');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it('a failed attempt does NOT count toward usage', async () => {
