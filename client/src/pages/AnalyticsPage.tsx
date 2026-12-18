@@ -31,6 +31,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { apiFetch } from '@/lib/api'
+import { sliceSafe } from '@/lib/logs'
 import { formatTokens } from '@/lib/routing'
 import { SegmentedControl } from '@/components/ui/segmented-control'
 import { WrappedButton, WrappedDialog } from '@/components/wrapped-dialog'
@@ -334,10 +335,10 @@ function statusTextClass(status: string): string {
 
 // First product token of the UA ("python-requests/2.32.3", "curl/8.6.0", …)
 // is enough to tell callers apart in a narrow cell; full string on hover.
-function shortUserAgent(ua: string | null): string {
+export function shortUserAgent(ua: string | null): string {
   if (!ua) return '—'
   const first = ua.split(' ')[0]
-  return first.length > 32 ? first.slice(0, 32) + '…' : first
+  return first.length > 32 ? sliceSafe(first, 32) + '…' : first
 }
 
 function Stat({ icon: Icon, label, value, sub, hint, className }: { icon: LucideIcon; label: string; value: string | number; sub?: string; hint?: string; className?: string }) {

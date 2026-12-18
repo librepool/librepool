@@ -112,11 +112,14 @@ async function useAppProxy(): Promise<void> {
   }
 }
 
-function message(err: unknown): string {
+export function message(err: unknown): string {
   const text = err instanceof Error ? err.message : String(err);
   // electron-updater errors can carry a whole HTTP response; the first line is
-  // the part a person can act on.
-  return text.split('\n')[0].slice(0, 300);
+  // the part a person can act on. Cut in code units without splitting a
+  // surrogate pair (emoji/CJK astral glyph at the boundary).
+  const line = text.split('\n')[0];
+  const cut = line.charCodeAt(299);
+  return line.slice(0, cut >= 0xd800 && cut <= 0xdbff ? 299 : 300);
 }
 
 // Only promise an install on quit where one will happen.
