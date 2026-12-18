@@ -315,6 +315,9 @@ interface StripeRunning {
 async function startStripeServer(opts: {
   price?: { recurring: { interval: string; interval_count?: number | null } | null; unit_amount: number | null; currency: string };
   portalUrl?: string | null;
+  priceId?: string | null;
+  webhookSecret?: string | null;
+  secretKey?: string | null;
 } = {}): Promise<StripeRunning> {
   const store = new FakeLicenseStore();
   const { key } = store.issue({ stripeCustomerId: 'cus_http_1', stripeSubscriptionId: 'sub_http_1' });
@@ -324,9 +327,9 @@ async function startStripeServer(opts: {
   const kp = generateKeypair();
   const privateKey = crypto.createPrivateKey({ key: kp.privatePem, format: 'pem' });
   const stripeConfig: StripeConfig = {
-    secretKey: 'sk_test_fake',
-    priceId: 'price_test_19yr',
-    webhookSecret: 'whsec_test_fake',
+    secretKey: opts.secretKey === undefined ? 'sk_test_fake' : opts.secretKey,
+    priceId: opts.priceId === undefined ? 'price_test_19yr' : opts.priceId,
+    webhookSecret: opts.webhookSecret === undefined ? 'whsec_test_fake' : opts.webhookSecret,
     portalUrl: opts.portalUrl ?? null,
     successUrl: 'https://example.test/premium/success',
     cancelUrl: 'https://example.test/premium/cancel',
@@ -373,6 +376,31 @@ test('POST /v1/checkout without Stripe configured returns not_configured', async
   assert.equal(res.status, 501);
   const body = await res.json() as { error: string };
   assert.equal(body.error, 'stripe_not_configured');
+});
+
+test('POST /v1/checkout works without a webhook secret while the webhook stays not_configured (#419)', async (t) => {
+  const s = await startStripeServer({ webhookSecret: null });
+  t.after(s.close);
+  const res = await fetch(`${s.base}/v1/checkout`, { method: 'POST', body: '{}' });
+  assert.equal(res.status, 200);
+  const body = await res.json() as { url: string };
+  assert.equal(body.url, 'https://checkout.stripe.com/pay/cs_test_123');
+  const hook = await fetch(`${s.base}/v1/stripe/webhook`, { method: 'POST', body: '{}' });
+  assert.equal(hook.status, 501);
+  const hookBody = await hook.json() as { error: string };
+  assert.equal(hookBody.error, 'stripe_not_configured');
+});
+
+test('POST /v1/portal works with only the Stripe secret key configured (#419)', async (t) => {
+  const s = await startStripeServer({ priceId: null, webhookSecret: null });
+  t.after(s.close);
+  const res = await fetch(`${s.base}/v1/portal`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: s.key }),
+  });
+  assert.equal(res.status, 200);
+  const body = await res.json() as { url: string };
+  assert.equal(body.url, 'https://billing.stripe.com/session/http-test');
+  assert.deepEqual(s.fake.portalCreated, [{ customer: 'cus_http_1' }]);
 });
 
 test('POST /v1/checkout with a non-annual price returns stripe_price_misconfigured', async (t) => {

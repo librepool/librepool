@@ -35,7 +35,7 @@ import {
   handleStripeWebhook,
   loadStripeConfig,
   PORTAL_NO_CUSTOMER,
-  stripeIsConfigured,
+  stripePortalConfigured,
   STRIPE_NOT_CONFIGURED,
   type StripeClient,
   type StripeConfig,
@@ -162,7 +162,7 @@ export function createFeedHandler(deps: FeedServiceDeps): (req: http.IncomingMes
           sendJson(400, { error: 'That key is not active.' });
           return;
         }
-        if (stripeIsConfigured(stripeConfig)) {
+        if (stripePortalConfigured(stripeConfig)) {
           const result = await createPortalSession(stripeClient, licenseStore, key, stripeConfig);
           if (
             result.status === 501
