@@ -55,7 +55,7 @@ healthRouter.get('/', (_req: Request, res: Response) => {
         hasProvider: hasProvider(p.platform),
         totalKeys: p.total_keys,
         healthyKeys: statusCount('healthy', p.healthy_keys),
-        rateLimitedKeys: cooled?.total ?? 0,
+        rateLimitedKeys: p.rate_limited_keys + (cooled?.total ?? 0) - (cooled?.byStatus.get('rate_limited') ?? 0),
         invalidKeys: statusCount('invalid', p.invalid_keys),
         errorKeys: statusCount('error', p.error_keys),
         unknownKeys: statusCount('unknown', p.unknown_keys),

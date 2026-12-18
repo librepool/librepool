@@ -42,15 +42,17 @@ describe('rate_limited key counts reflect active cooldowns (#557)', () => {
   it('reports cooled keys as rate_limited in /api/health and MCP provider tools', async () => {
     const db = getDb();
     const enc = encrypt('groq-secret');
-    const cooledId = Number(db.prepare(`
+    const insertKey = (label: string, status: string) => Number(db.prepare(`
       INSERT INTO api_keys (platform, label, encrypted_key, iv, auth_tag, enabled, status)
-      VALUES ('groq', 'Cooled Groq', ?, ?, ?, 1, 'healthy')
-    `).run(enc.encrypted, enc.iv, enc.authTag).lastInsertRowid);
-    const healthyId = Number(db.prepare(`
-      INSERT INTO api_keys (platform, label, encrypted_key, iv, auth_tag, enabled, status)
-      VALUES ('groq', 'Fresh Groq', ?, ?, ?, 1, 'healthy')
-    `).run(enc.encrypted, enc.iv, enc.authTag).lastInsertRowid);
+      VALUES ('groq', ?, ?, ?, ?, 1, ?)
+    `).run(label, enc.encrypted, enc.iv, enc.authTag, status).lastInsertRowid);
+    const cooledId = insertKey('Cooled Groq', 'healthy');
+    const healthyId = insertKey('Fresh Groq', 'healthy');
+    // Legacy status=rate_limited rows count once, whether also cooled or not.
+    const legacyCooledId = insertKey('Legacy Cooled Groq', 'rate_limited');
+    insertKey('Legacy Rate-limited Groq', 'rate_limited');
     setCooldown('groq', 'llama-test', cooledId, 120_000);
+    setCooldown('groq', 'llama-other', legacyCooledId, 120_000);
     // An expired cooldown row must not count.
     db.prepare(`
       INSERT INTO rate_limit_cooldowns (platform, model_id, key_id, expires_at_ms, source, set_at_ms)
@@ -60,9 +62,9 @@ describe('rate_limited key counts reflect active cooldowns (#557)', () => {
     const health = await request('GET', '/api/health');
     expect(health.status).toBe(200);
     expect(health.body.platforms.find((p: any) => p.platform === 'groq')).toMatchObject({
-      totalKeys: 2,
+      totalKeys: 4,
       healthyKeys: 1,
-      rateLimitedKeys: 1,
+      rateLimitedKeys: 3,
     });
 
     const unified = getUnifiedApiKey();
@@ -72,15 +74,15 @@ describe('rate_limited key counts reflect active cooldowns (#557)', () => {
 
     const providerHealth = await rpc('provider_health');
     expect(providerHealth.status).toBe(200);
-    expect(toolResult(providerHealth.body).groq.keys).toMatchObject({ healthy: 1, rate_limited: 1 });
-    expect(toolResult(providerHealth.body).groq.active_cooldowns).toBe(1);
+    expect(toolResult(providerHealth.body).groq.keys).toMatchObject({ healthy: 1, rate_limited: 3 });
+    expect(toolResult(providerHealth.body).groq.active_cooldowns).toBe(2);
 
     const providerList = await rpc('provider_list');
     expect(providerList.status).toBe(200);
     expect(toolResult(providerList.body).find((p: any) => p.platform === 'groq')).toMatchObject({
-      total_keys: 2,
+      total_keys: 4,
       healthy: 1,
-      rate_limited: 1,
+      rate_limited: 3,
       invalid: 0,
       error: 0,
     });

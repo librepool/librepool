@@ -132,8 +132,8 @@ function providerHealth(): unknown {
   // #557: report active cooldowns as rate_limited and keep status buckets disjoint.
   for (const c of getActiveCooldownKeyCounts(now)) {
     const e = entry(c.platform);
-    e.keys.rate_limited = (e.keys.rate_limited ?? 0) + c.n;
     if (c.status !== 'rate_limited') {
+      e.keys.rate_limited = (e.keys.rate_limited ?? 0) + c.n;
       e.keys[c.status] = Math.max(0, (e.keys[c.status] ?? 0) - c.n);
     }
   }
@@ -167,7 +167,7 @@ function providerList(): unknown {
       platform: k.platform,
       total_keys: k.n,
       healthy: fromStatus('healthy', k.healthy),
-      rate_limited: k.rate_limited + (c?.total ?? 0),
+      rate_limited: k.rate_limited + (c?.total ?? 0) - (c?.byStatus.get('rate_limited') ?? 0),
       invalid: fromStatus('invalid', k.invalid),
       error: fromStatus('error', k.error),
     };
