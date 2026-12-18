@@ -341,14 +341,14 @@ export function createApp(config?: Config) {
   app.use('/api/compression', requireAuth, adminJson, compressionRouter);
   app.use('/api/update', requireAuth, adminJson, updateRouter);
 
-  // Unlisted /api paths still get JSON parsed, but only after every auth-gated
-  // router above has had the chance to reject them first (#363).
-  app.use('/api', adminJson);
-
   // Health check — no auth required.
   app.get('/api/ping', (_req, res) => {
     res.json({ status: 'ok', timestamp: new Date().toISOString() });
   });
+
+  // Unlisted /api paths still get JSON parsed for authenticated callers, but
+  // only after requireAuth rejects anonymous ones first (#363).
+  app.use('/api', requireAuth, adminJson);
 
   // Static, unauthenticated API reference: GET /v1/docs (viewer) and
   // GET /v1/openapi.json (spec). Mounted before the rate limiter so the docs

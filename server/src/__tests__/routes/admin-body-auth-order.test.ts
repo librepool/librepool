@@ -53,6 +53,12 @@ describe('admin body parsing runs after auth and rate limits (#363)', () => {
     expect(status).toBe(413);
   });
 
+  it('unlisted /api path rejects an unauthenticated oversized body with 401 before parsing', async () => {
+    const raw = JSON.stringify({ platform: 'groq', key: 'x', label: 'y'.repeat(11_500_000) });
+    const { status } = await postRaw(app, '/api/does-not-exist', raw);
+    expect(status).toBe(401);
+  }, 30_000);
+
   it('authenticated well-formed admin JSON still parses and succeeds', async () => {
     const raw = JSON.stringify({ platform: 'groq', key: 'gsk_test1234567890abcdef', label: 'body-order' });
     const { status, body } = await postRaw(app, '/api/keys', raw, { Authorization: `Bearer ${token}` });
