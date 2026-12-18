@@ -14,6 +14,8 @@ export interface DecisionModel {
   decisionsThisMonth: number
   /** Custom rows: the endpoint's wire format (#2148). Null for catalog rows. */
   decisionFormat?: 'decide' | 'systemone' | null
+  /** Custom rows: normalized base_url of the endpoint this model belongs to. */
+  endpointScope?: string
 }
 
 export interface DecisionResult {

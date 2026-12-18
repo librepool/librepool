@@ -126,6 +126,7 @@ interface DecisionModelRow {
   /** Custom rows only: the wire format of the endpoint (#2148). NULL means
    *  'decide', the only format before the column existed. */
   decision_format: string | null;
+  endpoint_scope: string;
 }
 
 interface DecisionModelMeta {
@@ -145,7 +146,7 @@ function parseMeta(raw: string | null): DecisionModelMeta {
 
 function allDecisionRows(): DecisionModelRow[] {
   return getDb()
-    .prepare(`SELECT id, platform, model_id, display_name, priority, enabled, quota_label, meta_json, key_id, decision_format
+    .prepare(`SELECT id, platform, model_id, display_name, priority, enabled, quota_label, meta_json, key_id, decision_format, endpoint_scope
                 FROM media_models WHERE modality = ? ORDER BY priority, id`)
     .all(DECISION_MODALITY) as DecisionModelRow[];
 }
@@ -1166,6 +1167,8 @@ export interface DecisionModelView {
   decisionsThisMonth: number;
   /** Custom rows: the endpoint's wire format (#2148). Null for catalog rows. */
   decisionFormat: CustomDecisionFormat | null;
+  /** Custom rows: normalized base_url of the endpoint this model belongs to. */
+  endpointScope: string;
 }
 
 export function listDecisionModels(): DecisionModelView[] {
@@ -1204,6 +1207,7 @@ export function listDecisionModels(): DecisionModelView[] {
       healthyKeyCount: keys.filter(healthy).length,
       decisionsThisMonth: monthCounts.get(`${row.platform}:${row.model_id}`) ?? 0,
       decisionFormat: row.platform === 'custom' ? customDecisionFormatOf(row.decision_format) : null,
+      endpointScope: row.platform === 'custom' ? row.endpoint_scope : '',
     };
   });
 }
