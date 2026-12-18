@@ -88,6 +88,36 @@ describe('a provider that must not be polled (#1599)', () => {
     expect(validateKey).toHaveBeenCalledOnce();
   });
 
+  it('a manual Check all arriving mid scheduled pass still checks a manual-only key (#378)', async () => {
+    const blocking = seedKey('unknown', null);
+    const manualOnly = seedKey('healthy', 60 * 1000);
+    let start!: () => void;
+    const started = new Promise<void>(r => { start = r; });
+    let release!: () => void;
+    const gate = new Promise<void>(r => { release = r; });
+    const manualChecked: number[] = [];
+
+    const first = checkAllKeys({
+      concurrency: 2,
+      check: async () => { start(); await gate; },
+    });
+    await started;
+
+    const second = checkAllKeys({
+      force: true,
+      manual: true,
+      concurrency: 2,
+      check: async (id) => { manualChecked.push(id); },
+    });
+    release();
+    await first;
+    const result = await second;
+
+    expect(blocking).toBeGreaterThan(0);
+    expect(manualChecked).toContain(manualOnly);
+    expect(result.checkedKeyIds).toContain(manualOnly);
+  });
+
   it('the cooldown probe treats the key as inconclusive without probing', async () => {
     const id = seedKey('healthy', 60 * 1000);
 

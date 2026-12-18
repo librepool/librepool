@@ -621,9 +621,16 @@ export function markKeyHealthyFromRequest(keyId: number): void {
 // coincide (or SIGCONT spam can queue several) — concurrent full passes
 // multiply provider validate traffic and let two passes each increment the
 // same genuinely-bad key's failureCount, reaching the auto-disable threshold
-// in fewer wall-clock checks than "3 consecutive checks" intends. A second
-// caller joins the in-flight pass instead of starting another.
-let checkAllInFlight: Promise<HealthPassResult> | null = null;
+// in fewer wall-clock checks than "3 consecutive checks" intends. Callers
+// whose options the active/queued pass honours join it; a stricter force or
+// manual caller queues one follow-up after it so its keys are still probed.
+let checkAllTail: Promise<HealthPassResult> | null = null;
+let checkAllTailOpts: HealthPassOptions = {};
+
+function honoursOptions(runOpts: HealthPassOptions, wanted: HealthPassOptions): boolean {
+  return (!wanted.force || runOpts.force === true)
+    && (!wanted.manual || runOpts.manual === true);
+}
 
 interface HealthKeyRow {
   id: number;
@@ -691,18 +698,23 @@ export function interleaveByProvider<T>(rows: T[], bucketOf: (row: T) => string)
 const realSleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
 
 export function checkAllKeys(opts: HealthPassOptions = {}): Promise<HealthPassResult> {
-  // A caller that arrives mid-pass joins it (including a forced one — the
-  // in-flight pass is already probing, and stacking a second set of validates
-  // on the same providers is the exact behaviour this guard exists to prevent).
-  if (checkAllInFlight) return checkAllInFlight;
-  checkAllInFlight = runHealthPass(opts).finally(() => {
-    checkAllInFlight = null;
-  });
+  if (checkAllTail && honoursOptions(checkAllTailOpts, opts)) return checkAllTail;
+  const previous = checkAllTail;
+  const pass: Promise<HealthPassResult> = (previous ? previous.catch(() => undefined) : Promise.resolve())
+    .then(() => runHealthPass(opts))
+    .finally(() => {
+      if (checkAllTail === pass) {
+        checkAllTail = null;
+        checkAllTailOpts = {};
+      }
+    });
+  checkAllTail = pass;
+  checkAllTailOpts = { ...opts };
   // Keep the degraded-mode state machine in step with the latest verdicts
   // (#904): a fleet-wide outage should flip the gateway into degraded mode
   // shortly after the pass that observed it, not after the next request.
-  void checkAllInFlight.then(() => updateDegradationState());
-  return checkAllInFlight;
+  void pass.then(() => updateDegradationState());
+  return pass;
 }
 
 async function runHealthPass(opts: HealthPassOptions): Promise<HealthPassResult> {
