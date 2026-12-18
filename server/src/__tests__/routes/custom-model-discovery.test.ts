@@ -4,6 +4,7 @@ import { createApp } from '../../app.js';
 import { initDb, getDb } from '../../db/index.js';
 import { setCooldown, isOnCooldown } from '../../services/ratelimit.js';
 import { PROBE_MAX_TOKENS, REASONING_PROBE_MAX_TOKENS } from '../../services/model-discovery.js';
+import { clearLastHealthyStampState } from '../../services/health.js';
 import { mintDashboardToken, isGatedApiPath } from '../helpers/auth.js';
 
 // #488: a relay's model list changes weekly, so the endpoint's own /models
@@ -352,6 +353,38 @@ describe('median seeding for custom models (#488)', () => {
 
     // A real completion outranks a health ping: the cooldown is lifted.
     expect(isOnCooldown('custom', 'relay-a', keyId)).toBe(false);
+  });
+
+  it('probe marks the key healthy after success and leaves status untouched on failure (#565)', async () => {
+    await post(app, '/api/keys/custom', { baseUrl: ENDPOINT, model: 'relay-a', apiKey: 'relay-secret' });
+    const keyId = customKeyIds()[0]!;
+    const db = getDb();
+    db.prepare("UPDATE api_keys SET status = 'error', last_healthy_at = NULL, verification_basis = NULL, last_health_error = 'old failure' WHERE id = ?").run(keyId);
+
+    globalThis.fetch = vi.fn(async () => jsonResponse({ error: 'boom' }, 500)) as any;
+    const failed = await post(app, '/api/keys/custom/probe', { keyId });
+    expect(failed.status).toBe(502);
+    const before = db.prepare('SELECT status, last_healthy_at, verification_basis, last_health_error FROM api_keys WHERE id = ?')
+      .get(keyId) as { status: string; last_healthy_at: string | null; verification_basis: string | null; last_health_error: string | null };
+    expect(before).toEqual({ status: 'error', last_healthy_at: null, verification_basis: null, last_health_error: 'old failure' });
+
+    clearLastHealthyStampState();
+    globalThis.fetch = vi.fn(async () => jsonResponse({
+      id: 'chatcmpl-probe',
+      object: 'chat.completion',
+      created: 0,
+      model: 'relay-a',
+      choices: [{ index: 0, message: { role: 'assistant', content: 'pong' }, finish_reason: 'stop' }],
+      usage: { prompt_tokens: 3, completion_tokens: 1, total_tokens: 4 },
+    })) as any;
+    const ok = await post(app, '/api/keys/custom/probe', { keyId });
+    expect(ok.status).toBe(200);
+    const after = db.prepare('SELECT status, last_healthy_at, verification_basis, last_health_error FROM api_keys WHERE id = ?')
+      .get(keyId) as { status: string; last_healthy_at: string | null; verification_basis: string | null; last_health_error: string | null };
+    expect(after.status).toBe('healthy');
+    expect(after.last_healthy_at).toBeTruthy();
+    expect(after.verification_basis).toBe('inference_verified');
+    expect(after.last_health_error).toBeNull();
   });
 
   // #903: relays that enforce `max_tokens > 2` rejected the old probe with a
