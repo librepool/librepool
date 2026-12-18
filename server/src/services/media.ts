@@ -1669,8 +1669,9 @@ export async function runImageGeneration(
         : null;
       const { credential, budgetBlocked, cooldownBlocked, cooldownRetryAfterMs } = horde?.credential ? horde : KEYLESS_CAPABLE.has(row.platform)
         ? { credential: { id: null, key: null, baseUrl: null, release: () => {} }, budgetBlocked: false, cooldownBlocked: false, cooldownRetryAfterMs: undefined }
-        // An Apify 429 is an Actor's monthly allowance: honor the cooldown, as the video chain does.
-        : reserveProviderCredential(row, 0, keyId => tried.has(keyId) || (row.platform === 'apify' && isOnCooldown(row.platform, row.model_id, keyId)));
+        // Custom rows check cooldowns inside reserveProviderCredential; every
+        // other platform is checked here, matching the video/transcription chains.
+        : reserveProviderCredential(row, 0, keyId => tried.has(keyId) || (row.platform !== 'custom' && isOnCooldown(row.platform, row.model_id, keyId)));
       if (!credential) {
         if (budgetBlocked) {
           lastError = new MediaError('Monthly key budget exhausted', 429, 'quota_exceeded');
@@ -1698,7 +1699,7 @@ export async function runImageGeneration(
         throwIfClientGone(clientSignal);
         const e = err instanceof MediaError ? err : new MediaError(String(err?.message ?? err), 502);
         logMedia(row, credential.id, 'error', Date.now() - started, e.message.slice(0, 300));
-        if ((row.platform === 'custom' || row.platform === 'apify') && e.status === 429 && credential.id != null) {
+        if (e.status === 429 && credential.id != null) {
           setCooldown(row.platform, row.model_id, credential.id, e.retryAfterMs);
         }
         // A spent Workers AI daily neuron pool is per ACCOUNT, and image
