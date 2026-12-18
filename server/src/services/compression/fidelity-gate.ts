@@ -89,7 +89,8 @@ export function checkFidelity(before: ChatMessage[], after: ChatMessage[]): Fide
     ...extractProtectedValues(input, 'error'),
     ...extractProtectedValues(input, 'constraint'),
   ], output) === 1;
-  const envelopesPreserved = toolEnvelope(before).every(value => toolEnvelope(after).includes(value));
+  const afterEnvelopes = new Set(toolEnvelope(after));
+  const envelopesPreserved = toolEnvelope(before).every(value => afterEnvelopes.has(value));
   const accepted = protectedTokenSurvival >= 0.95
     && numericLiteralsPreserved
     && jsonKeySurvival >= 0.9
