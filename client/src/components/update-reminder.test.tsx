@@ -80,4 +80,52 @@ describe('UpdateReminder', () => {
     })
     expect(document.body.textContent).toContain('v0.16.60')
   })
+
+  // #448: the dismiss control was a role=button span nested inside the pill's
+  // native button — invalid nesting and Space scrolled the page.
+  it('renders the dismiss control as a sibling button, not nested in the pill', async () => {
+    await render(null)
+    const pill = container.querySelector<HTMLElement>('button')!
+    const buttons = [...container.querySelectorAll('button')]
+    expect(buttons).toHaveLength(2)
+    for (const b of buttons) expect(b.parentElement).not.toBe(pill)
+    expect(pill.querySelector('[role="button"]')).toBeNull()
+    expect(pill.querySelector('span[tabindex="0"]')).toBeNull()
+    // the dismiss button is labelled and is a real <button>
+    const dismiss = buttons.find(b => b.getAttribute('aria-label') === 'Dismiss')!
+    expect(dismiss).toBeTruthy()
+    expect(dismiss.getAttribute('type')).toBe('button')
+  })
+
+  it('dismissing does not open the updates dialog and prevents Space default', async () => {
+    const opened = vi.fn()
+    window.addEventListener('librepool:open-updates', opened)
+    try {
+      await render(null)
+      const dismiss = [...container.querySelectorAll<HTMLButtonElement>('button')]
+        .find(b => b.getAttribute('aria-label') === 'Dismiss')!
+      const space = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true })
+      await act(async () => { dismiss.dispatchEvent(space) })
+      expect(space.defaultPrevented).toBe(true)
+      await act(async () => { dismiss.click() })
+      expect(opened).not.toHaveBeenCalled()
+      // and the pill is gone (dismissed for this tag)
+      expect(document.body.textContent).not.toContain('v0.16.60')
+    } finally {
+      window.removeEventListener('librepool:open-updates', opened)
+    }
+  })
+
+  it('clicking the pill itself still opens the updates dialog', async () => {
+    const opened = vi.fn()
+    window.addEventListener('librepool:open-updates', opened)
+    try {
+      await render(null)
+      const pill = container.querySelector<HTMLButtonElement>('button')!
+      await act(async () => { pill.click() })
+      expect(opened).toHaveBeenCalledTimes(1)
+    } finally {
+      window.removeEventListener('librepool:open-updates', opened)
+    }
+  })
 })
