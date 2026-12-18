@@ -341,6 +341,10 @@ export function createApp(config?: Config) {
   app.use('/api/compression', requireAuth, adminJson, compressionRouter);
   app.use('/api/update', requireAuth, adminJson, updateRouter);
 
+  // Unlisted /api paths still get JSON parsed, but only after every auth-gated
+  // router above has had the chance to reject them first (#363).
+  app.use('/api', adminJson);
+
   // Health check — no auth required.
   app.get('/api/ping', (_req, res) => {
     res.json({ status: 'ok', timestamp: new Date().toISOString() });
