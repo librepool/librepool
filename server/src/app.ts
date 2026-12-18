@@ -249,13 +249,6 @@ export function createApp(config?: Config) {
     ['/v1', '/v1beta', '/mcp', '/api/chat', '/api/generate', '/api/embed', '/api/embeddings'],
     express.json({ limit: cfg.requestBodyLimitBytes }),
   );
-  // Playground saves can carry new screenshots inline next to the transcript;
-  // the router moves them into their own table (routes/conversations.ts). Their
-  // larger body limit is parsed only after requireAuth (see the mount below),
-  // so an unauthenticated caller can never make the server buffer 50 MB.
-  const defaultJson = express.json({ limit: '10mb' });
-  app.use((req, res, next) => (req.path.startsWith('/api/conversations') ? next() : defaultJson(req, res, next)));
-
   // Caller identity (IP + User-Agent) for request analytics, carried in
   // AsyncLocalStorage so logRequest() can read it from any depth.
   app.use(clientContextMiddleware);
@@ -292,10 +285,15 @@ export function createApp(config?: Config) {
   app.use('/api', compression({ filter: apiCompressionFilter }));
   app.use('/api', adminRateLimiter);
 
+  // Admin JSON is parsed per-router after requireAuth, so an unauthenticated
+  // caller can never make the server buffer a 10 MB body before the 401.
+  const adminJson = express.json({ limit: '10mb' });
+
   // Dashboard auth (#35): /api/auth/{status,setup,login} bootstrap without a
   // session; everything else under /api/* requires a logged-in dashboard user.
   // The /v1 proxy keeps its own unified-API-key auth and is NOT gated here.
-  app.use('/api/auth', authRouter);
+  // Auth bodies are tiny, so their parser has a small limit of its own.
+  app.use('/api/auth', express.json({ limit: '64kb' }), authRouter);
 
   // Key export re-verifies the dashboard password, which makes it the one admin
   // endpoint a guesser can attack. The broad limiter above is sized for normal
@@ -311,37 +309,37 @@ export function createApp(config?: Config) {
     next();
   });
 
-  app.use('/api/keys', requireAuth, keysRouter);
+  app.use('/api/keys', requireAuth, adminJson, keysRouter);
   // Per-client key management (#411). Dashboard-session gated like the rest of
   // /api — the profile keys it mints authenticate only the /v1 inference
   // surface and are never valid here.
-  app.use('/api/client-profiles', requireAuth, clientProfilesRouter);
+  app.use('/api/client-profiles', requireAuth, adminJson, clientProfilesRouter);
   // Saved Playground transcripts (the chat sidebar). Dashboard-session gated
   // like every other admin route; the unified /v1 key does not open it.
   app.use('/api/conversations', requireAuth, express.json({ limit: CONVERSATION_BODY_LIMIT }), conversationsRouter);
   // Server logs for the dashboard viewer. Dashboard-session gated like the rest
   // of /api — these lines name providers, models and key ids, so the unified
   // /v1 key must not open them.
-  app.use('/api/logs', requireAuth, logsRouter);
-  app.use('/api/models', requireAuth, modelsRouter);
-  app.use('/api/profiles', requireAuth, profilesRouter);
-  app.use('/api/fallback', requireAuth, fallbackRouter);
-  app.use('/api/embeddings', requireAuth, embeddingsRouter);
-  app.use('/api/media', requireAuth, mediaRouter);
-  app.use('/api/search', requireAuth, searchRouter);
-  app.use('/api/decisions', requireAuth, decisionsRouter);
-  app.use('/api/analytics', requireAuth, analyticsRouter);
-  app.use('/api/health', requireAuth, healthRouter);
-  app.use('/api/free-tier', requireAuth, freeTierRouter);
-  app.use('/api/settings', requireAuth, settingsRouter);
-  app.use('/api/premium', requireAuth, premiumRouter);
+  app.use('/api/logs', requireAuth, adminJson, logsRouter);
+  app.use('/api/models', requireAuth, adminJson, modelsRouter);
+  app.use('/api/profiles', requireAuth, adminJson, profilesRouter);
+  app.use('/api/fallback', requireAuth, adminJson, fallbackRouter);
+  app.use('/api/embeddings', requireAuth, adminJson, embeddingsRouter);
+  app.use('/api/media', requireAuth, adminJson, mediaRouter);
+  app.use('/api/search', requireAuth, adminJson, searchRouter);
+  app.use('/api/decisions', requireAuth, adminJson, decisionsRouter);
+  app.use('/api/analytics', requireAuth, adminJson, analyticsRouter);
+  app.use('/api/health', requireAuth, adminJson, healthRouter);
+  app.use('/api/free-tier', requireAuth, adminJson, freeTierRouter);
+  app.use('/api/settings', requireAuth, adminJson, settingsRouter);
+  app.use('/api/premium', requireAuth, adminJson, premiumRouter);
   // Database dumps and restores. Dashboard-session gated: the dump files carry
   // encrypted provider keys and every routing setting, so the unified /v1 key
   // must not open this surface.
-  app.use('/api/backups', requireAuth, backupsRouter);
-  app.use('/api/cache', requireAuth, cacheRouter);
-  app.use('/api/compression', requireAuth, compressionRouter);
-  app.use('/api/update', requireAuth, updateRouter);
+  app.use('/api/backups', requireAuth, adminJson, backupsRouter);
+  app.use('/api/cache', requireAuth, adminJson, cacheRouter);
+  app.use('/api/compression', requireAuth, adminJson, compressionRouter);
+  app.use('/api/update', requireAuth, adminJson, updateRouter);
 
   // Health check — no auth required.
   app.get('/api/ping', (_req, res) => {
