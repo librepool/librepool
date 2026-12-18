@@ -22,6 +22,7 @@ import {
   type SessionUser,
 } from '../services/auth.js';
 import { getActiveCooldownsForKeys, clearCooldownsForKey, clearApinexCheckinCooldownsForKey } from '../services/ratelimit.js';
+import { markKeyHealthyFromRequest } from '../services/health.js';
 import { getMonthlyBudgetCaps, getMonthlyUsage, nextMonthResetAt } from '../services/key-budget.js';
 import { visibleHealthError, clearKeyHealthFailures } from '../services/health.js';
 import { resolveCustomEndpointKey, customEndpointKeyIds, siblingEndpointKeyId, endpointHasCredential, normalizeGroupLabel, setCustomEndpointGroup } from '../services/custom-endpoint.js';
@@ -1436,6 +1437,7 @@ keysRouter.post('/custom/probe', async (req: Request, res: Response) => {
       // A real completion just succeeded, which is stronger evidence than any
       // health ping — lift whatever cooldown was still holding the key back.
       clearCooldownsForKey(endpoint.keyId);
+      markKeyHealthyFromRequest(endpoint.keyId);
     }
 
     // Phase 1 (#874): a successful tool-call probe is positive evidence the
