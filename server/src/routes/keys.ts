@@ -23,7 +23,7 @@ import {
 } from '../services/auth.js';
 import { getActiveCooldownsForKeys, clearCooldownsForKey, clearApinexCheckinCooldownsForKey } from '../services/ratelimit.js';
 import { getMonthlyBudgetCaps, getMonthlyUsage, nextMonthResetAt } from '../services/key-budget.js';
-import { visibleHealthError } from '../services/health.js';
+import { visibleHealthError, clearKeyHealthFailures } from '../services/health.js';
 import { resolveCustomEndpointKey, customEndpointKeyIds, siblingEndpointKeyId, endpointHasCredential, normalizeGroupLabel, setCustomEndpointGroup } from '../services/custom-endpoint.js';
 import { registerCustomModels, registerCustomChatModels } from '../services/custom-model-register.js';
 import { registerCustomMediaModel } from '../services/custom-media-register.js';
@@ -2008,11 +2008,19 @@ keysRouter.patch('/platform/:platform', (req: Request, res: Response) => {
 
   const db = getDb();
   const groupLabel = group === undefined ? undefined : normalizeGroupLabel(group);
+  const affected = (
+    groupLabel === undefined
+      ? db.prepare('SELECT id FROM api_keys WHERE platform = ?').all(platform)
+      : groupLabel === null
+        ? db.prepare("SELECT id FROM api_keys WHERE platform = 'custom' AND group_label IS NULL").all()
+        : db.prepare("SELECT id FROM api_keys WHERE platform = 'custom' AND group_label = ?").all(groupLabel)
+  ) as { id: number }[];
   const result = groupLabel === undefined
     ? db.prepare('UPDATE api_keys SET enabled = ? WHERE platform = ?').run(enabled ? 1 : 0, platform)
     : groupLabel === null
       ? db.prepare("UPDATE api_keys SET enabled = ? WHERE platform = 'custom' AND group_label IS NULL").run(enabled ? 1 : 0)
       : db.prepare("UPDATE api_keys SET enabled = ? WHERE platform = 'custom' AND group_label = ?").run(enabled ? 1 : 0, groupLabel);
+  if (enabled) for (const { id } of affected) clearKeyHealthFailures(id);
 
   res.json({ success: true, enabled, updatedKeys: result.changes });
 });
@@ -2170,7 +2178,11 @@ keysRouter.patch('/:id', (req: Request, res: Response) => {
     return;
   }
 
-  if (changedKey !== undefined) clearCooldownsForKey(id);
+  if (changedKey !== undefined) {
+    clearCooldownsForKey(id);
+    clearKeyHealthFailures(id);
+  }
+  if (enabled === true) clearKeyHealthFailures(id);
 
   const response: Record<string, unknown> = { success: true };
   if (enabled !== undefined) response.enabled = enabled;

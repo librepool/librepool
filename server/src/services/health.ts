@@ -178,6 +178,14 @@ export function clearTransportFailureState(): void {
   lastTransportErrorLog.clear();
 }
 
+/** Reset health failure streaks when an operator re-enables a key or replaces
+ *  its credential, so the next auto-disable needs a full fresh streak. */
+export function clearKeyHealthFailures(keyId: number): void {
+  failureCount.delete(keyId);
+  transportFailures.delete(keyId);
+  lastTransportErrorLog.delete(keyId);
+}
+
 /** Increment and apply the park rule. A 429 never reaches here — the caller
  *  treats it as proof the provider is reachable. Returns true when this call
  *  parked the key (status written to 'error'). */
