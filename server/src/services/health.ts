@@ -624,8 +624,12 @@ export function markKeyHealthyFromRequest(keyId: number): void {
 // in fewer wall-clock checks than "3 consecutive checks" intends. Callers
 // whose options the active/queued pass honours join it; a stricter force or
 // manual caller queues one follow-up after it so its keys are still probed.
-let checkAllTail: Promise<HealthPassResult> | null = null;
-let checkAllTailOpts: HealthPassOptions = {};
+interface PendingHealthPass {
+  opts: HealthPassOptions;
+  promise: Promise<HealthPassResult>;
+}
+let pendingHealthPasses: PendingHealthPass[] = [];
+let lastScheduledHealthPass: Promise<unknown> | null = null;
 
 function honoursOptions(runOpts: HealthPassOptions, wanted: HealthPassOptions): boolean {
   return (!wanted.force || runOpts.force === true)
@@ -698,22 +702,25 @@ export function interleaveByProvider<T>(rows: T[], bucketOf: (row: T) => string)
 const realSleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
 
 export function checkAllKeys(opts: HealthPassOptions = {}): Promise<HealthPassResult> {
-  if (checkAllTail && honoursOptions(checkAllTailOpts, opts)) return checkAllTail;
-  const previous = checkAllTail;
-  const pass: Promise<HealthPassResult> = (previous ? previous.catch(() => undefined) : Promise.resolve())
-    .then(() => runHealthPass(opts))
-    .finally(() => {
-      if (checkAllTail === pass) {
-        checkAllTail = null;
-        checkAllTailOpts = {};
-      }
-    });
-  checkAllTail = pass;
-  checkAllTailOpts = { ...opts };
-  // Keep the degraded-mode state machine in step with the latest verdicts
-  // (#904): a fleet-wide outage should flip the gateway into degraded mode
-  // shortly after the pass that observed it, not after the next request.
-  void pass.then(() => updateDegradationState());
+  // Join the earliest running/queued pass whose options cover this caller, so
+  // duplicate force/manual requests coalesce instead of chaining passes.
+  const existing = pendingHealthPasses.find(pass => honoursOptions(pass.opts, opts));
+  if (existing) return existing.promise;
+  const previous = lastScheduledHealthPass;
+  const raw = (previous ? previous.catch(() => undefined) : Promise.resolve())
+    .then(() => runHealthPass(opts));
+  const entry: PendingHealthPass = { opts: { ...opts }, promise: undefined as never };
+  const pass = raw.finally(() => {
+    pendingHealthPasses = pendingHealthPasses.filter(pending => pending !== entry);
+    if (lastScheduledHealthPass === entry.promise) lastScheduledHealthPass = null;
+    // Keep the degraded-mode state machine in step with the latest verdicts
+    // (#904), on rejected passes too so the state cannot stay stale.
+    try { updateDegradationState(); }
+    catch (err) { console.error('[Health] Degradation update failed:', err); }
+  });
+  entry.promise = pass;
+  pendingHealthPasses.push(entry);
+  lastScheduledHealthPass = pass;
   return pass;
 }
 
