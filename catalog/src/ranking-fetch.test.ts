@@ -182,6 +182,71 @@ test('AA: version mismatch (v4) refuses to parse — never mix versions', () => 
   );
 });
 
+test('AA: string-typed intelligence_index_version is validated and normalized (#413)', () => {
+  for (const bad of ['4', '4.0', 'v5', '']) {
+    assert.throws(
+      () => parseAaResponse({ intelligence_index_version: bad, data: [] }, TEST_MAP, FETCHED_AT),
+      (err: unknown) => err instanceof RankingFetchError && err.code === 'version_mismatch',
+      `expected ${JSON.stringify(bad)} to be rejected`,
+    );
+  }
+  const ok = parseAaResponse({ intelligence_index_version: '5', data: [] }, TEST_MAP, FETCHED_AT);
+  assert.equal(ok.version, 'aa-v5');
+  const okDecimal = parseAaResponse({ intelligence_index_version: '5.0', data: [] }, TEST_MAP, FETCHED_AT);
+  assert.equal(okDecimal.version, 'aa-v5');
+});
+
+test('AA client: mid-pagination version change rejects without writing a merged cache (#413)', async () => {
+  const dir = tmpDir();
+  const budgetPath = path.join(dir, 'budget.json');
+  const cachePath = path.join(dir, 'cache-aa.json');
+  const pages: Record<string, unknown> = {
+    'https://artificialanalysis.ai/api/v2/language/models/free?page=1': {
+      intelligence_index_version: 4,
+      pagination: { page: 1, total_pages: 2, has_more: true },
+      data: [{ slug: 'llama-3-3-70b-instruct', name: 'Llama 3.3 70B Instruct', evaluations: { artificial_analysis_intelligence_index: 40 } }],
+    },
+    'https://artificialanalysis.ai/api/v2/language/models/free?page=2': {
+      intelligence_index_version: 5,
+      pagination: { page: 2, total_pages: 2, has_more: false },
+      data: [{ slug: 'llama-3-1-8b-instruct', name: 'Llama 3.1 8B Instruct', evaluations: { artificial_analysis_intelligence_index: 30 } }],
+    },
+  };
+  const urls: string[] = [];
+  const fetchFn: FetchFn = (async (url: string) => {
+    urls.push(url);
+    return stubResponse(200, pages[url]);
+  }) as FetchFn;
+  await assert.rejects(
+    () => fetchAa('test-key', TEST_MAP, { fetchFn, budgetPath, cachePath, nowMs: NOW_MS }),
+    (err: unknown) => err instanceof RankingFetchError && err.code === 'version_mismatch',
+  );
+  assert.equal(urls.length, 2);
+  assert.equal(fs.existsSync(cachePath), false);
+});
+
+test('AA client: a later page omitting the version keeps the first page version (#413)', async () => {
+  const dir = tmpDir();
+  const budgetPath = path.join(dir, 'budget.json');
+  const cachePath = path.join(dir, 'cache-aa.json');
+  const pages: Record<string, unknown> = {
+    'https://artificialanalysis.ai/api/v2/language/models/free?page=1': {
+      intelligence_index_version: 5,
+      pagination: { page: 1, total_pages: 2, has_more: true },
+      data: [{ slug: 'llama-3-3-70b-instruct', name: 'Llama 3.3 70B Instruct', evaluations: { artificial_analysis_intelligence_index: 45 } }],
+    },
+    'https://artificialanalysis.ai/api/v2/language/models/free?page=2': {
+      pagination: { page: 2, total_pages: 2, has_more: false },
+      data: [{ slug: 'llama-3-1-8b-instruct', name: 'Llama 3.1 8B Instruct', evaluations: { artificial_analysis_intelligence_index: 30 } }],
+    },
+  };
+  const fetchFn: FetchFn = (async (url: string) => stubResponse(200, pages[url])) as FetchFn;
+  const r = await fetchAa('test-key', TEST_MAP, { fetchFn, budgetPath, cachePath, nowMs: NOW_MS });
+  assert.equal(r.version, 'aa-v5');
+  assert.equal(r.scores.get('groq:llama-3.3-70b-versatile')?.aa, 45);
+  assert.equal(r.scores.get('groq:llama-3.1-8b-instant')?.aa, 30);
+});
+
 test('AA: malformed payloads throw malformed_payload', () => {
   assert.throws(() => parseAaResponse(null, TEST_MAP, FETCHED_AT), /not a JSON object/);
   assert.throws(() => parseAaResponse({ data: 'nope' }, TEST_MAP, FETCHED_AT), /no `data` array/);

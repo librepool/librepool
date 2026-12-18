@@ -699,21 +699,39 @@ export function extractAaScore(row: Record<string, unknown>): number | null {
   return finiteScore(row.artificial_analysis_intelligence_index);
 }
 
+function parseAaVersion(raw: unknown): number | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  const n = typeof raw === 'number' ? raw
+    : typeof raw === 'string' && raw.trim() !== '' ? Number(raw)
+    : NaN;
+  if (!Number.isFinite(n) || Math.floor(n) !== AA_EXPECTED_INTELLIGENCE_INDEX_MAJOR) {
+    const shown = typeof raw === 'number' ? `v${raw}` : JSON.stringify(raw);
+    throw new RankingFetchError(
+      'aa',
+      'version_mismatch',
+      `AA Intelligence Index version is ${shown}, expected v${AA_EXPECTED_INTELLIGENCE_INDEX_MAJOR}. Refusing to merge — never mix versions (see ranking.ts).`,
+    );
+  }
+  return n;
+}
+
+function aaVersionKey(raw: unknown): unknown {
+  if (typeof raw === 'string' && raw.trim() !== '') {
+    const n = Number(raw);
+    if (Number.isFinite(n)) return n;
+  }
+  return raw;
+}
+
 export function parseAaResponse(payload: unknown, map: ModelMap, fetchedAt: string): SourceResult {
   if (!isRecord(payload)) {
     throw new RankingFetchError('aa', 'malformed_payload', 'AA response is not a JSON object');
   }
   // Never mix versions: the aggregate is defined on Intelligence Index v5.
-  const versionRaw = payload.intelligence_index_version;
-  if (typeof versionRaw === 'number' && Math.floor(versionRaw) !== AA_EXPECTED_INTELLIGENCE_INDEX_MAJOR) {
-    throw new RankingFetchError(
-      'aa',
-      'version_mismatch',
-      `AA Intelligence Index version is v${versionRaw}, expected v${AA_EXPECTED_INTELLIGENCE_INDEX_MAJOR}. Refusing to merge — never mix versions (see ranking.ts).`,
-    );
-  }
-  const version =
-    typeof versionRaw === 'number' ? `aa-v${versionRaw}` : 'aa-v5 (version not reported by API)';
+  const versionNumber = parseAaVersion(payload.intelligence_index_version);
+  const version = versionNumber !== undefined
+    ? `aa-v${versionNumber}`
+    : `aa-v${AA_EXPECTED_INTELLIGENCE_INDEX_MAJOR} (version not reported by API)`;
   const result = emptyResult('aa', fetchedAt, version);
   const aaPrio = new Map<string, number>();
   const data = payload.data;
@@ -1052,7 +1070,17 @@ export async function fetchAa(
     if (!isRecord(payload) || !Array.isArray(payload.data)) {
       throw new RankingFetchError('aa', 'malformed_payload', 'AA response has no `data` array');
     }
-    version = payload.intelligence_index_version ?? version;
+    const pageVersion = payload.intelligence_index_version;
+    if (pageVersion !== undefined && pageVersion !== null) {
+      if (version === undefined) version = pageVersion;
+      else if (aaVersionKey(pageVersion) !== aaVersionKey(version)) {
+        throw new RankingFetchError(
+          'aa',
+          'version_mismatch',
+          `AA Intelligence Index version changed mid-pagination (${String(version)} → ${String(pageVersion)}). Refusing to merge — never mix versions (see ranking.ts).`,
+        );
+      }
+    }
     allData.push(...payload.data);
     const pg = isRecord(payload.pagination) ? payload.pagination : undefined;
     if (!pg?.has_more || page >= (typeof pg.total_pages === 'number' ? pg.total_pages : 1)) break;
