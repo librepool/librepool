@@ -151,7 +151,7 @@ const LOCAL_HOSTNAMES = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
 function hostnameOf(hostHeader: string | undefined): string | null {
   if (!hostHeader) return null;
   try {
-    return new URL(`http://${hostHeader}`).hostname.toLowerCase();
+    return new URL(`http://${hostHeader}`).hostname.toLowerCase().replace(/\.$/, '');
   } catch {
     return null;
   }
@@ -164,7 +164,7 @@ function isCrossSite(req: Request): boolean {
   if (typeof origin === 'string' && origin !== 'null') {
     let originHost: string;
     try {
-      originHost = new URL(origin).hostname.toLowerCase();
+      originHost = new URL(origin).hostname.toLowerCase().replace(/\.$/, '');
     } catch {
       return true;
     }

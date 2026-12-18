@@ -32,7 +32,7 @@ const DEFAULT_ALLOWED_HOSTS = ['localhost', '127.0.0.1', '::1'];
 function hostnameOf(hostHeader: string | undefined): string | null {
   if (!hostHeader) return null;
   try {
-    const host = new URL(`http://${hostHeader}`).hostname.toLowerCase();
+    const host = new URL(`http://${hostHeader}`).hostname.toLowerCase().replace(/\.$/, '');
     return host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1) : host;
   } catch {
     return null;
@@ -50,7 +50,7 @@ export function createHostGuard(allowed: string[]) {
   const names = new Set(
     allowed
       .filter(h => h !== '*')
-      .map(h => h.trim().toLowerCase())
+      .map(h => h.trim().toLowerCase().replace(/\.$/, ''))
       .filter(Boolean),
   );
   const isAllowedHost = (host: string): boolean =>

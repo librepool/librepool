@@ -80,7 +80,7 @@ describe('Host-header guard (#1637)', () => {
 
     it('accepts the loopback names on any port', async () => {
       const app = appWithAllowed('localhost');
-      for (const host of ['localhost:3001', '127.0.0.1:3001', '[::1]:3001', 'app.localhost']) {
+      for (const host of ['localhost:3001', '127.0.0.1:3001', '[::1]:3001', 'app.localhost', 'localhost.:3001', 'app.localhost.:3001']) {
         const res = await call(app, '/api/ping', host);
         expect(res.status, host).toBe(200);
       }
@@ -99,6 +99,7 @@ describe('Host-header guard (#1637)', () => {
     it('accepts a listed hostname, case-insensitively, ignoring the port', async () => {
       const app = appWithAllowed('ai.home.arpa, DASH.Example.COM');
       expect((await call(app, '/api/ping', 'ai.home.arpa:3001')).status).toBe(200);
+      expect((await call(app, '/api/ping', 'ai.home.arpa.:3001')).status).toBe(200);
       expect((await call(app, '/api/ping', 'dash.example.com')).status).toBe(200);
     });
 

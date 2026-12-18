@@ -70,11 +70,18 @@ describe('POST /api/auth/desktop-session (#1399)', () => {
     expect(userCount()).toBe(1);
   });
 
-  it('accepts localhost and [::1] host names', async () => {
-    for (const host of ['localhost:31415', '[::1]:31415']) {
+  it('accepts localhost and [::1] host names, including trailing-dot FQDNs', async () => {
+    for (const host of ['localhost:31415', 'localhost.:31415', '[::1]:31415']) {
       const res = await call(app(), 'POST', '/api/auth/desktop-session', { host });
       expect(res.status, host).toBe(200);
     }
+  });
+
+  it('accepts a trailing-dot localhost Host with a trailing-dot Origin', async () => {
+    const res = await call(app(), 'POST', '/api/auth/desktop-session', {
+      host: 'localhost.:31415', origin: 'http://localhost.:31415',
+    });
+    expect(res.status).toBe(200);
   });
 
   it('refuses web and Docker installs (no LIBREPOOL_DESKTOP)', async () => {
