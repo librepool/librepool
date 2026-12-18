@@ -4,6 +4,8 @@ import { encrypt } from '../../lib/crypto.js';
 import { runSearch } from '../../services/search.js';
 import { runEmbeddings } from '../../services/embeddings.js';
 import { runRerank } from '../../services/rerank.js';
+import { runImageGeneration } from '../../services/media.js';
+import { runModerations } from '../../services/moderation.js';
 import { seedSearchEngines } from '../helpers/search-engines.js';
 import { stubPublicDns } from '../helpers/dns.js';
 
@@ -96,6 +98,40 @@ describe('non-chat error rows are redacted (#425)', () => {
     await expect(runRerank(undefined, 'q', ['a'], 1)).rejects.toBeTruthy();
 
     const rows = errorRows('rerank');
+    expect(rows).toHaveLength(1);
+    expect(rows[0].error).toContain('401');
+    expect(rows[0].error).not.toContain(ECHOED_KEY);
+    expect(rows[0].error).not.toContain('super-secret-token');
+  });
+
+  it('media errors and rows omit an echoed bearer token and URL credential (#459)', async () => {
+    const keyId = addKey('custom', 'https://relay.example/v1');
+    getDb().prepare(`INSERT INTO media_models (platform, model_id, display_name, modality, priority, enabled, quota_label, key_id)
+      VALUES ('custom', 'redaction-image', 'Redaction Image', 'image', 1, 1, '', ?)`).run(keyId);
+    globalThis.fetch = vi.fn(async () => echoingError()) as unknown as typeof fetch;
+
+    const err = await runImageGeneration('redaction-image', { prompt: 'x' }).catch((e: Error) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect(err.message).not.toContain(ECHOED_KEY);
+    expect(err.message).not.toContain('super-secret-token');
+
+    const rows = errorRows('image');
+    expect(rows).toHaveLength(1);
+    expect(rows[0].error).toContain('401');
+    expect(rows[0].error).not.toContain(ECHOED_KEY);
+    expect(rows[0].error).not.toContain('super-secret-token');
+  });
+
+  it('moderation errors and rows omit an echoed bearer token and URL credential (#459)', async () => {
+    addKey('openai');
+    globalThis.fetch = vi.fn(async () => echoingError()) as unknown as typeof fetch;
+
+    const err = await runModerations(undefined, ['hello']).catch((e: Error) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect(err.message).not.toContain(ECHOED_KEY);
+    expect(err.message).not.toContain('super-secret-token');
+
+    const rows = errorRows('moderation');
     expect(rows).toHaveLength(1);
     expect(rows[0].error).toContain('401');
     expect(rows[0].error).not.toContain(ECHOED_KEY);

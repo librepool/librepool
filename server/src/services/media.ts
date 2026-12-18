@@ -10,6 +10,7 @@
 import { setTimeout as wait } from 'node:timers/promises';
 import { getDb } from '../db/index.js';
 import { parseRetryAfterMs } from '../providers/base.js';
+import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
 import { RetryHintTracker } from '../lib/retry-hint.js';
 import { secondsUntilNextMonth } from './key-budget.js';
 import { noteBudgetAlerts } from './budget-alerts.js';
@@ -307,7 +308,7 @@ async function mediaFetch(
     }
     const body = await mediaErrorText(r);
     throw new MediaError(
-      `${platform} ${r.status}: ${body.slice(0, 200)}`,
+      `${platform} ${r.status}: ${sanitizeProviderErrorMessage(body.slice(0, 200))}`,
       r.status,
       undefined,
       parseRetryAfterMs(r.headers?.get('retry-after') ?? null),
@@ -368,7 +369,7 @@ async function downloadCheckedMedia(
         throw new MediaError(`${platform} URL returned HTTP ${res.status}`, 502);
       }
       const text = await mediaErrorText(res);
-      throw new MediaError(`${platform} ${res.status}: ${text.slice(0, 200)}`, res.status, undefined,
+      throw new MediaError(`${platform} ${res.status}: ${sanitizeProviderErrorMessage(text.slice(0, 200))}`, res.status, undefined,
         parseRetryAfterMs(res.headers?.get('retry-after') ?? null));
     }
     if (!res.body || Number(res.headers.get('content-length')) > maxBytes) {

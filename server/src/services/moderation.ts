@@ -14,6 +14,7 @@
 import { getDb } from '../db/index.js';
 import { getClientContext } from '../lib/client-context.js';
 import { decrypt } from '../lib/crypto.js';
+import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
 import { parseModelScope, scopeAllows } from '../lib/model-scope.js';
 import { proxyFetch } from '../lib/proxy.js';
 import { reserveMonthlyBudget, secondsUntilNextMonth } from './key-budget.js';
@@ -141,7 +142,7 @@ async function callProvider(
 
   if (!res.ok) {
     const body = await res.text().catch(() => '');
-    throw new ModerationError(`moderation provider ${row.platform} returned ${res.status}: ${body.slice(0, 200)}`, res.status);
+    throw new ModerationError(`moderation provider ${row.platform} returned ${res.status}: ${sanitizeProviderErrorMessage(body.slice(0, 200))}`, res.status);
   }
 
   const json = await res.json() as Record<string, unknown>;
