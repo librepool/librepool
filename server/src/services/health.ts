@@ -287,6 +287,27 @@ function quotaPollDue(keyId: number, now = Date.now()): boolean {
   return now - seen >= QUOTA_POLL_INTERVAL_MS;
 }
 
+/** Quota pool identity for a key-level health probe. Shared pools ignore the
+ *  model; per-model platforms need a real enabled model id (when the platform
+ *  has one) so validateKey header observations and quota balances land in a
+ *  pool the readers actually build instead of an unreachable ::account pool. */
+function healthQuotaContext(row: any, keyId: number) {
+  const platform = row.platform as Platform;
+  const model = getDb().prepare(`
+    SELECT model_id FROM models
+     WHERE platform = ?
+     ORDER BY CASE WHEN key_id = ? THEN 0 ELSE 1 END, enabled DESC, id
+     LIMIT 1
+  `).get(platform, keyId) as { model_id: string } | undefined;
+  const modelId = model?.model_id ?? null;
+  return {
+    platform,
+    keyId,
+    modelId,
+    quotaPoolKey: inferQuotaPoolKey(platform, modelId),
+  };
+}
+
 export async function pollKeyQuota(
   keyId: number,
   // The api_keys row as stored (encrypted key columns + the proxy columns
@@ -297,9 +318,7 @@ export async function pollKeyQuota(
   try {
     const apiKey = decrypt(row.encrypted_key, row.iv, row.auth_tag);
     return await withKeyProxy(decryptProxyUrl(row), () => provider.fetchQuota(apiKey, {
-      platform: row.platform as Platform,
-      keyId,
-      quotaPoolKey: inferQuotaPoolKey(row.platform as Platform, null),
+      ...healthQuotaContext(row, keyId),
       endpoint: 'quota_api',
       origin: 'health',
     }));
@@ -372,9 +391,7 @@ export async function checkKeyHealth(keyId: number): Promise<KeyStatus> {
     // otherwise be validated direct, fail, and be auto-disabled after three
     // checks while real requests through the proxy were working fine.
     const validation = await withKeyProxy(decryptProxyUrl(row), () => provider.validateKey(apiKey, {
-      platform: row.platform as Platform,
-      keyId,
-      quotaPoolKey: inferQuotaPoolKey(row.platform as Platform, null),
+      ...healthQuotaContext(row, keyId),
       endpoint: 'models',
       origin: 'health',
     }));
@@ -546,9 +563,7 @@ export async function probeKeyValidity(keyId: number): Promise<KeyProbeOutcome> 
     const apiKey = decrypt(row.encrypted_key, row.iv, row.auth_tag);
     // Same reasoning as checkKeyHealth: probe through the key's own proxy (#590).
     const validation = await withKeyProxy(decryptProxyUrl(row), () => provider.validateKey(apiKey, {
-      platform: row.platform as Platform,
-      keyId,
-      quotaPoolKey: inferQuotaPoolKey(row.platform as Platform, null),
+      ...healthQuotaContext(row, keyId),
       endpoint: 'models',
       origin: 'probe',
     }));
