@@ -592,6 +592,19 @@ export abstract class BaseProvider {
     // First-byte grace, stall watchdog and the fallback silent-window watch
     // (#1960), shared with the adapters that parse their own frames.
     const read = this.watchedStreamRead(reader, chatTimeoutMs, inactivityTimeoutMs);
+    const parseLine = (line: string): ChatCompletionChunk | 'done' | null => {
+      const trimmed = line.trim();
+      if (!trimmed || !trimmed.startsWith('data:')) return null;
+      const data = trimmed.slice(5).replace(/^ /, '');
+      if (data === '[DONE]') return 'done';
+      try {
+        const chunk = JSON.parse(data) as ChatCompletionChunk;
+        if (chunk.choices?.some(c => c.finish_reason != null)) sawFinishReason = true;
+        return chunk;
+      } catch {
+        return null; // Skip malformed chunks
+      }
+    };
 
     try {
       while (true) {
@@ -599,21 +612,22 @@ export abstract class BaseProvider {
         if (done) break;
 
         buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split('\n');
+        const lines = buffer.split(/\r\n|\r|\n/);
         buffer = lines.pop() ?? '';
-
         for (const line of lines) {
-          const trimmed = line.trim();
-          if (!trimmed || !trimmed.startsWith('data:')) continue;
-          const data = trimmed.slice(5).replace(/^ /, '');
-          if (data === '[DONE]') return;
-          try {
-            const chunk = JSON.parse(data) as ChatCompletionChunk;
-            if (chunk.choices?.some(c => c.finish_reason != null)) sawFinishReason = true;
-            yield chunk;
-          } catch {
-            // Skip malformed chunks
-          }
+          const parsed = parseLine(line);
+          if (parsed === 'done') return;
+          if (parsed) yield parsed;
+        }
+      }
+      // SSE permits a final event with no trailing newline; process it (and
+      // flush any buffered decoder bytes) instead of dropping it.
+      buffer += decoder.decode();
+      if (buffer) {
+        for (const line of buffer.split(/\r\n|\r|\n/)) {
+          const parsed = parseLine(line);
+          if (parsed === 'done') return;
+          if (parsed) yield parsed;
         }
       }
     } finally {

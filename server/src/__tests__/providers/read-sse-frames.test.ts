@@ -99,6 +99,35 @@ describe('readSseFrames data: prefix (issue #1087)', () => {
     expect(chunks.some(c => c.choices?.[0]?.finish_reason === 'stop')).toBe(true);
   });
 
+  it('parses a final frame with no trailing newline', async () => {
+    const body = `data: ${CONTENT_CHUNK}\n\ndata: ${FINISH_CHUNK}`;
+    const provider = makeProvider();
+    vi.spyOn(global, 'fetch').mockResolvedValue(sseResponse(body));
+
+    const chunks = await collect(provider.streamChatCompletion('k', MESSAGES, 'm'));
+    expect(chunks.map(c => c.choices?.[0]?.delta?.content ?? '')).toContain('hello');
+    expect(chunks.some(c => c.choices?.[0]?.finish_reason === 'stop')).toBe(true);
+  });
+
+  it('treats a trailing [DONE] with no newline as a clean end', async () => {
+    const body = `data: ${CONTENT_CHUNK}\n\ndata: [DONE]`;
+    const provider = makeProvider();
+    vi.spyOn(global, 'fetch').mockResolvedValue(sseResponse(body));
+
+    const chunks = await collect(provider.streamChatCompletion('k', MESSAGES, 'm'));
+    expect(chunks).toHaveLength(1);
+  });
+
+  it('parses CR-only line endings', async () => {
+    const body = `data: ${CONTENT_CHUNK}\r\rdata: ${FINISH_CHUNK}\r\rdata: [DONE]\r\r`;
+    const provider = makeProvider();
+    vi.spyOn(global, 'fetch').mockResolvedValue(sseResponse(body));
+
+    const chunks = await collect(provider.streamChatCompletion('k', MESSAGES, 'm'));
+    expect(chunks.map(c => c.choices?.[0]?.delta?.content ?? '')).toContain('hello');
+    expect(chunks.some(c => c.choices?.[0]?.finish_reason === 'stop')).toBe(true);
+  });
+
   it('throws when the stream ends without [DONE] or finish_reason', async () => {
     const body = `data: ${CONTENT_CHUNK}\n\n`;
     const provider = makeProvider();
