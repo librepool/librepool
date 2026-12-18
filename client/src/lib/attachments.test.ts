@@ -11,6 +11,7 @@ import {
   fenceLanguage,
   fitWithin,
   fitsTextBudget,
+  formatBytes,
   inlineTextAttachment,
   readTextAttachment,
   toMessageContent,
@@ -163,5 +164,15 @@ describe('text attachment budget (#2167)', () => {
   it('measures staged text in UTF-8 bytes, not characters', () => {
     // "é" is two bytes in UTF-8; a file's size is reported in bytes.
     expect(attachedTextBytes([staged('fr.txt', 'é'.repeat(10))])).toBe(20)
+  })
+})
+
+describe('formatBytes', () => {
+  it('promotes to MB when the rounded KB reaches 1000 (#461)', () => {
+    expect(formatBytes(999_999)).toBe('1 MB')
+    expect(formatBytes(999_500)).toBe('1 MB')
+    expect(formatBytes(999_499)).toBe('999 KB')
+    expect(formatBytes(500_000)).toBe('500 KB')
+    expect(formatBytes(1_500_000)).toBe('1.5 MB')
   })
 })

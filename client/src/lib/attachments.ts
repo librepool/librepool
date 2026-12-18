@@ -157,7 +157,7 @@ export function fitsTextBudget(fileBytes: number, usedBytes = 0): boolean {
 }
 
 export function formatBytes(bytes: number): string {
-  if (bytes >= 1_000_000) return `${Math.round(bytes / 100_000) / 10} MB`
+  if (Math.round(bytes / 1000) >= 1000) return `${Math.round(bytes / 100_000) / 10} MB`
   return `${Math.round(bytes / 1000)} KB`
 }
 

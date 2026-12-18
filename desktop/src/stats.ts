@@ -28,11 +28,7 @@ export function todayStats(): TodayStats {
   }
 }
 
-export function formatTokens(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`;
-  return String(n);
-}
+export { formatTokens } from './stats-format.js';
 
 // 24 hourly buckets, oldest → newest, for the popover chart. created_at is
 // UTC "YYYY-MM-DD HH:MM:SS" text — parse with an explicit Z.
