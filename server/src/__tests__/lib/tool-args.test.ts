@@ -60,6 +60,18 @@ describe('repairToolArguments', () => {
     expect(repairToolArguments(good, PLAN_SCHEMA)).toBe(good);
   });
 
+  it('does not overflow the stack on deeply nested schemas and arguments (#479)', () => {
+    const depth = 20000;
+    let schema: any = { type: 'object', properties: {} };
+    for (let i = 0; i < depth; i++) {
+      const nextSchema: any = { type: 'object', properties: {} };
+      schema.properties.a = nextSchema;
+      schema = nextSchema;
+    }
+    const args = '{"a":'.repeat(depth) + '{}' + '}'.repeat(depth);
+    expect(repairToolArguments(args, schema)).toBe(args);
+  });
+
   it('does nothing schema-specific without a schema (beyond whole-args unwrap)', () => {
     const args = JSON.stringify({ plan: '[{"step":"a"}]' });
     expect(repairToolArguments(args)).toBe(args);
