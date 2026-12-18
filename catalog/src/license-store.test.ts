@@ -49,6 +49,26 @@ test('unknown key → unknown_key, expired → expired, canceled → canceled', 
   assert.equal(store.activate(key).reason, 'canceled');
 });
 
+test('an unparseable expires_at fails closed instead of never expiring (#416)', () => {
+  const { store } = tmpStore();
+  for (const [i, expiresAt] of ['unknown', '', '2027-13-45'].entries()) {
+    const key = `lp_bad_${i}`;
+    store.insertForTest(key, {
+      plan: 'annual', status: 'active', expiresAt, createdAt: new Date().toISOString(),
+    });
+    assert.equal(Number.isNaN(Date.parse(expiresAt)), true);
+    const a = store.activate(key);
+    assert.equal(a.valid, false);
+    assert.equal(a.reason, 'expired');
+    assert.equal(store.check(key).valid, false);
+  }
+  const good = new Date(Date.now() + 60_000).toISOString();
+  store.insertForTest('lp_good', {
+    plan: 'annual', status: 'active', expiresAt: good, createdAt: new Date().toISOString(),
+  });
+  assert.equal(store.activate('lp_good').valid, true);
+});
+
 test('check() returns a LicenseStatus with checkedAtMs', () => {
   const { store } = tmpStore();
   const { key } = store.issue();

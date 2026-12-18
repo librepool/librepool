@@ -265,7 +265,8 @@ export class LicenseStore {
     if (!rec) return { valid: false, plan: null, status: null, expiresAt: null, reason: 'unknown_key' };
     if (rec.status === 'canceled') return { valid: false, plan: rec.plan, status: 'canceled', expiresAt: rec.expiresAt, reason: 'canceled' };
     if (rec.status === 'refunded') return { valid: false, plan: rec.plan, status: 'refunded', expiresAt: rec.expiresAt, reason: 'refunded' };
-    if (rec.status === 'expired' || Date.parse(rec.expiresAt) <= Date.now()) {
+    const expiresMs = Date.parse(rec.expiresAt);
+    if (rec.status === 'expired' || !Number.isFinite(expiresMs) || expiresMs <= Date.now()) {
       return { valid: false, plan: rec.plan, status: 'expired', expiresAt: rec.expiresAt, reason: 'expired' };
     }
     return { valid: true, plan: rec.plan, status: 'active', expiresAt: rec.expiresAt };
