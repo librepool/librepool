@@ -163,9 +163,8 @@ export function ProviderList({ onAddKey }: { onAddKey: (platform?: Platform) => 
   const resumeCheckinKey = useMutation({
     mutationFn: (keyId: number) => apiFetch<{ cleared: number }>(`/api/keys/${keyId}/cooldowns/checkin`, { method: 'DELETE' }),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['keys'] })
+      invalidateKeyQueries(queryClient)
       invalidateSearchQueries(queryClient)
-      queryClient.invalidateQueries({ queryKey: ['health'] })
     },
   })
 
@@ -176,8 +175,7 @@ export function ProviderList({ onAddKey }: { onAddKey: (platform?: Platform) => 
       // of letting the button look broken.
       const checked = keys.find(k => k.id === keyId)
       if (checked?.autoHealthCheck === false) toast.info(t(noAutoCheckHintKey(checked.keyCheckUnavailable)))
-      queryClient.invalidateQueries({ queryKey: ['health'] })
-      queryClient.invalidateQueries({ queryKey: ['keys'] })
+      invalidateKeyQueries(queryClient)
       invalidateSearchQueries(queryClient)
     },
   })
