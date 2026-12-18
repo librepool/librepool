@@ -328,6 +328,7 @@ export function ProviderList({ onAddKey }: { onAddKey: (platform?: Platform) => 
     return scopes.length > 0 ? scopes.map(scope => `custom:${scope.toLowerCase()}`) : ['custom']
   }
   const groupBypassed = (group: ProviderGroup): boolean =>
+    (group.platform === 'custom' && bypassPlatforms.includes('custom')) ||
     groupBypassEntries(group).every(entry => bypassPlatforms.includes(entry))
 
   const toggleBypass = useMutation({

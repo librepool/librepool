@@ -160,6 +160,14 @@ describe('ProviderList custom endpoint "Route via proxy" (#452)', () => {
     expect(savedBypass()).toEqual([])
   }, 15_000)
 
+  it('a platform-wide custom entry marks every named custom group bypassed', async () => {
+    bypassPlatforms = ['custom']
+    await mount()
+
+    await openGroupMenu('Work')
+    expect(routeViaProxy()?.getAttribute('aria-checked')).toBe('false')
+  }, 15_000)
+
   it('a saved scoped entry is removed again without touching the other group', async () => {
     bypassPlatforms = ['custom:https://work.example/v1']
     await mount()
