@@ -26,9 +26,10 @@
 // and while that call's arguments are still incomplete JSON a repeat-name
 // entry without an id extends it instead of starting a new call.
 //
-// Keys stay numeric so the caller's existing Map<number, acc> ordering
-// (sorted by key at assembly time) is preserved: provider indexes come first
-// in index order, synthetic keys (1_000_000+) follow in array order.
+// Keys stay numeric so the caller's existing Map<number, acc> ordering is
+// preserved: provider indexes (non-negative) come first in index order,
+// synthetic keys (negative) follow in array order. Negative keys can never
+// collide with a later provider index.
 
 export interface ToolCallAcc {
   id?: string;
@@ -45,8 +46,14 @@ export interface ToolCallDelta {
 export class ToolCallAccumulator {
   private readonly accs = new Map<number, ToolCallAcc>();
   private readonly idKey = new Map<string, number>();
-  private nextSyntheticKey = 1_000_000;
+  private nextSyntheticKey = -1;
   private lastOpenKey: number | null = null;
+
+  /** Next unused negative synthetic key (#482). */
+  private allocSyntheticKey(): number {
+    while (this.accs.has(this.nextSyntheticKey)) this.nextSyntheticKey--;
+    return this.nextSyntheticKey--;
+  }
 
   /** True once any tool_call delta frame arrived. */
   sawDeltas = false;
@@ -91,7 +98,7 @@ export class ToolCallAccumulator {
     // fragment (providers that mint a new id per chunk), not a new call.
     const freshIdStartsCall = hasId && (idx != null || this.lastOpenKey == null);
     if (key == null && (name || freshIdStartsCall)) {
-      key = idx != null && !this.accs.has(idx) ? idx : this.nextSyntheticKey++;
+      key = idx != null && !this.accs.has(idx) ? idx : this.allocSyntheticKey();
       if (hasId) this.idKey.set(tc.id!, key);
     }
     if (key == null) key = idx ?? this.lastOpenKey ?? 0;
@@ -109,7 +116,10 @@ export class ToolCallAccumulator {
 
   /** Accumulated calls, ordered by key (provider indexes, then array order). */
   entries(): ToolCallAcc[] {
-    return [...this.accs.entries()].sort((a, b) => a[0] - b[0]).map(([, acc]) => acc);
+    const entries = [...this.accs.entries()];
+    const indexed = entries.filter(([k]) => k >= 0).sort((a, b) => a[0] - b[0]);
+    const synthetic = entries.filter(([k]) => k < 0);
+    return [...indexed, ...synthetic].map(([, acc]) => acc);
   }
 
   /** Same calls as entries() — alias for the previous Map.values() call sites. */
