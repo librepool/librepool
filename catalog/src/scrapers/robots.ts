@@ -70,6 +70,18 @@ export function parseRobotsTxt(text: string, userAgent: string = SCRAPER_USER_AG
     const value = line.slice(colon + 1).trim();
     if (field === 'user-agent') {
       const token = value.toLowerCase();
+      // A bare `User-agent:` line names no crawler. While consecutive
+      // User-agent lines are still collecting (current has no rules), ignore
+      // it; once rules have started, begin a fresh agentless group so its
+      // rules stay inert instead of leaking into the previous group or
+      // prefix-matching every agent.
+      if (token === '') {
+        if (!current || current.disallows.length > 0 || current.allows.length > 0) {
+          current = { agents: [], disallows: [], allows: [] };
+          groups.push(current);
+        }
+        continue;
+      }
       // A new User-agent line after rules starts a new group, unless the
       // previous group has no rules yet (consecutive User-agent lines
       // belong to the same group).
