@@ -255,12 +255,12 @@ export function probeStoredSecrets(db: Db): boolean | null {
 // hypothetical — proxy credentials, self-hosted Ollama tokens and local dev
 // keys all land here.
 //
-// So reveal nothing at all below 5 characters, and at most the last TWO up to
-// 8: enough tail to tell two rows apart in the UI, not enough to be a
+// So reveal nothing at all below 5 characters, and at most the last TWO below
+// 20: enough tail to tell two rows apart in the UI, not enough to be a
 // meaningful share of the secret. Long keys keep the familiar prefix+suffix
 // form, where 8 revealed characters out of 20+ is a fixed, small fraction.
 export function maskKey(key: string): string {
   if (key.length < 5) return '****';
-  if (key.length <= 8) return '****' + key.slice(-2);
+  if (key.length < 20) return '****' + key.slice(-2);
   return key.slice(0, 4) + '...' + key.slice(-4);
 }

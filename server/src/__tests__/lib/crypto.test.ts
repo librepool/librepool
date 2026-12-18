@@ -60,14 +60,20 @@ describe('Crypto', () => {
     });
 
     it('should keep the prefix+suffix form once a key is long enough', () => {
-      expect(maskKey('abcdefghi')).toBe('abcd...fghi');
+      expect(maskKey('abcdefghijklmnopqrst')).toBe('abcd...qrst');
+      expect(maskKey('abcdefghijklmnopqrs')).toBe('****rs');
     });
 
-    it('should never emit more than a third of a short key', () => {
-      for (const key of ['a', 'ab', 'abc', 'abcd', 'abcde', 'abcdef', 'abcdefg', 'abcdefgh']) {
-        const revealed = maskKey(key).replace(/[*.]/g, '');
-        expect(revealed.length).toBeLessThanOrEqual(2);
-        expect(maskKey(key)).not.toBe(key);
+    it('should never reveal more than two characters of a short key', () => {
+      for (let length = 5; length < 20; length++) {
+        const key = 'abcdefghijklmnopqrst'.slice(0, length);
+        const masked = maskKey(key);
+        expect(masked, `length ${length}`).toBe('****' + key.slice(-2));
+        expect(masked.replace(/[*.]/g, '').length).toBeLessThanOrEqual(2);
+        expect(masked).not.toBe(key);
+      }
+      for (const key of ['a', 'ab', 'abc', 'abcd']) {
+        expect(maskKey(key)).toBe('****');
       }
     });
   });
