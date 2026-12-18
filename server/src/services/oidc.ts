@@ -506,6 +506,7 @@ export async function completeOidcCallback(params: {
 
   let mergedClaims: Record<string, unknown> = { ...idClaims };
   const needsUserInfo = (mergedClaims.email === undefined
+    || (cfg.requireVerifiedEmail && mergedClaims.email !== undefined && mergedClaims.email_verified === undefined)
     || (cfg.allowedGroups.length > 0 && mergedClaims[cfg.groupsClaim] === undefined))
     && typeof tokens.access_token === 'string'
     && Boolean(discovered.serverMetadata().userinfo_endpoint);

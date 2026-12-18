@@ -20,6 +20,8 @@ interface MockUserClaims {
   groups?: string[];
   /** Put groups only in /userinfo instead of the ID token to test UserInfo fallback. */
   groupsOnlyInUserInfo?: boolean;
+  /** Put email_verified only in /userinfo instead of the ID token. */
+  emailVerifiedOnlyInUserInfo?: boolean;
 }
 
 const { privateKey, publicKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -143,7 +145,9 @@ async function startMockIdp(): Promise<void> {
       };
       if (entry.nonce) idPayload.nonce = entry.nonce;
       if (entry.claims.email !== undefined) idPayload.email = entry.claims.email;
-      if (entry.claims.email_verified !== undefined) idPayload.email_verified = entry.claims.email_verified;
+      if (entry.claims.email_verified !== undefined && !entry.claims.emailVerifiedOnlyInUserInfo) {
+        idPayload.email_verified = entry.claims.email_verified;
+      }
       if (entry.claims.groups && !entry.claims.groupsOnlyInUserInfo) {
         idPayload.groups = entry.claims.groups;
       }
@@ -335,6 +339,29 @@ describe('OIDC dashboard authentication (#2008)', () => {
       groupsOnlyInUserInfo: true,
     };
     expect((await runBrowserOidcFlow()).location).toMatch(/^\/#oidc_code=/);
+  });
+
+  it('fetches UserInfo when the ID token omits email_verified (#330)', async () => {
+    process.env.OIDC_ISSUER_URL = idpIssuer;
+    process.env.OIDC_CLIENT_ID = 'librepool-test';
+    process.env.OIDC_ALLOWED_EMAILS = 'admin@example.com';
+
+    nextClaims = {
+      sub: 'sub-userinfo-verified',
+      email: 'admin@example.com',
+      email_verified: true,
+      emailVerifiedOnlyInUserInfo: true,
+    };
+    const { status: cbStatus, location } = await runBrowserOidcFlow();
+    expect(cbStatus).toBe(302);
+    expect(location).toMatch(/^\/#oidc_code=/);
+    const code = new URL(`http://local${location}`).hash.replace(/^#oidc_code=/, '');
+    const exchangeRes = await fetch(`${appOrigin}/api/auth/oidc/exchange`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code }),
+    });
+    expect(exchangeRes.status).toBe(200);
   });
 
   it('rejects callback with missing or mismatched CSRF state cookie', async () => {
