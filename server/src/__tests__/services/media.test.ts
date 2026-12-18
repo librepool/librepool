@@ -50,6 +50,9 @@ describe('media service', () => {
   beforeEach(() => {
     process.env.ENCRYPTION_KEY = '0'.repeat(64);
     initDb(':memory:');
+    // Every platform now writes cooldowns on 429 (#454); drop in-memory state
+    // between tests so a previous test's bench cannot carry into the next DB.
+    clearAllCooldowns();
   });
 
   afterEach(() => {
@@ -129,6 +132,29 @@ describe('media service', () => {
         ['https://aihorde.net/api/v2/generate/status/job-1234','DELETE'],
       ]);
     });
+    it('benches any image platform key on 429 and skips it on the next request (#454)', async () => {
+      addMedia('nvidia', 'black-forest-labs/flux.1-schnell', 'image');
+      addKey('nvidia', 'nv-key');
+      const keyId = (getDb().prepare("SELECT id FROM api_keys WHERE platform = 'nvidia'").get() as { id: number }).id;
+      const fetchMock = vi.fn(async () => new Response('slow down', { status: 429, headers: { 'Retry-After': '600' } }));
+      globalThis.fetch = fetchMock as any;
+      try {
+        await expect(runImageGeneration('black-forest-labs/flux.1-schnell', { prompt: 'a cat' }))
+          .rejects.toMatchObject({ status: 429, retryAfterMs: 600_000 });
+        const cooldown = getDb().prepare(`SELECT expires_at_ms FROM rate_limit_cooldowns
+          WHERE platform = 'nvidia' AND model_id = 'black-forest-labs/flux.1-schnell' AND key_id = ?`)
+          .get(keyId) as { expires_at_ms: number };
+        expect(cooldown.expires_at_ms - Date.now()).toBeGreaterThan(599_000);
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+
+        await expect(runImageGeneration('black-forest-labs/flux.1-schnell', { prompt: 'a cat' }))
+          .rejects.toMatchObject({ status: 502 });
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+      } finally {
+        clearAllCooldowns();
+      }
+    });
+
     it('returns the soonest cooldown when every eligible custom image key is cooling down', async () => {
       const first = addCustomKey('https://media.example/v1', 'first-key');
       const second = addCustomKey('https://media.example/v1', 'second-key');
