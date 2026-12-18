@@ -560,8 +560,8 @@ function scopedCustomBypass(url: string): boolean {
   const lower = url.toLowerCase();
   for (const entry of _bypassPlatforms) {
     if (!entry.startsWith('custom:') || entry.length === 7) continue;
-    const scope = entry.slice(7);
-    if (lower === scope || lower.startsWith(scope + '/')) return true;
+    const scope = entry.slice(7).trim().replace(/\/+$/, '').toLowerCase();
+    if (scope && (lower === scope || lower.startsWith(scope + '/'))) return true;
   }
   return false;
 }

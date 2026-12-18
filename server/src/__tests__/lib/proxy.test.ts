@@ -548,6 +548,15 @@ describe('proxyFetch routing', () => {
     const [, init] = spy.mock.calls[0];
     expect((init as any)?.dispatcher).toBeUndefined();
     spy.mockClear();
+    // Trailing slash and uppercase variants from the editable setting match too.
+    applyProxyBypass('custom:HTTPS://RELAY-A.EXAMPLE/v1/');
+    await proxyFetch('https://relay-a.example/v1/chat/completions', { method: 'POST' }, 'custom');
+    expect((spy.mock.calls[0][1] as any)?.dispatcher).toBeUndefined();
+    spy.mockClear();
+    applyProxyBypass('custom:https://relay-a.example/v1');
+    await proxyFetch('https://relay-a.example/v1/chat/completions', { method: 'POST' }, 'custom');
+    expect((spy.mock.calls[0][1] as any)?.dispatcher).toBeUndefined();
+    spy.mockClear();
     // A sibling endpoint of the same platform still routes through the proxy
     // (which is 127.0.0.1:9, so the undici attempt fails).
     await expect(proxyFetch('https://relay-b.example/v1/chat/completions', { method: 'POST' }, 'custom'))
