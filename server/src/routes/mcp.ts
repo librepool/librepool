@@ -12,6 +12,7 @@ import { getCompressionStats } from '../services/compression/stats.js';
 import { getQuotaOutlook } from '../services/quota-outlook.js';
 import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
 import { z } from 'zod';
+import { getActiveCooldownKeyCounts } from '../services/ratelimit.js';
 
 // ─────────────────────────────────────────────────────────────────────────
 // MCP server for the gateway (POST /mcp) — Model Context Protocol over
@@ -128,6 +129,14 @@ function providerHealth(): unknown {
   for (const k of keys) entry(k.platform).keys[k.status] = k.n;
   for (const c of cooldowns) entry(c.platform).active_cooldowns = c.n;
   for (const m of availableModels) entry(m.platform).available_models = m.n;
+  // #557: report active cooldowns as rate_limited and keep status buckets disjoint.
+  for (const c of getActiveCooldownKeyCounts(now)) {
+    const e = entry(c.platform);
+    e.keys.rate_limited = (e.keys.rate_limited ?? 0) + c.n;
+    if (c.status !== 'rate_limited') {
+      e.keys[c.status] = Math.max(0, (e.keys[c.status] ?? 0) - c.n);
+    }
+  }
   return Object.fromEntries([...byPlatform.entries()].sort(([a], [b]) => a.localeCompare(b)));
 }
 
@@ -143,14 +152,26 @@ function providerList(): unknown {
     GROUP BY platform
     ORDER BY platform
   `).all() as Array<{ platform: string; n: number; healthy: number; rate_limited: number; invalid: number; error: number }>;
-  return keys.map(k => ({
-    platform: k.platform,
-    total_keys: k.n,
-    healthy: k.healthy,
-    rate_limited: k.rate_limited,
-    invalid: k.invalid,
-    error: k.error,
-  }));
+  const cooled = new Map<string, { total: number; byStatus: Map<string, number> }>();
+  for (const row of getActiveCooldownKeyCounts()) {
+    let entry = cooled.get(row.platform);
+    if (!entry) { entry = { total: 0, byStatus: new Map() }; cooled.set(row.platform, entry); }
+    entry.total += row.n;
+    entry.byStatus.set(row.status, (entry.byStatus.get(row.status) ?? 0) + row.n);
+  }
+  return keys.map(k => {
+    const c = cooled.get(k.platform);
+    const fromStatus = (status: string, count: number) =>
+      Math.max(0, count - (c?.byStatus.get(status) ?? 0));
+    return {
+      platform: k.platform,
+      total_keys: k.n,
+      healthy: fromStatus('healthy', k.healthy),
+      rate_limited: k.rate_limited + (c?.total ?? 0),
+      invalid: fromStatus('invalid', k.invalid),
+      error: fromStatus('error', k.error),
+    };
+  });
 }
 
 function clearCacheTool(): unknown {
