@@ -96,7 +96,7 @@ describe('Keys API', () => {
     expect(status).toBe(201);
     expect(body.platform).toBe('groq');
     expect(body.label).toBe('My Groq Key');
-    expect(body.maskedKey).toContain('...');
+    expect(body.maskedKey).toBe('****89');
   });
 
   it.each(['typecast', 'cartesia', 'silvr'])('adds a %s key without seeding fresh catalog models', async platform => {
@@ -379,7 +379,7 @@ describe('Keys API', () => {
     });
 
     expect(status).toBe(200);
-    expect(body.maskedKey).toContain('gsk_new_key_654321'.slice(-4));
+    expect(body.maskedKey).toBe('****21');
     const row = getDb().prepare('SELECT * FROM api_keys WHERE id = ?').get(created.id) as any;
     expect(decrypt(row.encrypted_key, row.iv, row.auth_tag)).toBe('gsk_new_key_654321');
     expect(row.platform).toBe('groq');
