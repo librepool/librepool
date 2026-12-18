@@ -3,7 +3,7 @@ import { initDb, getDb } from '../../db/index.js';
 import { encrypt } from '../../lib/crypto.js';
 import { runImageGeneration, runVideoGeneration, runSpeech, runTranscription } from '../../services/media.js';
 import { registerCustomMediaModel } from '../../services/custom-media-register.js';
-import { clearCooldownsForKey, isOnCooldown, setCooldown } from '../../services/ratelimit.js';
+import { clearAllCooldowns, clearCooldownsForKey, isOnCooldown, setCooldown } from '../../services/ratelimit.js';
 import { stubPublicDns } from '../helpers/dns.js';
 
 // Fake relay hosts must resolve for the URL guard (#1875).
@@ -560,6 +560,25 @@ describe('media service', () => {
       expect((fetchMock.mock.calls[0][1] as RequestInit).headers).toMatchObject({
         Authorization: 'Bearer sk_pollinations_test',
       });
+    });
+
+    it('preserves the upstream Retry-After in the key cooldown on 429 (#560)', async () => {
+      addMedia('pollinations', 'nova-reel', 'video');
+      addKey('pollinations', 'sk_pollinations_test');
+      const keyId = (getDb().prepare("SELECT id FROM api_keys WHERE platform = 'pollinations'").get() as { id: number }).id;
+      const fetchMock = vi.fn(async () => new Response('slow down', { status: 429, headers: { 'Retry-After': '600' } }));
+      globalThis.fetch = fetchMock as any;
+
+      try {
+        await expect(runVideoGeneration('nova-reel', { prompt: 'x' }))
+          .rejects.toMatchObject({ status: 429, retryAfterMs: 600_000 });
+        const cooldown = getDb().prepare(`SELECT expires_at_ms FROM rate_limit_cooldowns
+          WHERE platform = 'pollinations' AND model_id = 'nova-reel' AND key_id = ?`).get(keyId) as { expires_at_ms: number };
+        expect(cooldown.expires_at_ms - Date.now()).toBeGreaterThan(599_000);
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+      } finally {
+        clearAllCooldowns();
+      }
     });
 
     it('Pollinations: omits duration entirely when the caller did not ask for one', async () => {
