@@ -55,6 +55,13 @@ describe('selectTestableModels', () => {
         .toEqual(['relay-a-model', 'relay-b-model'])
     }
   })
+  it('keeps legacy key-bound custom models without an endpoint scope', () => {
+    const models = [...MODELS, model({ id: 6, platform: 'custom', modelId: 'legacy-relay', displayName: 'Legacy relay', keyId: 7 })]
+    expect(selectTestableModels(models, 'custom', 7, ENDPOINT_SCOPE).map(m => m.modelId))
+      .toEqual(['legacy-relay', 'relay-a-model', 'relay-b-model'])
+    expect(selectTestableModels(models, 'custom', 8, ENDPOINT_SCOPE).map(m => m.modelId))
+      .toEqual(['relay-a-model', 'relay-b-model'])
+  })
 })
 
 describe('TestModelsDialog', () => {

@@ -30,6 +30,8 @@ export function selectTestableModels(
   const scoped = platform === 'custom' && !!endpointScope
   return models
     .filter(m => m.platform === platform
-      && (scoped ? m.endpointScope === endpointScope : (keyId == null || m.keyId === keyId)))
+      && (scoped
+        ? m.endpointScope === endpointScope || (m.endpointScope == null && (keyId == null || m.keyId === keyId))
+        : (keyId == null || m.keyId === keyId)))
     .sort((a, b) => a.intelligenceRank - b.intelligenceRank || a.displayName.localeCompare(b.displayName))
 }
