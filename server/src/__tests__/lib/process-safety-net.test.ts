@@ -34,6 +34,12 @@ describe('isTransportError', () => {
     }
     // A denylisted code wins over a message that looks like a transport hint.
     expect(isTransportError(Object.assign(new Error('Request aborted'), { code: 'UND_ERR_ABORTED' }))).toBe(false);
+    // ...but a real transport code deeper in the cause chain still wins.
+    const wrapped = Object.assign(new Error('fetch failed'), {
+      code: 'UND_ERR_ABORTED',
+      cause: Object.assign(new Error('socket closed'), { code: 'UND_ERR_SOCKET' }),
+    });
+    expect(isTransportError(wrapped)).toBe(true);
   });
 
   it('matches by message hint when no code is present', () => {

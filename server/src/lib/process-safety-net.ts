@@ -54,13 +54,18 @@ function walkErrorChain(err: unknown): Array<{ code?: string; message?: string }
 export function isTransportError(err: unknown): boolean {
   if (err == null) return false;
   const links = walkErrorChain(err);
+  let deniedCode = false;
   for (const { code } of links) {
-    // A denylisted code is authoritative: its message can still look like a
-    // transport hint ("Request aborted"), which must not override the code.
-    if (code && NON_TRANSPORT_UNDICI_CODES.has(code)) return false;
+    // A denylisted code still lets a deeper cause prove a real transport
+    // failure, but its own message hint ("Request aborted") must not override it.
+    if (code && NON_TRANSPORT_UNDICI_CODES.has(code)) {
+      deniedCode = true;
+      continue;
+    }
     // undici stamps every transport failure with UND_ERR_* (see error-classify.ts).
     if (code && (TRANSPORT_ERROR_CODES.has(code) || code.startsWith('UND_ERR_'))) return true;
   }
+  if (deniedCode) return false;
   const joined = links.map(l => l.message ?? '').join(' | ').toLowerCase();
   return TRANSPORT_MESSAGE_HINTS.some(h => joined.includes(h));
 }
