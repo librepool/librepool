@@ -274,13 +274,8 @@ export function ProviderList({ onAddKey }: { onAddKey: (platform?: Platform) => 
       }
     },
     onSuccess: ({ action, done, failed }) => {
+      invalidateKeyQueries(queryClient)
       invalidateSearchQueries(queryClient)
-      for (const key of ['keys', 'health', 'fallback']) {
-        queryClient.invalidateQueries({ queryKey: [key] })
-      }
-      // Deleting the last key of a platform flips it back to unconfigured in
-      // the checklist strip, same as the single-key delete above.
-      if (action === 'delete') queryClient.invalidateQueries({ queryKey: ['keys-providers'] })
       const summary = action === 'delete'
         ? t('keys.bulkDeleteResult', { done, failed })
         : t('keys.bulkResult', { done, failed })
