@@ -4,6 +4,7 @@ import { customModelSeed } from './custom-model-seed.js';
 import { ensureModelInProfiles } from './profile-models.js';
 import { clearCustomModelTombstone } from './custom-model-tombstone.js';
 import { endpointScopeForBaseUrl } from '../lib/endpoint-scope.js';
+import { sanitizeNullableLabel } from '../lib/label.js';
 
 // ── Shared custom-model registration ─────────────────────────────────────────
 //
@@ -94,7 +95,8 @@ export function registerCustomChatModels(
   const seed = customModelSeed(db);
 
   const registered: RegisteredCustomModel[] = [];
-  for (const { modelId, displayName, supportsTools, supportsVision, monthlyTokenBudget, tpdLimit } of entries) {
+  for (const { modelId, displayName: rawDisplayName, supportsTools, supportsVision, monthlyTokenBudget, tpdLimit } of entries) {
+    const displayName = sanitizeNullableLabel(rawDisplayName);
     // #926: this is an EXPLICIT registration (POST /custom, bulk importer or
     // the dashboard's "Fetch models" submit), so it overrides a previous
     // deletion. The scheduled sync never reaches this loop for a tombstoned

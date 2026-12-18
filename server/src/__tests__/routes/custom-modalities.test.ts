@@ -90,6 +90,40 @@ describe('custom provider modalities', () => {
     ]);
   });
 
+  it('sanitizes and caps custom labels and display names across all three registration routes (#567)', async () => {
+    const dirty = '  hello\nworld\t' + 'x'.repeat(250) + '\r\n';
+    const clean = ('hello world ' + 'x'.repeat(250)).slice(0, 200);
+    const db = getDb();
+
+    const chat = await post(app, '/api/keys/custom', {
+      baseUrl: 'http://127.0.0.1:8384/v1', model: 'chat-dirty', apiKey: 'chat-dirty-secret',
+      label: dirty, displayName: dirty,
+    });
+    expect(chat.status).toBe(201);
+    expect(chat.body.displayName).toBe(clean);
+    expect((db.prepare("SELECT label FROM api_keys WHERE platform = 'custom' AND base_url = 'http://127.0.0.1:8384/v1'").get() as any).label).toBe(clean);
+    expect((db.prepare("SELECT display_name FROM models WHERE platform = 'custom' AND model_id = 'chat-dirty'").get() as any).display_name).toBe(clean);
+
+    const media = await post(app, '/api/media/custom', {
+      baseUrl: 'http://127.0.0.1:8385/v1', model: 'media-dirty', modality: 'image', apiKey: 'media-dirty-secret',
+      label: dirty, displayName: dirty,
+    });
+    expect(media.status).toBe(201);
+    expect(media.body.displayName).toBe(clean);
+    expect((db.prepare("SELECT label FROM api_keys WHERE platform = 'custom' AND base_url = 'http://127.0.0.1:8385/v1'").get() as any).label).toBe(clean);
+    expect((db.prepare("SELECT display_name FROM media_models WHERE platform = 'custom' AND model_id = 'media-dirty'").get() as any).display_name).toBe(clean);
+
+    globalThis.fetch = vi.fn(async () => embeddingResponse(3)) as any;
+    const embed = await post(app, '/api/embeddings/custom', {
+      baseUrl: 'http://127.0.0.1:8386/v1', model: 'embed-dirty', family: 'embed-dirty', apiKey: 'embed-dirty-secret',
+      label: dirty, displayName: dirty,
+    });
+    expect(embed.status).toBe(201);
+    expect(embed.body.displayName).toBe(clean);
+    expect((db.prepare("SELECT label FROM api_keys WHERE platform = 'custom' AND base_url = 'http://127.0.0.1:8386/v1'").get() as any).label).toBe(clean);
+    expect((db.prepare("SELECT display_name FROM embedding_models WHERE platform = 'custom' AND model_id = 'embed-dirty'").get() as any).display_name).toBe(clean);
+  });
+
   it('registers a custom embedding provider after probing dimensions', async () => {
     const fetchMock = vi.fn(async () => embeddingResponse(3));
     globalThis.fetch = fetchMock as any;

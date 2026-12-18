@@ -50,7 +50,7 @@ import { parseModelScope } from '../lib/model-scope.js';
 import { KEY_PROXY_URL_ERROR, KEY_PROXY_URL_MAX, decryptProxyUrl, encryptProxyUrl, isValidKeyProxyUrl, maskProxyUrl } from '../lib/key-proxy.js';
 import { isLoopbackRequest } from '../lib/loopback.js';
 import { availableKeylessProviders, dismissAvailableKeylessProviders, enableAvailableKeylessProviders } from '../services/keyless-defaults.js';
-import { truncateUnits } from '../lib/truncate.js';
+import { sanitizeLabel } from '../lib/label.js';
 
 export const keysRouter = Router();
 
@@ -164,19 +164,6 @@ const upload = multer({
 // at request time, one attempt at a time. '' = no override (global proxy).
 const proxyUrlSchema = z.string().max(KEY_PROXY_URL_MAX).refine(isValidKeyProxyUrl, { message: KEY_PROXY_URL_ERROR });
 
-// A label is free text, and two formats read it back as STRUCTURE: the .env
-// export writes it as a `# label` comment line (a label carrying a newline
-// injects a real `GOOGLE_KEY=...` line that the importer then loads as a
-// key), and the CSV export writes it as one cell (the formula guard quotes the
-// cell but cannot stop a newline from splitting the record). So a label is one
-// line of text, full stop: line breaks and other control characters collapse
-// to a space, and it is trimmed and bounded like every other operator label
-// (groupLabel is trim().max(80)).
-const LABEL_MAX = 200;
-function sanitizeLabel(label: string): string {
-  // eslint-disable-next-line no-control-regex -- collapsing control chars is the point.
-  return truncateUnits(label.replace(/[\r\n\t\u0000-\u001f\u007f]+/g, ' ').trim(), LABEL_MAX);
-}
 // Defensive read for exports: rows stored by older builds can still hold a
 // newline, and an export must never write one into a label position.
 const labelForExport = (label: string | null | undefined): string =>
