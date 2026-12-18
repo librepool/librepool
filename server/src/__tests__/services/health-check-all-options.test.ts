@@ -71,6 +71,29 @@ describe('checkAllKeys option-aware coalescing (#378)', () => {
     seedKey('healthy', true);
     const started = deferred();
     const gate = deferred();
+    const forced: number[] = [];
+    const forcedCheck = async (id: number) => { forced.push(id); };
+
+    const first = checkAllKeys({
+      concurrency: 2,
+      check: async () => { started.resolve(); await gate.promise; },
+    });
+    await started.promise;
+    const second = checkAllKeys({ force: true, concurrency: 2, check: forcedCheck });
+    const third = checkAllKeys({ force: true, concurrency: 2, check: forcedCheck });
+    gate.resolve();
+    await first;
+    await Promise.all([second, third]);
+
+    expect(third).toBe(second);
+    expect(forced).toHaveLength(2);
+  });
+
+  it('does not coalesce a caller with different seams onto a queued pass', async () => {
+    seedKey('unknown', false);
+    seedKey('healthy', true);
+    const started = deferred();
+    const gate = deferred();
     const forcedA: number[] = [];
     const forcedB: number[] = [];
 
@@ -93,9 +116,9 @@ describe('checkAllKeys option-aware coalescing (#378)', () => {
     await first;
     await Promise.all([second, third]);
 
-    expect(third).toBe(second);
+    expect(third).not.toBe(second);
     expect(forcedA).toHaveLength(2);
-    expect(forcedB).toHaveLength(0);
+    expect(forcedB).toHaveLength(2);
   });
 
   it('two identical scheduled calls still share one pass', async () => {

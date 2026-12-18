@@ -631,8 +631,17 @@ interface PendingHealthPass {
 let pendingHealthPasses: PendingHealthPass[] = [];
 let lastScheduledHealthPass: Promise<unknown> | null = null;
 
-function honoursOptions(runOpts: HealthPassOptions, wanted: HealthPassOptions): boolean {
-  return (!wanted.force || runOpts.force === true)
+function compatiblePass(runOpts: HealthPassOptions, wanted: HealthPassOptions): boolean {
+  // Only share a pass when its seams are identical: a caller supplying its own
+  // check/sleep/clock/completion budget must not silently receive another
+  // pass's callbacks. On top of that, a force/manual caller needs a pass that
+  // already performs those checks (#378).
+  return runOpts.now === wanted.now
+    && runOpts.sleep === wanted.sleep
+    && runOpts.check === wanted.check
+    && runOpts.concurrency === wanted.concurrency
+    && runOpts.minSpacingMs === wanted.minSpacingMs
+    && (!wanted.force || runOpts.force === true)
     && (!wanted.manual || runOpts.manual === true);
 }
 
@@ -704,7 +713,7 @@ const realSleep = (ms: number): Promise<void> => new Promise(resolve => setTimeo
 export function checkAllKeys(opts: HealthPassOptions = {}): Promise<HealthPassResult> {
   // Join the earliest running/queued pass whose options cover this caller, so
   // duplicate force/manual requests coalesce instead of chaining passes.
-  const existing = pendingHealthPasses.find(pass => honoursOptions(pass.opts, opts));
+  const existing = pendingHealthPasses.find(pass => compatiblePass(pass.opts, opts));
   if (existing) return existing.promise;
   const previous = lastScheduledHealthPass;
   const raw = (previous ? previous.catch(() => undefined) : Promise.resolve())
