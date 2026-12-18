@@ -5,6 +5,7 @@ import { setRequestRoutingStrategy } from '../lib/client-context.js';
 import { isClairic, DecisionError, listDecisionModels, runDecision } from './decision.js';
 import { getRoutingStrategy } from './router.js';
 import type { PresetStrategy } from './scoring.js';
+import { truncateUnits } from '../lib/truncate.js';
 
 // Decision routing (#1354). With the 'decision' strategy on, a decision model
 // reads the request and picks which of the four presets (Smartest, Fastest,
@@ -157,8 +158,8 @@ export function decisionStateFor(messages: readonly ChatMessage[]): string {
   }
   if (!user) return '';
   const parts: string[] = [];
-  if (system) parts.push(`System prompt (start): ${system.slice(0, SYSTEM_CHARS)}`);
-  parts.push(`Request: ${user.slice(0, USER_CHARS)}`);
+  if (system) parts.push(`System prompt (start): ${truncateUnits(system, SYSTEM_CHARS)}`);
+  parts.push(`Request: ${truncateUnits(user, USER_CHARS)}`);
   return parts.join('\n\n');
 }
 

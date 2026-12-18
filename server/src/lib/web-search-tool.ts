@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import type { Request, Response } from 'express';
 import { runSearch, SearchError, searchAvailable } from '../services/search.js';
+import { truncateUnits } from './truncate.js';
 
 // Shared plumbing for answering an agent's built-in web search from the
 // gateway's own search pool (#1174): Codex's Responses `web_search` tool and
@@ -141,7 +142,7 @@ export function formatOutcomeForModel(outcome: WebSearchOutcome): string {
   const lines = [`Web results for "${outcome.query}":`];
   outcome.results.forEach((hit, i) => {
     lines.push('', `[${i + 1}] ${hit.title || hit.url}`, `URL: ${hit.url}`);
-    const extract = hit.content.replace(/\s+/g, ' ').trim().slice(0, EXTRACT_CHARS);
+    const extract = truncateUnits(hit.content.replace(/\s+/g, ' ').trim(), EXTRACT_CHARS);
     if (extract) lines.push(extract);
   });
   return lines.join('\n');
@@ -156,7 +157,7 @@ export function formatOutcomeForModel(outcome: WebSearchOutcome): string {
 const CONTENT_TAG = 'fllm1.';
 
 export function encodeHitContent(hit: WebSearchHit): string {
-  const payload = JSON.stringify({ c: hit.content.slice(0, EXTRACT_CHARS) });
+  const payload = JSON.stringify({ c: truncateUnits(hit.content, EXTRACT_CHARS) });
   return CONTENT_TAG + Buffer.from(payload, 'utf8').toString('base64url');
 }
 

@@ -37,6 +37,7 @@ import { inspect } from 'node:util';
 import { getDb } from '../db/index.js';
 import { redactSecrets } from './log-redaction.js';
 import type { Db } from '../db/types.js';
+import { truncateUnits } from './truncate.js';
 
 /** Levels the store understands. console.log maps to 'info'; debug and trace
  *  keep their own identity so a noisy trace can be filtered out on its own. */
@@ -172,7 +173,7 @@ export function formatLogArgs(args: readonly unknown[]): string {
 
 function truncate(message: string): string {
   if (message.length <= MAX_MESSAGE_LENGTH) return message;
-  return message.slice(0, MAX_MESSAGE_LENGTH - TRUNCATION_SUFFIX.length) + TRUNCATION_SUFFIX;
+  return truncateUnits(message, MAX_MESSAGE_LENGTH - TRUNCATION_SUFFIX.length) + TRUNCATION_SUFFIX;
 }
 
 /** The subsystem tag the codebase already prefixes its lines with. Deriving it
@@ -189,7 +190,7 @@ function deriveSource(message: string): string | undefined {
 function trimField(value: string | undefined): string | undefined {
   if (typeof value !== 'string') return undefined;
   const trimmed = value.trim();
-  return trimmed === '' ? undefined : trimmed.slice(0, 200);
+  return trimmed === '' ? undefined : truncateUnits(trimmed, 200);
 }
 
 export interface RecordLogOptions extends ServerLogMeta {

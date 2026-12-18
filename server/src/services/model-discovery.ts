@@ -1,6 +1,7 @@
 import { OpenAICompatProvider } from '../providers/openai-compat.js';
 import { isAbortLikeError } from '../lib/error-classify.js';
 import type { ChatCompletionResponse, ChatMessage, ChatToolDefinition } from '@librepool/shared/types.js';
+import { truncateUnits } from '../lib/truncate.js';
 
 // ── Model discovery on a user's own custom endpoint (#488) ──────────────────
 //
@@ -178,7 +179,7 @@ function formatUsd(value: number): string {
 
 function capNote(note: string): string {
   return note.length > MAX_PRICE_NOTE_LENGTH
-    ? `${note.slice(0, MAX_PRICE_NOTE_LENGTH - 1).trimEnd()}…`
+    ? `${truncateUnits(note, MAX_PRICE_NOTE_LENGTH - 1).trimEnd()}…`
     : note;
 }
 

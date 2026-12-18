@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { truncateUnits } from './truncate.js';
 
 /**
  * Anthropic `document` content blocks on a surface whose providers are all
@@ -81,10 +82,9 @@ export function labelTitle(raw: unknown): string {
     .replace(CONTROL_CHARS, ' ')
     .replace(/[<>"]/g, '')
     .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, MAX_TITLE_LENGTH)
     .trim();
-  return cleaned.length > 0 ? cleaned : 'document';
+  const truncated = truncateUnits(cleaned, MAX_TITLE_LENGTH).trim();
+  return truncated.length > 0 ? truncated : 'document';
 }
 
 /** The text carried by a `content` source: its text blocks, joined. */

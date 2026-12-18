@@ -4,6 +4,7 @@ import { Router } from 'express';
 import type { Request, Response } from 'express';
 import { getSetting } from '../db/index.js';
 import { getAppVersion } from '../lib/app-version.js';
+import { truncateUnits } from '../lib/truncate.js';
 
 const execFileAsync = promisify(nodeExecFile);
 
@@ -213,8 +214,7 @@ function parseChanges(body: Record<string, unknown>, status: CompareStatus): Cha
 
     const change: Change = {
       sha: sha.slice(0, 7),
-      message: candidate.commit.message
-        .slice(0, MAX_CHANGE_MESSAGE_LENGTH)
+      message: truncateUnits(candidate.commit.message, MAX_CHANGE_MESSAGE_LENGTH)
         .split(/[\r\n]/, 1)[0],
     };
     const committer = candidate.commit.committer;
@@ -315,7 +315,7 @@ function parseAtomFallback(
     commits.push({
       fullSha: sha,
       sha: sha.slice(0, 7),
-      message: decodeXmlText(title).replace(/\s+/g, ' ').trim().slice(0, MAX_CHANGE_MESSAGE_LENGTH),
+      message: truncateUnits(decodeXmlText(title).replace(/\s+/g, ' ').trim(), MAX_CHANGE_MESSAGE_LENGTH),
       ...(updated ? { date: updated } : {}),
     });
   }
@@ -543,8 +543,8 @@ export function createUpdateRouter(options: UpdateRouterOptions = {}): Router {
       : RELEASES_URL;
 
     return {
-      tagName: body.tag_name.trim().slice(0, MAX_TAG_LENGTH),
-      body: typeof body.body === 'string' ? body.body.slice(0, MAX_RELEASE_BODY_LENGTH) : null,
+      tagName: truncateUnits(body.tag_name.trim(), MAX_TAG_LENGTH),
+      body: typeof body.body === 'string' ? truncateUnits(body.body, MAX_RELEASE_BODY_LENGTH) : null,
       htmlUrl,
       publishedAt: validDate(body.published_at) ? body.published_at : null,
     };
