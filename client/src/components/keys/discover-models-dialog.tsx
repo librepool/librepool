@@ -111,7 +111,7 @@ export function DiscoverModelsDialog({
         }),
       }),
     onSuccess: (data) => {
-      for (const key of ['keys', 'health', 'fallback', 'models']) {
+      for (const key of ['keys', 'health', 'fallback', 'models', 'embeddings', 'media']) {
         queryClient.invalidateQueries({ queryKey: [key] })
       }
       toast.success(t('keys.modelsAdded', { count: data.created }))
