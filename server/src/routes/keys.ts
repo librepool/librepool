@@ -1967,7 +1967,6 @@ keysRouter.delete('/:id', (req: Request, res: Response) => {
         db.prepare("DELETE FROM embedding_models WHERE platform = 'custom'").run();
         db.prepare("DELETE FROM media_models WHERE platform = 'custom'").run();
       }
-      repairDefaultEmbeddingFamily();
     }
     // #1516: key-bound rows on ANY platform die with their key. The custom
     // branch above already removed this endpoint's rows (plus tombstones and
@@ -1978,6 +1977,7 @@ keysRouter.delete('/:id', (req: Request, res: Response) => {
     db.prepare('DELETE FROM models WHERE key_id = ?').run(id);
     db.prepare('DELETE FROM embedding_models WHERE key_id = ?').run(id);
     db.prepare('DELETE FROM media_models WHERE key_id = ?').run(id);
+    repairDefaultEmbeddingFamily();
   });
   remove();
 

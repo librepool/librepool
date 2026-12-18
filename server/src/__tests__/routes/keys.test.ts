@@ -307,6 +307,7 @@ describe('Keys API', () => {
       INSERT INTO embedding_models (family, platform, model_id, display_name, dimensions, priority, enabled, quota_label, key_id)
       VALUES ('fam-1516', 'groq', 'orphan-embed-1516', 'Orphan Embed', 768, 1, 1, 'test', ?)
     `).run(created.id);
+    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('embeddings_default_family', 'fam-1516')").run();
     db.prepare(`
       INSERT INTO media_models (platform, model_id, display_name, modality, priority, enabled, quota_label, key_id)
       VALUES ('groq', 'orphan-tts-1516', 'Orphan TTS', 'audio', 1, 1, 'test', ?)
@@ -318,6 +319,8 @@ describe('Keys API', () => {
 
     expect(db.prepare('SELECT COUNT(*) AS n FROM models WHERE key_id = ?').get(created.id)).toEqual({ n: 0 });
     expect(db.prepare('SELECT COUNT(*) AS n FROM embedding_models WHERE key_id = ?').get(created.id)).toEqual({ n: 0 });
+    // The deleted row was the configured default family, so the setting is repaired.
+    expect((db.prepare("SELECT value FROM settings WHERE key = 'embeddings_default_family'").get() as { value: string } | undefined)?.value).not.toBe('fam-1516');
     expect(db.prepare('SELECT COUNT(*) AS n FROM media_models WHERE key_id = ?').get(created.id)).toEqual({ n: 0 });
     expect(db.prepare('SELECT COUNT(*) AS n FROM fallback_config WHERE model_db_id = ?').get(chat.lastInsertRowid)).toEqual({ n: 0 });
     // Shared catalog rows are untouched.
