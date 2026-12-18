@@ -548,8 +548,8 @@ describe('proxyFetch routing', () => {
     const [, init] = spy.mock.calls[0];
     expect((init as any)?.dispatcher).toBeUndefined();
     spy.mockClear();
-    // Trailing slash and uppercase variants from the editable setting match too.
-    applyProxyBypass('custom:HTTPS://RELAY-A.EXAMPLE/v1/');
+    // Trailing slash, spaces and uppercase variants from the editable setting match too.
+    applyProxyBypass('custom: HTTPS://RELAY-A.EXAMPLE/v1/ ');
     await proxyFetch('https://relay-a.example/v1/chat/completions', { method: 'POST' }, 'custom');
     expect((spy.mock.calls[0][1] as any)?.dispatcher).toBeUndefined();
     spy.mockClear();
