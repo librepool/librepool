@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChatMessage } from '@librepool/shared/types.js';
 import { initDb } from '../../db/index.js';
 import {
@@ -149,6 +149,21 @@ describe('preservation and fidelity gate', () => {
     expect(checkFidelity(before, [msg('tool', '{"other": 42}\n@@ -1 +1 @@\nError: boom')]).accepted).toBe(false);
     expect(checkFidelity(before, [msg('tool', '{"count": 7}\n@@ -1 +1 @@\nError: boom')]).accepted).toBe(false);
     expect(checkFidelity(before, [msg('tool', `${before[0].content as string} extra`)]).reason).toBe('inflation');
+  });
+
+  it('serializes the after tool envelopes once per fidelity check (#499)', () => {
+    const calls = [
+      { id: 'c1', type: 'function' as const, function: { name: 'read_file', arguments: '{"path":"a"}' } },
+      { id: 'c2', type: 'function' as const, function: { name: 'read_file', arguments: '{"path":"b"}' } },
+    ];
+    const before = [msg('assistant', 'a'.repeat(200), { tool_calls: calls })];
+    const after = [msg('assistant', 'b'.repeat(100), { tool_calls: calls })];
+    const spy = vi.spyOn(JSON, 'stringify');
+    spy.mockClear();
+    checkFidelity(before, after);
+    // One pass each over before's and after's calls, not before × after.
+    expect(spy).toHaveBeenCalledTimes(4);
+    spy.mockRestore();
   });
 
   it('preserves every distinct explicit constraint or security line', () => {
