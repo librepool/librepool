@@ -1179,26 +1179,6 @@
       "supportsVision": false
     },
     {
-      "contextWindow": null,
-      "displayName": "hrLLM",
-      "enabled": true,
-      "intelligenceRank": 500,
-      "limits": {
-        "rpd": null,
-        "rpm": null,
-        "tpd": null,
-        "tpm": null
-      },
-      "modelId": "hrllm",
-      "monthlyTokenBudget": null,
-      "platform": "llmkiwi",
-      "premiumSince": "2026-12-14T00:00:00.000Z",
-      "sizeLabel": "Medium",
-      "speedRank": 5,
-      "supportsTools": false,
-      "supportsVision": false
-    },
-    {
       "contextWindow": 8192,
       "displayName": "Manta Mini 1.0",
       "enabled": true,
@@ -10010,26 +9990,6 @@
       "supportsVision": false
     },
     {
-      "contextWindow": 180000,
-      "displayName": "minimax-m2.7",
-      "enabled": true,
-      "intelligenceRank": 500,
-      "limits": {
-        "rpd": null,
-        "rpm": null,
-        "tpd": null,
-        "tpm": null
-      },
-      "modelId": "minimax-m2.7",
-      "monthlyTokenBudget": null,
-      "platform": "llm7",
-      "premiumSince": "2026-12-12T00:00:00.000Z",
-      "sizeLabel": "Medium",
-      "speedRank": 5,
-      "supportsTools": true,
-      "supportsVision": false
-    },
-    {
       "contextWindow": null,
       "displayName": "deepseek/deepseek-v4.1-flash-free",
       "enabled": true,
@@ -10860,26 +10820,6 @@
         "tpm": null
       },
       "modelId": "kado",
-      "monthlyTokenBudget": "60M",
-      "platform": "kado",
-      "premiumSince": "2026-12-12T00:00:00.000Z",
-      "sizeLabel": "Medium",
-      "speedRank": 5,
-      "supportsTools": true,
-      "supportsVision": false
-    },
-    {
-      "contextWindow": 128000,
-      "displayName": "Kado Overflow (DeepSeek V4 Flash)",
-      "enabled": true,
-      "intelligenceRank": 500,
-      "limits": {
-        "rpd": 1000,
-        "rpm": 60,
-        "tpd": 2000000,
-        "tpm": null
-      },
-      "modelId": "kado-overflow",
       "monthlyTokenBudget": "60M",
       "platform": "kado",
       "premiumSince": "2026-12-12T00:00:00.000Z",
@@ -11949,7 +11889,7 @@
       "priority": 4
     }
   ],
-  "version": "2026.12.17.142500",
+  "version": "2026.12.18.142500",
   "videoModels": [
     {
       "displayName": "Seedance 1 Pro",
