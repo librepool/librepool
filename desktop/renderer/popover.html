@@ -230,7 +230,7 @@
 
 <script>
   const $ = (id) => document.getElementById(id);
-  const fmt = (n) => n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'k' : String(n);
+  const fmt = (n) => n >= 999950000 ? (n / 1e9).toFixed(1) + 'B' : n >= 999950 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'k' : String(n);
 
   // Native-UI strings for the active locale, sent by main in each snapshot.
   // Seeded with the English defaults already in the HTML so the very first
