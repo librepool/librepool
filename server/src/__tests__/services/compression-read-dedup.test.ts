@@ -234,6 +234,27 @@ describe('dedup and read-lifecycle together (#2244)', () => {
     }
   });
 
+  it('does not treat write/edit arguments containing cat/sed/head/tail as reads (#495)', () => {
+    const writeResult = 'Successfully updated the file contents for the user and saved the new version to disk as asked.';
+    for (const [tool, args] of [
+      ['write', { file_path: '/tmp/doc', content: '<head></head>' }],
+      ['edit', { file_path: '/tmp/doc', old_string: 'cat', new_string: 'dog <head>' }],
+    ] as const) {
+      _clearPrefixFreezeForTesting();
+      callId = 0;
+      const messages = [
+        user('Update the file.'),
+        ...toolTurn(tool, args, writeResult),
+        ...toolTurn('read', { file_path: '/tmp/doc' }, FILE_V1),
+        user('Summarise it.'),
+      ];
+      const result = compressRequest(messages, { config: config('aggressive'), recordStats: false });
+      expect(result.messages[2].content, tool).toBe(writeResult);
+      const stage = result.stats.stages.find(s => s.engine === 'read-lifecycle');
+      expect(stage?.details, tool).toMatchObject({ readsSuperseded: 0 });
+    }
+  });
+
   it('treats a str_replace_editor view with a range as a partial read, not a write', () => {
     const messages = [
       user('Look at the guide.'),
