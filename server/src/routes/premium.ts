@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import type { Request, Response } from 'express';
 import { getSetting, getDb } from '../db/index.js';
+import { maskKey } from '../lib/crypto.js';
 import {
   SETTING_LICENSE_KEY,
   SETTING_LICENSE_STATUS,
@@ -15,11 +16,6 @@ import {
 } from '../services/catalog-sync.js';
 
 export const premiumRouter = Router();
-
-function maskKey(key: string): string {
-  if (key.length <= 10) return key;
-  return `${key.slice(0, 7)}…${key.slice(-4)}`;
-}
 
 function statusPayload() {
   const key = getSetting(SETTING_LICENSE_KEY);
