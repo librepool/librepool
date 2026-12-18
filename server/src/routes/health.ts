@@ -6,6 +6,7 @@ import { getDegradationStatus } from '../services/degradation.js';
 import { runModelProbePass } from '../services/model-probe.js';
 import { hasProvider, resolveProvider } from '../providers/index.js';
 import { getQuotaStateForKeys } from '../services/provider-quota.js';
+import { getActiveCooldownKeyCounts } from '../services/ratelimit.js';
 import type { Platform } from '@librepool/shared/types.js';
 
 export const healthRouter = Router();
@@ -34,18 +35,33 @@ healthRouter.get('/', (_req: Request, res: Response) => {
     ORDER BY platform, created_at DESC
   `).all() as any[];
 
+  // #557: live 429s bench keys through rate_limit_cooldowns, never
+  // api_keys.status, so derive the rate_limited bucket from active cooldowns.
+  const cooledByPlatform = new Map<string, { total: number; byStatus: Map<string, number> }>();
+  for (const row of getActiveCooldownKeyCounts()) {
+    let entry = cooledByPlatform.get(row.platform);
+    if (!entry) { entry = { total: 0, byStatus: new Map() }; cooledByPlatform.set(row.platform, entry); }
+    entry.total += row.n;
+    entry.byStatus.set(row.status, (entry.byStatus.get(row.status) ?? 0) + row.n);
+  }
+
   res.json({
-    platforms: platforms.map(p => ({
-      platform: p.platform,
-      hasProvider: hasProvider(p.platform),
-      totalKeys: p.total_keys,
-      healthyKeys: p.healthy_keys,
-      rateLimitedKeys: p.rate_limited_keys,
-      invalidKeys: p.invalid_keys,
-      errorKeys: p.error_keys,
-      unknownKeys: p.unknown_keys,
-      enabledKeys: p.enabled_keys,
-    })),
+    platforms: platforms.map(p => {
+      const cooled = cooledByPlatform.get(p.platform);
+      const statusCount = (status: string, count: number) =>
+        Math.max(0, count - (cooled?.byStatus.get(status) ?? 0));
+      return {
+        platform: p.platform,
+        hasProvider: hasProvider(p.platform),
+        totalKeys: p.total_keys,
+        healthyKeys: statusCount('healthy', p.healthy_keys),
+        rateLimitedKeys: p.rate_limited_keys + (cooled?.total ?? 0) - (cooled?.byStatus.get('rate_limited') ?? 0),
+        invalidKeys: statusCount('invalid', p.invalid_keys),
+        errorKeys: statusCount('error', p.error_keys),
+        unknownKeys: statusCount('unknown', p.unknown_keys),
+        enabledKeys: p.enabled_keys,
+      };
+    }),
     keys: keys.map(k => ({
       id: k.id,
       platform: k.platform,

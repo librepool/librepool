@@ -1459,6 +1459,25 @@ export function getActiveCooldownsForKeys(
   return grouped;
 }
 
+export interface ActiveCooldownKeyCount {
+  platform: string;
+  status: string;
+  n: number;
+}
+
+/** Enabled keys with at least one unexpired cooldown, grouped by platform
+ *  and key status. Used to report `rate_limited` without writing it to
+ *  api_keys.status (#557). */
+export function getActiveCooldownKeyCounts(now = Date.now()): ActiveCooldownKeyCount[] {
+  return withDb(db => db.prepare(`
+    SELECT k.platform AS platform, k.status AS status, COUNT(DISTINCT c.key_id) AS n
+      FROM rate_limit_cooldowns c
+      JOIN api_keys k ON k.id = c.key_id
+     WHERE c.expires_at_ms > ? AND k.enabled = 1
+     GROUP BY k.platform, k.status
+  `).all(now)) as ActiveCooldownKeyCount[] ?? [];
+}
+
 /**
  * Drop every cooldown for one key, in memory and on disk, and return how many
  * were cleared. Escalated cooldowns can bench a key for up to 24h off a single
