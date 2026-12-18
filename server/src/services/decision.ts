@@ -868,7 +868,7 @@ async function extractClairic(cred: ReservedProviderCredential, model: string, b
 
 // ── Routing ─────────────────────────────────────────────────────────────────
 
-function logDecision(row: DecisionModelRow, keyId: number | null, status: 'ok' | 'error', latencyMs: number, questionCount: number, inputTokens: number, clientAgent: string | null, error: string | null): void {
+function logDecision(row: DecisionModelRow, keyId: number | null, status: 'ok' | 'error', latencyMs: number, questionCount: number, inputTokens: number, outputTokens: number, clientAgent: string | null, error: string | null): void {
   try {
     getDb()
       .prepare(`INSERT INTO decision_requests (model_id, platform, key_id, status, latency_ms, question_count, input_tokens, client_agent, error)
@@ -885,7 +885,7 @@ function logDecision(row: DecisionModelRow, keyId: number | null, status: 'ok' |
   // would double every chat turn in the dashboard's request analytics.
   if (status === 'ok' && keyId != null) {
     try {
-      recordMonthlyUsage(keyId, inputTokens);
+      recordMonthlyUsage(keyId, inputTokens + outputTokens);
       noteBudgetAlerts(keyId);
     } catch (e) {
       console.error('Failed to settle decision spend:', e);
@@ -1066,7 +1066,7 @@ export async function runDecision(body: DecisionRequest | ExtractionRequest, opt
       try {
         const out = extraction ? await extractClairic(credential, row.model_id, body, opts.signal)
           : await ADAPTERS[row.platform]!(credential, row.model_id, body, opts.signal, row.decision_format);
-        logDecision(row, credential.id, 'ok', Date.now() - started, questionCount, out.usage.input_tokens, clientAgent, null);
+        logDecision(row, credential.id, 'ok', Date.now() - started, questionCount, out.usage.input_tokens, out.usage.output_tokens, clientAgent, null);
         // A served decision is evidence the key works, the same as a served
         // chat request (#1493) or search (#1612). Decision routing fires every
         // turn, so a decision key that serves fine but once got demoted to
@@ -1080,7 +1080,7 @@ export async function runDecision(body: DecisionRequest | ExtractionRequest, opt
         return { model: row.model_id, provider: row.platform, ...out };
       } catch (err: any) {
         const e = err instanceof DecisionError ? err : new DecisionError(String(err?.message ?? err), 502);
-        logDecision(row, credential.id, 'error', Date.now() - started, questionCount, 0, clientAgent, e.message.slice(0, 300));
+        logDecision(row, credential.id, 'error', Date.now() - started, questionCount, 0, 0, clientAgent, e.message.slice(0, 300));
         coolDown(row, credential.id, e);
         // A spent Workers AI daily neuron pool is per ACCOUNT, and decision
         // calls draw on it: bench the account's chat / embedding / media routes
