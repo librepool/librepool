@@ -18,9 +18,15 @@ const TRANSPORT_ERROR_CODES = new Set([
   // Node socket-level codes
   'ECONNRESET', 'ECONNREFUSED', 'ECONNABORTED', 'ETIMEDOUT', 'EPIPE',
   'EAI_AGAIN', 'ENOTFOUND', 'EHOSTUNREACH', 'ENETUNREACH', 'EADDRNOTAVAIL',
-  // undici codes (the late-error culprits)
-  'UND_ERR_SOCKET', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT',
-  'UND_ERR_BODY_TIMEOUT', 'UND_ERR_ABORTED',
+]);
+
+// undici also uses UND_ERR_* for argument, abort, and response-shape errors
+// that signal a bug or a client hang-up, not a transient socket failure.
+const NON_TRANSPORT_UNDICI_CODES = new Set([
+  'UND_ERR_ABORT', 'UND_ERR_ABORTED', 'UND_ERR_INVALID_ARG', 'UND_ERR_INVALID_RETURN_VALUE',
+  'UND_ERR_NOT_SUPPORTED', 'UND_ERR_RESPONSE', 'UND_ERR_RESPONSE_STATUS_CODE',
+  'UND_ERR_REQ_CONTENT_LENGTH_MISMATCH', 'UND_ERR_RES_CONTENT_LENGTH_MISMATCH',
+  'UND_ERR_HEADERS_OVERFLOW', 'UND_ERR_HTTP_PARSER',
 ]);
 
 const TRANSPORT_MESSAGE_HINTS = [
@@ -48,9 +54,18 @@ function walkErrorChain(err: unknown): Array<{ code?: string; message?: string }
 export function isTransportError(err: unknown): boolean {
   if (err == null) return false;
   const links = walkErrorChain(err);
+  let deniedCode = false;
   for (const { code } of links) {
-    if (code && TRANSPORT_ERROR_CODES.has(code)) return true;
+    // A denylisted code still lets a deeper cause prove a real transport
+    // failure, but its own message hint ("Request aborted") must not override it.
+    if (code && NON_TRANSPORT_UNDICI_CODES.has(code)) {
+      deniedCode = true;
+      continue;
+    }
+    // undici stamps every transport failure with UND_ERR_* (see error-classify.ts).
+    if (code && (TRANSPORT_ERROR_CODES.has(code) || code.startsWith('UND_ERR_'))) return true;
   }
+  if (deniedCode) return false;
   const joined = links.map(l => l.message ?? '').join(' | ').toLowerCase();
   return TRANSPORT_MESSAGE_HINTS.some(h => joined.includes(h));
 }

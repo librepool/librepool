@@ -23,6 +23,25 @@ describe('isTransportError', () => {
     expect(isTransportError(err)).toBe(true);
   });
 
+  it('matches any UND_ERR_ transport code, including UND_ERR_CLOSED', () => {
+    expect(isTransportError(Object.assign(new Error('socket closed'), { code: 'UND_ERR_CLOSED' }))).toBe(true);
+    expect(isTransportError(Object.assign(new Error('x'), { code: 'UND_ERR_DESTROYED' }))).toBe(true);
+  });
+
+  it('does NOT swallow non-transport undici codes (argument/abort/response errors)', () => {
+    for (const code of ['UND_ERR_ABORTED', 'UND_ERR_INVALID_ARG', 'UND_ERR_RESPONSE_STATUS_CODE', 'UND_ERR_REQ_CONTENT_LENGTH_MISMATCH']) {
+      expect(isTransportError(Object.assign(new Error('x'), { code }))).toBe(false);
+    }
+    // A denylisted code wins over a message that looks like a transport hint.
+    expect(isTransportError(Object.assign(new Error('Request aborted'), { code: 'UND_ERR_ABORTED' }))).toBe(false);
+    // ...but a real transport code deeper in the cause chain still wins.
+    const wrapped = Object.assign(new Error('fetch failed'), {
+      code: 'UND_ERR_ABORTED',
+      cause: Object.assign(new Error('socket closed'), { code: 'UND_ERR_SOCKET' }),
+    });
+    expect(isTransportError(wrapped)).toBe(true);
+  });
+
   it('matches by message hint when no code is present', () => {
     expect(isTransportError(new Error('terminated'))).toBe(true);
     expect(isTransportError(new TypeError('fetch failed'))).toBe(true);
