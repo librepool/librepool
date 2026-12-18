@@ -26,9 +26,10 @@ existing snapshot rule (`src/snapshot.ts`).
    (`lastHash` + `lastCheckedAt` + `lastModelIds` per platform).
 2. **Robots gate.** Before any list fetch, the scraper fetches
    `<origin>/robots.txt`. If the list path is disallowed, the poll is
-   skipped and the report says so. A missing robots.txt (404) means no
-   restriction; a robots.txt fetch failure fails closed (skip, retry next
-   run). There is no bypass flag: re-enabling a disallowed poll needs a
+   skipped and the report says so. A missing robots.txt (404/410) or
+   other 4xx (except 403/429) means no restriction; a 5xx/429 response,
+   403 access denied, or fetch failure fails closed (skip, retry next run).
+   There is no bypass flag: re-enabling a disallowed poll needs a
    documented operator decision (see "Robots.txt, per host" below).
 3. **Poll.** One `GET {baseUrl}/models` per platform per run, sequential
    (never concurrent floods), 20s timeout, `LibrePool-scraper/1.0`
@@ -156,7 +157,7 @@ WantedBy=timers.target
 | `api.unorouter.com` | `User-agent: *` / `Disallow: /` | Polls **skip** by default |
 | `api-inference.modelscope.cn` | None (404) | Polls **run** |
 | `qianfan.baidubce.com` | None (404 — JSON `ResourceNotFound`) | Polls **run** (the list itself 429s keyless — see below) |
-| `spark-api-open.xf-yun.com` | Fetch 401s (non-2xx = no restriction) | Polls **run** (the list itself 401s keyless — see below) |
+| `spark-api-open.xf-yun.com` | Fetch 401s (other 4xx = no restriction) | Polls **run** (the list itself 401s keyless — see below) |
 | `oai.aihorde.net` | None (404) | Polls **run** |
 
 Three of the four concrete scrapers therefore report `skipped` on the

@@ -164,6 +164,34 @@ test('checkRobotsTxt: 404 (no file, like Nous) is allowed; disallow text blocks;
   assert.match(r3.reason, /fetch failed/);
 });
 
+test('checkRobotsTxt: 5xx/429/403 fail closed, 404/410/other 4xx mean no restriction (#414)', async () => {
+  for (const status of [500, 503, 429, 403]) {
+    const { fetchImpl } = mockFetch({ 'https://example.com/robots.txt': { status } });
+    const r = await checkRobotsTxt('https://example.com/v1/models', fetchImpl);
+    assert.equal(r.allowed, false, `HTTP ${status} should fail closed`);
+    assert.match(r.reason, new RegExp(`HTTP ${status}`));
+  }
+  for (const status of [404, 410, 401]) {
+    const { fetchImpl } = mockFetch({ 'https://example.com/robots.txt': { status } });
+    const r = await checkRobotsTxt('https://example.com/v1/models', fetchImpl);
+    assert.equal(r.allowed, true, `HTTP ${status} should mean no restriction`);
+  }
+
+  const blocked = mockFetch({
+    'https://example.com/robots.txt': { status: 503 },
+    'https://example.com/v1/models': { status: 200, json: { data: [{ id: 'a-free' }] } },
+  });
+  const scraper = new OpenAICompatibleScraper({
+    platform: 'demo', baseUrl: 'https://example.com/v1',
+    freeFilter: () => true, fetchImpl: blocked.fetchImpl,
+  });
+  await assert.rejects(
+    () => scraper.poll(null, []),
+    (err: unknown) => err instanceof RobotsDisallowedError && /HTTP 503/.test((err as Error).message),
+  );
+  assert.equal(blocked.calls.some((u) => u.endsWith('/models')), false);
+});
+
 // ---------- concrete free-id filters (shapes from the live 2026-11-08 probes) ----------
 
 test('aihubmix filter: -free/:free suffix, classifier excluded', () => {
