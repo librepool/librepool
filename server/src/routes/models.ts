@@ -28,6 +28,7 @@ import { recordRequest, recordTokens } from '../services/ratelimit.js';
 import { recordMonthlyUsage } from '../services/key-budget.js';
 import { contentToString } from '../lib/content.js';
 import { providerTimeoutMs } from '../lib/provider-timeout.js';
+import { markKeyHealthyFromRequest } from '../services/health.js';
 
 export const modelsRouter = Router();
 
@@ -569,6 +570,7 @@ modelsRouter.post('/:id/test', async (req: Request, res: Response) => {
     // The request-log transaction also settles the durable monthly ledger.
     logRequest(route.platform, route.modelId, route.keyId, 'success', inputTokens, outputTokens,
       latencyMs, null, null, route.modelId, null, 'model-test');
+    markKeyHealthyFromRequest(route.keyId);
     res.json({ success: true, modelId: route.modelId, latencyMs });
   } catch (err: unknown) {
     const latencyMs = Date.now() - startTime;

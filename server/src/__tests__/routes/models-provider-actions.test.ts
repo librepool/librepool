@@ -436,6 +436,49 @@ describe('Model Provider Actions API', () => {
       expect(secondRes.body.error.message).toContain('throttled');
     });
 
+    it('marks the key healthy after a successful live test and leaves it untouched on failure (#552)', async () => {
+      const db = getDb();
+      db.prepare("DELETE FROM api_keys WHERE platform = 'groq'").run();
+      const modelId = `healthy-on-test-${Date.now()}`;
+      const modelDbId = (await post(app, '/api/models', { platform: 'groq', modelId })).body.id;
+      const enc = encrypt('test-key-healthy-on-test');
+      const keyId = Number(db.prepare(`
+        INSERT INTO api_keys (platform, label, encrypted_key, iv, auth_tag, enabled, status, last_healthy_at)
+        VALUES ('groq', 'Unknown Groq Key', ?, ?, ?, 1, 'unknown', NULL)
+      `).run(enc.encrypted, enc.iv, enc.authTag).lastInsertRowid);
+      vi.spyOn(getProvider('groq')!, 'chatCompletion').mockResolvedValueOnce({
+        id: 'healthy-completion-id',
+        choices: [{ message: { role: 'assistant', content: 'pong' }, finish_reason: 'stop' }],
+        usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+      } as any);
+
+      const okRes = await post(app, `/api/models/${modelDbId}/test`);
+      expect(okRes.body.success).toBe(true);
+      const row = db.prepare('SELECT status, last_healthy_at, verification_basis FROM api_keys WHERE id = ?')
+        .get(keyId) as { status: string; last_healthy_at: string | null; verification_basis: string | null };
+      expect(row.status).toBe('healthy');
+      expect(row.last_healthy_at).toBeTruthy();
+      expect(row.verification_basis).toBe('inference_verified');
+
+      db.prepare("DELETE FROM api_keys WHERE platform = 'cohere'").run();
+      const failModelId = `failed-test-keeps-status-${Date.now()}`;
+      const failModelDbId = (await post(app, '/api/models', { platform: 'cohere', modelId: failModelId })).body.id;
+      const failEnc = encrypt('test-key-failed-on-test');
+      const failKeyId = Number(db.prepare(`
+        INSERT INTO api_keys (platform, label, encrypted_key, iv, auth_tag, enabled, status, last_healthy_at)
+        VALUES ('cohere', 'Unknown Cohere Fail Key', ?, ?, ?, 1, 'unknown', NULL)
+      `).run(failEnc.encrypted, failEnc.iv, failEnc.authTag).lastInsertRowid);
+      vi.spyOn(getProvider('cohere')!, 'chatCompletion').mockRejectedValueOnce(new Error('upstream exploded'));
+
+      const failRes = await post(app, `/api/models/${failModelDbId}/test`);
+      expect(failRes.body.success).toBe(false);
+      const failRow = db.prepare('SELECT status, last_healthy_at, verification_basis FROM api_keys WHERE id = ?')
+        .get(failKeyId) as { status: string; last_healthy_at: string | null; verification_basis: string | null };
+      expect(failRow.status).toBe('unknown');
+      expect(failRow.last_healthy_at).toBeNull();
+      expect(failRow.verification_basis).toBeNull();
+    });
+
     it('sanitizes upstream error messages and hides secrets', async () => {
       const db = getDb();
       const modelId = `error-model-${Date.now()}`;
