@@ -1258,10 +1258,12 @@ keysRouter.post('/custom/discover-models', async (req: Request, res: Response) =
     if (endpoint.keyId != null) {
       const poolIds = [...customEndpointKeyIds(db, endpoint.keyId)];
       const placeholders = poolIds.map(() => '?').join(', ');
-      const rows = db.prepare(
-        `SELECT model_id FROM models WHERE platform = 'custom' AND key_id IN (${placeholders})`,
-      ).all(...poolIds) as { model_id: string }[];
-      for (const row of rows) registeredIds.add(row.model_id);
+      for (const table of ['models', 'embedding_models', 'media_models']) {
+        const rows = db.prepare(
+          `SELECT model_id FROM ${table} WHERE platform = 'custom' AND key_id IN (${placeholders})`,
+        ).all(...poolIds) as { model_id: string }[];
+        for (const row of rows) registeredIds.add(row.model_id);
+      }
     }
 
     const models = discovered.map(m => ({ ...m, registered: registeredIds.has(m.id) }));

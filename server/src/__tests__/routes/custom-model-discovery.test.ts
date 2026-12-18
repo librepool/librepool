@@ -110,6 +110,27 @@ describe('custom endpoint model discovery (#488)', () => {
     expect((init.headers as Record<string, string>).Authorization).toBe('Bearer relay-secret');
   });
 
+  it('marks registered custom embedding and media models as registered (#491)', async () => {
+    await post(app, '/api/keys/custom', { baseUrl: ENDPOINT, model: 'relay-a', apiKey: 'relay-secret' });
+    const keyId = customKeyIds()[0]!;
+    const db = getDb();
+    db.prepare(`
+      INSERT INTO embedding_models (family, platform, model_id, display_name, dimensions, key_id)
+      VALUES ('custom', 'custom', 'embed-a', 'Embed A', 8, ?)
+    `).run(keyId);
+    db.prepare(`
+      INSERT INTO media_models (platform, model_id, display_name, modality, key_id)
+      VALUES ('custom', 'image-a', 'Image A', 'image', ?)
+    `).run(keyId);
+    stubRelay({ data: [{ id: 'embed-a' }, { id: 'image-a' }, { id: 'fresh-model' }] });
+
+    const { status, body } = await post(app, DISCOVER, { keyId });
+    expect(status).toBe(200);
+    const registeredById = Object.fromEntries(body.models.map((m: any) => [m.id, m.registered]));
+    expect(registeredById).toEqual({ 'embed-a': true, 'image-a': true, 'fresh-model': false });
+    expect(body.registeredCount).toBe(2);
+  });
+
   it('accepts a key id instead of a base url', async () => {
     await post(app, '/api/keys/custom', { baseUrl: ENDPOINT, model: 'relay-a', apiKey: 'relay-secret' });
     const keyId = customKeyIds()[0]!;
