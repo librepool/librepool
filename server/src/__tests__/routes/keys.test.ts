@@ -345,6 +345,23 @@ describe('Keys API', () => {
     expect(keys[0].label).toBe('Production key');
   });
 
+  it('PATCH /api/keys/:id echoes the sanitized label it stored (#629)', async () => {
+    const { body: created } = await request(app, 'POST', '/api/keys', {
+      platform: 'groq',
+      key: 'gsk_test123456789',
+    });
+    const raw = `  team\nkey\t${'x'.repeat(260)}  `;
+
+    const { status, body } = await request(app, 'PATCH', `/api/keys/${created.id}`, { label: raw });
+    expect(status).toBe(200);
+    expect(body.label).not.toBe(raw);
+    expect(body.label).not.toContain('\n');
+    expect(body.label.length).toBeLessThanOrEqual(200);
+
+    const { body: keys } = await request(app, 'GET', '/api/keys');
+    expect(body.label).toBe(keys[0].label);
+  });
+
   it('PATCH /api/keys/:id updates both enabled and label', async () => {
     const { body: created } = await request(app, 'POST', '/api/keys', {
       platform: 'groq',
