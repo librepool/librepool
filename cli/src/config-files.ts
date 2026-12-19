@@ -498,6 +498,7 @@ interface StagedWrite {
   plan: PlannedWrite;
   destination: string;
   temporary: string;
+  mode: number;
   backup?: string;
 }
 
@@ -515,7 +516,7 @@ export function applyGeneratedFiles(files: GeneratedFile[], dryRun: boolean): Ap
       const mode = plan.file.sensitive ? 0o600 : plan.exists ? fs.statSync(destination).mode & 0o777 : 0o644;
       fs.mkdirSync(path.dirname(destination), { recursive: true, mode: 0o700 });
       const temporary = destination + '.librepool-' + randomUUID() + '.tmp';
-      const write: StagedWrite = { plan, destination, temporary };
+      const write: StagedWrite = { plan, destination, temporary, mode };
       staged.push(write);
       fs.writeFileSync(temporary, plan.rendered, { flag: 'wx', mode });
       if (plan.exists) {
@@ -536,11 +537,15 @@ export function applyGeneratedFiles(files: GeneratedFile[], dryRun: boolean): Ap
     }
     return plans.map(({ file: _file, exists: _exists, ...result }) => result);
   } catch (error) {
-    for (const { plan, destination, temporary, backup } of committed.reverse()) {
+    for (const { plan, destination, temporary, mode, backup } of committed.reverse()) {
       // Leave a concurrent external edit intact, along with the recovery backup.
       if (fs.readFileSync(destination, 'utf8') !== plan.rendered) continue;
       if (backup) {
         fs.copyFileSync(backup, temporary);
+        // copyFileSync creates a fresh temporary with default umask perms; the
+        // backup was staged at the destination's mode (0600 for sensitive
+        // files), and a restore must not loosen it (#664).
+        fs.chmodSync(temporary, mode);
         fs.renameSync(temporary, destination);
       } else {
         fs.unlinkSync(destination);

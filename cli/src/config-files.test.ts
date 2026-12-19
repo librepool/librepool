@@ -766,10 +766,20 @@ describe('safe config writes', () => {
       if (to === files[2].path) throw new Error('file locked');
       renameSync(from, to);
     });
+    // A fresh copy destination is created under the process umask on some
+    // platforms; strip the mode after copying to reproduce that (#664).
+    const copyFileSync = fs.copyFileSync;
+    const copy = vi.spyOn(fs, 'copyFileSync').mockImplementation((from, to, mode) => {
+      copyFileSync(from, to, mode);
+      if (String(to).includes('.librepool-')) fs.chmodSync(to, 0o644);
+    });
     try {
       expect(() => applyGeneratedFiles(files, false)).toThrow('file locked');
-    } finally { rename.mockRestore(); }
+    } finally { rename.mockRestore(); copy.mockRestore(); }
     expect(fs.readFileSync(files[0].path, 'utf8')).toBe('KEY=old\n');
+    // The restore must keep the sensitive file's 0600 mode instead of letting
+    // the rollback copy produce a world-readable file (#664).
+    expect(fs.statSync(files[0].path).mode & 0o777).toBe(0o600);
     expect(fs.existsSync(files[1].path)).toBe(false);
     expect(fs.existsSync(files[2].path)).toBe(false);
     expect(fs.readdirSync(directory).some(file => file.endsWith('.tmp'))).toBe(false);
