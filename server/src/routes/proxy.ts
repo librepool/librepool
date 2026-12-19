@@ -30,7 +30,7 @@ import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
 import { InlineToolCallStream, rescueInlineToolCalls } from '../lib/tool-call-rescue.js';
 import { ToolCallAccumulator } from '../lib/tool-call-accumulator.js';
 import { getContextHandoffMode, recordIncomingMessages, maybeInjectContextHandoff, recordSuccessfulModel, hasPriorModel, HANDOFF_MAX_TOKENS } from '../services/context-handoff.js';
-import { isFusionModel, runFusion, fusionConfigSchema, FusionError, FUSION_MODEL_ID } from '../services/fusion.js';
+import { isFusionModel, runFusion, fusionConfigSchema, FusionError, FUSION_MODEL_ID, resolveEffectiveConfig } from '../services/fusion.js';
 import { isRetryableError, isPaymentRequiredError, isModelNotFoundError, isModelAccessForbiddenError, isClientAbortError, newClientAbortError, newHedgeAbortError, isUpstreamClassificationOutput } from '../lib/error-classify.js';
 import { logRequest } from '../lib/request-log.js';
 import { observeServedModel } from '../lib/served-model.js';
@@ -52,6 +52,14 @@ import { applyDecisionRouting, routingStrategyHeader } from '../services/routing
 import { startStreamKeepalive, streamKeepaliveMs } from '../lib/stream-keepalive.js';
 
 export const proxyRouter = Router();
+
+// In-flight non-streaming fusion idempotency claims (#669 review). The
+// lookup/store idempotency flow has no pending state, so two concurrent
+// identical fusion requests could both miss and dispatch a full panel+judge
+// run. A duplicate that arrives while the original is still active waits for
+// it to settle and then replays the stored response (or runs if the original
+// failed without storing). Released in finally on every outcome.
+const fusionIdemInFlight = new Map<string, { fingerprint: string; settled: Promise<void>; release: () => void }>();
 
 // Virtual "auto" model — see lib/auto-model.ts. Requesting this id means
 // "let the router decide", identical to omitting `model` entirely.
@@ -2290,6 +2298,72 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
     const fusionOptions = { temperature, max_tokens, top_p, stop, tools, tool_choice, parallel_tool_calls, ...samplingParams, signal: clientAbort.signal };
     const fusionConfig = parsed.data.fusion ?? {};
 
+    // Idempotency-Key for non-streaming fusion (#669). Fusion returns before
+    // the normal chat idempotency block below, so claim/replay here. The
+    // fingerprint includes the fusion config (panel/judge/strategy/expose_panel)
+    // so the same key with a different panel or prompt conflicts instead of
+    // replaying a wrong answer. Streaming bypasses idempotency, same as the
+    // normal path.
+    const fusionIdemRaw = req.headers['idempotency-key'] ?? req.headers['Idempotency-Key'];
+    const fusionIdemKey = !stream ? normalizeIdempotencyKey(fusionIdemRaw) : null;
+    const fusionIdemFingerprint = fusionIdemKey
+      ? computeIdempotencyFingerprint({
+          model: requestedModel,
+          messages,
+          temperature,
+          top_p,
+          max_tokens,
+          tools,
+          tool_choice,
+          generationOptions: {
+            stop,
+            parallel_tool_calls,
+            ...samplingParams,
+            // Effective config: inline fields merged over saved defaults, so
+            // a key cannot replay across a changed panel/judge/strategy or a
+            // dashboard default change that alters the run.
+            fusion: resolveEffectiveConfig(fusionConfig),
+          },
+        })
+      : null;
+    let fusionIdemPending: { fingerprint: string; settled: Promise<void>; release: () => void } | null = null;
+    let fusionIdemKeyHash: string | null = null;
+    if (fusionIdemKey && fusionIdemFingerprint) {
+      const keyHash = hashIdempotencyKey(fusionIdemKey);
+      fusionIdemKeyHash = keyHash;
+      for (;;) {
+        const claim = lookupIdempotencyReplay(keyHash, fusionIdemFingerprint);
+        if (claim.kind === 'replay') {
+          res.setHeader('X-Routed-Via', 'idempotency');
+          res.status(claim.status).json(withExecutionId(claim.body, requestGroupId));
+          return;
+        }
+        if (claim.kind === 'conflict') {
+          res.status(409).json({
+            error: { message: 'idempotency_key_conflict', type: 'invalid_request_error' },
+            execution_id: requestGroupId,
+          });
+          return;
+        }
+        const pending = fusionIdemInFlight.get(keyHash);
+        if (!pending) break;
+        if (pending.fingerprint !== fusionIdemFingerprint) {
+          res.status(409).json({
+            error: { message: 'idempotency_key_conflict', type: 'invalid_request_error' },
+            execution_id: requestGroupId,
+          });
+          return;
+        }
+        // Identical request already running: wait for it to settle, then
+        // re-check the stored result (or become the runner if it failed).
+        await pending.settled;
+      }
+      let release!: () => void;
+      const settled = new Promise<void>((resolve) => { release = resolve; });
+      fusionIdemPending = { fingerprint: fusionIdemFingerprint, settled, release };
+      fusionIdemInFlight.set(keyHash, fusionIdemPending);
+    }
+
     if (stream) {
       // Streaming fusion: open the SSE response immediately and emit additive
       // `_fusion` frames (no `choices`, so standard OpenAI clients skip them) as
@@ -2402,7 +2476,21 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
         }
       }
       res.setHeader('X-Routed-Via', safeHeaderValue(routedVia));
-      res.json({ ...response, execution_id: requestGroupId });
+      const fusionBody = { ...response, execution_id: requestGroupId };
+      if (
+        fusionIdemKey
+        && fusionIdemFingerprint
+        && response.choices?.[0]?.finish_reason !== 'length'
+      ) {
+        storeIdempotencyResult(
+          hashIdempotencyKey(fusionIdemKey),
+          fusionIdemFingerprint,
+          200,
+          fusionBody,
+          requestGroupId,
+        );
+      }
+      res.json(fusionBody);
     } catch (err: any) {
       if (err instanceof FusionError) {
         res.status(err.status).json({
@@ -2415,6 +2503,13 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
         });
       } else {
         res.status(502).json({ error: { message: `fusion error: ${sanitizeProviderErrorMessage(err?.message)}`, type: 'server_error' }, execution_id: requestGroupId });
+      }
+    } finally {
+      if (fusionIdemPending) {
+        if (fusionIdemKeyHash && fusionIdemInFlight.get(fusionIdemKeyHash) === fusionIdemPending) {
+          fusionIdemInFlight.delete(fusionIdemKeyHash);
+        }
+        fusionIdemPending.release();
       }
     }
     return;
