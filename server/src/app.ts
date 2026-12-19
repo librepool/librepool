@@ -106,7 +106,7 @@ function isTrustworthyOrigin(req: express.Request): boolean {
 
 const NON_COMPRESSIBLE_API_PREFIXES = ['/api/chat', '/api/generate'];
 
-/** Compression filter for /api: never touch streaming responses. */
+// Compression filter for /api: never touch streaming responses.
 export function apiCompressionFilter(req: express.Request, res: express.Response): boolean {
   const url = req.originalUrl || req.url;
   if (url.startsWith('/v1')) return false;
@@ -114,6 +114,31 @@ export function apiCompressionFilter(req: express.Request, res: express.Response
   const type = String(res.getHeader('Content-Type') ?? '').toLowerCase();
   if (type.includes('text/event-stream') || type.includes('application/x-ndjson')) return false;
   return compression.filter(req, res);
+}
+
+// The single JSON unknown-endpoint response shared by /api, /v1 and the
+// near-miss API prefix catch-all (#660, #663). Never Express's HTML 404: API
+// clients parse JSON and would report an opaque parse failure instead.
+function sendUnknownEndpoint(req: express.Request, res: express.Response, hint = ''): void {
+  res.status(404).json({
+    error: {
+      message: `No endpoint at ${req.method} ${req.originalUrl.split('?')[0]}.${hint ? ` ${hint}` : ''}`,
+      type: 'invalid_request_error',
+      code: 'unknown_endpoint',
+    },
+  });
+}
+
+// Prefix runs for the API surfaces, including spelling slips like /apixyz or
+// /apiary that never enter the /api mount (Express matches on segment
+// boundaries). Exact or followed by '/', these are server surfaces, not SPA
+// routes; the static fallback must never answer them with index.html.
+const API_SURFACE_PREFIX_RUNS = ['/api', '/v1', '/mcp', '/livez', '/readyz'] as const;
+
+function isApiSurfacePrefixRun(path: string): boolean {
+  // Raw prefix match (not segment-aware) is deliberate: /apixyz is a common
+  // hand-typed base URL slip and must read as "wrong server path", not HTML.
+  return API_SURFACE_PREFIX_RUNS.some(prefix => path.startsWith(prefix));
 }
 
 export function createApp(config?: Config) {
@@ -354,15 +379,7 @@ export function createApp(config?: Config) {
   // Express's HTML 404 (client code parses JSON and reports an opaque parse
   // failure instead of the unknown endpoint) (#660). requireAuth above already
   // rejected anonymous callers with a JSON 401.
-  app.use('/api', (req, res) => {
-    res.status(404).json({
-      error: {
-        message: `No endpoint at ${req.method} ${req.originalUrl.split('?')[0]}.`,
-        type: 'invalid_request_error',
-        code: 'unknown_endpoint',
-      },
-    });
-  });
+  app.use('/api', (req, res) => sendUnknownEndpoint(req, res));
 
   // Static, unauthenticated API reference: GET /v1/docs (viewer) and
   // GET /v1/openapi.json (spec). Mounted before the rate limiter so the docs
@@ -418,15 +435,24 @@ export function createApp(config?: Config) {
   // the dashboard's HTML (which reached clients as a 200 or an HTML 404 that
   // OpenAI SDKs can't parse).
   app.use(['/v1', '/v1beta'], (req, res) => {
-    res.status(404).json({
-      error: {
-        message: `No endpoint at ${req.method} ${req.originalUrl.split('?')[0]}. `
-          + 'For OpenAI-compatible clients, set the base URL to <this server>/v1; '
-          + 'if the client wants the full address, use <this server>/v1/chat/completions.',
-        type: 'invalid_request_error',
-        code: 'unknown_endpoint',
-      },
-    });
+    sendUnknownEndpoint(
+      req,
+      res,
+      'For OpenAI-compatible clients, set the base URL to <this server>/v1; '
+        + 'if the client wants the full address, use <this server>/v1/chat/completions.',
+    );
+  });
+
+  // Near-miss API prefixes (/apixyz, /apiary, /mcpfoo, /livezfoo …) never
+  // enter their segment-boundary mounts above, so catch their prefix runs
+  // here before errorHandler/static serving and answer with the same JSON
+  // unknown-endpoint body (#663).
+  app.use((req, res, next) => {
+    if (!isApiSurfacePrefixRun(req.path)) {
+      next();
+      return;
+    }
+    sendUnknownEndpoint(req, res);
   });
 
   // Error handler (for API routes)
