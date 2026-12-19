@@ -32,8 +32,29 @@ export const isLoopback = (req: Request): boolean => isLoopbackRequest(req);
 // which would cut long answers.
 const OLLAMA_DEFAULT_MAX_TOKENS = 8192;
 
+function finiteOption(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
 function ollamaMaxTokens(numPredict: unknown): number | undefined {
-  return typeof numPredict === 'number' && numPredict > 0 ? numPredict : undefined;
+  if (!finiteOption(numPredict) || numPredict <= 0) return undefined;
+  const floored = Math.floor(numPredict);
+  return floored > 0 ? floored : undefined;
+}
+
+// Ollama forwards these sampling knobs to OpenAI-compatible/Gemini upstreams,
+// so invalid values must be ignored rather than poisoning every failover
+// candidate with an upstream 400 (#695). Bounds mirror routes/proxy.ts.
+function ollamaTemperature(value: unknown): number | undefined {
+  return finiteOption(value) && value >= 0 && value <= 2 ? value : undefined;
+}
+
+function ollamaTopP(value: unknown): number | undefined {
+  return finiteOption(value) && value >= 0 && value <= 1 ? value : undefined;
+}
+
+function ollamaTopK(value: unknown): number | undefined {
+  return finiteOption(value) && Number.isInteger(value) && value > 0 ? value : undefined;
 }
 
 function authorize(req: Request, res: Response): boolean {
@@ -424,9 +445,9 @@ ollamaRouter.post('/api/chat', (req, res) => {
     stream: body.stream !== false,
     maxTokens: ollamaMaxTokens(options?.num_predict),
     defaultMaxTokens: OLLAMA_DEFAULT_MAX_TOKENS,
-    temperature: typeof options?.temperature === 'number' ? options.temperature : undefined,
-    topP: typeof options?.top_p === 'number' ? options.top_p : undefined,
-    topK: typeof options?.top_k === 'number' ? options.top_k : undefined,
+    temperature: ollamaTemperature(options?.temperature),
+    topP: ollamaTopP(options?.top_p),
+    topK: ollamaTopK(options?.top_k),
     stop: Array.isArray(options?.stop)
       ? options.stop.filter((value): value is string => typeof value === 'string')
       : undefined,
@@ -549,9 +570,9 @@ ollamaRouter.post('/api/generate', (req, res) => {
     stream: body.stream !== false,
     maxTokens: ollamaMaxTokens(options?.num_predict),
     defaultMaxTokens: OLLAMA_DEFAULT_MAX_TOKENS,
-    temperature: typeof options?.temperature === 'number' ? options.temperature : undefined,
-    topP: typeof options?.top_p === 'number' ? options.top_p : undefined,
-    topK: typeof options?.top_k === 'number' ? options.top_k : undefined,
+    temperature: ollamaTemperature(options?.temperature),
+    topP: ollamaTopP(options?.top_p),
+    topK: ollamaTopK(options?.top_k),
     stop: Array.isArray(options?.stop)
       ? options.stop.filter((value): value is string => typeof value === 'string')
       : undefined,
