@@ -455,7 +455,9 @@ function mergeEnv(existing: string, generated: string): string {
     const replacement = replacements.get(key);
     if (!replacement) return line;
     seen.add(key);
-    return replacement;
+    // Keep an existing `export ` prefix so a sourced .env still exports the
+    // updated key to child processes.
+    return /^\s*export\s/.test(line) ? `export ${replacement}` : replacement;
   });
   for (const [key, line] of replacements) {
     if (!seen.has(key)) output.push(line);

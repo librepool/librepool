@@ -32,16 +32,16 @@ describe('safe config writes', () => {
   // #640: mergeEnv matched the literal text before `=`, so `export KEY=...` or
   // spaced keys got a duplicate assignment appended instead of replaced.
   it.each([
-    ['export KEY=old', 'export LIBREPOOL_API_KEY=old'],
-    ['spaced KEY = old', 'LIBREPOOL_API_KEY = old'],
-    ['leading whitespace', '  LIBREPOOL_API_KEY=old'],
-    ['export with spaced key', 'export  LIBREPOOL_API_KEY = old'],
-  ])('replaces an existing env line written as %s in place', (_label, line) => {
+    ['export KEY=old', 'export LIBREPOOL_API_KEY=old', 'export LIBREPOOL_API_KEY=new'],
+    ['spaced KEY = old', 'LIBREPOOL_API_KEY = old', 'LIBREPOOL_API_KEY=new'],
+    ['leading whitespace', '  LIBREPOOL_API_KEY=old', 'LIBREPOOL_API_KEY=new'],
+    ['export with spaced key', 'export  LIBREPOOL_API_KEY = old', 'export LIBREPOOL_API_KEY=new'],
+  ])('replaces an existing env line written as %s in place', (_label, line, expected) => {
     const merged = renderFile(
       { path: '/unused/.env', format: 'env', content: 'LIBREPOOL_API_KEY=new\n' },
       `${line}\nOTHER=keep\n`,
     );
-    expect(merged).toBe('LIBREPOOL_API_KEY=new\nOTHER=keep\n');
+    expect(merged).toBe(`${expected}\nOTHER=keep\n`);
     expect(merged.match(/LIBREPOOL_API_KEY/g)).toHaveLength(1);
     expect(merged).not.toContain('old');
   });
