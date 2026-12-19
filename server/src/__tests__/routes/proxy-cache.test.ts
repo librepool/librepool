@@ -336,6 +336,15 @@ describe('Response cache (proxy integration)', () => {
     expect(plain.raw).toContain('"estimated":true');
     expect(plain.raw).not.toContain('"prompt_tokens":111');
 
+    // include_usage:false and {} produce the same stream as omitting it, so
+    // they share the cached entry instead of paying another upstream call.
+    const explicitFalse = await chat({ stream: true, stream_options: { include_usage: false } });
+    expect(explicitFalse.headers.get('x-librepool-cache')).toBe('HIT');
+    expect(counter.streamCalls).toBe(1);
+    const emptyOptions = await chat({ stream: true, stream_options: {} });
+    expect(emptyOptions.headers.get('x-librepool-cache')).toBe('HIT');
+    expect(counter.streamCalls).toBe(1);
+
     const withUsage = await chat({ stream: true, stream_options: { include_usage: true } });
     expect(withUsage.status).toBe(200);
     expect(withUsage.headers.get('x-librepool-cache')).toBe('MISS');

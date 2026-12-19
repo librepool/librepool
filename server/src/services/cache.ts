@@ -243,9 +243,14 @@ export function computeCacheKey(input: CacheKeyInput): string {
     top_logprobs: input.top_logprobs,
     // Absent for requests without the knob (stableStringify drops undefined),
     // so pre-existing cache keys are unaffected.
+    // Only the effective include_usage=true matters: absent, false, and an
+    // empty object produce the same stream and share one cache key.
     reasoning_effort: input.reasoning_effort,
     thinking_budget: input.thinking_budget,
-    stream_options: input.stream_options,
+    stream_options: input.stream_options && typeof input.stream_options === 'object'
+      && (input.stream_options as { include_usage?: unknown }).include_usage === true
+      ? { include_usage: true }
+      : undefined,
     compression: input.compression,
   });
   return crypto.createHash('sha256').update(canonical).digest('hex');
