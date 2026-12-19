@@ -45,6 +45,8 @@ export interface LicenseRecord {
   /** Stripe customer/subscription ids, when issued through checkout. */
   stripeCustomerId?: string;
   stripeSubscriptionId?: string;
+  /** Unix seconds of the newest Stripe webhook event applied to this license. */
+  lastStripeEventCreated?: number;
 }
 
 /** Event names recorded in the append-only `license_events` audit table. */
@@ -63,7 +65,8 @@ CREATE TABLE IF NOT EXISTS licenses (
   created_at TEXT NOT NULL,
   cancel_at_period_end INTEGER NOT NULL DEFAULT 0,
   stripe_customer_id TEXT,
-  stripe_subscription_id TEXT
+  stripe_subscription_id TEXT,
+  last_stripe_event_created INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_licenses_stripe_subscription_id
   ON licenses (stripe_subscription_id);
@@ -89,6 +92,7 @@ interface LicenseRow {
   cancel_at_period_end: number;
   stripe_customer_id: string | null;
   stripe_subscription_id: string | null;
+  last_stripe_event_created: number | null;
 }
 
 function statusToEvent(status: LicenseStatusValue): LicenseEventName {
@@ -145,6 +149,12 @@ export class LicenseStore {
       // durability the old atomic-rename JSON store had.
       this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON;');
       this.db.exec(LICENSE_STORE_SCHEMA);
+      // CREATE TABLE IF NOT EXISTS does not add columns to an existing store,
+      // so backfill the webhook watermark column from older files (#676).
+      const columns = this.db.prepare('PRAGMA table_info(licenses)').all() as unknown as Array<{ name: string }>;
+      if (!columns.some((column) => column.name === 'last_stripe_event_created')) {
+        this.db.exec('ALTER TABLE licenses ADD COLUMN last_stripe_event_created INTEGER');
+      }
     } catch (err) {
       if (err instanceof Error && /file is not a database/i.test(err.message)) {
         throw new Error(
@@ -182,6 +192,7 @@ export class LicenseStore {
       ...(row.cancel_at_period_end === 1 ? { cancelAtPeriodEnd: true } : {}),
       ...(row.stripe_customer_id !== null ? { stripeCustomerId: row.stripe_customer_id } : {}),
       ...(row.stripe_subscription_id !== null ? { stripeSubscriptionId: row.stripe_subscription_id } : {}),
+      ...(row.last_stripe_event_created !== null ? { lastStripeEventCreated: row.last_stripe_event_created } : {}),
     };
   }
 
@@ -314,13 +325,37 @@ export class LicenseStore {
    * issued for it and append an audit event. Only the fields present in
    * `patch` change; an empty patch is a no-op. Returns false when no
    * license matches the subscription id.
+   *
+   * Terminal licenses (canceled/refunded/expired) cannot be moved back to
+   * active by a late subscription.updated (#676), and when `eventCreated`
+   * is supplied (the Stripe event's Unix-seconds `created`) events at or
+   * older than the stored watermark are ignored so an out-of-order
+   * delivery cannot regress expiry/flags either.
    */
   updateBySubscription(
     subscriptionId: string,
-    patch: { status?: LicenseStatusValue; cancelAtPeriodEnd?: boolean; expiresAt?: string },
+    patch: {
+      status?: LicenseStatusValue;
+      cancelAtPeriodEnd?: boolean;
+      expiresAt?: string;
+      eventCreated?: number;
+    },
   ): boolean {
     const rec = this.findByStripeSubscriptionId(subscriptionId);
     if (!rec) return false;
+
+    // A canceled/refunded/expired license is terminal for this subscription:
+    // a genuine re-subscription arrives with a new subscription id.
+    const terminal = rec.status === 'canceled' || rec.status === 'refunded' || rec.status === 'expired';
+    if (terminal && patch.status === 'active') return true;
+    if (
+      patch.eventCreated !== undefined
+      && rec.lastStripeEventCreated !== undefined
+      && patch.eventCreated <= rec.lastStripeEventCreated
+    ) {
+      return true;
+    }
+
     const sets: string[] = [];
     const values: (string | number)[] = [];
     if (patch.status !== undefined) {
@@ -335,7 +370,12 @@ export class LicenseStore {
       sets.push('expires_at = ?');
       values.push(patch.expiresAt);
     }
+    if (patch.eventCreated !== undefined) {
+      sets.push('last_stripe_event_created = ?');
+      values.push(patch.eventCreated);
+    }
     if (sets.length === 0) return true;
+    const changed = patch.status !== undefined || patch.cancelAtPeriodEnd !== undefined || patch.expiresAt !== undefined;
     const event: LicenseEventName = patch.status !== undefined && patch.status !== rec.status
       ? statusToEvent(patch.status)
       : 'update';
@@ -343,7 +383,7 @@ export class LicenseStore {
       this.db
         .prepare(`UPDATE licenses SET ${sets.join(', ')} WHERE key_hash = ?`)
         .run(...values, rec.keyHash);
-      this.audit(rec.keyHash, event, JSON.stringify(patch));
+      if (changed) this.audit(rec.keyHash, event, JSON.stringify(patch));
     });
     return true;
   }

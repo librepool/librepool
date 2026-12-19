@@ -195,6 +195,70 @@ test('updateBySubscription audits update, not activate, when status is unchanged
   assert.deepEqual(events.map((e) => e.event), ['issue', 'update', 'cancel']);
 });
 
+test('updateBySubscription: terminal states cannot be resurrected and stale events are ignored (#676)', () => {
+  const { store } = tmpStore();
+  const { key, record } = store.issue({ stripeCustomerId: 'cus_11', stripeSubscriptionId: 'sub_11' });
+  assert.equal(store.updateBySubscription('sub_11', { status: 'active', eventCreated: 100 }), true);
+  assert.equal(store.findByStripeSubscriptionId('sub_11')!.lastStripeEventCreated, 100);
+  // Out-of-order older event does not regress expiry or cancel flag.
+  assert.equal(store.updateBySubscription('sub_11', { status: 'active', cancelAtPeriodEnd: true, eventCreated: 50 }), true);
+  assert.equal(store.findByStripeSubscriptionId('sub_11')!.cancelAtPeriodEnd, undefined);
+  assert.equal(store.findByStripeSubscriptionId('sub_11')!.lastStripeEventCreated, 100);
+
+  // Cancel is terminal: a later active patch cannot resurrect it.
+  assert.equal(store.updateBySubscription('sub_11', { status: 'canceled', eventCreated: 200 }), true);
+  assert.equal(store.updateBySubscription('sub_11', { status: 'active', expiresAt: '2031-01-01T00:00:00.000Z', eventCreated: 300 }), true);
+  const rec = store.findByStripeSubscriptionId('sub_11')!;
+  assert.equal(rec.status, 'canceled');
+  assert.equal(store.activate(key).valid, false);
+  assert.notEqual(rec.expiresAt, '2031-01-01T00:00:00.000Z');
+  // A refunded license is terminal too.
+  store.insertForTest('lp_refunded', {
+    plan: 'annual', status: 'refunded', expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    createdAt: new Date().toISOString(), stripeSubscriptionId: 'sub_refunded',
+  });
+  assert.equal(store.updateBySubscription('sub_refunded', { status: 'active', eventCreated: 1 }), true);
+  assert.equal(store.findByStripeSubscriptionId('sub_refunded')!.status, 'refunded');
+  // Non-terminal past_due/incomplete (mapped to active) updates still apply.
+  store.issue({ stripeCustomerId: 'cus_12', stripeSubscriptionId: 'sub_12' });
+  assert.equal(
+    store.updateBySubscription('sub_12', { status: 'active', expiresAt: '2030-01-01T00:00:00.000Z', eventCreated: 20 }),
+    true,
+  );
+  assert.equal(store.findByStripeSubscriptionId('sub_12')!.expiresAt, '2030-01-01T00:00:00.000Z');
+  assert.ok(record.keyHash);
+});
+
+test('opens a pre-watermark licenses table and backfills the new column (#676)', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'librepool-licenses-legacy-'));
+  const file = path.join(dir, 'licenses.db');
+  const legacy = new DatabaseSync(file);
+  legacy.exec(`
+    CREATE TABLE licenses (
+      key_hash TEXT PRIMARY KEY, plan TEXT NOT NULL, status TEXT NOT NULL,
+      expires_at TEXT NOT NULL, created_at TEXT NOT NULL,
+      cancel_at_period_end INTEGER NOT NULL DEFAULT 0,
+      stripe_customer_id TEXT, stripe_subscription_id TEXT
+    );
+    CREATE TABLE license_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, key_hash TEXT NOT NULL,
+      event TEXT NOT NULL, detail TEXT, created_at TEXT NOT NULL
+    );
+    INSERT INTO licenses (key_hash, plan, status, expires_at, created_at, stripe_subscription_id)
+    VALUES ('oldhash', 'annual', 'active', '2030-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', 'sub_old');
+  `);
+  legacy.close();
+  const store = new LicenseStore(file);
+  try {
+    assert.equal(store.findByStripeSubscriptionId('sub_old')?.lastStripeEventCreated, undefined);
+    assert.equal(store.updateBySubscription('sub_old', { status: 'active', eventCreated: 42 }), true);
+    assert.equal(store.findByStripeSubscriptionId('sub_old')?.lastStripeEventCreated, 42);
+  } finally {
+    store.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('size counts stored licenses', () => {
   const { store } = tmpStore();
   assert.equal(store.size, 0);
