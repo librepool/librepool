@@ -425,21 +425,33 @@ function mergeToml(existing: string, generated: string): string {
   return `${sections.join('\n\n')}\n`;
 }
 
+// Normalize an env line the way the server's parseDotEnv does (#640): trim
+// leading whitespace, strip a leading `export `, and trim the key around `=`.
+// Returns null for blank/comment/valueless lines so they pass through.
+function envLineKey(line: string): string | null {
+  const trimmed = line.trimStart();
+  if (!trimmed || trimmed.startsWith('#')) return null;
+  const separator = trimmed.indexOf('=');
+  if (separator < 1) return null;
+  let key = trimmed.slice(0, separator).trim();
+  if (/^export\s/.test(key)) key = key.slice(6).trim();
+  return key || null;
+}
+
 function mergeEnv(existing: string, generated: string): string {
-  const replacements = new Map(
-    generated.split(/\r?\n/)
-      .filter(line => line && !line.startsWith('#') && line.includes('='))
-      .map(line => [line.slice(0, line.indexOf('=')), line]),
-  );
+  const replacements = new Map<string, string>();
+  for (const line of generated.split(/\r?\n/)) {
+    const key = envLineKey(line);
+    if (key) replacements.set(key, line);
+  }
   // An absent or empty file has no lines: splitting '' yields [''] and that
   // empty line survived as a blank first line in every freshly written .env.
   // Trailing blank lines go too, or an appended key lands after a gap.
   const lines = existing.trim() ? existing.replace(/(?:\r?\n)+$/, '').split(/\r?\n/) : [];
   const seen = new Set<string>();
   const output = lines.map(line => {
-    const separator = line.indexOf('=');
-    if (separator < 1 || line.trimStart().startsWith('#')) return line;
-    const key = line.slice(0, separator);
+    const key = envLineKey(line);
+    if (!key) return line;
     const replacement = replacements.get(key);
     if (!replacement) return line;
     seen.add(key);
