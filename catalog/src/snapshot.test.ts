@@ -22,8 +22,9 @@ test('isFreeVisible: exactly 15 days old is free, one second younger is not', ()
   assert.equal(isFreeVisible('2026-11-06T00:00:00.000Z', NOW), false);
 });
 
-test('isFreeVisible: unreadable stamp fails open (already-listed entry stays)', () => {
-  assert.equal(isFreeVisible('not-a-date', NOW), true);
+test('isFreeVisible: unreadable stamp fails closed (loadSeed rejects such seeds)', () => {
+  assert.equal(isFreeVisible('not-a-date', NOW), false);
+  assert.equal(isFreeVisible('', NOW), false);
 });
 
 function liveDoc(): Catalog {
@@ -102,6 +103,43 @@ test('monthly snapshot strips feed-internal fields from chat models', () => {
   assert.equal(monthly.decisionModels![0].premiumSince, '2026-10-05T00:00:00.000Z');
 });
 
+function seedModel(modelId: string, premiumSince?: string) {
+  return {
+    platform: 'groq', modelId, displayName: modelId, intelligenceRank: 100, speedRank: 1, sizeLabel: 'Small',
+    limits: { rpm: null, rpd: null, tpm: null, tpd: null }, monthlyTokenBudget: null, contextWindow: null,
+    enabled: true, supportsVision: false, supportsTools: true,
+    ...(premiumSince === undefined ? {} : { premiumSince }),
+  };
+}
+
+function writeSeedFile(seedPath: string, models: unknown[]): void {
+  fs.writeFileSync(
+    seedPath,
+    JSON.stringify({ version: '2026.11.06', generatedAt: '2026-11-06T00:00:00.000Z', tier: 'live', models, quirks: [] }),
+  );
+}
+
+test('loadSeed rejects a seed whose second model has a malformed premiumSince, naming it', () => {
+  const seedPath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'catalog-seed-stamp-')), 'seed.json');
+  writeSeedFile(seedPath, [seedModel('first-model', '2026-11-01T00:00:00.000Z'), seedModel('second-model', '2026-13-01')]);
+  assert.throws(() => loadSeed(seedPath), /unreadable premiumSince .* on groq:second-model/);
+});
+
+test('loadSeed rejects non-ISO premiumSince stamps (slash date, dropped trailing Z)', () => {
+  const seedPath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'catalog-seed-stamp-')), 'seed.json');
+  for (const stamp of ['2026/01/05', '2026-11-05T00:00:00.000']) {
+    writeSeedFile(seedPath, [seedModel('first-model'), seedModel('second-model', stamp)]);
+    assert.throws(() => loadSeed(seedPath), /unreadable premiumSince .* on groq:second-model/);
+  }
+});
+
+test('loadSeed rejects a premiumSince more than a year in the future, naming the entry', () => {
+  const seedPath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'catalog-seed-stamp-')), 'seed.json');
+  const future = new Date(Date.now() + 400 * 24 * 60 * 60 * 1000).toISOString();
+  writeSeedFile(seedPath, [seedModel('first-model'), seedModel('second-model', future)]);
+  assert.throws(() => loadSeed(seedPath), /future premiumSince .* on groq:second-model/);
+});
+
 test('CatalogStore reloads the seed when its file changes (daily rankings job)', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'catalog-store-reload-'));
   const seedPath = path.join(dir, 'seed.json');
@@ -128,5 +166,14 @@ test('CatalogStore reloads the seed when its file changes (daily rankings job)',
   fs.writeFileSync(seedPath, '{broken');
   const future2 = new Date(Date.now() + 4000);
   fs.utimesSync(seedPath, future2, future2);
+  assert.deepEqual(store.liveDocument(NOW).models.map((m) => m.modelId), ['after']);
+  // A well-formed JSON rewrite with a malformed premiumSince is rejected the
+  // same way (shape parsing alone would reload it).
+  fs.writeFileSync(seedPath, JSON.stringify({
+    version: '2026.11.08', generatedAt: '2026-11-08T00:00:00.000Z', tier: 'live', quirks: [],
+    models: [{ ...model('bad-stamp'), premiumSince: '2026/01/05' }],
+  }));
+  const future3 = new Date(Date.now() + 6000);
+  fs.utimesSync(seedPath, future3, future3);
   assert.deepEqual(store.liveDocument(NOW).models.map((m) => m.modelId), ['after']);
 });
