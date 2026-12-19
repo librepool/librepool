@@ -892,7 +892,10 @@ export function streamReasoningText(chunk: any): string {
 // models, since vectors from different models are incompatible.
 const EmbeddingsBody = z.object({
   model: z.string().optional(),
-  input: z.union([z.string(), z.array(z.string())]),
+  // OpenAI's contract rejects an empty list and empty strings (#658): an
+  // empty input would otherwise reach the provider as `input: []` and only
+  // fail (after logging a success row) when reading the missing vector.
+  input: z.union([z.string().min(1), z.array(z.string().min(1)).min(1).max(2048)]),
   // Optional output-dimension override forwarded to providers that support MRL
   // truncation (NVIDIA NeMo NIM, Google Gemini Embedding, OpenAI v3). Validation
   // only — bounds checking happens upstream (the provider rejects out-of-range
