@@ -2116,9 +2116,11 @@ keysRouter.patch('/:id', (req: Request, res: Response) => {
     // and never serve a request. An explicit `enabled` in the same call wins.
     if (enabled === undefined) updates.push('enabled = 1');
   }
+  let storedLabel: string | undefined;
   if (label !== undefined) {
+    storedLabel = sanitizeLabel(label);
     updates.push('label = ?');
-    values.push(sanitizeLabel(label));
+    values.push(storedLabel);
   }
   // #590: stored encrypted (credentials), so a change rewrites all three
   // columns; '' clears them to NULL.
@@ -2182,7 +2184,7 @@ keysRouter.patch('/:id', (req: Request, res: Response) => {
 
   const response: Record<string, unknown> = { success: true };
   if (enabled !== undefined) response.enabled = enabled;
-  if (label !== undefined) response.label = label;
+  if (label !== undefined) response.label = storedLabel;
   if (proxyUrl !== undefined) response.maskedProxyUrl = maskProxyUrl(proxyUrl);
   if (finalKey !== undefined) response.maskedKey = maskKey(finalKey);
   if (modelScope !== undefined) response.modelScope = scopeIds.length > 0 ? scopeIds : null;
