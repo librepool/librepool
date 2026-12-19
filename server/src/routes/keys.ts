@@ -143,11 +143,21 @@ const PLATFORMS = [
 
 const ALLOWED_IMPORT_EXTENSIONS = new Set(['.env', '.json', '.jsonc', '.md', '.txt', '.csv']);
 
+// path.extname('.env') is '' because a leading dot belongs to the basename, so
+// the allow-list entry for `.env` never matched a file literally named `.env`
+// (#657). Treat `.env` and its variants (`.env.local`, `.env.production`) as
+// the env format: the parser already reads them as env text.
+function importExtension(filename: string): string {
+  const base = path.basename(filename).toLowerCase();
+  if (base === '.env' || base.startsWith('.env.')) return '.env';
+  return path.extname(base);
+}
+
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 5 * 1024 * 1024, files: 10 },
   fileFilter: (_req, file, cb) => {
-    const ext = path.extname(file.originalname).toLowerCase();
+    const ext = importExtension(file.originalname);
     if (!ALLOWED_IMPORT_EXTENSIONS.has(ext)) {
       cb(new Error('Unsupported file type'));
       return;
