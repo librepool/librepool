@@ -13,7 +13,7 @@ import { getDb, getSetting, setSetting } from '../db/index.js';
 import { secondsUntilNextMonth } from './key-budget.js';
 import { noteBudgetAlerts } from './budget-alerts.js';
 import { parseRetryAfterMs } from '../providers/base.js';
-import { sanitizeNullableLabel } from '../lib/label.js';
+import { QUOTA_LABEL_MAX, sanitizeLabel, sanitizeNullableLabel } from '../lib/label.js';
 import { RetryHintTracker, retryAfterSeconds } from '../lib/retry-hint.js';
 import { getClientContext } from '../lib/client-context.js';
 import { reserveProviderCredential } from './provider-credential.js';
@@ -462,6 +462,7 @@ export function registerCustomEmbeddingModel(db: Db, reg: CustomEmbeddingRegistr
 
   const endpointKeyIds = customEndpointKeyIds(db, reg.keyId);
   const displayName = sanitizeNullableLabel(reg.displayName);
+  const quotaLabel = sanitizeLabel(reg.quotaLabel, QUOTA_LABEL_MAX) || 'custom endpoint';
   const existingModel = db.prepare(`
     SELECT id, priority, key_id, rpm_limit, rpd_limit, tpm_limit, tpd_limit
       FROM embedding_models
@@ -524,7 +525,7 @@ export function registerCustomEmbeddingModel(db: Db, reg: CustomEmbeddingRegistr
       reg.dimensions,
       reg.maxInputTokens,
       priority,
-      reg.quotaLabel,
+      quotaLabel,
       bindKeyId,
       reg.inputType === undefined ? 0 : 1,
       reg.inputType ?? null,
@@ -549,7 +550,7 @@ export function registerCustomEmbeddingModel(db: Db, reg: CustomEmbeddingRegistr
     reg.dimensions,
     reg.maxInputTokens,
     priority,
-    reg.quotaLabel,
+    quotaLabel,
     bindKeyId,
     reg.inputType ?? null,
     // A fresh registration that mentions no window stores NULL: unlimited,

@@ -2,6 +2,7 @@ import { Router } from 'express';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { getDb } from '../db/index.js';
+import { QUOTA_LABEL_MAX, sanitizeLabel } from '../lib/label.js';
 import { maskKey } from '../lib/crypto.js';
 import { deleteUnusedCustomEndpointKey } from '../lib/custom-provider-cleanup.js';
 import { resolveCustomEndpointKey } from '../services/custom-endpoint.js';
@@ -153,7 +154,7 @@ mediaRouter.post('/custom', (req: Request, res: Response) => {
   const submittedName = parsed.data.displayName?.trim() || null;
   const label = parsed.data.label?.trim() || undefined;
   const providedKey = parsed.data.apiKey?.trim() || undefined;
-  const quotaLabel = parsed.data.quotaLabel?.trim() || 'custom endpoint';
+  const quotaLabel = sanitizeLabel(parsed.data.quotaLabel ?? '', QUOTA_LABEL_MAX) || 'custom endpoint';
 
   const upsert = db.transaction(() => {
     // A new secret for a known endpoint is an ADDITIONAL credential, never a

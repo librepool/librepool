@@ -124,6 +124,27 @@ describe('custom provider modalities', () => {
     expect((db.prepare("SELECT display_name FROM embedding_models WHERE platform = 'custom' AND model_id = 'embed-dirty'").get() as any).display_name).toBe(clean);
   });
 
+  it('sanitizes and bounds quotaLabel on custom media and embedding registration (#647)', async () => {
+    const dirty = '  quota\nline\t' + 'q'.repeat(220) + '\u0000  ';
+    const clean = ('quota line ' + 'q'.repeat(220)).slice(0, 80);
+    const db = getDb();
+
+    const media = await post(app, '/api/media/custom', {
+      baseUrl: 'http://127.0.0.1:8391/v1', model: 'media-quota', modality: 'image', apiKey: 'media-quota-secret',
+      quotaLabel: dirty,
+    });
+    expect(media.status).toBe(201);
+    expect((db.prepare("SELECT quota_label FROM media_models WHERE platform = 'custom' AND model_id = 'media-quota'").get() as any).quota_label).toBe(clean);
+
+    globalThis.fetch = vi.fn(async () => embeddingResponse(3)) as any;
+    const embed = await post(app, '/api/embeddings/custom', {
+      baseUrl: 'http://127.0.0.1:8392/v1', model: 'embed-quota', family: 'embed-quota-family', apiKey: 'embed-quota-secret',
+      quotaLabel: dirty,
+    });
+    expect(embed.status).toBe(201);
+    expect((db.prepare("SELECT quota_label FROM embedding_models WHERE platform = 'custom' AND model_id = 'embed-quota'").get() as any).quota_label).toBe(clean);
+  });
+
   it('registers a custom embedding provider after probing dimensions', async () => {
     const fetchMock = vi.fn(async () => embeddingResponse(3));
     globalThis.fetch = fetchMock as any;

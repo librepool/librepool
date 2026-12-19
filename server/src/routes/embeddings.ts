@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
+import { QUOTA_LABEL_MAX, sanitizeLabel } from '../lib/label.js';
 import { getDb, setSetting } from '../db/index.js';
 import { decrypt, maskKey } from '../lib/crypto.js';
 import { deleteUnusedCustomEndpointKey } from '../lib/custom-provider-cleanup.js';
@@ -134,7 +135,7 @@ embeddingsRouter.post('/custom', async (req: Request, res: Response) => {
   const family = parsed.data.family?.trim() || modelId;
   const providedKey = parsed.data.apiKey?.trim() || undefined;
   const label = parsed.data.label?.trim() || undefined;
-  const quotaLabel = parsed.data.quotaLabel?.trim() || 'custom endpoint';
+  const quotaLabel = sanitizeLabel(parsed.data.quotaLabel ?? '', QUOTA_LABEL_MAX) || 'custom endpoint';
 
   const existingKey = db.prepare(`
     SELECT id, encrypted_key, iv, auth_tag

@@ -23,12 +23,13 @@ import {
   type ModelOverridePatch,
 } from './model-state.js';
 import { customEndpointSecrets, NO_KEY } from './custom-endpoint.js';
+import { sanitizeNullableLabel } from '../lib/label.js';
 
 const modelEntrySchema = z.union([
   z.string().min(1),
   z.object({
     model: z.string().min(1),
-    displayName: z.string().optional(),
+    displayName: z.string().max(200).optional(),
     intelligenceRank: z.number().int().min(1).max(1000).optional(),
     speedRank: z.number().int().min(1).max(1000).optional(),
     sizeLabel: z.string().min(1).max(40).optional(),
@@ -67,7 +68,7 @@ const modelSchema = z.object({
   // id (#651). Accepts the endpoint URL or its short handle. Ignored for
   // catalog platforms, where (platform, modelId) is already unique.
   endpoint: z.string().min(1).optional(),
-  displayName: z.string().min(1).optional(),
+  displayName: z.string().min(1).max(200).optional(),
   intelligenceRank: z.number().int().min(1).max(1000).optional(),
   speedRank: z.number().int().min(1).max(1000).optional(),
   sizeLabel: z.string().min(1).max(40).optional(),
@@ -309,7 +310,7 @@ function upsertCustomEndpointKey(
 function normalizeModelEntry(entry: z.infer<typeof modelEntrySchema>): NormalizedCustomModel {
   if (typeof entry === 'string') return { modelId: entry.trim(), displayName: entry.trim() };
   const modelId = entry.model.trim();
-  return { ...entry, modelId, displayName: entry.displayName?.trim() || modelId };
+  return { ...entry, modelId, displayName: sanitizeNullableLabel(entry.displayName) ?? modelId };
 }
 
 function ensureFallbackRow(db: Db, modelDbId: number, enabled = true, updateExisting = true): void {
@@ -455,6 +456,7 @@ function resolveDeclaredModel(
 function upsertModel(db: Db, input: z.infer<typeof modelSchema>): void {
   const platform = input.platform.trim();
   const modelId = input.modelId.trim();
+  const displayName = input.displayName === undefined ? undefined : (sanitizeNullableLabel(input.displayName) ?? modelId);
   clearCatalogModelTombstone(db, 'chat', platform, modelId);
   const existing = resolveDeclaredModel(db, platform, modelId, input.endpoint);
 
@@ -472,7 +474,7 @@ function upsertModel(db: Db, input: z.infer<typeof modelSchema>): void {
     `).run(
       platform,
       modelId,
-      input.displayName ?? modelId,
+      displayName ?? modelId,
       input.intelligenceRank ?? 50,
       input.speedRank ?? 50,
       input.sizeLabel ?? 'User',
@@ -492,6 +494,7 @@ function upsertModel(db: Db, input: z.infer<typeof modelSchema>): void {
   }
 
   const patch = modelPatchFromInput(input);
+  if (displayName !== undefined) patch.displayName = displayName;
   const assignments: string[] = [];
   const values: unknown[] = [];
   const columnMap: Record<keyof ModelOverridePatch, string> = {
