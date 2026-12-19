@@ -136,6 +136,12 @@ export function logRequest(
       const hour = hourKey(createdAt?.created_at ?? new Date().toISOString().slice(0, 19).replace('T', ' '));
       const isSuccess = status === 'success' ? 1 : 0;
       const isError = status === 'error' ? 1 : 0;
+      // Token aggregates count only success rows (#652): failed failover hops
+      // carry the gateway's own estimatedInputTokens, so summing every status
+      // multiplies one prompt by the number of attempts. Matches the key
+      // ledger and estimatedCostSavings, which are success-only.
+      const aggInputTokens = isSuccess ? inputTokens : 0;
+      const aggOutputTokens = isSuccess ? outputTokens : 0;
 
       db.prepare(`
         INSERT INTO request_hourly (hour, total_requests, success_count, error_count, input_tokens, output_tokens)
@@ -146,11 +152,11 @@ export function logRequest(
           error_count    = error_count + ?,
           input_tokens   = input_tokens + ?,
           output_tokens  = output_tokens + ?
-      `).run(hour, isSuccess, isError, inputTokens, outputTokens, isSuccess, isError, inputTokens, outputTokens);
+      `).run(hour, isSuccess, isError, aggInputTokens, aggOutputTokens, isSuccess, isError, aggInputTokens, aggOutputTokens);
 
       incrementSetting(db, 'total_requests', 1);
-      incrementSetting(db, 'total_input_tokens', inputTokens);
-      incrementSetting(db, 'total_output_tokens', outputTokens);
+      incrementSetting(db, 'total_input_tokens', aggInputTokens);
+      incrementSetting(db, 'total_output_tokens', aggOutputTokens);
       if (createdAt?.created_at) {
         setSettingIfMissing(db, 'first_request_at', createdAt.created_at);
       }
