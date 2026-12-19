@@ -4,7 +4,16 @@ import type { Db } from '../types.js';
 export function up(db: Db): void {
   db.exec(`
     DROP TRIGGER IF EXISTS requests_model_monthly_usage;
-    DELETE FROM model_monthly_usage;
+    -- Recompute only (platform, model_id, month) combos that still have
+    -- request rows; combos whose raw rows were pruned keep their existing
+    -- ledger totals even when other combos in the same month remain.
+    DELETE FROM model_monthly_usage
+     WHERE EXISTS (
+       SELECT 1 FROM requests r
+        WHERE r.platform = model_monthly_usage.platform
+          AND r.model_id = model_monthly_usage.model_id
+          AND strftime('%Y-%m', r.created_at) = model_monthly_usage.month
+     );
 
     INSERT INTO model_monthly_usage (platform, model_id, month, tokens)
     SELECT platform, model_id, strftime('%Y-%m', created_at),
@@ -34,7 +43,15 @@ export function up(db: Db): void {
 export function down(db: Db): void {
   db.exec(`
     DROP TRIGGER IF EXISTS requests_model_monthly_usage;
-    DELETE FROM model_monthly_usage;
+    -- Mirror up(): only recompute combos that still have raw request rows,
+    -- so rollback never discards ledger totals for pruned rows.
+    DELETE FROM model_monthly_usage
+     WHERE EXISTS (
+       SELECT 1 FROM requests r
+        WHERE r.platform = model_monthly_usage.platform
+          AND r.model_id = model_monthly_usage.model_id
+          AND strftime('%Y-%m', r.created_at) = model_monthly_usage.month
+     );
 
     INSERT INTO model_monthly_usage (platform, model_id, month, tokens)
     SELECT platform, model_id, strftime('%Y-%m', created_at),

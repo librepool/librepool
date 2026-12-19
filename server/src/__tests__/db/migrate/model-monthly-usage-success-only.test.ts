@@ -28,13 +28,52 @@ function makeDb(): Database.Database {
 }
 
 describe('model monthly usage success-only migration (#651)', () => {
-  it('rebuilds from successful chat requests only', () => {
+  it('rebuilds from successful chat requests only while keeping pruned months', () => {
     const db = makeDb();
     try {
+      db.prepare(`
+        INSERT INTO model_monthly_usage (platform, model_id, month, tokens)
+        VALUES ('groq', 'pruned-month', '2026-09', 4321)
+      `).run();
       up(db);
       expect(db.prepare('SELECT platform, model_id, month, tokens FROM model_monthly_usage ORDER BY model_id').all()).toEqual([
         { platform: 'groq', model_id: 'clamped', month: '2026-12', tokens: 25 },
         { platform: 'groq', model_id: 'ok', month: '2026-12', tokens: 150 },
+        { platform: 'groq', model_id: 'pruned-month', month: '2026-09', tokens: 4321 },
+      ]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('keeps ledger rows for pruned combos in months that still have other rows', () => {
+    const db = makeDb();
+    try {
+      db.prepare(`
+        INSERT INTO model_monthly_usage (platform, model_id, month, tokens)
+        VALUES ('groq', 'vanished', '2026-12', 999)
+      `).run();
+      up(db);
+      // 2026-12 still has raw rows for other combos, but 'vanished' has none
+      // (pruned), so its existing ledger total must survive.
+      expect(
+        db.prepare("SELECT model_id, tokens FROM model_monthly_usage WHERE month = '2026-12' ORDER BY model_id").all(),
+      ).toEqual([
+        { model_id: 'clamped', tokens: 25 },
+        { model_id: 'ok', tokens: 150 },
+        { model_id: 'vanished', tokens: 999 },
+      ]);
+
+      // down() must also preserve rows whose raw requests were pruned.
+      db.prepare("DELETE FROM requests WHERE model_id = 'ok'").run();
+      down(db);
+      expect(
+        db.prepare("SELECT model_id, tokens FROM model_monthly_usage WHERE month = '2026-12' ORDER BY model_id").all(),
+      ).toEqual([
+        { model_id: 'clamped', tokens: 15 },
+        { model_id: 'failed', tokens: 15000 },
+        { model_id: 'ok', tokens: 150 },
+        { model_id: 'vanished', tokens: 999 },
       ]);
     } finally {
       db.close();
