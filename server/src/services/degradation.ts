@@ -1,4 +1,15 @@
 import { getDb } from '../db/index.js';
+import { normalizeBaseUrl } from '../lib/endpoint-scope.js';
+import { parseModelScope, scopeAllows } from '../lib/model-scope.js';
+import { checkMonthlyBudget } from './key-budget.js';
+import {
+  canMakeRequest,
+  canUseProvider,
+  canUseProviderMinute,
+  canUseProviderTokens,
+  canUseTokens,
+  isOnCooldown,
+} from './ratelimit.js';
 
 /**
  * Global degraded-mode state machine (#904).
@@ -76,33 +87,154 @@ const state: State = {
 
 let lastSnapshot: HealthSnapshot | null = null;
 
-/** Compute the current healthy-provider ratio from the key table. Exported for
- *  tests to inject a fake DB; callers normally use updateDegradationState. */
+interface KeyInfo {
+  id: number;
+  platform: string;
+  status: string;
+  base_url: string | null;
+  model_scope_json: string | null;
+}
+
+interface ModelInfo {
+  id: number;
+  platform: string;
+  model_id: string;
+  enabled: number;
+  rpm_limit: number | null;
+  rpd_limit: number | null;
+  tpm_limit: number | null;
+  tpd_limit: number | null;
+  key_id: number | null;
+  endpoint_scope: string | null;
+}
+
+// Custom endpoints all share platform='custom' in api_keys/models, but each
+// base_url is its own provider for degradation purposes (#666). Built-in
+// platforms group by platform name.
+function customProviderId(scope: string): string | null {
+  return scope ? `custom:${scope}` : null;
+}
+
+function keyProviderId(key: KeyInfo): string {
+  if (key.platform !== 'custom') return key.platform;
+  return customProviderId(normalizeBaseUrl(key.base_url ?? '')) ?? `custom-key:${key.id}`;
+}
+
+function modelProviderId(model: ModelInfo, customKeyScopes: Map<number, string>): string {
+  if (model.platform !== 'custom') return model.platform;
+  const raw = model.endpoint_scope || (model.key_id != null ? customKeyScopes.get(model.key_id) ?? '' : '');
+  // Normalize the scope exactly like keyProviderId normalizes base_url:
+  // a stored trailing-slash variant must group with its key, or the
+  // key's group finds no model rows and falls back to api_keys.status,
+  // silently reintroducing #666 for that endpoint.
+  const scope = normalizeBaseUrl(raw);
+  return customProviderId(scope) ?? (model.key_id != null ? `custom-key:${model.key_id}` : 'custom:unscoped');
+}
+
+/** Compute the current healthy-provider ratio from the key/model tables.
+ *  A provider counts as healthy only when at least one of its enabled models
+ *  has an eligible key right now (healthy/unknown, in model scope, not
+ *  cooling, inside its request/token windows, provider caps and monthly
+ *  budget) — the router's own hasUsableKeyForModel rule. Providers with no
+ *  model rows at all fall back to the key-status rule so a fresh install
+ *  (keys configured before any catalog/models exist) still reports sensibly.
+ *  Exported for tests to inject a fake DB; callers use updateDegradationState. */
 export function computeHealthSnapshot(): HealthSnapshot {
   const db = getDb();
-  const rows = db.prepare(`
-    SELECT platform, status
+  const now = Date.now();
+  const keyRows = db.prepare(`
+    SELECT id, platform, status, base_url, model_scope_json
     FROM api_keys
     WHERE enabled = 1
-  `).all() as { platform: string; status: string }[];
+  `).all() as KeyInfo[];
 
-  const usable = new Set<string>();
-  const present = new Set<string>();
-  for (const row of rows) {
-    present.add(row.platform);
-    if (HEALTHY_STATUSES.has(row.status)) usable.add(row.platform);
+  // Model rows may bind a legacy unscoped custom model by key_id; map every
+  // custom key to its normalized base_url scope.
+  const customKeyScopes = new Map<number, string>();
+  for (const row of db.prepare(
+    "SELECT id, base_url FROM api_keys WHERE platform = 'custom'",
+  ).all() as Array<{ id: number; base_url: string | null }>) {
+    customKeyScopes.set(row.id, normalizeBaseUrl(row.base_url ?? ''));
   }
 
-  const totalProviders = present.size;
-  const healthyProviders = usable.size;
+  const groups = new Map<string, { keys: KeyInfo[]; healthyKeys: KeyInfo[] }>();
+  for (const row of keyRows) {
+    const id = keyProviderId(row);
+    let group = groups.get(id);
+    if (!group) {
+      group = { keys: [], healthyKeys: [] };
+      groups.set(id, group);
+    }
+    group.keys.push(row);
+    if (HEALTHY_STATUSES.has(row.status)) group.healthyKeys.push(row);
+  }
+
+  const modelsByProvider = new Map<string, { any: boolean; enabled: ModelInfo[] }>();
+  for (const model of db.prepare(`
+    SELECT id, platform, model_id, enabled, rpm_limit, rpd_limit, tpm_limit, tpd_limit,
+           key_id, endpoint_scope
+      FROM models
+  `).all() as ModelInfo[]) {
+    const id = modelProviderId(model, customKeyScopes);
+    let entry = modelsByProvider.get(id);
+    if (!entry) {
+      entry = { any: true, enabled: [] };
+      modelsByProvider.set(id, entry);
+    }
+    if (model.enabled === 1) entry.enabled.push(model);
+  }
+
+  let healthyProviders = 0;
+  for (const [id, group] of groups) {
+    const modelInfo = modelsByProvider.get(id);
+    // No model rows for this provider (fresh install / catalog not loaded):
+    // keep the old key-status signal rather than calling every provider dead.
+    if (!modelInfo || !modelInfo.any) {
+      if (group.healthyKeys.length > 0) healthyProviders++;
+      continue;
+    }
+    // Key-level eligibility does not depend on the model row (provider caps,
+    // monthly budget): evaluate it once per key outside the models loop so
+    // an outage over many models x keys doesn't multiply persisted-counter
+    // queries. Model-specific scope/cooldown/limits stay in the inner loop.
+    const eligibleKeys: Array<{ id: number; platform: string; scope: ReturnType<typeof parseModelScope> }> = [];
+    for (const key of group.healthyKeys) {
+      if (!canUseProvider(key.platform, key.id, now)) continue;
+      if (!canUseProviderMinute(key.platform, key.id, now)) continue;
+      if (!checkMonthlyBudget(key.id, 1, now).allowed) continue;
+      eligibleKeys.push({ id: key.id, platform: key.platform, scope: parseModelScope(key.model_scope_json) });
+    }
+    if (eligibleKeys.length === 0) continue;
+    let usable = false;
+    for (const model of modelInfo.enabled) {
+      const limits = {
+        rpm: model.rpm_limit, rpd: model.rpd_limit,
+        tpm: model.tpm_limit, tpd: model.tpd_limit,
+      };
+      for (const key of eligibleKeys) {
+        if (!scopeAllows(key.scope, model.model_id)) continue;
+        if (isOnCooldown(model.platform, model.model_id, key.id)) continue;
+        if (!canMakeRequest(model.platform, model.model_id, key.id, limits)) continue;
+        if (!canUseTokens(model.platform, model.model_id, key.id, 1, limits)) continue;
+        if (!canUseProviderTokens(model.platform, key.id, model.model_id, 1, now)) continue;
+        usable = true;
+        break;
+      }
+      if (usable) break;
+    }
+    if (usable) healthyProviders++;
+  }
+
+  const totalProviders = groups.size;
   const ratio = totalProviders === 0 ? 1 : healthyProviders / totalProviders;
   const snapshot: HealthSnapshot = { healthyProviders, totalProviders, ratio };
   lastSnapshot = snapshot;
   return snapshot;
 }
 
-/** Re-evaluate the degraded state from the current key table. Call this after
- *  every health pass; also callable on demand (dashboard, router entry). */
+/** Re-evaluate the degraded state from the current key table. Called after
+ *  every (scheduled or manually forced) health pass — not on the per-request
+ *  routing path — and callable on demand for the dashboard/router state. */
 export function updateDegradationState(now = Date.now()): DegradationStatus {
   const snapshot = computeHealthSnapshot();
 

@@ -9,6 +9,7 @@ const {
   isDegraded,
   resetDegradationState,
 } = await import('../../services/degradation.js');
+const { setCooldown, clearAllCooldowns } = await import('../../services/ratelimit.js');
 
 // #904 degraded-mode state machine: when the healthy-provider ratio stays
 // below the threshold for a sustained period, the gateway flips to degraded
@@ -34,6 +35,9 @@ beforeAll(() => {
 
 beforeEach(() => {
   getDb().prepare('DELETE FROM api_keys').run();
+  getDb().prepare("DELETE FROM models WHERE platform = 'custom'").run();
+  getDb().prepare('DELETE FROM rate_limit_cooldowns').run();
+  getDb().prepare('DELETE FROM rate_limit_usage').run();
   resetDegradationState();
   vi.spyOn(console, 'log').mockImplementation(() => {});
   vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -162,5 +166,92 @@ describe('degraded-mode state machine', () => {
     const status = getDegradationStatus();
     expect(status.totalProviders).toBe(1);
     expect(status.state).toBe('normal');
+  });
+
+  it('treats providers whose healthy keys are all cooled down as unhealthy (#666)', () => {
+    const platforms = ['groq', 'cloudflare', 'mistral'] as const;
+    const keys = platforms.map(platform => seedKey(platform, { status: 'healthy' }));
+    for (const [i, platform] of platforms.entries()) {
+      const models = getDb().prepare("SELECT model_id FROM models WHERE platform = ? AND enabled = 1").all(platform) as { model_id: string }[];
+      expect(models.length).toBeGreaterThan(0);
+      for (const model of models) setCooldown(platform, model.model_id, keys[i], 10 * 60 * 1000);
+    }
+
+    const snap = computeHealthSnapshot();
+    expect(snap).toEqual({ healthyProviders: 0, totalProviders: 3, ratio: 0 });
+    updateDegradationState(1_000);
+    expect(isDegraded()).toBe(false);
+    const degraded = updateDegradationState(61_000);
+    expect(degraded.state).toBe('degraded');
+    expect(isDegraded()).toBe(true);
+
+    // Clearing cooldowns restores the ratio and the exit grace returns to normal.
+    clearAllCooldowns();
+    const recovering = updateDegradationState(61_001);
+    expect(recovering.state).toBe('degraded');
+    expect(updateDegradationState(61_001 + 120_000).state).toBe('normal');
+  });
+
+  it('counts each custom endpoint as its own provider and checks its models (#666)', () => {
+    const seedCustom = (n: number, enabledModel = true) => {
+      const id = seedKey('custom', { status: 'healthy' });
+      getDb().prepare("UPDATE api_keys SET base_url = ? WHERE id = ?").run(`http://127.0.0.1:${9000 + n}/v1`, id);
+      getDb().prepare(`
+        INSERT INTO models (platform, model_id, display_name, intelligence_rank, speed_rank, size_label,
+                            enabled, key_id, endpoint_scope, source)
+        VALUES ('custom', ?, ?, 50, 50, 'Custom', ?, ?, ?, 'user')
+      `).run(`custom-model-${n}`, `Custom ${n}`, enabledModel ? 1 : 0, id, `http://127.0.0.1:${9000 + n}/v1`);
+      return id;
+    };
+    seedCustom(1);
+    seedCustom(2);
+    seedCustom(3, false);
+
+    const snap = computeHealthSnapshot();
+    // Three endpoint scopes, not one 'custom' platform; the endpoint whose only
+    // model is disabled cannot serve and is not healthy.
+    expect(snap).toEqual({ healthyProviders: 2, totalProviders: 3, ratio: 2 / 3 });
+    expect(updateDegradationState(1_000).state).toBe('normal');
+  });
+
+  it('normalizes endpoint_scope so trailing-slash variants group with their key (#666 review)', () => {
+    const seedCustom = (keyBaseUrl: string, scope: string, enabledModel: boolean) => {
+      const id = seedKey('custom', { status: 'healthy' });
+      getDb().prepare("UPDATE api_keys SET base_url = ? WHERE id = ?").run(keyBaseUrl, id);
+      getDb().prepare(`
+        INSERT INTO models (platform, model_id, display_name, intelligence_rank, speed_rank, size_label,
+                            enabled, key_id, endpoint_scope, source)
+        VALUES ('custom', ?, ?, 50, 50, 'Custom', ?, ?, ?, 'user')
+      `).run(`scope-model-${id}`, `Scope ${id}`, enabledModel ? 1 : 0, id, scope);
+      return id;
+    };
+    // Stored scope carries a trailing slash while the key's base_url does not.
+    seedCustom('http://127.0.0.1:9101/v1', 'http://127.0.0.1:9101/v1/', false);
+    // And the reverse: trailing slash on the key's base_url, clean scope.
+    seedCustom('http://127.0.0.1:9102/v1/', 'http://127.0.0.1:9102/v1', true);
+
+    const snap = computeHealthSnapshot();
+    // Endpoint 1's only model is disabled -> unhealthy (not a key-status fallback);
+    // endpoint 2 is enabled -> healthy. Total 2 endpoints.
+    expect(snap).toEqual({ healthyProviders: 1, totalProviders: 2, ratio: 0.5 });
+  });
+
+  it('counts a key that exhausted its monthly request budget as unusable (#666 review)', () => {
+    const exhausted = seedKey('groq', { status: 'healthy' });
+    getDb().prepare('UPDATE api_keys SET monthly_request_cap = 1 WHERE id = ?').run(exhausted);
+    const month = new Date().toISOString().slice(0, 7);
+    getDb().prepare(
+      'INSERT INTO key_monthly_usage (key_id, month, requests, tokens) VALUES (?, ?, 1, 0)',
+    ).run(exhausted, month);
+    seedKey('cloudflare', { status: 'healthy' });
+    const snap = computeHealthSnapshot();
+    expect(snap).toEqual({ healthyProviders: 1, totalProviders: 2, ratio: 0.5 });
+  });
+
+  it('falls back to key status when a provider has no model rows yet (#666)', () => {
+    seedKey('freshplatform', { status: 'healthy' });
+    seedKey('groq', { status: 'healthy' });
+    const snap = computeHealthSnapshot();
+    expect(snap).toEqual({ healthyProviders: 2, totalProviders: 2, ratio: 1 });
   });
 });
