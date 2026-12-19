@@ -19,6 +19,45 @@ import { buildLiveDocument, buildMonthlySnapshot } from './snapshot.ts';
 
 export const MIN_CATALOG_VERSION = '2026.06.07';
 const SNAPSHOT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+/** A real premiumSince is at most "today" (scrapers stamp today) and the
+ *  free-tier lag is 15 days; a stamp more than a year ahead is a typo that
+ *  would hide the entry from the free tier for years. */
+const MAX_PREMIUM_AHEAD_MS = 365 * 24 * 60 * 60 * 1000;
+/** Seed stamps are ISO 8601 dates: date-only, or a date-time with an
+ *  explicit zone (todayStamp() emits YYYY-MM-DDTHH:mm:ss.sssZ). Date.parse
+ *  alone accepts typos like `2026/01/05` or a dropped trailing `Z`, silently
+ *  misreading the stamp instead of rejecting the seed. */
+const PREMIUM_SINCE_PATTERN = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2}))?$/;
+const PREMIUM_SINCE_SECTIONS = [
+  'models',
+  'embeddings',
+  'transcriptionModels',
+  'videoModels',
+  'searchEngines',
+  'decisionModels',
+] as const;
+
+function validatePremiumSince(seedPath: string, seed: SeedCatalog, nowMs: number): void {
+  for (const section of PREMIUM_SINCE_SECTIONS) {
+    const entries: unknown = seed[section];
+    if (!Array.isArray(entries)) continue;
+    for (const entry of entries) {
+      if (!entry || typeof entry !== 'object' || !('premiumSince' in entry)) continue;
+      const record = entry as Record<string, unknown>;
+      const stamp = record.premiumSince;
+      if (stamp === undefined || stamp === null) continue;
+      const id = record.modelId ?? record.engineId;
+      const label = `${typeof record.platform === 'string' ? record.platform : '?'}:${typeof id === 'string' ? id : '?'}`;
+      const since = typeof stamp === 'string' && PREMIUM_SINCE_PATTERN.test(stamp) ? Date.parse(stamp) : NaN;
+      if (Number.isNaN(since)) {
+        throw new Error(`seed catalog at ${seedPath} has an unreadable premiumSince ${JSON.stringify(stamp)} on ${label} — expected an ISO 8601 date`);
+      }
+      if (since > nowMs + MAX_PREMIUM_AHEAD_MS) {
+        throw new Error(`seed catalog at ${seedPath} has a future premiumSince ${stamp} on ${label} — more than 1 year ahead`);
+      }
+    }
+  }
+}
 
 export function loadSeed(seedPath: string): SeedCatalog {
   const raw = fs.readFileSync(seedPath, 'utf8');
@@ -32,6 +71,7 @@ export function loadSeed(seedPath: string): SeedCatalog {
   if (!Array.isArray(seed.models) || !Array.isArray(seed.quirks)) {
     throw new Error(`seed catalog at ${seedPath} needs models[] and quirks[]`);
   }
+  validatePremiumSince(seedPath, seed, Date.now());
   return seed;
 }
 

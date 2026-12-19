@@ -20,9 +20,9 @@ import type { Catalog } from './types.ts';
 export const FREE_LAG_MS = 15 * 24 * 60 * 60 * 1000;
 
 export function isFreeVisible(premiumSince: string | undefined | null, nowMs: number = Date.now()): boolean {
-  if (!premiumSince) return true;
+  if (premiumSince === undefined || premiumSince === null) return true;
   const since = Date.parse(premiumSince);
-  if (Number.isNaN(since)) return true; // unreadable stamp: fail open, it is already listed
+  if (Number.isNaN(since)) return false; // unreadable stamp: fail closed (loadSeed rejects these)
   return since + FREE_LAG_MS <= nowMs;
 }
 
