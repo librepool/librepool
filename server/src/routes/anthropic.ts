@@ -509,13 +509,23 @@ function convertRequest(input: AnthropicRequest): ConvertedRequest {
       // them into the `tool` messages OpenAI expects (which must directly
       // follow the assistant's tool_calls), then any fresh user text/images.
       // Skip stray tool results with no preceding assistant tool_call to pair
-      // with, and drop the turn when nothing survives conversion.
-      const prior = messages[messages.length - 1];
+      // with, and drop the turn when nothing survives conversion. Walk back
+      // past inlined system messages so a valid tool_result still pairs with
+      // the assistant tool_calls it answers.
+      let priorIndex = messages.length - 1;
+      while (priorIndex >= 0 && messages[priorIndex].role === 'system') priorIndex--;
+      const prior = priorIndex >= 0 ? messages[priorIndex] : undefined;
       const pendingToolCallIds = new Set(
         prior?.role === 'assistant' && prior.tool_calls
           ? prior.tool_calls.map(call => call.id)
           : [],
       );
+      // Keep tool messages directly after their assistant tool_calls (strict
+      // upstreams reject an intervening system message); re-append any
+      // trailing system turns afterwards.
+      const trailingSystem = prior?.role === 'assistant' && prior.tool_calls && priorIndex < messages.length - 1
+        ? messages.splice(priorIndex + 1)
+        : [];
       for (const result of toolResults) {
         if (!pendingToolCallIds.has(String(result.message.tool_call_id))) continue;
         messages.push(result.message);
@@ -524,6 +534,7 @@ function convertRequest(input: AnthropicRequest): ConvertedRequest {
           hasImage = true;
         }
       }
+      messages.push(...trailingSystem);
       if (imageBlocks.length > 0) {
         const blocks: ChatContentBlock[] = [];
         if (text.length > 0) blocks.push({ type: 'text', text });

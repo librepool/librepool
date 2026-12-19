@@ -571,6 +571,28 @@ describe('Anthropic-compatible /v1/messages', () => {
     expect(captured.body.messages).toEqual([{ role: 'user', content: 'hello' }]);
   });
 
+  it('keeps a valid tool_result paired across an inlined system message (#665)', async () => {
+    const captured = mockJson(textCompletion('ok'));
+    const { status } = await request(app, '/v1/messages', {
+      model: 'claude-sonnet-4-5', max_tokens: 64,
+      messages: [
+        { role: 'user', content: 'weather?' },
+        { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_across', name: 'get_weather', input: { city: 'Paris' } }] },
+        { role: 'system', content: 'note between' },
+        { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_across', content: 'Sunny, 35C' }] },
+      ],
+      tools: [WEATHER_TOOL],
+    }, anthropicHeaders());
+
+    expect(status).toBe(200);
+    const msgs = captured.body.messages;
+    const assistantIdx = msgs.findIndex((m: any) => m.role === 'assistant' && m.tool_calls);
+    const toolIdx = msgs.findIndex((m: any) => m.role === 'tool');
+    expect(toolIdx).toBe(assistantIdx + 1);
+    expect(msgs[toolIdx]).toMatchObject({ role: 'tool', tool_call_id: 'toolu_across', content: 'Sunny, 35C' });
+    expect(msgs.some((m: any) => m.role === 'system' && m.content === 'note between')).toBe(true);
+  });
+
   it('accepts a system role inlined in the messages array (does not 400; folds into system)', async () => {
     const captured = mockJson(textCompletion('ok'));
     const { status } = await request(app, '/v1/messages', {
