@@ -37,7 +37,7 @@ function authHeaders() {
 // Mock every groq chat-completion call, counting how many actually reach the
 // provider (separately for streaming vs non-streaming). The whole point of the
 // cache is that a repeat non-streaming request does NOT reach the provider.
-function mockGroq(content: string, streamOpts: { finish?: string; failMidStream?: boolean } = {}) {
+function mockGroq(content: string, streamOpts: { finish?: string; failMidStream?: boolean; usageOnlyWhenRequested?: boolean } = {}) {
   const origFetch = global.fetch;
   const counter = { calls: 0, streamCalls: 0 };
   vi.spyOn(global, 'fetch').mockImplementation(async (url, init) => {
@@ -46,10 +46,20 @@ function mockGroq(content: string, streamOpts: { finish?: string; failMidStream?
       const reqBody = JSON.parse(String((init as RequestInit).body));
       if (reqBody.stream) {
         counter.streamCalls++;
+        const includeUsage = reqBody.stream_options?.include_usage === true;
+        const finalChunk: Record<string, unknown> = {
+          id: 'c1', object: 'chat.completion.chunk', created: 1, model: 'openai/gpt-oss-120b',
+          choices: [{ index: 0, delta: {}, finish_reason: streamOpts.finish ?? 'stop' }],
+        };
+        if (!streamOpts.usageOnlyWhenRequested) {
+          finalChunk.usage = { prompt_tokens: 5, completion_tokens: 3, total_tokens: 8 };
+        } else if (includeUsage) {
+          finalChunk.usage = { prompt_tokens: 111, completion_tokens: 22, total_tokens: 133 };
+        }
         const sse = [
           { id: 'c1', object: 'chat.completion.chunk', created: 1, model: 'openai/gpt-oss-120b', choices: [{ index: 0, delta: { role: 'assistant', content: null }, finish_reason: null }] },
           { id: 'c1', object: 'chat.completion.chunk', created: 1, model: 'openai/gpt-oss-120b', choices: [{ index: 0, delta: { content }, finish_reason: null }] },
-          { id: 'c1', object: 'chat.completion.chunk', created: 1, model: 'openai/gpt-oss-120b', choices: [{ index: 0, delta: {}, finish_reason: streamOpts.finish ?? 'stop' }], usage: { prompt_tokens: 5, completion_tokens: 3, total_tokens: 8 } },
+          finalChunk,
         ].map(f => `data: ${JSON.stringify(f)}\n\n`).join('') + 'data: [DONE]\n\n';
         if (streamOpts.failMidStream) {
           // Upstream dies partway through: the client keeps the frames it
@@ -314,6 +324,55 @@ describe('Response cache (proxy integration)', () => {
     expect(json.headers.get('x-librepool-cache')).toBe('HIT');
     expect(json.body.choices[0].message.content).toBe('four');
     expect(counter.calls).toBe(1);
+  });
+
+  it('keys streaming cache entries on stream_options.include_usage (#667)', async () => {
+    const counter = mockGroq('usage-sensitive', { usageOnlyWhenRequested: true });
+
+    const plain = await chat({ stream: true });
+    expect(plain.status).toBe(200);
+    expect(plain.headers.get('x-librepool-cache')).toBe('MISS');
+    expect(counter.streamCalls).toBe(1);
+    expect(plain.raw).toContain('"estimated":true');
+    expect(plain.raw).not.toContain('"prompt_tokens":111');
+
+    const withUsage = await chat({ stream: true, stream_options: { include_usage: true } });
+    expect(withUsage.status).toBe(200);
+    expect(withUsage.headers.get('x-librepool-cache')).toBe('MISS');
+    expect(counter.streamCalls).toBe(2);
+    expect(withUsage.raw).toContain('"prompt_tokens":111');
+    expect(withUsage.raw).toContain('"completion_tokens":22');
+    expect(withUsage.raw).toContain('"total_tokens":133');
+    expect(withUsage.raw).not.toContain('"estimated":true');
+
+    // An exact repeat (same stream_options) is still a HIT.
+    const repeat = await chat({ stream: true, stream_options: { include_usage: true } });
+    expect(repeat.status).toBe(200);
+    expect(repeat.headers.get('x-librepool-cache')).toBe('HIT');
+    expect(repeat.raw).toBe(withUsage.raw);
+    expect(counter.streamCalls).toBe(2);
+  });
+
+  it('does not replay an include_usage stream to a request that omitted it (#667)', async () => {
+    const counter = mockGroq('usage-sensitive', { usageOnlyWhenRequested: true });
+
+    const withUsage = await chat({ stream: true, stream_options: { include_usage: true } });
+    expect(withUsage.status).toBe(200);
+    expect(withUsage.headers.get('x-librepool-cache')).toBe('MISS');
+    expect(counter.streamCalls).toBe(1);
+    expect(withUsage.raw).toContain('"prompt_tokens":111');
+
+    const plain = await chat({ stream: true });
+    expect(plain.status).toBe(200);
+    expect(plain.headers.get('x-librepool-cache')).toBe('MISS');
+    expect(counter.streamCalls).toBe(2);
+    expect(plain.raw).toContain('"estimated":true');
+    expect(plain.raw).not.toContain('"prompt_tokens":111');
+
+    const repeatPlain = await chat({ stream: true });
+    expect(repeatPlain.headers.get('x-librepool-cache')).toBe('HIT');
+    expect(repeatPlain.raw).toBe(plain.raw);
+    expect(counter.streamCalls).toBe(2);
   });
 
   it('does not cache a truncated stream (finish_reason length)', async () => {

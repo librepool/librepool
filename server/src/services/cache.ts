@@ -195,6 +195,9 @@ export interface CacheKeyInput {
   top_logprobs?: unknown;
   reasoning_effort?: unknown;
   thinking_budget?: unknown;
+  // Streaming-only knob that changes what the upstream is asked for and whether
+  // the cached SSE carries upstream usage or an estimated frame (#667).
+  stream_options?: unknown;
   // Request-side compression runs before cache lookup. Include its resolved
   // mode/config fingerprint so a settings change cannot replay an answer
   // produced from a different compressed prompt shape.
@@ -209,7 +212,9 @@ function normModel(model: string | undefined): string {
 
 export function computeCacheKey(input: CacheKeyInput): string {
   const canonical = stableStringify({
-    v: 5, // v5: caller scope folded in, so one profile's `auto` answer is never
+    v: 6, // v6: stream_options folded in (#667) so persisted v5 entries keyed
+          // without it are not served across the fix
+          // v5: caller scope folded in, so one profile's `auto` answer is never
           // replayed to another profile whose chain resolves `auto` elsewhere
     model: normModel(input.model),
     callerScope: input.callerScope,
@@ -240,6 +245,7 @@ export function computeCacheKey(input: CacheKeyInput): string {
     // so pre-existing cache keys are unaffected.
     reasoning_effort: input.reasoning_effort,
     thinking_budget: input.thinking_budget,
+    stream_options: input.stream_options,
     compression: input.compression,
   });
   return crypto.createHash('sha256').update(canonical).digest('hex');
