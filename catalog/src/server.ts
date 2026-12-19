@@ -76,10 +76,12 @@ function jsonBody(raw: Buffer): Record<string, unknown> {
 }
 
 function bearerKey(req: http.IncomingMessage): string | null {
+  // RFC 7235 auth-scheme tokens are case-insensitive and allow any run of
+  // whitespace before the credentials; clients/relays send `bearer` too (#642).
   const h = req.headers.authorization;
-  if (!h || !h.startsWith('Bearer ')) return null;
-  const key = h.slice('Bearer '.length).trim();
-  return key.length > 0 ? key : null;
+  const match = typeof h === 'string' ? /^Bearer[ \t]+(.+)$/i.exec(h) : null;
+  const key = match?.[1]?.trim();
+  return key ? key : null;
 }
 
 // /v1/latest answers differ by Authorization (live vs monthly tier), so a shared
