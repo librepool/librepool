@@ -324,6 +324,7 @@
     "egressTest": "경로 테스트",
     "egressTestOk": "{ms}ms 만에 공급자에 연결됨",
     "egressTestFail": "공급자에 연결할 수 없음: {reason}",
+    "egressTestHttpStatus": "HTTP {status}",
     "egressBadgeProxy": "프록시",
     "egressAccordion": "프록시 설정",
     "egressInheritShort": "상속 ({route})",

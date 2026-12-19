@@ -324,6 +324,7 @@
     "egressTest": "Jaribu njia",
     "egressTestOk": "Mtoaji amefikiwa kwa {ms} ms",
     "egressTestFail": "Imeshindwa kumfikia mtoaji: {reason}",
+    "egressTestHttpStatus": "HTTP {status}",
     "egressBadgeProxy": "Wakala",
     "egressAccordion": "Mipangilio ya seva mbadala",
     "egressInheritShort": "Rithi ({route})",

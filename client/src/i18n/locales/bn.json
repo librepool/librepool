@@ -324,6 +324,7 @@
     "egressTest": "রুট পরীক্ষা করুন",
     "egressTestOk": "{ms} ms এ প্রদানকারীর কাছে পৌঁছেছে",
     "egressTestFail": "প্রদানকারীর কাছে পৌঁছানো যায়নি: {reason}",
+    "egressTestHttpStatus": "HTTP {status}",
     "egressBadgeProxy": "প্রক্সি",
     "egressAccordion": "প্রক্সি সেটিংস",
     "egressInheritShort": "ডিফল্ট ({route})",

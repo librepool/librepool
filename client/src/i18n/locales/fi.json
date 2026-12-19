@@ -324,6 +324,7 @@
     "egressTest": "Testaa reitti",
     "egressTestOk": "Tarjoaja tavoitettiin {ms} ms:ssa",
     "egressTestFail": "Tarjoajaa ei tavoitettu: {reason}",
+    "egressTestHttpStatus": "HTTP {status}",
     "egressBadgeProxy": "Proxy",
     "egressAccordion": "Välityspalvelimen asetukset",
     "egressInheritShort": "Peri ({route})",

@@ -324,6 +324,7 @@
     "egressTest": "اختبار المسار",
     "egressTestOk": "تم الوصول إلى المزود في {ms} ms",
     "egressTestFail": "تعذر الوصول إلى المزود: {reason}",
+    "egressTestHttpStatus": "HTTP {status}",
     "egressBadgeProxy": "وكيل",
     "egressAccordion": "إعدادات الوكيل",
     "egressInheritShort": "الافتراضي ({route})",

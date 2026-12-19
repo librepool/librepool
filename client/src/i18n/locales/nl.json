@@ -324,6 +324,7 @@
     "egressTest": "Route testen",
     "egressTestOk": "Aanbieder bereikt in {ms} ms",
     "egressTestFail": "Kan aanbieder niet bereiken: {reason}",
+    "egressTestHttpStatus": "HTTP {status}",
     "egressBadgeProxy": "Proxy",
     "egressAccordion": "Proxy-instellingen",
     "egressInheritShort": "Overnemen ({route})",

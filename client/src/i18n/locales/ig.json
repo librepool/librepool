@@ -324,6 +324,7 @@
     "egressTest": "Nwalee ụzọ",
     "egressTestOk": "Eruru onye na-enye n'ime {ms} ms",
     "egressTestFail": "Enweghị ike iru onye na-enye: {reason}",
+    "egressTestHttpStatus": "HTTP {status}",
     "egressBadgeProxy": "Proxy",
     "egressAccordion": "Ntọala proxy",
     "egressInheritShort": "Ndabara ({route})",

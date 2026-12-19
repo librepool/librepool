@@ -324,6 +324,7 @@
     "egressTest": "経路をテスト",
     "egressTestOk": "{ms} ms でプロバイダーに接続しました",
     "egressTestFail": "プロバイダーに接続できません: {reason}",
+    "egressTestHttpStatus": "HTTP {status}",
     "egressBadgeProxy": "プロキシ",
     "egressAccordion": "プロキシ設定",
     "egressInheritShort": "継承 ({route})",

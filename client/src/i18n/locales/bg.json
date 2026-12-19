@@ -324,6 +324,7 @@
     "egressTest": "Тест на маршрута",
     "egressTestOk": "Доставчикът е достигнат за {ms} ms",
     "egressTestFail": "Доставчикът не може да бъде достигнат: {reason}",
+    "egressTestHttpStatus": "HTTP {status}",
     "egressBadgeProxy": "Прокси",
     "egressAccordion": "Настройки на прокси",
     "egressInheritShort": "Наследяване ({route})",

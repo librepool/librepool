@@ -324,6 +324,7 @@
     "egressTest": "მარშრუტის ტესტი",
     "egressTestOk": "პროვაიდერთან კავშირი {ms} ms-ში",
     "egressTestFail": "პროვაიდერთან დაკავშირება ვერ მოხერხდა: {reason}",
+    "egressTestHttpStatus": "HTTP {status}",
     "egressBadgeProxy": "პროქსი",
     "egressAccordion": "პროქსის პარამეტრები",
     "egressInheritShort": "მემკვიდრეობით ({route})",

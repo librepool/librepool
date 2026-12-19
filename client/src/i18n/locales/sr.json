@@ -324,6 +324,7 @@
     "egressTest": "Тестирај руту",
     "egressTestOk": "Провајдер достигнут за {ms} ms",
     "egressTestFail": "Провајдер није доступан: {reason}",
+    "egressTestHttpStatus": "HTTP {status}",
     "egressBadgeProxy": "Прокси",
     "egressAccordion": "Подешавања проксија",
     "egressInheritShort": "Наследи ({route})",

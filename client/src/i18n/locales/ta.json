@@ -324,6 +324,7 @@
     "egressTest": "வழியைச் சோதி",
     "egressTestOk": "{ms} ms இல் வழங்குநரை அடைந்தது",
     "egressTestFail": "வழங்குநரை அடைய முடியவில்லை: {reason}",
+    "egressTestHttpStatus": "HTTP {status}",
     "egressBadgeProxy": "ப்ராக்ஸி",
     "egressAccordion": "ப்ராக்ஸி அமைப்புகள்",
     "egressInheritShort": "மரபுரிமை ({route})",

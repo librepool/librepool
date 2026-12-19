@@ -324,6 +324,7 @@
     "egressTest": "ମାର୍ଗ ପରୀକ୍ଷା",
     "egressTestOk": "{ms} ms ରେ ପ୍ରଦାନକାରୀଙ୍କ ପାଖରେ ପହଞ୍ଚିଲା",
     "egressTestFail": "ପ୍ରଦାନକାରୀଙ୍କ ପାଖରେ ପହଞ୍ଚି ହେଲା ନାହିଁ: {reason}",
+    "egressTestHttpStatus": "HTTP {status}",
     "egressBadgeProxy": "ପ୍ରକ୍ସି",
     "egressAccordion": "ପ୍ରକ୍ସି ସେଟିଂସ୍",
     "egressInheritShort": "ଡିଫଲ୍ଟ ({route})",

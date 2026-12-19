@@ -324,6 +324,7 @@
     "egressTest": "റൂട്ട് പരിശോധിക്കുക",
     "egressTestOk": "{ms} ms-ൽ ദാതാവിനെ എത്തി",
     "egressTestFail": "ദാതാവിനെ എത്താനായില്ല: {reason}",
+    "egressTestHttpStatus": "HTTP {status}",
     "egressBadgeProxy": "പ്രോക്സി",
     "egressAccordion": "പ്രോക്സി ക്രമീകരണങ്ങൾ",
     "egressInheritShort": "ഡിഫോൾട്ട് ({route})",

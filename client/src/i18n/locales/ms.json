@@ -324,6 +324,7 @@
     "egressTest": "Uji laluan",
     "egressTestOk": "Penyedia dicapai dalam {ms} ms",
     "egressTestFail": "Tidak dapat mencapai penyedia: {reason}",
+    "egressTestHttpStatus": "HTTP {status}",
     "egressBadgeProxy": "Proksi",
     "egressAccordion": "Tetapan proksi",
     "egressInheritShort": "Warisi ({route})",

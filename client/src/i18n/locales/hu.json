@@ -324,6 +324,7 @@
     "egressTest": "Útvonal tesztelése",
     "egressTestOk": "Szolgáltató elérve: {ms} ms",
     "egressTestFail": "A szolgáltató nem érhető el: {reason}",
+    "egressTestHttpStatus": "HTTP {status}",
     "egressBadgeProxy": "Proxy",
     "egressAccordion": "Proxybeállítások",
     "egressInheritShort": "Öröklés ({route})",

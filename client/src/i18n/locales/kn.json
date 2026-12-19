@@ -324,6 +324,7 @@
     "egressTest": "ಮಾರ್ಗ ಪರೀಕ್ಷಿಸಿ",
     "egressTestOk": "{ms} ms ನಲ್ಲಿ ಪೂರೈಕೆದಾರರನ್ನು ತಲುಪಿದೆ",
     "egressTestFail": "ಪೂರೈಕೆದಾರರನ್ನು ತಲುಪಲು ಆಗಲಿಲ್ಲ: {reason}",
+    "egressTestHttpStatus": "HTTP {status}",
     "egressBadgeProxy": "ಪ್ರಾಕ್ಸಿ",
     "egressAccordion": "ಪ್ರಾಕ್ಸಿ ಸೆಟ್ಟಿಂಗ್‌ಗಳು",
     "egressInheritShort": "ಡೀಫಾಲ್ಟ್ ({route})",

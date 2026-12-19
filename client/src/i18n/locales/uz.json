@@ -324,6 +324,7 @@
     "egressTest": "Marshrutni sinash",
     "egressTestOk": "Provayderga {ms} ms da ulanildi",
     "egressTestFail": "Provayderga ulanib bo'lmadi: {reason}",
+    "egressTestHttpStatus": "HTTP {status}",
     "egressBadgeProxy": "Proksi",
     "egressAccordion": "Proksi sozlamalari",
     "egressInheritShort": "Meros ({route})",

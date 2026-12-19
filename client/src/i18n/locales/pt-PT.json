@@ -324,6 +324,7 @@
     "egressTest": "Testar rota",
     "egressTestOk": "Fornecedor alcançado em {ms} ms",
     "egressTestFail": "Não foi possível alcançar o fornecedor: {reason}",
+    "egressTestHttpStatus": "HTTP {status}",
     "egressBadgeProxy": "Proxy",
     "egressAccordion": "Definições de proxy",
     "egressInheritShort": "Herdar ({route})",

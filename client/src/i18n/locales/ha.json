@@ -324,6 +324,7 @@
     "egressTest": "Gwada hanya",
     "egressTestOk": "An kai ga mai bayarwa a cikin {ms} ms",
     "egressTestFail": "Ba a iya kai wa ga mai bayarwa ba: {reason}",
+    "egressTestHttpStatus": "HTTP {status}",
     "egressBadgeProxy": "Wakili",
     "egressAccordion": "Saitunan wakili",
     "egressInheritShort": "Tsoho ({route})",

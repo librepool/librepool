@@ -324,6 +324,7 @@
     "egressTest": "Перевірити маршрут",
     "egressTestOk": "Провайдер доступний за {ms} мс",
     "egressTestFail": "Не вдалося зв'язатися з провайдером: {reason}",
+    "egressTestHttpStatus": "HTTP {status}",
     "egressBadgeProxy": "Проксі",
     "egressAccordion": "Налаштування проксі",
     "egressInheritShort": "Успадкувати ({route})",

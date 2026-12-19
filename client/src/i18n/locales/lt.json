@@ -324,6 +324,7 @@
     "egressTest": "Tikrinti maršrutą",
     "egressTestOk": "Tiekėjas pasiektas per {ms} ms",
     "egressTestFail": "Nepavyko pasiekti tiekėjo: {reason}",
+    "egressTestHttpStatus": "HTTP {status}",
     "egressBadgeProxy": "Proxy",
     "egressAccordion": "Proxy nustatymai",
     "egressInheritShort": "Paveldėti ({route})",

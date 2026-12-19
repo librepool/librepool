@@ -324,6 +324,7 @@
     "egressTest": "Testează ruta",
     "egressTestOk": "Furnizor atins în {ms} ms",
     "egressTestFail": "Furnizorul nu poate fi atins: {reason}",
+    "egressTestHttpStatus": "HTTP {status}",
     "egressBadgeProxy": "Proxy",
     "egressAccordion": "Setări proxy",
     "egressInheritShort": "Moștenește ({route})",

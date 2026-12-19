@@ -324,6 +324,7 @@
     "egressTest": "Marşrutu yoxla",
     "egressTestOk": "Təminatçıya {ms} ms-də çatıldı",
     "egressTestFail": "Təminatçıya çatmaq mümkün olmadı: {reason}",
+    "egressTestHttpStatus": "HTTP {status}",
     "egressBadgeProxy": "Proxy",
     "egressAccordion": "Proxy ayarları",
     "egressInheritShort": "Defolt ({route})",

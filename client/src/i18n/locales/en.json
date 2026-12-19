@@ -324,6 +324,7 @@
     "egressTest": "Test route",
     "egressTestOk": "Reached the provider in {ms} ms",
     "egressTestFail": "Could not reach the provider: {reason}",
+    "egressTestHttpStatus": "HTTP {status}",
     "egressBadgeProxy": "Proxy",
     "egressAccordion": "Proxy settings",
     "egressInheritShort": "Inherit ({route})",

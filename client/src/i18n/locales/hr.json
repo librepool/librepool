@@ -324,6 +324,7 @@
     "egressTest": "Testiraj rutu",
     "egressTestOk": "Pružatelj dosegnut za {ms} ms",
     "egressTestFail": "Pružatelj nije dostupan: {reason}",
+    "egressTestHttpStatus": "HTTP {status}",
     "egressBadgeProxy": "Proxy",
     "egressAccordion": "Postavke proxyja",
     "egressInheritShort": "Naslijedi ({route})",

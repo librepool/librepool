@@ -324,6 +324,7 @@
     "egressTest": "Subukan ang ruta",
     "egressTestOk": "Naabot ang provider sa {ms} ms",
     "egressTestFail": "Hindi maabot ang provider: {reason}",
+    "egressTestHttpStatus": "HTTP {status}",
     "egressBadgeProxy": "Proxy",
     "egressAccordion": "Mga setting ng proxy",
     "egressInheritShort": "Default ({route})",

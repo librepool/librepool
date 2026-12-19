@@ -324,6 +324,7 @@
     "egressTest": "Otestovat trasu",
     "egressTestOk": "Poskytovatel dosažen za {ms} ms",
     "egressTestFail": "Poskytovatele nelze dosáhnout: {reason}",
+    "egressTestHttpStatus": "HTTP {status}",
     "egressBadgeProxy": "Proxy",
     "egressAccordion": "Nastavení proxy",
     "egressInheritShort": "Zdědit ({route})",

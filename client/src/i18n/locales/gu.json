@@ -324,6 +324,7 @@
     "egressTest": "રૂટ ચકાસો",
     "egressTestOk": "{ms} ms માં પ્રદાતા સુધી પહોંચ્યું",
     "egressTestFail": "પ્રદાતા સુધી પહોંચી શકાયું નહીં: {reason}",
+    "egressTestHttpStatus": "HTTP {status}",
     "egressBadgeProxy": "પ્રોક્સી",
     "egressAccordion": "પ્રોક્સી સેટિંગ્સ",
     "egressInheritShort": "ડિફોલ્ટ ({route})",

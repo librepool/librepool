@@ -324,6 +324,7 @@
     "egressTest": "آزمایش مسیر",
     "egressTestOk": "ارائه دهنده در {ms} ms پاسخ داد",
     "egressTestFail": "دسترسی به ارائه دهنده ممکن نشد: {reason}",
+    "egressTestHttpStatus": "HTTP {status}",
     "egressBadgeProxy": "پراکسی",
     "egressAccordion": "تنظیمات پراکسی",
     "egressInheritShort": "پیش‌فرض ({route})",
