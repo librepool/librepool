@@ -80,6 +80,26 @@ describe('defaultModelId', () => {
   it('falls back to auto when nothing concrete is servable', () => {
     expect(defaultModelId([{ id: 'auto' }, { id: 'x', available: false }])).toBe('auto');
   });
+
+  // #655: GET /v1/models?available=true lists router entries first, so skipping
+  // only `auto` pinned `fusion` (a full panel + judge per turn) as the session
+  // model.
+  it('skips fusion, Claude-family aliases and named chains for a concrete catalog row', () => {
+    const roster: CatalogModel[] = [
+      { id: 'auto', available: true, owned_by: 'librepool' },
+      { id: 'fusion', available: true, owned_by: 'librepool' },
+      { id: 'claude-opus-4-5', available: true, owned_by: 'librepool' },
+      { id: 'auto:work', available: true, owned_by: 'librepool' },
+      { id: 'some-provider-model', available: true, owned_by: 'groq' },
+    ];
+    expect(defaultModelId(roster)).toBe('some-provider-model');
+  });
+
+  it('skips virtual entries even when owned_by is absent', () => {
+    expect(defaultModelId([
+      { id: 'auto' }, { id: 'fusion' }, { id: 'auto:work' }, { id: 'concrete' },
+    ])).toBe('concrete');
+  });
 });
 
 describe('contextWindowOf', () => {
