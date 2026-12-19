@@ -777,6 +777,12 @@ function logEmbeddingRequest(
  * family registry still pins the canonical dimension, this just lets callers ask
  * for a smaller vector at the cost of some accuracy. */
 export async function runEmbeddings(model: string | undefined, inputs: string[], dimensions?: number, inputType?: EmbeddingInputType | null): Promise<EmbeddingsResult> {
+  // Reject an empty batch or empty strings before touching the chain/budget
+  // loop (#658): OpenAI's contract answers 400, and dispatching `input: []`
+  // upstream only produces a provider 400 (or a malformed success path).
+  if (inputs.length === 0 || inputs.some(s => typeof s !== 'string' || s.trim() === '')) {
+    throw new EmbeddingsError('input must contain at least one non-empty string', 400);
+  }
   const family = resolveFamily(model);
   if (!family) {
     throw new EmbeddingsError(
@@ -891,7 +897,7 @@ export async function runEmbeddings(model: string | undefined, inputs: string[],
       const leaseId = acquireLease(row.platform, ledgerModelId, credential.id, estimatedTokens);
       try {
         const out = await callProvider(row, credential, inputs, dimensions, inputType);
-        if (out.vectors.length !== inputs.length || out.vectors.some(v => !Array.isArray(v) || v.length === 0)) {
+        if (out.vectors.length === 0 || out.vectors.length !== inputs.length || out.vectors.some(v => !Array.isArray(v) || v.length === 0)) {
           throw new EmbeddingsError('upstream returned malformed embeddings', 502);
         }
         const tokens = out.inputTokens ?? estimatedTokens;

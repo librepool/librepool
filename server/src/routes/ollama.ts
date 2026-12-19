@@ -567,9 +567,10 @@ ollamaRouter.post('/api/generate', (req, res) => {
 const embedSchema = z.object({
   model: z.string().optional(),
   // /api/embed sends `input`; the legacy /api/embeddings body — the whole
-  // reason that endpoint exists — sends `prompt`.
-  input: z.union([z.string(), z.array(z.string())]).optional(),
-  prompt: z.string().optional(),
+  // reason that endpoint exists — sends `prompt`. A present input/prompt must
+  // be a non-empty string or a non-empty array of non-empty strings (#658).
+  input: z.union([z.string().min(1), z.array(z.string().min(1)).min(1).max(2048)]).optional(),
+  prompt: z.string().min(1).optional(),
   dimensions: z.number().int().positive().optional(),
 }).passthrough().refine(data => data.input != null || data.prompt != null, {
   message: 'input is required',
