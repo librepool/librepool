@@ -131,12 +131,19 @@ export class WatsonxProvider extends BaseProvider {
     const cacheKey = createHash('sha256').update(apiKey).digest('hex');
     const cached = this.iamCache.get(cacheKey);
     if (cached && cached.expiresAtMs - Date.now() > 60_000) return cached.accessToken;
+    // An expired/near-expiry token must not stay in the map if the
+    // re-exchange fails or the key is never used again (#668).
+    if (cached) this.iamCache.delete(cacheKey);
     const inFlight = this.iamInflight.get(cacheKey);
     if (inFlight) return (await inFlight).accessToken;
     const exchange = this.exchangeIamToken(apiKey);
     this.iamInflight.set(cacheKey, exchange);
     try {
       const token = await exchange;
+      const now = Date.now();
+      for (const [key, value] of this.iamCache) {
+        if (value.expiresAtMs - now <= 60_000) this.iamCache.delete(key);
+      }
       this.iamCache.set(cacheKey, token);
       return token.accessToken;
     } finally {

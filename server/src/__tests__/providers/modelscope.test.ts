@@ -177,6 +177,34 @@ describe('ModelScope validateKey (#581)', () => {
     expect(fetchSpy).toHaveBeenCalledTimes(4);
   });
 
+  it('prunes validation stamps older than the cache window when a new token is validated (#668)', async () => {
+    const { createHash } = await import('node:crypto');
+    const valid = {
+      ok: true, status: 200,
+      json: () => Promise.resolve({
+        id: 'chatcmpl-1', object: 'chat.completion', created: 1,
+        model: 'Qwen/Qwen3-235B-A22B-Instruct-2507',
+        choices: [{ index: 0, message: { role: 'assistant', content: 'p' }, finish_reason: 'length' }],
+        usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+      }),
+    } as unknown as Response;
+    vi.spyOn(global, 'fetch').mockImplementation(async (url) => {
+      if (String(url).endsWith('/models')) return ROSTER as unknown as Response;
+      return valid;
+    });
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
+    const provider = new ModelScopeProvider();
+    await provider.validateKey('token-a');
+    await provider.validateKey('token-b');
+    const stamps = (provider as unknown as { lastValidatedAt: Map<string, number> }).lastValidatedAt;
+    expect(stamps.size).toBe(2);
+
+    now.mockReturnValue(1_000_000 + 25 * 60 * 60 * 1000);
+    await provider.validateKey('token-c');
+    expect(stamps.size).toBe(1);
+    expect(stamps.has(createHash('sha256').update('token-c').digest('hex'))).toBe(true);
+  });
+
   it('does not cache an invalid validation (a 401 re-probes on the next check)', async () => {
     const fetchSpy = vi.spyOn(global, 'fetch').mockImplementation(async (url) => {
       if (String(url).endsWith('/models')) return ROSTER as unknown as Response;

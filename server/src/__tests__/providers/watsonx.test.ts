@@ -187,6 +187,29 @@ describe('IBM watsonx.ai provider', () => {
     expect(new Headers(fetch.mock.calls[3][1]?.headers).get('authorization')).toBe('Bearer iam-token-2');
   });
 
+  it('drops an expired IAM token even when the re-exchange fails or is never retried (#668)', async () => {
+    const { createHash } = await import('node:crypto');
+    const provider = new WatsonxProvider();
+    const cache = (provider as unknown as { iamCache: Map<string, { accessToken: string; expiresAtMs: number }> }).iamCache;
+    const keyHash = (value: string) => createHash('sha256').update(value).digest('hex');
+
+    // Expired token for this key: re-exchange fails with HTTP 500.
+    cache.set(keyHash(apiKey), { accessToken: 'expired-token', expiresAtMs: Date.now() - 1000 });
+    vi.spyOn(global, 'fetch')
+      .mockResolvedValueOnce(json({ error: 'boom' }, 500))
+      .mockResolvedValueOnce(iam('fresh'))
+      .mockResolvedValueOnce(completion());
+    await expect(provider.chatCompletion(credential, [], model)).rejects.toMatchObject({ status: 500 });
+    expect(cache.has(keyHash(apiKey))).toBe(false);
+    expect(cache.size).toBe(0);
+
+    // Another key's expired token is swept when a new exchange succeeds.
+    cache.set(keyHash('other-api-key'), { accessToken: 'old', expiresAtMs: Date.now() - 1000 });
+    await provider.chatCompletion(credential, [], model);
+    expect(cache.has(keyHash('other-api-key'))).toBe(false);
+    expect(cache.has(keyHash(apiKey))).toBe(true);
+  });
+
   it('honors WATSONX_URL for the region, stripping a trailing slash', async () => {
     process.env.WATSONX_URL = 'https://eu-de.ml.cloud.ibm.com/';
     const fetch = vi.spyOn(global, 'fetch')
