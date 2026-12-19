@@ -477,7 +477,14 @@ modelsRouter.post('/:id/egress/test', async (req: Request, res: Response) => {
       EGRESS_TEST_TIMEOUT_MS,
     ));
     await response.body?.cancel().catch(() => {});
-    res.json({ ok: true, latencyMs: Date.now() - started, status: response.status, target });
+    // A non-2xx answer (wrong key, rate limit, provider 5xx) is not a working
+    // route: report it as a failure naming the status instead of green "ok" (#659).
+    const latencyMs = Date.now() - started;
+    if (!response.ok) {
+      res.json({ ok: false, latencyMs, status: response.status, target, error: `Provider answered HTTP ${response.status}` });
+      return;
+    }
+    res.json({ ok: true, latencyMs, status: response.status, target });
   } catch (err: any) {
     res.json({ ok: false, latencyMs: Date.now() - started, target, error: sanitizeProviderErrorMessage(err?.message ?? String(err)) });
   }

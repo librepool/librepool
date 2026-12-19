@@ -465,7 +465,7 @@ function ProviderSettingsRow({
     : { mode: routeMode, ...(routeMode === 'proxy' && routeProxyUrl.trim() ? { proxyUrl: routeProxyUrl.trim() } : {}) }
   const testRoute = useMutation({
     mutationFn: (body: { egress: ModelEgress | null }) =>
-      apiFetch<{ ok: boolean; latencyMs?: number; error?: string }>(`/api/models/${model.modelDbId}/egress/test`, {
+      apiFetch<{ ok: boolean; latencyMs?: number; status?: number; error?: string }>(`/api/models/${model.modelDbId}/egress/test`, {
         method: 'POST',
         body: JSON.stringify(body),
       }),
@@ -728,13 +728,21 @@ function ProviderSettingsRow({
               ? t('models.egressProxyEmpty')
               : t('models.egressHint')}
         </p>
-        {testRoute.isSuccess && (
-          <p className={`mt-1 text-xs ${testRoute.data.ok ? 'text-emerald-600 dark:text-emerald-400' : 'text-destructive'}`}>
-            {testRoute.data.ok
-              ? t('models.egressTestOk', { ms: String(testRoute.data.latencyMs ?? 0) })
-              : t('models.egressTestFail', { reason: testRoute.data.error ?? '' })}
-          </p>
-        )}
+        {testRoute.isSuccess && (() => {
+          // A non-2xx status means the route reached the provider but the
+          // provider rejected the probe (401/429/5xx), not a healthy route.
+          // Treat it as a failure even if an older server still sent ok:true.
+          const status = testRoute.data.status
+          const failed = !testRoute.data.ok || (status != null && (status < 200 || status >= 300))
+          const reason = testRoute.data.error ?? (status != null ? `HTTP ${status}` : '')
+          return (
+            <p className={`mt-1 text-xs ${failed ? 'text-destructive' : 'text-emerald-600 dark:text-emerald-400'}`}>
+              {failed
+                ? t('models.egressTestFail', { reason })
+                : t('models.egressTestOk', { ms: String(testRoute.data.latencyMs ?? 0) })}
+            </p>
+          )
+        })()}
         {testRoute.isError && <p className="mt-1 text-xs text-destructive">{(testRoute.error as Error).message}</p>}
         </div>
         )}
