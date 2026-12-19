@@ -89,6 +89,24 @@ test('GET /v1/latest with a valid Bearer key serves the live tier', async (t) =>
   assert.deepEqual(doc.models.map((m) => m.modelId).sort(), ['new-chat', 'old-chat']);
 });
 
+// #642: the bearer scheme is case-insensitive (RFC 7235) and may be separated
+// from the key by any run of whitespace.
+test('bearer scheme matching is case-insensitive and whitespace-tolerant', async (t) => {
+  const s = await startServer();
+  t.after(s.close);
+  for (const header of [`bearer ${s.key}`, `BEARER ${s.key}`, `BeArEr\t${s.key}`, `bearer    ${s.key}`]) {
+    const latest = await fetch(`${s.base}/v1/latest`, { headers: { Authorization: header } });
+    const doc = await latest.json() as { tier: string; models: Array<{ modelId: string }> };
+    assert.equal(doc.tier, 'live', `${header} should serve live tier`);
+    assert.deepEqual(doc.models.map(m => m.modelId).sort(), ['new-chat', 'old-chat']);
+
+    const check = await fetch(`${s.base}/v1/license/check`, { method: 'POST', headers: { Authorization: header } });
+    assert.equal(check.status, 200, `${header} should pass license check`);
+    const body = await check.json() as { valid: boolean };
+    assert.equal(body.valid, true);
+  }
+});
+
 test('GET /v1/latest with an invalid Bearer key falls back to monthly', async (t) => {
   const s = await startServer();
   t.after(s.close);
