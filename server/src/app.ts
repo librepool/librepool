@@ -350,6 +350,20 @@ export function createApp(config?: Config) {
   // only after requireAuth rejects anonymous ones first (#363).
   app.use('/api', requireAuth, adminJson);
 
+  // An authenticated /api path that no router owns must answer JSON, not
+  // Express's HTML 404 (client code parses JSON and reports an opaque parse
+  // failure instead of the unknown endpoint) (#660). requireAuth above already
+  // rejected anonymous callers with a JSON 401.
+  app.use('/api', (req, res) => {
+    res.status(404).json({
+      error: {
+        message: `No endpoint at ${req.method} ${req.originalUrl.split('?')[0]}.`,
+        type: 'invalid_request_error',
+        code: 'unknown_endpoint',
+      },
+    });
+  });
+
   // Static, unauthenticated API reference: GET /v1/docs (viewer) and
   // GET /v1/openapi.json (spec). Mounted before the rate limiter so the docs
   // are always reachable and don't draw down a caller's request budget. It only
