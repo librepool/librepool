@@ -213,7 +213,7 @@ const responsesToolSchema = z.object({
 const responsesRequestSchema = z.object({
   model: z.string().optional(),
   instructions: z.string().nullable().optional(),
-  input: z.union([z.string(), z.array(inputItemSchema)]),
+  input: z.union([z.string().min(1), z.array(inputItemSchema)]),
   stream: z.boolean().optional(),
   temperature: z.number().min(0).max(2).nullable().optional(),
   top_p: z.number().min(0).max(1).nullable().optional(),
@@ -740,6 +740,19 @@ export async function handleResponses(req: Request, res: Response): Promise<void
 
   const stream = reqData.stream ?? false;
   let messages = toChatMessages(reqData);
+  // An empty input array with no instructions converts to no messages, which
+  // no chat-completions upstream accepts: answer our own 400 instead of
+  // dispatching `messages: []` and blaming the providers (#662). Instructions
+  // alone still yield a system-only transcript.
+  if (messages.length === 0) {
+    res.status(400).json({
+      error: {
+        message: 'Invalid request: input: must contain at least one message',
+        type: 'invalid_request_error',
+      },
+    });
+    return;
+  }
   const tools = toChatTools(reqData.tools);
   // name → parameter schema, for repairing double-encoded tool arguments on
   // the way back out (see lib/tool-args.ts).
