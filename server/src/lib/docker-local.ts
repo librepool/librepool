@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { isLoopbackAddress, forwardedForHosts, headerText, unbracket } from './loopback.js';
+import { isLoopbackAddress, forwardedHops, forwardedHopForHosts, headerText, unbracket } from './loopback.js';
 
 // First-run setup from the host of a local-only Docker install.
 //
@@ -80,12 +80,16 @@ function namesRemoteClient(headers: Record<string, string | string[] | undefined
   const realIp = headerText(headers['x-real-ip']).trim();
   if (realIp && !isLoopbackAddress(unbracket(realIp))) return true;
 
-  const forwardedHosts = forwardedForHosts(headers['forwarded']);
-  if (forwardedHosts !== null) {
-    // A Forwarded header with no readable for= value is not trusted either.
-    if (forwardedHosts.length === 0) return true;
-    for (const host of forwardedHosts) {
-      if (!isLoopbackAddress(host)) return true;
+  const hops = forwardedHops(headers['forwarded']);
+  if (hops !== null) {
+    if (hops.length === 0) return true;
+    for (const hop of hops) {
+      const hosts = forwardedHopForHosts(hop);
+      // A hop with no readable for= value is not trusted either.
+      if (hosts.length === 0) return true;
+      for (const host of hosts) {
+        if (!isLoopbackAddress(host)) return true;
+      }
     }
   }
   return false;

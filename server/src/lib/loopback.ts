@@ -57,15 +57,68 @@ const forwardedHopHost = (value: string): string => {
   return v.split(':').length === 2 ? v.split(':')[0] : v;
 };
 
-// The client addresses named by RFC 7239 Forwarded's `for=` parameters, in
-// header order and with any port removed. Null when the header is absent or
-// empty; an empty list when it is present but carries no readable `for=`.
-export const forwardedForHosts = (
+// Split a header value on `delimiter` outside quoted strings, so a quoted
+// parameter value can contain commas or semicolons without creating a hop.
+function splitOutsideQuotes(value: string, delimiter: string): string[] {
+  const parts: string[] = [];
+  let current = '';
+  let quoted = false;
+  let escaped = false;
+  for (const ch of value) {
+    if (escaped) { current += ch; escaped = false; continue; }
+    if (quoted && ch === '\\') { current += ch; escaped = true; continue; }
+    if (ch === '"') { quoted = !quoted; current += ch; continue; }
+    if (ch === delimiter && !quoted) { parts.push(current); current = ''; continue; }
+    current += ch;
+  }
+  parts.push(current);
+  return parts;
+}
+
+// RFC 7239 Forwarded hops, in header order. Null when the header is absent or
+// empty; an empty list when it is present but carries no hop.
+export const forwardedHops = (
   header: string | string[] | undefined,
 ): string[] | null => {
   const text = headerText(header).trim();
   if (text === '') return null;
-  return [...text.matchAll(/for\s*=\s*("?)([^;,"]*)\1/gi)].map((m) => forwardedHopHost(m[2]));
+  return splitOutsideQuotes(text, ',').map((hop) => hop.trim()).filter((hop) => hop.length > 0);
+};
+
+// The `for=` hosts named by one Forwarded hop, with any port removed. Parameters
+// are parsed outside quotes so `by="for=127.0.0.1"` is not mistaken for a `for=`.
+export const forwardedHopForHosts = (hop: string): string[] => {
+  const hosts: string[] = [];
+  for (const part of splitOutsideQuotes(hop, ';')) {
+    const eq = part.indexOf('=');
+    if (eq === -1) continue;
+    if (part.slice(0, eq).trim().toLowerCase() !== 'for') continue;
+    let value = part.slice(eq + 1).trim();
+    if (value.startsWith('"')) {
+      let unquoted = '';
+      for (let i = 1; i < value.length; i++) {
+        const ch = value[i];
+        if (ch === '\\' && i + 1 < value.length) { unquoted += value[++i]; continue; }
+        if (ch === '"') break;
+        unquoted += ch;
+      }
+      value = unquoted;
+    }
+    hosts.push(forwardedHopHost(value));
+  }
+  return hosts;
+};
+
+// The client addresses named by the RIGHT-MOST RFC 7239 Forwarded hop, in
+// header order and with any port removed. Null when the header is absent or
+// empty; an empty list when the nearest hop carries no readable `for=`.
+export const forwardedForHosts = (
+  header: string | string[] | undefined,
+): string[] | null => {
+  const hops = forwardedHops(header);
+  if (hops === null) return null;
+  if (hops.length === 0) return [];
+  return forwardedHopForHosts(hops[hops.length - 1]);
 };
 
 export const isLoopbackRequest = (req: {

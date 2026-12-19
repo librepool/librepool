@@ -83,6 +83,13 @@ describe('isLoopbackRequest', () => {
     expect(isLoopbackRequest(proxied('127.0.0.1', { forwarded: 'proto=https' }))).toBe(false);
     expect(isLoopbackRequest(proxied('127.0.0.1', { forwarded: 'for=unknown' }))).toBe(false);
   });
+  it('reads only the nearest Forwarded hop and ignores quoted for= text', () => {
+    // The nearest hop lacks a for=, so a caller-supplied earlier hop cannot
+    // make the request local.
+    expect(isLoopbackRequest(proxied('127.0.0.1', { forwarded: 'for=127.0.0.1, proto=https' }))).toBe(false);
+    expect(isLoopbackRequest(proxied('127.0.0.1', { forwarded: 'for=127.0.0.1, by="for=127.0.0.1"' }))).toBe(false);
+    expect(isLoopbackRequest(proxied('127.0.0.1', { forwarded: 'for=127.0.0.1;by="for=203.0.113.9"' }))).toBe(true);
+  });
   it('withdraws locality when any client-naming header is remote', () => {
     expect(isLoopbackRequest(proxied('127.0.0.1', { 'x-real-ip': '203.0.113.9', forwarded: 'for=127.0.0.1' }))).toBe(false);
     expect(isLoopbackRequest(proxied('127.0.0.1', { 'x-real-ip': '127.0.0.1', forwarded: 'for=203.0.113.9' }))).toBe(false);
