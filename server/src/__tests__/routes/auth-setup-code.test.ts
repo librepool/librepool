@@ -128,6 +128,42 @@ describe('First-run setup code gate (FIX 1)', () => {
     expect(status).toBe(201);
   });
 
+  // #656: a same-host nginx may forward only X-Real-IP (or an RFC 7239 proxy
+  // only Forwarded). Those name the client too, so they must withdraw the
+  // loopback exemption just like X-Forwarded-For does.
+  it('rejects a loopback socket whose X-Real-IP is remote', async () => {
+    const { status, body } = await postSetup(
+      appWithRemote('127.0.0.1'),
+      CREDS,
+      { 'X-Real-IP': '203.0.113.7' },
+    );
+    expect(status).toBe(403);
+    expect(body.error.type).toBe('setup_code_required');
+    const count = (getDb().prepare('SELECT COUNT(*) AS c FROM users').get() as { c: number }).c;
+    expect(count).toBe(0);
+  });
+
+  it('rejects a loopback socket whose Forwarded for= is remote', async () => {
+    const { status, body } = await postSetup(
+      appWithRemote('127.0.0.1'),
+      CREDS,
+      { Forwarded: 'for=203.0.113.7;proto=https' },
+    );
+    expect(status).toBe(403);
+    expect(body.error.type).toBe('setup_code_required');
+    const count = (getDb().prepare('SELECT COUNT(*) AS c FROM users').get() as { c: number }).c;
+    expect(count).toBe(0);
+  });
+
+  it('still allows a same-host proxy that forwards a local X-Real-IP', async () => {
+    const { status } = await postSetup(
+      appWithRemote('127.0.0.1'),
+      CREDS,
+      { 'X-Real-IP': '127.0.0.1' },
+    );
+    expect(status).toBe(201);
+  });
+
   it('still 409s a second setup once an account exists (remote, even with a code)', async () => {
     // Claim locally first.
     expect((await postSetup(appWithRemote('127.0.0.1'), CREDS)).status).toBe(201);
