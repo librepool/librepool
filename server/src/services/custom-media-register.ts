@@ -1,7 +1,7 @@
 import type { Db } from '../db/types.js';
 import { customEndpointKeyIds } from './custom-endpoint.js';
 import { endpointScopeOfKey } from '../lib/endpoint-scope.js';
-import { sanitizeNullableLabel } from '../lib/label.js';
+import { QUOTA_LABEL_MAX, sanitizeLabel, sanitizeNullableLabel } from '../lib/label.js';
 
 // ── Shared custom MEDIA-model registration (#1051) ───────────────────────────
 //
@@ -48,7 +48,7 @@ export function registerCustomMediaModel(
   const endpointScope = endpointScopeOfKey(db, keyId);
   const modelId = entry.modelId;
   const displayName = sanitizeNullableLabel(entry.displayName);
-  const quotaLabel = entry.quotaLabel?.trim() || 'custom endpoint';
+  const quotaLabel = sanitizeLabel(entry.quotaLabel ?? '', QUOTA_LABEL_MAX) || 'custom endpoint';
   const isDecision = entry.modality === 'decision';
   const decisionFormat = isDecision ? entry.decisionFormat ?? null : null;
 

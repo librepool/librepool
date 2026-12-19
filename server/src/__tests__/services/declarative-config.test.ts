@@ -97,6 +97,44 @@ describe('declarative config import', () => {
     `).get(target.platform, target.model_id) as { fallback_enabled: number }).fallback_enabled).toBe(0);
   });
 
+  it('sanitizes declarative display names and rejects over-long ones (#647)', () => {
+    const target = getDb().prepare(`
+      SELECT platform, model_id FROM models
+       WHERE platform = 'groq' AND key_id IS NULL
+       ORDER BY id LIMIT 1
+    `).get() as { platform: string; model_id: string };
+
+    const dirty = '  Local\nChat\u0000\t  ';
+    const result = applyDeclarativeConfig({
+      customProviders: [{
+        baseUrl: 'http://127.0.0.1:9147/v1',
+        apiKey: 'local-key',
+        label: 'Sanitize config',
+        models: [{ model: 'sanitize-decl-config', displayName: dirty }],
+      }],
+      models: [{ platform: target.platform, modelId: target.model_id, displayName: dirty }],
+    });
+    expect(result.customModels).toBe(1);
+    expect(result.models).toBe(1);
+    expect((getDb().prepare(
+      "SELECT display_name FROM models WHERE platform = 'custom' AND model_id = 'sanitize-decl-config'",
+    ).get() as { display_name: string }).display_name).toBe('Local Chat');
+    expect((getDb().prepare(
+      'SELECT display_name FROM models WHERE platform = ? AND model_id = ? AND key_id IS NULL',
+    ).get(target.platform, target.model_id) as { display_name: string }).display_name).toBe('Local Chat');
+    const override = getDb().prepare('SELECT overrides_json FROM model_overrides WHERE platform = ? AND model_id = ?')
+      .get(target.platform, target.model_id) as { overrides_json: string };
+    expect(JSON.parse(override.overrides_json).displayName).toBe('Local Chat');
+
+    const tooLong = 'x'.repeat(201);
+    expect(() => applyDeclarativeConfig({
+      customProviders: [{ baseUrl: 'http://127.0.0.1:9148/v1', models: [{ model: 'too-long-custom', displayName: tooLong }] }],
+    })).toThrow(/invalid declarative config/);
+    expect(() => applyDeclarativeConfig({
+      models: [{ platform: target.platform, modelId: target.model_id, displayName: tooLong }],
+    })).toThrow(/invalid declarative config/);
+  });
+
   it('applies inline JSON from FREEAPI_CONFIG_JSON idempotently', () => {
     process.env.FREEAPI_CONFIG_JSON = JSON.stringify({
       keys: [{ platform: 'groq', key: 'gsk_config_key', label: 'config' }],

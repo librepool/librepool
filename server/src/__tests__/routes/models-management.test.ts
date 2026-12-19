@@ -122,6 +122,33 @@ describe('Model management API', () => {
     expect(item.fallbackEnabled).toBe(false);
   });
 
+  it('sanitizes display names on create and update (#647)', async () => {
+    const dirty = '  A\nB\u0000\tX  ';
+    const created = await request(app, 'POST', '/api/models', {
+      platform: 'groq', modelId: 'sanitize-display-name', displayName: dirty,
+    });
+    expect(created.status).toBe(201);
+    expect(created.body.model.displayName).toBe('A B X');
+    expect((getDb().prepare('SELECT display_name FROM models WHERE id = ?').get(created.body.id) as any).display_name).toBe('A B X');
+
+    const target = getDb().prepare(`
+      SELECT id, platform, model_id FROM models
+       WHERE platform = 'groq' AND key_id IS NULL
+       ORDER BY id LIMIT 1
+    `).get() as { id: number; platform: string; model_id: string };
+    const patched = await request(app, 'PATCH', `/api/models/${target.id}`, { displayName: dirty });
+    expect(patched.status).toBe(200);
+    expect((getDb().prepare('SELECT display_name FROM models WHERE id = ?').get(target.id) as any).display_name).toBe('A B X');
+    const override = getDb().prepare('SELECT overrides_json FROM model_overrides WHERE platform = ? AND model_id = ?')
+      .get(target.platform, target.model_id) as { overrides_json: string };
+    expect(JSON.parse(override.overrides_json).displayName).toBe('A B X');
+
+    expect((await request(app, 'POST', '/api/models', {
+      platform: 'groq', modelId: 'too-long-display-name', displayName: 'x'.repeat(201),
+    })).status).toBe(400);
+    expect((await request(app, 'PATCH', `/api/models/${target.id}`, { displayName: 'x'.repeat(201) })).status).toBe(400);
+  });
+
   it('clears a local override once the field returns to its pre-override value (#1178)', async () => {
     const db = getDb();
     // A fresh catalog-managed row: supports_vision defaults to 0, so that is

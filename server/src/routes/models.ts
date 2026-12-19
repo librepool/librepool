@@ -27,6 +27,7 @@ import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
 import { recordRequest, recordTokens } from '../services/ratelimit.js';
 import { recordMonthlyUsage } from '../services/key-budget.js';
 import { contentToString } from '../lib/content.js';
+import { sanitizeNullableLabel } from '../lib/label.js';
 import { providerTimeoutMs } from '../lib/provider-timeout.js';
 import { markKeyHealthyFromRequest } from '../services/health.js';
 
@@ -125,6 +126,7 @@ modelsRouter.post('/', (req: Request, res: Response) => {
   }
 
   const data = parsed.data;
+  const displayName = sanitizeNullableLabel(data.displayName) ?? data.modelId;
   if (!hasProvider(data.platform as Platform) && data.platform !== 'custom') {
     res.status(400).json({ error: { message: `Invalid platform "${data.platform}"` } });
     return;
@@ -198,7 +200,7 @@ modelsRouter.post('/', (req: Request, res: Response) => {
     `).run({
       platform: data.platform,
       modelId: data.modelId,
-      displayName: data.displayName || data.modelId,
+      displayName,
       intelligenceRank: seed.intelligenceRank,
       speedRank: seed.speedRank,
       sizeLabel: seed.sizeLabel,
@@ -235,7 +237,7 @@ modelsRouter.post('/', (req: Request, res: Response) => {
       id: createdId,
       platform: data.platform,
       modelId: data.modelId,
-      displayName: data.displayName || data.modelId,
+      displayName,
       contextWindow: data.contextWindow ?? null,
       rpmLimit: data.rpmLimit ?? null,
       rpdLimit: data.rpdLimit ?? null,
@@ -301,6 +303,14 @@ modelsRouter.patch('/:id', (req: Request, res: Response) => {
   }
 
   const modelPatch: Partial<typeof parsed.data> = { ...parsed.data };
+  if (modelPatch.displayName !== undefined) {
+    const cleanDisplayName = sanitizeNullableLabel(modelPatch.displayName);
+    if (!cleanDisplayName) {
+      res.status(400).json({ error: { message: 'displayName must contain at least one visible character' } });
+      return;
+    }
+    modelPatch.displayName = cleanDisplayName;
+  }
   delete modelPatch.fallbackEnabled;
   delete modelPatch.egress;
   const modelKeys = Object.keys(modelPatch) as Array<keyof typeof modelPatch>;
