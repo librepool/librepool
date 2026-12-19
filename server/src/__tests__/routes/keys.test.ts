@@ -637,6 +637,30 @@ describe('Keys API', () => {
       expect(malformed.status).toBe(400);
       expect(malformed.body.error.message).toBe('Invalid JSON format');
     });
+
+    // path.extname('.env') is '' (a leading dot belongs to the basename), so a
+    // file literally named `.env` — the name the docs tell operators to use —
+    // failed the extension gate even though the parser handles it (#657).
+    it('accepts a file named .env and dot-env variants', async () => {
+      const preview = await multipartRequest(app, '/api/keys/preview', 'files', [
+        { filename: '.env', content: 'GROQ_API_KEY=gsk_dotenv' },
+        { filename: '.env.local', content: 'MISTRAL_API_KEY=mist_dotenv' },
+      ]);
+      expect(preview.status).toBe(200);
+      expect(preview.body.keys.map((k: any) => k.keyName)).toEqual(['GROQ_API_KEY', 'MISTRAL_API_KEY']);
+
+      const imported = await multipartRequest(app, '/api/keys/import', 'file', [
+        { filename: '.env', content: 'GROQ_API_KEY=gsk_dotenv_import' },
+      ]);
+      expect(imported.status).toBe(200);
+      expect(imported.body.imported).toBe(1);
+
+      const binary = await multipartRequest(app, '/api/keys/preview', 'files', [
+        { filename: '.bin', content: 'nope' },
+      ]);
+      expect(binary.status).toBe(400);
+      expect(binary.body.error.message).toBe('Unsupported file type');
+    });
   });
 
   // #705: the dashboard only ever had the platform-wide switch, which for the
