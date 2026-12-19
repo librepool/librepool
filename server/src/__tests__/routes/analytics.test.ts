@@ -181,7 +181,8 @@ describe('Analytics API', () => {
     const { status, body } = await request(app, '/api/analytics/summary?range=24h');
     expect(status).toBe(200);
     expect(body.totalRequests).toBe(3);
-    expect(body.totalInputTokens).toBe(330);
+    // #652: failed attempts' estimated tokens are not counted.
+    expect(body.totalInputTokens).toBe(300);
     expect(body.totalOutputTokens).toBe(120);
     expect(body.successRate).toBe(66.7);
     // Lifetime counter is window-independent; sourced from settings, not buckets.
