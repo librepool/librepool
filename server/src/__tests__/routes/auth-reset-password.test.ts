@@ -131,6 +131,17 @@ describe('password reset by log code', () => {
     expect((await post(app, '/api/auth/login', { email: EMAIL, password: PASSWORD })).status).toBe(401);
   });
 
+  // The code alphabet is uppercase-only, so a lowercase or padded code typed
+  // from the server log is the same code (#650).
+  it('accepts a lowercase or whitespace-padded reset code', async () => {
+    await forgot(app);
+    const code = getResetCode() as string;
+    const res = await post(app, '/api/auth/reset-password', {
+      resetCode: `  ${code.toLowerCase()}\n`, newPassword: 'normalized-code-pw',
+    });
+    expect(res.status).toBe(200);
+  });
+
   it('signs the operator in and names the account, so a forgotten email is no dead end (#1477)', async () => {
     await forgot(app);
     const code = getResetCode() as string;

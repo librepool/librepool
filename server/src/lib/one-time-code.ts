@@ -50,8 +50,13 @@ export function createOneTimeCode(): OneTimeCode {
 
     matches(provided: unknown): boolean {
       if (!current || typeof provided !== 'string') return false;
+      // The alphabet is uppercase-only, so normalizing the input loses no
+      // entropy. Codes are read from a terminal log and typed by hand (or
+      // pasted with the log line's whitespace), so accept any case and trim
+      // surrounding whitespace (#650).
+      const normalized = provided.trim().toUpperCase();
       const a = Buffer.from(current);
-      const b = Buffer.from(provided);
+      const b = Buffer.from(normalized);
       if (a.length !== b.length) return false;
       return crypto.timingSafeEqual(a, b);
     },

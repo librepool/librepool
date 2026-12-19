@@ -91,6 +91,21 @@ describe('First-run setup code gate (FIX 1)', () => {
     expect(typeof body.token).toBe('string');
   });
 
+  // The alphabet is uppercase-only, so a hand-typed lowercase code or one
+  // pasted from `docker compose logs` with surrounding whitespace is the same
+  // code (#650).
+  it('accepts a lowercase setup code', async () => {
+    const code = getSetupCode() as string;
+    const { status } = await postSetup(appWithRemote('203.0.113.7'), { ...CREDS, setupCode: code.toLowerCase() });
+    expect(status).toBe(201);
+  });
+
+  it('accepts a whitespace-padded setup code', async () => {
+    const code = getSetupCode() as string;
+    const { status } = await postSetup(appWithRemote('203.0.113.7'), { ...CREDS, setupCode: `  ${code}\n` });
+    expect(status).toBe(201);
+  });
+
   // The documented reverse-proxy deployment (Caddy/nginx/Traefik on the same
   // host, docs/en/proxy/OVERVIEW.md) makes every request a loopback socket, so
   // the socket test alone said "local" for the entire internet and any visitor
