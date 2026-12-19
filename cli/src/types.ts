@@ -10,6 +10,9 @@ export interface CatalogModel {
    *  holds a few big-window models; sized to only on request. */
   max_context_window?: number | null;
   available?: boolean;
+  /** `librepool` marks a router-synthesized entry (auto, fusion, named
+   *  chains, Claude-family aliases) rather than a concrete catalog row. */
+  owned_by?: string;
 }
 
 /** `--context-window`: a token count, or `max` for the largest window the

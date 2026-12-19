@@ -63,8 +63,18 @@ export function parseContextWindow(value: string): ContextWindowChoice {
  * visible and reproducible. Unifying the two silently changes what
  * `librepool launch` runs.
  */
+// Router-synthesized entries are listed ahead of the catalog rows by
+// `GET /v1/models` (auto, fusion, Claude-family aliases, `auto:<chain>`), and
+// carry `owned_by: 'librepool'`; catalog rows carry the provider's platform.
+// Pinning any of them is not a concrete session model (#655): fusion in
+// particular fans every turn out to a panel + judge.
+function isRouterEntry(model: CatalogModel): boolean {
+  if (model.owned_by === 'librepool') return true;
+  return model.id === 'auto' || model.id === 'fusion' || model.id.startsWith('auto:');
+}
+
 export function defaultModelId(models: CatalogModel[]): string {
-  return models.find(model => model.id !== 'auto' && model.available !== false)?.id ?? 'auto';
+  return models.find(model => model.available !== false && !isRouterEntry(model))?.id ?? 'auto';
 }
 
 /**
