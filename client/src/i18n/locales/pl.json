@@ -324,6 +324,7 @@
     "egressTest": "Testuj trasę",
     "egressTestOk": "Połączono z dostawcą w {ms} ms",
     "egressTestFail": "Nie można połączyć z dostawcą: {reason}",
+    "egressTestHttpStatus": "HTTP {status}",
     "egressBadgeProxy": "Proxy",
     "egressAccordion": "Ustawienia proxy",
     "egressInheritShort": "Dziedzicz ({route})",

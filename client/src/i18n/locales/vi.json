@@ -324,6 +324,7 @@
     "egressTest": "Kiểm tra tuyến",
     "egressTestOk": "Đã kết nối nhà cung cấp trong {ms} ms",
     "egressTestFail": "Không thể kết nối nhà cung cấp: {reason}",
+    "egressTestHttpStatus": "HTTP {status}",
     "egressBadgeProxy": "Proxy",
     "egressAccordion": "Cài đặt proxy",
     "egressInheritShort": "Kế thừa ({route})",

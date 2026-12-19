@@ -324,6 +324,7 @@
     "egressTest": "សាកល្បងផ្លូវ",
     "egressTestOk": "បានទៅដល់អ្នកផ្តល់សេវាក្នុង {ms} ms",
     "egressTestFail": "មិនអាចទៅដល់អ្នកផ្តល់សេវាបានទេ: {reason}",
+    "egressTestHttpStatus": "HTTP {status}",
     "egressBadgeProxy": "ប្រូកស៊ី",
     "egressAccordion": "ការកំណត់ប្រូកស៊ី",
     "egressInheritShort": "ប្រើលំនាំដើម ({route})",

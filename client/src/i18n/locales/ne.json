@@ -324,6 +324,7 @@
     "egressTest": "मार्ग परीक्षण",
     "egressTestOk": "{ms} ms मा प्रदायकमा पुग्यो",
     "egressTestFail": "प्रदायकमा पुग्न सकिएन: {reason}",
+    "egressTestHttpStatus": "HTTP {status}",
     "egressBadgeProxy": "प्रोक्सी",
     "egressAccordion": "प्रोक्सी सेटिङ",
     "egressInheritShort": "पूर्वनिर्धारित ({route})",

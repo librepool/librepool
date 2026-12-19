@@ -324,6 +324,7 @@
     "egressTest": "Test rute",
     "egressTestOk": "Nåede udbyderen på {ms} ms",
     "egressTestFail": "Kunne ikke nå udbyderen: {reason}",
+    "egressTestHttpStatus": "HTTP {status}",
     "egressBadgeProxy": "Proxy",
     "egressAccordion": "Proxyindstillinger",
     "egressInheritShort": "Arv ({route})",

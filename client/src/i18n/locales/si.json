@@ -324,6 +324,7 @@
     "egressTest": "මාර්ගය පරීක්ෂා කරන්න",
     "egressTestOk": "සැපයුම්කරු වෙත {ms} ms කින් ළඟා විය",
     "egressTestFail": "සැපයුම්කරු වෙත ළඟා විය නොහැක: {reason}",
+    "egressTestHttpStatus": "HTTP {status}",
     "egressBadgeProxy": "ප්‍රොක්සි",
     "egressAccordion": "ප්‍රොක්සි සැකසුම්",
     "egressInheritShort": "උරුම කරන්න ({route})",

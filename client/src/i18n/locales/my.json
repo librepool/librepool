@@ -324,6 +324,7 @@
     "egressTest": "လမ်းကြောင်း စမ်းသပ်ရန်",
     "egressTestOk": "ပံ့ပိုးသူထံ {ms} ms တွင် ရောက်သည်",
     "egressTestFail": "ပံ့ပိုးသူထံ မရောက်နိုင်ပါ: {reason}",
+    "egressTestHttpStatus": "HTTP {status}",
     "egressBadgeProxy": "Proxy",
     "egressAccordion": "Proxy ဆက်တင်များ",
     "egressInheritShort": "မူရင်းအတိုင်း ({route})",

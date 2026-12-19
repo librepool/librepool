@@ -324,6 +324,7 @@
     "egressTest": "בדיקת נתיב",
     "egressTestOk": "הספק הושג תוך {ms} ms",
     "egressTestFail": "לא ניתן להגיע לספק: {reason}",
+    "egressTestHttpStatus": "HTTP {status}",
     "egressBadgeProxy": "פרוקסי",
     "egressAccordion": "הגדרות פרוקסי",
     "egressInheritShort": "ירושה ({route})",

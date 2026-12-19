@@ -324,6 +324,7 @@
     "egressTest": "Δοκιμή διαδρομής",
     "egressTestOk": "Ο πάροχος απάντησε σε {ms} ms",
     "egressTestFail": "Δεν ήταν δυνατή η σύνδεση με τον πάροχο: {reason}",
+    "egressTestHttpStatus": "HTTP {status}",
     "egressBadgeProxy": "Proxy",
     "egressAccordion": "Ρυθμίσεις διακομιστή μεσολάβησης",
     "egressInheritShort": "Προεπιλογή ({route})",

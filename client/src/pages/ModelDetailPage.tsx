@@ -734,7 +734,7 @@ function ProviderSettingsRow({
           // Treat it as a failure even if an older server still sent ok:true.
           const status = testRoute.data.status
           const failed = !testRoute.data.ok || (status != null && (status < 200 || status >= 300))
-          const reason = testRoute.data.error ?? (status != null ? `HTTP ${status}` : '')
+          const reason = testRoute.data.error ?? (status != null ? t('models.egressTestHttpStatus', { status: String(status) }) : '')
           return (
             <p className={`mt-1 text-xs ${failed ? 'text-destructive' : 'text-emerald-600 dark:text-emerald-400'}`}>
               {failed

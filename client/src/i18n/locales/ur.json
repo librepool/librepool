@@ -324,6 +324,7 @@
     "egressTest": "راستہ جانچیں",
     "egressTestOk": "فراہم کنندہ تک {ms} ms میں رسائی ہوئی",
     "egressTestFail": "فراہم کنندہ تک رسائی نہیں ہو سکی: {reason}",
+    "egressTestHttpStatus": "HTTP {status}",
     "egressBadgeProxy": "پراکسی",
     "egressAccordion": "پراکسی کی ترتیبات",
     "egressInheritShort": "ڈیفالٹ ({route})",

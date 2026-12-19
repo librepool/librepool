@@ -324,6 +324,7 @@
     "egressTest": "Rotayı test et",
     "egressTestOk": "Sağlayıcıya {ms} ms içinde ulaşıldı",
     "egressTestFail": "Sağlayıcıya ulaşılamadı: {reason}",
+    "egressTestHttpStatus": "HTTP {status}",
     "egressBadgeProxy": "Proxy",
     "egressAccordion": "Proxy ayarları",
     "egressInheritShort": "Devral ({route})",

@@ -324,6 +324,7 @@
     "egressTest": "మార్గాన్ని పరీక్షించు",
     "egressTestOk": "{ms} ms లో ప్రొవైడర్‌ను చేరుకుంది",
     "egressTestFail": "ప్రొవైడర్‌ను చేరుకోలేకపోయింది: {reason}",
+    "egressTestHttpStatus": "HTTP {status}",
     "egressBadgeProxy": "ప్రాక్సీ",
     "egressAccordion": "ప్రాక్సీ సెట్టింగ్‌లు",
     "egressInheritShort": "వారసత్వం ({route})",

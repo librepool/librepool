@@ -324,6 +324,7 @@
     "egressTest": "መንገዱን ሞክር",
     "egressTestOk": "አቅራቢውን በ{ms} ms ደረሰ",
     "egressTestFail": "አቅራቢውን መድረስ አልተቻለም: {reason}",
+    "egressTestHttpStatus": "HTTP {status}",
     "egressBadgeProxy": "ፕሮክሲ",
     "egressAccordion": "የፕሮክሲ ቅንብሮች",
     "egressInheritShort": "ነባሪ ({route})",

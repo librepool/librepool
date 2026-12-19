@@ -324,6 +324,7 @@
     "egressTest": "Tester la route",
     "egressTestOk": "Fournisseur atteint en {ms} ms",
     "egressTestFail": "Impossible d'atteindre le fournisseur : {reason}",
+    "egressTestHttpStatus": "HTTP {status}",
     "egressBadgeProxy": "Proxy",
     "egressAccordion": "Paramètres du proxy",
     "egressInheritShort": "Hériter ({route})",

@@ -324,6 +324,7 @@
     "egressTest": "Ṣe idanwo ipa ọna",
     "egressTestOk": "De ọdọ olupese ni {ms} ms",
     "egressTestFail": "Ko le de ọdọ olupese: {reason}",
+    "egressTestHttpStatus": "HTTP {status}",
     "egressBadgeProxy": "Aṣoju",
     "egressAccordion": "Eto aṣoju",
     "egressInheritShort": "Jogun ({route})",

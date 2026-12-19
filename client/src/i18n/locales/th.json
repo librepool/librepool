@@ -324,6 +324,7 @@
     "egressTest": "ทดสอบเส้นทาง",
     "egressTestOk": "เข้าถึงผู้ให้บริการได้ใน {ms} ms",
     "egressTestFail": "เข้าถึงผู้ให้บริการไม่ได้: {reason}",
+    "egressTestHttpStatus": "HTTP {status}",
     "egressBadgeProxy": "พร็อกซี",
     "egressAccordion": "การตั้งค่าพร็อกซี",
     "egressInheritShort": "สืบทอด ({route})",
