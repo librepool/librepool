@@ -74,7 +74,7 @@ describe('key check mutations invalidate fallback (#511)', () => {
     expect(check).toBeTruthy()
     await act(async () => { check!.click() })
     await flush()
-    const keys = spy.mock.calls.map(c => c[0]?.queryKey?.[0])
+    const keys = spy.mock.calls.map((c: unknown[]) => (c[0] as { queryKey?: unknown[] } | undefined)?.queryKey?.[0])
     expect(keys).toEqual(expect.arrayContaining(['fallback', 'keys', 'health']))
   })
 
@@ -86,7 +86,7 @@ describe('key check mutations invalidate fallback (#511)', () => {
     expect(resume).toBeTruthy()
     await act(async () => { resume!.click() })
     await flush()
-    const keys = spy.mock.calls.map(c => c[0]?.queryKey?.[0])
+    const keys = spy.mock.calls.map((c: unknown[]) => (c[0] as { queryKey?: unknown[] } | undefined)?.queryKey?.[0])
     expect(keys).toEqual(expect.arrayContaining(['fallback', 'keys', 'health']))
   })
 })
