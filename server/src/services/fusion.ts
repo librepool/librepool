@@ -10,9 +10,9 @@ import {
   learnLimitFromError, learnContextWindowFromError,
 } from './ratelimit.js';
 import { logRequest } from '../lib/request-log.js';
-import { applyCooldownForError } from '../lib/fallback-loop.js';
+import { applyCooldownForError, newFallbackState, recordAuthFailure } from '../lib/fallback-loop.js';
 import {
-  isRetryableError, isRateLimitSignal, isPaymentRequiredError,
+  isRetryableError, isRateLimitSignal, isPaymentRequiredError, isKeyAuthError,
   isModelNotFoundError, isModelAccessForbiddenError, isKeyScopedFailure,
   isContextTooLargeError, isDailyQuotaExhaustedError, isClientAbortError,
 } from '../lib/error-classify.js';
@@ -357,6 +357,10 @@ function addUsage(a: TokenUsage, b: TokenUsage | undefined): TokenUsage {
   };
 }
 
+type FusionRouteSelector = (
+  skipKeys: Set<string>, skipModels: Set<number>, authRetryModelId?: number,
+) => RouteResult | null;
+
 /**
  * Run one model call with retry across keys/models, doing the same accounting
  * (request counts, token usage, success/penalty, cooldowns, request log) the
@@ -367,7 +371,7 @@ function addUsage(a: TokenUsage, b: TokenUsage | undefined): TokenUsage {
 // Exported for the attribution regression test: the panel/judge retry path is
 // the fusion mirror of lib/fallback-loop.ts's recordRetryableFailure.
 export async function runModelCall(
-  getRoute: (skipKeys: Set<string>, skipModels: Set<number>) => RouteResult | null,
+  getRoute: FusionRouteSelector,
   messages: ChatMessage[],
   options: CompletionOptions,
   estimatedTokens: number,
@@ -380,8 +384,9 @@ export async function runModelCall(
   // instead of ending the call (the judge must never sink the request).
   judge?: JudgeLimits,
 ): Promise<CallOutcome> {
-  const skipKeys = new Set<string>();
-  const skipModels = new Set<number>();
+  const state = newFallbackState();
+  const { skipKeys, skipModels } = state;
+  let authRetryModelId: number | undefined;
   let lastError: string | undefined;
   let failure: CallFailure | undefined;
 
@@ -396,7 +401,8 @@ export async function runModelCall(
     }
     let route: RouteResult | null;
     try {
-      route = getRoute(skipKeys, skipModels);
+      route = getRoute(skipKeys, skipModels, authRetryModelId);
+      authRetryModelId = undefined;
     } catch (err: any) {
       // routeRequest throws when the whole chain is exhausted (judge path).
       lastError = sanitizeProviderErrorMessage(err?.message);
@@ -468,6 +474,11 @@ export async function runModelCall(
       lastError = safe;
       failure = mergeCallFailure(failure, classifyCallFailure(err));
 
+      if (isKeyAuthError(err)) {
+        recordAuthFailure(route, state);
+        authRetryModelId = route.modelDbId;
+        continue;
+      }
       if (isContextTooLargeError(err)) {
         noteContextTooLarge(route, err, skipModels);
         continue;
@@ -491,7 +502,7 @@ export async function runModelCall(
         if (attribution !== 'provider_moment' && !isKeyScopedFailure(err)) recordRateLimitHit(route.modelDbId);
         continue;
       }
-      // Non-retryable (auth, validation): this slot is done. The judge tries
+      // Non-retryable validation error: this slot is done. The judge tries
       // another model instead, still within its attempt and time budget.
       if (judge) {
         skipModels.add(route.modelDbId);
@@ -531,7 +542,7 @@ export async function runModelCall(
  * keeps its partial answer.
  */
 async function runJudgeStreaming(
-  getRoute: (skipKeys: Set<string>, skipModels: Set<number>) => RouteResult | null,
+  getRoute: FusionRouteSelector,
   messages: ChatMessage[],
   options: CompletionOptions,
   estimatedTokens: number,
@@ -539,8 +550,9 @@ async function runJudgeStreaming(
   cb: { onStart?: (r: { platform: string; model: string }) => void; onDelta?: (t: string) => void },
   limits: JudgeLimits,
 ): Promise<CallOutcome> {
-  const skipKeys = new Set<string>();
-  const skipModels = new Set<number>();
+  const state = newFallbackState();
+  const { skipKeys, skipModels } = state;
+  let authRetryModelId: number | undefined;
   let lastError: string | undefined;
 
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
@@ -550,7 +562,13 @@ async function runJudgeStreaming(
       break;
     }
     let route: RouteResult | null;
-    try { route = getRoute(skipKeys, skipModels); } catch (err: any) { lastError = sanitizeProviderErrorMessage(err?.message); break; }
+    try {
+      route = getRoute(skipKeys, skipModels, authRetryModelId);
+      authRetryModelId = undefined;
+    } catch (err: any) {
+      lastError = sanitizeProviderErrorMessage(err?.message);
+      break;
+    }
     if (!route) break;
     // A route ruled out for this request is never retried (see runModelCall).
     if (skipModels.has(route.modelDbId)) {
@@ -613,6 +631,16 @@ async function runJudgeStreaming(
       const attribution = failureAttributionFor(err);
       logRequest(route.platform, route.modelId, route.keyId, 'error', 0, 0, Date.now() - startedAt, safe, null, FUSION_TAG, null, 'http', attribution);
       lastError = safe;
+      // A late key rejection still needs a cooldown and revalidation, but
+      // it can only trigger another attempt before the first visible text.
+      const clientAborted = isClientAbortError(err);
+      if (!clientAborted && isKeyAuthError(err)) {
+        recordAuthFailure(route, state);
+        if (!started) {
+          authRetryModelId = route.modelDbId;
+          continue;
+        }
+      }
       // Already streamed bytes — can't fail over without duplicating output.
       // Keep whatever the client already received.
       if (started) {
@@ -622,7 +650,7 @@ async function runJudgeStreaming(
         }
         break;
       }
-      if (isClientAbortError(err)) break;
+      if (clientAborted) break;
       // Too slow for this request: the next attempt moves to another model.
       if (guard.timedOut) skipModels.add(route.modelDbId);
       if (isContextTooLargeError(err)) {
@@ -1092,13 +1120,12 @@ export async function runFusion(params: {
       : options;
 
     // The judge walks the normal fallback chain. A pinned judge (`judge` in
-    // the config) goes first, once: if it fails for any reason (timeout,
-    // error, no free key, empty answer) the chain takes over without it, so a
-    // dead or slow pinned judge never costs the synthesis.
+    // the config) goes first. Only a rejected key lets it try a sibling:
+    // a slow or failing model must still give way to the chain immediately.
     const pinnedJudge = config.judge ? resolveFusionCandidate(config.judge) : null;
     let pinnedJudgeTried = false;
-    const getJudgeRoute = (skipKeys: Set<string>, skipModels: Set<number>): RouteResult | null => {
-      if (pinnedJudge && !pinnedJudgeTried) {
+    const getJudgeRoute: FusionRouteSelector = (skipKeys, skipModels, authRetryModelId) => {
+      if (pinnedJudge && (!pinnedJudgeTried || authRetryModelId === pinnedJudge.modelDbId)) {
         pinnedJudgeTried = true;
         const pinned = routePinnedModel(pinnedJudge.modelDbId, judgeEstimate, skipKeys);
         if (pinned) return pinned;
