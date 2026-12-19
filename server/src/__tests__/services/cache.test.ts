@@ -210,6 +210,18 @@ describe('response cache', () => {
         .toBe(base);
     });
 
+    it('changes when stream_options.include_usage changes (#667)', () => {
+      const messages = [msg('user', 'hello')];
+      const base = computeCacheKey({ callerScope: 'unified', model: 'auto', messages });
+      const withUsage = computeCacheKey({
+        callerScope: 'unified', model: 'auto', messages, stream_options: { include_usage: true },
+      });
+      expect(withUsage).not.toBe(base);
+      expect(computeCacheKey({
+        callerScope: 'unified', model: 'auto', messages, stream_options: { include_usage: true },
+      })).toBe(withUsage);
+    });
+
     it('changes with the reasoning effort or thinking budget, and only when sent (#2028)', () => {
       const messages = [msg('user', 'think about it')];
       const base = computeCacheKey({ callerScope: 'unified', model: 'gemini-2.5-flash', messages });

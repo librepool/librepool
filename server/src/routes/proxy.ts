@@ -2463,6 +2463,7 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
         // never collide.
         reasoning_effort: samplingParams.reasoning_effort ?? undefined,
         thinking_budget: samplingParams.thinking_budget ?? undefined,
+        stream_options: parsed.data.stream_options,
         compression: compressionResult.cacheKey,
       })
     : null;
