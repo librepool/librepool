@@ -592,18 +592,63 @@ export abstract class BaseProvider {
     // First-byte grace, stall watchdog and the fallback silent-window watch
     // (#1960), shared with the adapters that parse their own frames.
     const read = this.watchedStreamRead(reader, chatTimeoutMs, inactivityTimeoutMs);
-    const parseLine = (line: string): ChatCompletionChunk | 'done' | null => {
-      const trimmed = line.trim();
-      if (!trimmed || !trimmed.startsWith('data:')) return null;
-      const data = trimmed.slice(5).replace(/^ /, '');
+    // SSE event framing (#646): data: lines are concatenated with '\n' and
+    // dispatched when a blank line ends the event (or at EOF). A malformed
+    // event is skipped, exactly like a single malformed data: line was before.
+    let dataLines: string[] = [];
+    const parseData = (data: string): ChatCompletionChunk | 'done' | null => {
       if (data === '[DONE]') return 'done';
       try {
         const chunk = JSON.parse(data) as ChatCompletionChunk;
         if (chunk.choices?.some(c => c.finish_reason != null)) sawFinishReason = true;
         return chunk;
       } catch {
-        return null; // Skip malformed chunks
+        return null;
       }
+    };
+    const eventCandidates = (lines: string[]): string[] => {
+      const candidates = [lines.join('\n')];
+      if (lines.length > 1) candidates.push(lines.join(''));
+      return candidates;
+    };
+    // A buffered event that already decodes (or is [DONE]) can be flushed as
+    // soon as the next data: line arrives, so upstreams that never emit the
+    // blank-line separator still stream incrementally instead of buffering
+    // the whole response until EOF (#706).
+    const eventComplete = (lines: string[]): boolean =>
+      eventCandidates(lines).some(raw => raw === '[DONE]' || parseData(raw) !== null);
+    const flushEvent = (): Array<ChatCompletionChunk | 'done'> => {
+      if (dataLines.length === 0) return [];
+      const lines = dataLines;
+      dataLines = [];
+      for (const data of eventCandidates(lines)) {
+        const parsed = parseData(data);
+        if (parsed !== null) return [parsed];
+      }
+      // Fallback for upstreams that emit consecutive data: frames with no
+      // blank-line separator (the previous per-line parser handled these):
+      // parse each buffered line individually, preserving order.
+      const out: Array<ChatCompletionChunk | 'done'> = [];
+      for (const data of lines) {
+        const parsed = parseData(data);
+        if (parsed === null) continue;
+        out.push(parsed);
+        if (parsed === 'done') break;
+      }
+      return out;
+    };
+    const consumeLine = (line: string): Array<ChatCompletionChunk | 'done'> => {
+      if (line === '') return flushEvent();
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith(':')) return [];
+      if (trimmed.startsWith('data:')) {
+        const data = trimmed.slice(5).replace(/^ /, '');
+        const out = dataLines.length > 0 && eventComplete(dataLines) ? flushEvent() : [];
+        if (out.includes('done')) return out;
+        dataLines.push(data);
+        return out;
+      }
+      return [];
     };
 
     try {
@@ -615,9 +660,10 @@ export abstract class BaseProvider {
         const lines = buffer.split(/\r\n|\r|\n/);
         buffer = lines.pop() ?? '';
         for (const line of lines) {
-          const parsed = parseLine(line);
-          if (parsed === 'done') return;
-          if (parsed) yield parsed;
+          for (const parsed of consumeLine(line)) {
+            if (parsed === 'done') return;
+            yield parsed;
+          }
         }
       }
       // SSE permits a final event with no trailing newline; process it (and
@@ -625,10 +671,15 @@ export abstract class BaseProvider {
       buffer += decoder.decode();
       if (buffer) {
         for (const line of buffer.split(/\r\n|\r|\n/)) {
-          const parsed = parseLine(line);
-          if (parsed === 'done') return;
-          if (parsed) yield parsed;
+          for (const parsed of consumeLine(line)) {
+            if (parsed === 'done') return;
+            yield parsed;
+          }
         }
+      }
+      for (const parsed of flushEvent()) {
+        if (parsed === 'done') return;
+        yield parsed;
       }
     } finally {
       reader.cancel().catch(() => { /* upstream already gone */ });

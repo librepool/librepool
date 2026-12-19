@@ -895,6 +895,42 @@ describe('GoogleProvider', () => {
     expect(chunks[chunks.length - 1].choices[0].finish_reason).toBe('stop');
   });
 
+  it('streams an event whose JSON is split across multiple data: lines (#646)', async () => {
+    const first = '{"candidates":[{"content":{"parts":[{"text":"Hel"}]}}]}';
+    const second = '{"candidates":[{"content":{"parts":[]},"finishReason":"STOP"}]}';
+    const splitField = second.indexOf(',"finishReason"') + 1;
+    vi.spyOn(global, 'fetch').mockResolvedValueOnce(sseResponse([
+      `data: ${first.slice(0, 20)}\ndata: ${first.slice(20)}\n\n`,
+      `data: ${second.slice(0, splitField)}\ndata: ${second.slice(splitField)}\n\n`,
+    ]));
+
+    const chunks = await collect(provider.streamChatCompletion(
+      'test-key',
+      [{ role: 'user', content: 'Hi' }],
+      'gemini-2.5-pro',
+    ));
+
+    expect(chunks.map(c => c.choices[0].delta.content ?? '').join('')).toBe('Hel');
+    expect(chunks[chunks.length - 1].choices[0].finish_reason).toBe('stop');
+  });
+
+  it('streams consecutive data: frames with no blank-line separator (#706)', async () => {
+    const first = '{"candidates":[{"content":{"parts":[{"text":"Hel"}]}}]}';
+    const second = '{"candidates":[{"content":{"parts":[]},"finishReason":"STOP"}]}';
+    vi.spyOn(global, 'fetch').mockResolvedValueOnce(sseResponse([
+      `data: ${first}\ndata: ${second}\ndata: [DONE]\n`,
+    ]));
+
+    const chunks = await collect(provider.streamChatCompletion(
+      'test-key',
+      [{ role: 'user', content: 'Hi' }],
+      'gemini-2.5-pro',
+    ));
+
+    expect(chunks.map(c => c.choices[0].delta.content ?? '').join('')).toBe('Hel');
+    expect(chunks[chunks.length - 1].choices[0].finish_reason).toBe('stop');
+  });
+
   // An abrupt EOF — no `[DONE]`, no `finishReason` — is a truncated generation,
   // not a completion (providers/base.ts:392-397). This adapter used to
   // synthesize `finish_reason: 'stop'` for it, so the client was told a

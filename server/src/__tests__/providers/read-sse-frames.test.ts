@@ -128,6 +128,77 @@ describe('readSseFrames data: prefix (issue #1087)', () => {
     expect(chunks.some(c => c.choices?.[0]?.finish_reason === 'stop')).toBe(true);
   });
 
+  it('parses a content event whose JSON is split across multiple data: lines (#646)', async () => {
+    const splitAt = CONTENT_CHUNK.indexOf(',"choices"') + 1;
+    const body = `data: ${CONTENT_CHUNK.slice(0, splitAt)}\ndata: ${CONTENT_CHUNK.slice(splitAt)}\n\ndata: ${FINISH_CHUNK}\n\ndata: [DONE]\n\n`;
+    const provider = makeProvider();
+    vi.spyOn(global, 'fetch').mockResolvedValue(sseResponse(body));
+
+    const chunks = await collect(provider.streamChatCompletion('k', MESSAGES, 'm'));
+    expect(chunks.map(c => c.choices?.[0]?.delta?.content ?? '')).toContain('hello');
+    expect(chunks.some(c => c.choices?.[0]?.finish_reason === 'stop')).toBe(true);
+  });
+
+  it('parses a finish event split across multiple data: lines instead of treating it as truncated (#646)', async () => {
+    const splitAt = FINISH_CHUNK.indexOf(',"choices"') + 1;
+    const body = `data: ${CONTENT_CHUNK}\n\ndata: ${FINISH_CHUNK.slice(0, splitAt)}\ndata: ${FINISH_CHUNK.slice(splitAt)}\n\ndata: [DONE]\n\n`;
+    const provider = makeProvider();
+    vi.spyOn(global, 'fetch').mockResolvedValue(sseResponse(body));
+
+    const chunks = await collect(provider.streamChatCompletion('k', MESSAGES, 'm'));
+    expect(chunks.map(c => c.choices?.[0]?.delta?.content ?? '')).toContain('hello');
+    expect(chunks.some(c => c.choices?.[0]?.finish_reason === 'stop')).toBe(true);
+  });
+
+  it('accepts an upstream that hard-wraps a JSON payload mid-token (#646)', async () => {
+    const body = `data: ${CONTENT_CHUNK.slice(0, 40)}\ndata: ${CONTENT_CHUNK.slice(40)}\n\ndata: ${FINISH_CHUNK}\n\ndata: [DONE]\n\n`;
+    const provider = makeProvider();
+    vi.spyOn(global, 'fetch').mockResolvedValue(sseResponse(body));
+
+    const chunks = await collect(provider.streamChatCompletion('k', MESSAGES, 'm'));
+    expect(chunks.map(c => c.choices?.[0]?.delta?.content ?? '')).toContain('hello');
+  });
+
+  it('parses consecutive data: frames with no blank-line separator (#706)', async () => {
+    const body = `data: ${CONTENT_CHUNK}\ndata: ${FINISH_CHUNK}\ndata: [DONE]\n`;
+    const provider = makeProvider();
+    vi.spyOn(global, 'fetch').mockResolvedValue(sseResponse(body));
+
+    const chunks = await collect(provider.streamChatCompletion('k', MESSAGES, 'm'));
+    expect(chunks.map(c => c.choices?.[0]?.delta?.content ?? '')).toContain('hello');
+    expect(chunks.some(c => c.choices?.[0]?.finish_reason === 'stop')).toBe(true);
+  });
+
+  it('yields a complete frame before the stream ends when the next data: line arrives (#706)', async () => {
+    const enc = new TextEncoder();
+    let controllerRef: ReadableStreamDefaultController<Uint8Array> | null = null;
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controllerRef = controller;
+        controller.enqueue(enc.encode(`data: ${CONTENT_CHUNK}\ndata: \n`));
+      },
+    });
+    const provider = makeProvider();
+    vi.spyOn(global, 'fetch').mockResolvedValue(new Response(stream, {
+      status: 200,
+      headers: { 'content-type': 'text/event-stream' },
+    }));
+
+    const gen = provider.streamChatCompletion('k', MESSAGES, 'm');
+    const iterator = gen[Symbol.asyncIterator]();
+    try {
+      const first = await Promise.race([
+        iterator.next(),
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('timed out waiting for first frame')), 500)),
+      ]);
+      expect(first.done).toBe(false);
+      expect(first.value.choices?.[0]?.delta?.content).toBe('hello');
+    } finally {
+      controllerRef?.close();
+      await iterator.return?.();
+    }
+  });
+
   it('throws when the stream ends without [DONE] or finish_reason', async () => {
     const body = `data: ${CONTENT_CHUNK}\n\n`;
     const provider = makeProvider();
