@@ -176,6 +176,8 @@ export interface StripePortalSessionLike {
 
 export interface StripeEventLike {
   type: string;
+  /** Event creation time in Unix seconds (StripeEvent.created). */
+  created?: number;
   data: { object: unknown };
 }
 
@@ -465,12 +467,18 @@ function handleSubscriptionUpdated(
     console.error('[catalog] stripe webhook: customer.subscription.updated without a subscription id; ignoring.');
     return { status: 200, body: { received: true, ignored: 'customer.subscription.updated without subscription id' } };
   }
-  const patch: { status?: LicenseStatusValue; cancelAtPeriodEnd?: boolean; expiresAt?: string } = {
+  const patch: {
+    status?: LicenseStatusValue;
+    cancelAtPeriodEnd?: boolean;
+    expiresAt?: string;
+    eventCreated?: number;
+  } = {
     status: mapSubscriptionStatus(asString(sub.status)),
   };
   if (typeof sub.cancel_at_period_end === 'boolean') patch.cancelAtPeriodEnd = sub.cancel_at_period_end;
   const periodEnd = eventPeriodEnd(sub);
   if (periodEnd !== null) patch.expiresAt = new Date(periodEnd * 1000).toISOString();
+  if (typeof event.created === 'number') patch.eventCreated = event.created;
   const ok = store.updateBySubscription(subscriptionId, patch);
   if (!ok) {
     // Diagnostic only: findByStripeCustomerId returns the customer's most
@@ -493,7 +501,10 @@ function handleSubscriptionDeleted(
     console.error('[catalog] stripe webhook: customer.subscription.deleted without a subscription id; ignoring.');
     return { status: 200, body: { received: true, ignored: 'customer.subscription.deleted without subscription id' } };
   }
-  const ok = store.updateBySubscription(subscriptionId, { status: 'canceled' });
+  const ok = store.updateBySubscription(subscriptionId, {
+    status: 'canceled',
+    ...(typeof event.created === 'number' ? { eventCreated: event.created } : {}),
+  });
   if (!ok) {
     console.warn(`[catalog] stripe webhook: customer.subscription.deleted for unknown subscription ${subscriptionId}; nothing updated.`);
   }
