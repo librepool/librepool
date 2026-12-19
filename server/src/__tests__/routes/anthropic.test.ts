@@ -489,6 +489,88 @@ describe('Anthropic-compatible /v1/messages', () => {
     expect(body.error.type).toBe('invalid_request_error');
   });
 
+  it('rejects an empty user content array with 400 and dispatches nothing (#665)', async () => {
+    const upstreamCalls: string[] = [];
+    const origFetch = global.fetch;
+    vi.spyOn(global, 'fetch').mockImplementation(async (url, init) => {
+      const urlStr = String(url);
+      if (urlStr.includes('api.groq.com')) upstreamCalls.push(urlStr);
+      return origFetch(url as any, init);
+    });
+
+    const { status, body } = await request(app, '/v1/messages', {
+      model: 'groq/compound', max_tokens: 32,
+      messages: [{ role: 'user', content: [] }],
+    }, anthropicHeaders());
+
+    expect(status).toBe(400);
+    expect(body).toMatchObject({ type: 'error', error: { type: 'invalid_request_error' } });
+    expect(body.error.message).toContain('messages must contain at least one non-empty message');
+    expect(upstreamCalls).toEqual([]);
+    const db = getDb();
+    expect(db.prepare('SELECT COUNT(*) c FROM requests').get()).toMatchObject({ c: 0 });
+    expect(db.prepare('SELECT COUNT(*) c FROM request_attempts').get()).toMatchObject({ c: 0 });
+  });
+
+  it('rejects a thinking-only user message with 400 and dispatches nothing (#665)', async () => {
+    const upstreamCalls: string[] = [];
+    const origFetch = global.fetch;
+    vi.spyOn(global, 'fetch').mockImplementation(async (url, init) => {
+      const urlStr = String(url);
+      if (urlStr.includes('api.groq.com')) upstreamCalls.push(urlStr);
+      return origFetch(url as any, init);
+    });
+
+    const { status, body } = await request(app, '/v1/messages', {
+      model: 'groq/compound', max_tokens: 32,
+      messages: [{ role: 'user', content: [{ type: 'thinking', thinking: 'hidden' }] }],
+    }, anthropicHeaders());
+
+    expect(status).toBe(400);
+    expect(body).toMatchObject({ type: 'error', error: { type: 'invalid_request_error' } });
+    expect(body.error.message).toContain('messages must contain at least one non-empty message');
+    expect(upstreamCalls).toEqual([]);
+    const db = getDb();
+    expect(db.prepare('SELECT COUNT(*) c FROM requests').get()).toMatchObject({ c: 0 });
+    expect(db.prepare('SELECT COUNT(*) c FROM request_attempts').get()).toMatchObject({ c: 0 });
+  });
+
+  it('skips an empty assistant turn and still routes the valid user turn (#665)', async () => {
+    const captured = mockJson(textCompletion('ok'));
+    const { status } = await request(app, '/v1/messages', {
+      model: 'claude-sonnet-4-5', max_tokens: 32,
+      messages: [
+        { role: 'user', content: 'first' },
+        { role: 'assistant', content: [] },
+        { role: 'assistant', content: [{ type: 'thinking', thinking: 'hidden' }] },
+        { role: 'user', content: 'second' },
+      ],
+    }, anthropicHeaders());
+
+    expect(status).toBe(200);
+    expect(captured.body.messages).toEqual([
+      { role: 'user', content: 'first' },
+      { role: 'user', content: 'second' },
+    ]);
+  });
+
+  it('skips stray tool_result blocks with no preceding assistant tool_calls (#665)', async () => {
+    const captured = mockJson(textCompletion('ok'));
+    const { status } = await request(app, '/v1/messages', {
+      model: 'claude-sonnet-4-5', max_tokens: 32,
+      messages: [{
+        role: 'user',
+        content: [
+          { type: 'tool_result', tool_use_id: 'toolu_orphan', content: 'orphan result' },
+          { type: 'text', text: 'hello' },
+        ],
+      }],
+    }, anthropicHeaders());
+
+    expect(status).toBe(200);
+    expect(captured.body.messages).toEqual([{ role: 'user', content: 'hello' }]);
+  });
+
   it('accepts a system role inlined in the messages array (does not 400; folds into system)', async () => {
     const captured = mockJson(textCompletion('ok'));
     const { status } = await request(app, '/v1/messages', {

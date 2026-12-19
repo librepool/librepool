@@ -418,14 +418,18 @@ function convertRequest(input: AnthropicRequest): ConvertedRequest {
     }
 
     if (typeof message.content === 'string') {
-      messages.push({ role: message.role, content: message.content });
+      // Keep an explicit empty assistant string (client prefill), but drop an
+      // empty user string — it carries nothing to send upstream.
+      if (message.content.length > 0 || message.role === 'assistant') {
+        messages.push({ role: message.role, content: message.content });
+      }
       continue;
     }
 
     const textParts: string[] = [];
     const imageBlocks: ChatContentBlock[] = [];
     const toolCalls: ChatToolCall[] = [];
-    const toolResults: ChatMessage[] = [];
+    const toolResults: Array<{ message: ChatMessage; images: ChatContentBlock[] }> = [];
 
     for (const block of message.content) {
       const type = (block as any).type;
@@ -460,11 +464,13 @@ function convertRequest(input: AnthropicRequest): ConvertedRequest {
           resultText = resultText ? `${resultText}\n${text}` : text;
         }
         toolResults.push({
-          role: 'tool',
-          tool_call_id: String((block as any).tool_use_id ?? ''),
-          content: resultText || (images.length > 0 ? 'Image attached in the next message.' : ''),
+          message: {
+            role: 'tool',
+            tool_call_id: String((block as any).tool_use_id ?? ''),
+            content: resultText || (images.length > 0 ? 'Image attached in the next message.' : ''),
+          },
+          images,
         });
-        if (images.length > 0) { imageBlocks.push(...images); hasImage = true; }
       } else if (type === 'server_tool_use') {
         // A replayed web search (ours, or real Anthropic's): the routed model
         // has no server tool, so the search and its results come back as text.
@@ -486,16 +492,38 @@ function convertRequest(input: AnthropicRequest): ConvertedRequest {
     const text = textParts.join('\n');
 
     if (message.role === 'assistant') {
-      messages.push({
-        role: 'assistant',
-        content: text.length > 0 ? text : null,
-        ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
-      });
+      // Drop an assistant turn that converts to nothing (content: [] or only
+      // blocks the converter drops); a null-content assistant turn without
+      // tool_calls is rejected by strict upstreams.
+      if (toolCalls.length > 0) {
+        messages.push({
+          role: 'assistant',
+          content: text.length > 0 ? text : null,
+          tool_calls: toolCalls,
+        });
+      } else if (text.length > 0) {
+        messages.push({ role: 'assistant', content: text });
+      }
     } else {
       // User turn. Anthropic carries tool results inside a user message; split
       // them into the `tool` messages OpenAI expects (which must directly
       // follow the assistant's tool_calls), then any fresh user text/images.
-      messages.push(...toolResults);
+      // Skip stray tool results with no preceding assistant tool_call to pair
+      // with, and drop the turn when nothing survives conversion.
+      const prior = messages[messages.length - 1];
+      const pendingToolCallIds = new Set(
+        prior?.role === 'assistant' && prior.tool_calls
+          ? prior.tool_calls.map(call => call.id)
+          : [],
+      );
+      for (const result of toolResults) {
+        if (!pendingToolCallIds.has(String(result.message.tool_call_id))) continue;
+        messages.push(result.message);
+        if (result.images.length > 0) {
+          imageBlocks.push(...result.images);
+          hasImage = true;
+        }
+      }
       if (imageBlocks.length > 0) {
         const blocks: ChatContentBlock[] = [];
         if (text.length > 0) blocks.push({ type: 'text', text });
@@ -639,6 +667,10 @@ export async function handleMessages(req: Request, res: Response): Promise<void>
     const message = documentRejectionMessage(converted.documentRejections);
     console.warn(`[anthropic] 400 unsupported document block: ${converted.documentRejections.join('; ')}`);
     sendError(res, 400, 'invalid_request_error', message);
+    return;
+  }
+  if (!converted.messages.some(message => message.role !== 'system')) {
+    sendError(res, 400, 'invalid_request_error', 'messages must contain at least one non-empty message');
     return;
   }
   let { messages } = converted;
