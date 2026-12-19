@@ -52,6 +52,46 @@ describe('POST /v1/responses (#96)', () => {
     expect((await post(app, '/v1/responses', { model: 'auto' }, key)).status).toBe(400);
   });
 
+  // #662: an empty input converted to `messages: []` and was dispatched
+  // upstream, where the provider's 400 came back as "All routed providers
+  // rejected the request". Reject it ourselves before any routing.
+  it('rejects an empty input array with our own 400 and no routing', async () => {
+    mockRouteRequest.mockClear();
+    const { status, text } = await post(app, '/v1/responses', { model: 'auto', input: [] }, key);
+    expect(status).toBe(400);
+    const body = JSON.parse(text);
+    expect(body.error.type).toBe('invalid_request_error');
+    expect(body.error.message).toContain('input');
+    expect(mockRouteRequest).not.toHaveBeenCalled();
+  });
+
+  it('rejects an empty string input with our own 400 and no routing', async () => {
+    mockRouteRequest.mockClear();
+    const { status, text } = await post(app, '/v1/responses', { model: 'auto', input: '' }, key);
+    expect(status).toBe(400);
+    expect(JSON.parse(text).error.type).toBe('invalid_request_error');
+    expect(mockRouteRequest).not.toHaveBeenCalled();
+  });
+
+  it('still dispatches instructions with an empty input array as a system-only transcript', async () => {
+    mockRouteRequest.mockClear();
+    let seenMessages: unknown;
+    mockRouteRequest.mockReturnValue(fakeRoute({
+      async chatCompletion(_apiKey: string, messages: unknown) {
+        seenMessages = messages;
+        return {
+          id: 'c', object: 'chat.completion', created: 0, model: 'fake-model',
+          choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }],
+          usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+        };
+      },
+      async *streamChatCompletion() { /* unused */ },
+    }));
+    const { status } = await post(app, '/v1/responses', { model: 'auto', instructions: 'Be brief', input: [] }, key);
+    expect(status).toBe(200);
+    expect(seenMessages).toEqual([{ role: 'system', content: 'Be brief' }]);
+  });
+
   it('accepts Codex additional_tools metadata items', async () => {
     mockRouteRequest.mockClear();
     mockRouteRequest.mockReturnValue(fakeRoute({
