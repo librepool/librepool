@@ -128,14 +128,15 @@ function executionStatusFor(modelDbIds: number[], available: number): 'ready' | 
   if (available !== 1) {
     // #639: an enabled key that the router refuses (invalid/error status)
     // is a dead key, not a missing one — the model is exhausted, not needsKey.
+    if (modelDbIds.length === 0) return 'needsKey';
     const db = getDb();
-    const hasEnabledKey = modelDbIds.some((id) => db.prepare(`
+    const hasEnabledKey = !!db.prepare(`
       SELECT 1 FROM api_keys k
-      JOIN models m ON m.id = ?
+      JOIN models m ON m.id IN (${modelDbIds.map(() => '?').join(', ')})
       WHERE k.platform = m.platform AND k.enabled = 1
         AND (m.key_id IS NULL OR k.id = m.key_id)
       LIMIT 1
-    `).get(id));
+    `).get(...modelDbIds);
     return hasEnabledKey ? 'exhausted' : 'needsKey';
   }
   return modelDbIds.some(id => hasUsableKeyForModel(id)) ? 'ready' : 'exhausted';
