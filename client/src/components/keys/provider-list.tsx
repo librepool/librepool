@@ -196,9 +196,7 @@ export function ProviderList({ onAddKey }: { onAddKey: (platform?: Platform) => 
         body: JSON.stringify({ keyId }),
       }),
     onSuccess: (data) => {
-      for (const key of ['keys', 'health', 'fallback', 'search-engines', 'search-status']) {
-        queryClient.invalidateQueries({ queryKey: [key] })
-      }
+      invalidateKeyQueries(queryClient)
       queryClient.invalidateQueries({ queryKey: ['fallback', 'routing'] })
       const capability = (value: boolean | undefined) =>
         value === undefined ? t('keys.probeCapUnknown') : value ? t('keys.probeCapYes') : t('keys.probeCapNo')
@@ -223,10 +221,7 @@ export function ProviderList({ onAddKey }: { onAddKey: (platform?: Platform) => 
         body: JSON.stringify(group === undefined ? { enabled } : { enabled, group }),
       }),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['keys'] })
-      invalidateSearchQueries(queryClient)
-      queryClient.invalidateQueries({ queryKey: ['health'] })
-      queryClient.invalidateQueries({ queryKey: ['fallback'] })
+      invalidateKeyQueries(queryClient)
     },
   })
 
@@ -235,10 +230,7 @@ export function ProviderList({ onAddKey }: { onAddKey: (platform?: Platform) => 
     mutationFn: ({ id, enabled }: { id: number; enabled: boolean }) =>
       apiFetch(`/api/keys/${id}`, { method: 'PATCH', body: JSON.stringify({ enabled }) }),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['keys'] })
-      invalidateSearchQueries(queryClient)
-      queryClient.invalidateQueries({ queryKey: ['health'] })
-      queryClient.invalidateQueries({ queryKey: ['fallback'] })
+      invalidateKeyQueries(queryClient)
     },
   })
 
