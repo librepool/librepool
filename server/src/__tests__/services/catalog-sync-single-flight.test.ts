@@ -161,6 +161,17 @@ describe('syncCatalog single-flight (#671)', () => {
     expect(getSetting('catalog_applied_version')).toBe('2099.01.10');
   });
 
+  it('treats missing version components as zero (1.0 == 1.0.0)', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      if (!String(input).includes('/v1/latest')) return new Response('{}', { status: 404 });
+      return signed(catalog('2099.1', 'live'));
+    }));
+    setSetting('catalog_applied_version', '2099.1.0');
+    setSetting('catalog_applied_tier', 'live');
+    const same = await syncCatalog(true);
+    expect(same).toMatchObject({ ok: true, action: 'up_to_date', version: '2099.1' });
+  });
+
   it('queues a fresh follow-up for a force caller arriving during the queued pass', async () => {
     let releaseFirst!: () => void;
     let releaseSecond!: () => void;

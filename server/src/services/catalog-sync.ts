@@ -84,8 +84,9 @@ function compareCatalogVersions(a: string, b: string): number {
   const bs = b.split('.');
   const len = Math.max(as.length, bs.length);
   for (let i = 0; i < len; i++) {
-    const av = as[i] ?? '';
-    const bv = bs[i] ?? '';
+    // Missing components compare as zero so 1.0 == 1.0.0.
+    const av = as[i] ?? '0';
+    const bv = bs[i] ?? '0';
     if (/^\d+$/.test(av) && /^\d+$/.test(bv)) {
       const diff = Number(av) - Number(bv);
       if (diff !== 0) return diff < 0 ? -1 : 1;
