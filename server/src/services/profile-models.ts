@@ -31,7 +31,11 @@ export function normalizeKeywords(value: string | null | undefined): string | nu
 
 export function matchesKeywords(modelId: string, include: string[], exclude: string[]): boolean {
   const id = modelId.toLowerCase();
-  return include.some(word => id.includes(word)) && !exclude.some(word => id.includes(word));
+  // No rule at all matches nothing. An exclude-only rule has an empty include
+  // list, which means "all models" minus the excluded words (#267).
+  if (include.length === 0 && exclude.length === 0) return false;
+  const included = include.length === 0 || include.some(word => id.includes(word));
+  return included && !exclude.some(word => id.includes(word));
 }
 
 interface BackfillProfile {
@@ -51,16 +55,20 @@ function backfillProfiles(db: Db): BackfillProfile[] {
       FROM profiles
      WHERE auto_include_new_models = 1
         OR (include_keywords IS NOT NULL AND TRIM(include_keywords) != '')
+        OR (exclude_keywords IS NOT NULL AND TRIM(exclude_keywords) != '')
      ORDER BY id ASC
   `).all() as { id: number; auto_include_new_models: number; include_keywords: string | null; exclude_keywords: string | null }[];
   return rows
     .map(row => ({ id: row.id, include: parseKeywords(row.include_keywords), exclude: parseKeywords(row.exclude_keywords), all: row.auto_include_new_models === 1 }))
-    .filter(row => row.include.length > 0 || row.all)
+    .filter(row => row.all || row.include.length > 0 || row.exclude.length > 0)
     .map(({ id, include, exclude }) => ({ id, include, exclude }));
 }
 
 function accepts(profile: BackfillProfile, modelId: string): boolean {
-  return profile.include.length === 0 || matchesKeywords(modelId, profile.include, profile.exclude);
+  // A chain with no keyword rule (only possible when it follows the catalog)
+  // accepts every model. A rule — including exclude-only — filters (#267).
+  if (profile.include.length === 0 && profile.exclude.length === 0) return true;
+  return matchesKeywords(modelId, profile.include, profile.exclude);
 }
 
 export function ensureModelInProfiles(db: Db, modelDbId: number): void {
@@ -130,8 +138,8 @@ export function applyKeywordRule(db: Db, profileId: number): number {
     .get(profileId) as { include_keywords: string | null; exclude_keywords: string | null } | undefined;
   if (!profile) return 0;
   const include = parseKeywords(profile.include_keywords);
-  if (include.length === 0) return 0;
   const exclude = parseKeywords(profile.exclude_keywords);
+  if (include.length === 0 && exclude.length === 0) return 0;
 
   const catalog = db.prepare(`
     SELECT m.id, m.model_id, f.priority, f.disabled_by_retirement AS retired,
