@@ -115,6 +115,7 @@ describe('BackupsSection auto-backup schedule query gate (#352)', () => {
     // The save succeeded and invalidated the schedule query; its refetch failed
     // but the already-loaded data must keep the form mounted.
     expect(puts).toEqual([storedSchedule])
+    expect(gets).toBe(2)
     expect(container.querySelector('[role="alert"]')).toBeNull()
     expect(container.querySelector('input[value="04:30"]')).not.toBeNull()
   })
