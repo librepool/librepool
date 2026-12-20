@@ -61,6 +61,13 @@ describe('inline tool-call dialect rescue', () => {
       expect(r.calls).toEqual([{ name: 'Read', arguments: '{"file_path":"/tmp/x"}' }]);
       expect(r.cleanText).toBe('');
     });
+
+    it('treats a missing <|tool_call_end|> as unparseable instead of adopting later JSON (#286)', () => {
+      const text = '<|tool_call_begin|>functions.Read:0<|tool_call_argument_begin|>{"file_path":"/tmp/a"} later {"file_path":"/tmp/b"}';
+      const r = rescueInlineToolCalls(text, TOOLS);
+      expect(r.detected).toBe(true);
+      expect(r.calls).toBeNull();
+    });
   });
 
   describe('llama/groq <function=> dialect', () => {
@@ -125,7 +132,18 @@ describe('inline tool-call dialect rescue', () => {
       );
       expect(second.detected).toBe(true);
       expect(second.calls).toBeNull();
-      expect(second.cleanText).toBe('some text {"city":"Tokyo"}');
+      expect(second.cleanText).toBe('oops </function> some text {"city":"Tokyo"}');
+    });
+
+    it('treats a missing </function> as unparseable instead of adopting later JSON (#286)', () => {
+      const TOOL_NAMES = new Set(['get_weather', 'search']);
+      const r = rescueInlineToolCalls(
+        'Call <function=get_weather> then JSON: {"city":"Tokyo"}',
+        TOOL_NAMES,
+      );
+      expect(r.detected).toBe(true);
+      expect(r.calls).toBeNull();
+      expect(r.cleanText).toBe('Call then JSON: {"city":"Tokyo"}');
     });
   });
 

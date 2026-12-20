@@ -284,7 +284,7 @@ function parseTokenDialect(text: string, toolNames: Set<string>): { calls: Rescu
     const endTag = clean.indexOf('<|tool_call_end|>', argStart);
     let jsonStart = argStart;
     while (jsonStart < clean.length && /\s/.test(clean[jsonStart]!)) jsonStart++;
-    if (clean[jsonStart] !== '{' || (endTag !== -1 && jsonStart >= endTag)) jsonStart = -1;
+    if (clean[jsonStart] !== '{' || endTag === -1 || jsonStart >= endTag) jsonStart = -1;
     let extracted = jsonStart === -1 ? null : extractBalancedJson(clean, jsonStart);
     if (extracted && (endTag === -1 || extracted.end > endTag)) extracted = null;
     // Function name rides in the id token as `functions.NAME:IDX`. Some
@@ -328,7 +328,8 @@ function parseFunctionTagDialect(text: string, toolNames: Set<string>): { calls:
     let jsonStart = afterHead;
     while (jsonStart < text.length && /\s/.test(text[jsonStart]!)) jsonStart++;
     if (
-      (candidateClose !== -1 && jsonStart >= candidateClose) ||
+      closeBeforeNext === -1 ||
+      jsonStart >= candidateClose ||
       (nextHead !== -1 && jsonStart >= nextHead)
     ) {
       jsonStart = -1;
@@ -342,9 +343,17 @@ function parseFunctionTagDialect(text: string, toolNames: Set<string>): { calls:
       if (ok) calls.push({ name, arguments: extracted.json });
     }
     if (!ok) parsedAll = false; // array-shaped or invalid args: not a callable shape
-    const closeTag = extracted
-      ? text.indexOf('</function>', extracted.end)
-      : closeBeforeNext;
+    // Only consume a closing tag when the call owns it: valid arguments
+    // followed by their close, or an empty argument block (whitespace only)
+    // before the close. Otherwise the close tag belongs to unrelated prose.
+    const emptyBlockClose = closeBeforeNext !== -1 &&
+      extracted === null &&
+      text.slice(afterHead, closeBeforeNext).trim() === ''
+      ? closeBeforeNext
+      : -1;
+    const closeTag = extracted && closeBeforeNext !== -1 && closeBeforeNext >= extracted.end
+      ? closeBeforeNext
+      : emptyBlockClose;
     const spanEnd = closeTag !== -1
       ? closeTag + '</function>'.length
       : (extracted?.end ?? m.index + m[0].length);
