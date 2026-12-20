@@ -17,7 +17,7 @@ let popover: BrowserWindow | null = null;
 // that path composites the window itself and defeats the vibrancy blur;
 // instead the page background stays transparent and the material shows
 // through. Created once, then shown/hidden; hides on blur like a menu.
-function createPopover(): BrowserWindow {
+export function createPopover(): BrowserWindow {
   const win = new BrowserWindow({
     width: WIDTH,
     height: HEIGHT,
@@ -64,10 +64,15 @@ function createPopover(): BrowserWindow {
   // Dock icon off get that back, exactly as before.
   win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
 
-  win.loadFile(path.join(__dirname, '../renderer/popover.html')).then(() => {
+  void win.loadFile(path.join(__dirname, '../renderer/popover.html')).then(() => {
+    if (win.isDestroyed()) return;
     if (process.platform !== 'darwin') {
-      win.webContents.executeJavaScript("document.body.classList.add('no-vibrancy')");
+      return win.webContents.executeJavaScript("document.body.classList.add('no-vibrancy')");
     }
+  }).catch(() => {
+    // The window can be closed or recreated while the file loads (or while the
+    // no-vibrancy script runs). A destroyed window needs silence, not a fatal
+    // unhandled rejection from the process safety net (#192).
   });
 
   win.on('blur', () => win.hide());
