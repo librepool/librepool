@@ -30,8 +30,7 @@ function jobs() {
 
 test('CI runs catalog and desktop suites on Node 22 and 24', () => {
   const allJobs = jobs();
-  const match = [...allJobs].find(([, lines]) =>
-    lines.some(line => line.includes('catalog') && /npm run typecheck/.test(lines.join('\n'))));
+  const match = [...allJobs].find(([name]) => name === 'catalog-desktop');
   assert.ok(match, 'no CI job runs the catalog typecheck');
   const [name, lines] = match;
   const block = lines.join('\n');
