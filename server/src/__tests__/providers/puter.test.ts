@@ -120,6 +120,18 @@ describe('native Puter wire protocol',()=>{
     const read=async()=>{const chunks=[];for await(const chunk of new PuterProvider().streamChatCompletion('test',messages,model))chunks.push(chunk);return chunks;};
     await expect(read()).rejects.toThrow('Oversized Puter stream frame');
   });
+  it('caps an oversized non-streaming response body before parsing it (#338)',async()=>{
+    let pulls=0,cancelled=false;
+    const chunk=new Uint8Array(512*1024).fill(97);
+    const stream=new ReadableStream<Uint8Array>({
+      pull(c){pulls++;c.enqueue(chunk);if(pulls>=12)c.close();},
+      cancel(){cancelled=true;},
+    });
+    vi.stubGlobal('fetch',vi.fn().mockResolvedValue(new Response(stream)));
+    await expect(new PuterProvider().chatCompletion('test',messages,model)).rejects.toMatchObject({status:502,providerRejection:'upstream'});
+    expect(pulls).toBeLessThan(12);
+    expect(cancelled).toBe(true);
+  });
   it('keeps translation and extraction routes out of chat and routing policy',()=>{
     for(const [platform,id] of [['xkiro','cohere/command-a-translate'],['cloudflare','@cf/meta/m2m100-1.2b']] as const){
       expect(specialistTask(id,platform)).toBe('translation');expect(specialistTask(id,'ovh')).toBeUndefined();
