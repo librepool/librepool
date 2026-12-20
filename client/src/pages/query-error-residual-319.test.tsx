@@ -105,6 +105,27 @@ describe('DecisionModelsView query error (#319)', () => {
     expect(container.querySelector('[role="alert"]')).toBeNull()
     expect(container.textContent).toContain('No decision models yet')
   })
+
+  it('keeps cached decision models when a background refetch fails', async () => {
+    let failing = false
+    apiFetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/decisions/models') {
+        if (failing) throw new Error('poll failed')
+        return [decisionModel]
+      }
+      return {}
+    })
+    await mount(<DecisionModelsView />)
+    expect(container.textContent).toContain('Clef Flash')
+
+    failing = true
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: ['decision-models'] })
+    })
+    await flush()
+    expect(container.querySelector('[role="alert"]')).toBeNull()
+    expect(container.textContent).toContain('Clef Flash')
+  })
 })
 
 describe('Playground conversation sidebar query error (#319)', () => {

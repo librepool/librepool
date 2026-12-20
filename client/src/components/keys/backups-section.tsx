@@ -185,7 +185,7 @@ function BackupsPanel() {
       </p>
 
       <div className="space-y-3">
-        {tablesError ? (
+        {tablesError && tables.length === 0 ? (
           <QueryError compact error={tablesErrorDetail} onRetry={() => refetchTables()} retrying={tablesFetching} />
         ) : tablesPending ? (
           <p className="text-xs text-muted-foreground">{t('common.loading')}</p>
@@ -235,7 +235,7 @@ function BackupsPanel() {
             variant="outline"
             size="sm"
             onClick={() => create.mutate([...selected])}
-            disabled={create.isPending || tablesPending || tablesError || selected.size === 0}
+            disabled={create.isPending || tablesPending || (tablesError && tables.length === 0) || selected.size === 0}
           >
             {t('backups.backupSelected', { count: selected.size })}
           </Button>

@@ -78,7 +78,7 @@ export function DecisionRoutingPopover({ status, onSave, saving }: {
 
           <div className="text-xs">
             <span className="mb-1 block">{t('strategies.decisionModel')}</span>
-            {modelsError ? (
+            {modelsError && models.length === 0 ? (
               <QueryError compact error={modelsErrorDetail} onRetry={() => refetchModels()} retrying={modelsFetching} />
             ) : (
               <select

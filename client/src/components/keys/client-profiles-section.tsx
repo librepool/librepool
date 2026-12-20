@@ -129,7 +129,7 @@ export function ClientProfilesSection() {
 
           {isLoading ? (
             <p className="text-xs text-muted-foreground">{t('common.loading')}</p>
-          ) : isError ? (
+          ) : isError && profiles.length === 0 ? (
             <QueryError compact error={error} onRetry={() => refetch()} retrying={isFetching} />
           ) : profiles.length === 0 ? (
             <p className="text-xs text-muted-foreground">{t('keys.cpEmpty')}</p>

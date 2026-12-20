@@ -253,7 +253,7 @@ export function DecisionModelsView() {
             <CardSkeleton />
             <CardSkeleton />
           </>
-        ) : isError ? (
+        ) : isError && models.length === 0 ? (
           <QueryError error={error} onRetry={() => refetch()} retrying={isFetching} />
         ) : ordered.length === 0 ? (
           <EmptyState icon={Scale} title={t('decision.empty')} />

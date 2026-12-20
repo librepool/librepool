@@ -1185,7 +1185,7 @@ export default function PlaygroundPage() {
         conversations={conversations}
         activeId={conversationId}
         open={sidebarOpen}
-        error={conversationsError ? conversationsErrorDetail : null}
+        error={conversationsError && conversations.length === 0 ? conversationsErrorDetail : null}
         onRetry={() => refetchConversations()}
         retrying={conversationsFetching}
         onToggle={toggleSidebar}
