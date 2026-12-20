@@ -127,6 +127,15 @@ function dataDir(db: Db): string {
   return path.resolve(path.dirname(path.resolve(getDefaultDbPath())));
 }
 
+function fsExists(target: string): boolean {
+  try {
+    fs.lstatSync(target);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function isInside(root: string, target: string): boolean {
   if (target === root) return true;
   return target.startsWith(root.endsWith(path.sep) ? root : root + path.sep);
@@ -147,19 +156,73 @@ export function resolveBackupDir(db: Db, override?: string): string {
     throw httpError(`backupPath must stay inside the database directory (${root})`, 400);
   }
 
-  fs.mkdirSync(dir, { recursive: true });
-  restrictDirToOwner(dir);
-
-  try {
-    const realRoot = fs.realpathSync(root);
-    const realDir = fs.realpathSync(dir);
-    if (!isInside(realRoot, realDir)) {
-      throw httpError(`backupPath resolves outside the database directory (${realRoot})`, 400);
+  // Walk the existing prefix of `dir` before creating or chmodding anything:
+  // a symlink planted inside the data directory must be rejected while it has
+  // had no side effects, rather than after mkdir/chmod already hit its target.
+  // Always resolve a real boundary: if the database directory exists, use its
+  // real path (a dangling symlink there is refused); if it does not exist yet,
+  // use its lexical path so the walk still runs and the root can be created.
+  let realRootBefore: string;
+  if (fsExists(root)) {
+    if (fs.lstatSync(root).isSymbolicLink()) {
+      // Never create/chmod through a symlinked data directory itself.
+      throw httpError(`backupPath resolves outside the database directory (${root})`, 400);
     }
-  } catch (err) {
-    if ((err as { status?: number }).status === 400) throw err;
-    // realpath is best-effort hardening; the lexical check above already ran.
+    try {
+      realRootBefore = fs.realpathSync(root);
+    } catch {
+      throw httpError(`backupPath resolves outside the database directory (${root})`, 400);
+    }
+  } else {
+    realRootBefore = path.resolve(root);
   }
+  const rel = path.relative(root, dir);
+  let current = root;
+  for (const part of rel ? rel.split(path.sep) : []) {
+    current = path.join(current, part);
+    let stat: fs.Stats;
+    try {
+      stat = fs.lstatSync(current);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') break;
+      throw err;
+    }
+    let resolved: string;
+    if (stat.isSymbolicLink()) {
+      try {
+        resolved = fs.realpathSync(current);
+      } catch {
+        // Dangling symlink: refuse rather than create through it.
+        throw httpError(`backupPath resolves outside the database directory (${realRootBefore})`, 400);
+      }
+    } else {
+      resolved = fs.realpathSync(current);
+    }
+    if (!isInside(realRootBefore, resolved)) {
+      throw httpError(`backupPath resolves outside the database directory (${realRootBefore})`, 400);
+    }
+  }
+
+  fs.mkdirSync(dir, { recursive: true });
+
+  // Enforce the resolved-path containment check before chmod: if the root was
+  // absent during the pre-check and a symlink was planted in the meantime,
+  // realpathSync now resolves it and this rejects before restrictDirToOwner
+  // can touch the target. mkdirSync succeeded, so a failure here is an error
+  // condition (permissions, loop, dangling root), not something to ignore.
+  let realRoot: string;
+  let realDir: string;
+  try {
+    realRoot = fs.realpathSync(root);
+    realDir = fs.realpathSync(dir);
+  } catch {
+    throw httpError(`backupPath could not be resolved inside the database directory (${root})`, 400);
+  }
+  if (!isInside(realRoot, realDir)) {
+    throw httpError(`backupPath resolves outside the database directory (${realRoot})`, 400);
+  }
+
+  restrictDirToOwner(dir);
 
   return dir;
 }
