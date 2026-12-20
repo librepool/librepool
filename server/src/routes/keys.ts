@@ -25,7 +25,7 @@ import { getActiveCooldownsForKeys, clearCooldownsForKey, clearApinexCheckinCool
 import { markKeyHealthyFromRequest } from '../services/health.js';
 import { getMonthlyBudgetCaps, getMonthlyUsage, nextMonthResetAt } from '../services/key-budget.js';
 import { visibleHealthError, clearKeyHealthFailures } from '../services/health.js';
-import { resolveCustomEndpointKey, customEndpointKeyIds, siblingEndpointKeyId, endpointHasCredential, normalizeGroupLabel, setCustomEndpointGroup } from '../services/custom-endpoint.js';
+import { resolveCustomEndpointKey, customEndpointKeyIds, customEndpointSecrets, siblingEndpointKeyId, endpointHasCredential, normalizeGroupLabel, setCustomEndpointGroup } from '../services/custom-endpoint.js';
 import { registerCustomModels, registerCustomChatModels } from '../services/custom-model-register.js';
 import { registerCustomMediaModel } from '../services/custom-media-register.js';
 import { isSearchPlatform } from '../lib/search-platforms.js';
@@ -1403,6 +1403,15 @@ keysRouter.post('/custom/probe', async (req: Request, res: Response) => {
 
   const apiKey = parsed.data.apiKey?.trim() || endpoint.storedKey || 'no-key';
 
+  // #621: the row a successful probe may stamp/log against is the row whose
+  // secret was actually probed. A submitted draft credential that matches no
+  // stored pool secret must not mark the stored row healthy or clear its
+  // cooldowns; one that matches a sibling pool row stamps that sibling.
+  const submittedKey = parsed.data.apiKey?.trim() || undefined;
+  const probedKeyId = submittedKey
+    ? customEndpointSecrets(getDb(), endpoint.baseUrl).find(s => s.secret === submittedKey)?.id ?? null
+    : endpoint.keyId;
+
   // Probe a model actually REGISTERED on this endpoint when there is one — the
   // sample must feed the stats of a model the router can pick, not whatever id
   // happens to lead the upstream /models list. Any key of the pool counts
@@ -1428,16 +1437,16 @@ keysRouter.post('/custom/probe', async (req: Request, res: Response) => {
 
     // Only a successful probe records a sample. The row mirrors what the proxy
     // writes on a real request so the decay-weighted stats cache picks it up.
-    if (endpoint.keyId != null) {
+    if (probedKeyId != null) {
       getDb().prepare(`
         INSERT INTO requests (platform, model_id, key_id, status, input_tokens, output_tokens, latency_ms, ttfb_ms, request_type)
         VALUES ('custom', ?, ?, 'success', ?, ?, ?, ?, 'chat')
-      `).run(probe.modelId, endpoint.keyId, probe.inputTokens, probe.outputTokens, probe.latencyMs, probe.latencyMs);
+      `).run(probe.modelId, probedKeyId, probe.inputTokens, probe.outputTokens, probe.latencyMs, probe.latencyMs);
 
       // A real completion just succeeded, which is stronger evidence than any
       // health ping — lift whatever cooldown was still holding the key back.
-      clearCooldownsForKey(endpoint.keyId);
-      markKeyHealthyFromRequest(endpoint.keyId);
+      clearCooldownsForKey(probedKeyId);
+      markKeyHealthyFromRequest(probedKeyId);
     }
 
     // Phase 1 (#874): a successful tool-call probe is positive evidence the

@@ -3,6 +3,7 @@ import type { Express } from 'express';
 import { createApp } from '../../app.js';
 import { initDb, getDb } from '../../db/index.js';
 import { setCooldown, isOnCooldown } from '../../services/ratelimit.js';
+import { encrypt } from '../../lib/crypto.js';
 import { PROBE_MAX_TOKENS, REASONING_PROBE_MAX_TOKENS } from '../../services/model-discovery.js';
 import { clearLastHealthyStampState } from '../../services/health.js';
 import { mintDashboardToken, isGatedApiPath } from '../helpers/auth.js';
@@ -406,6 +407,76 @@ describe('median seeding for custom models (#488)', () => {
     expect(after.last_healthy_at).toBeTruthy();
     expect(after.verification_basis).toBe('inference_verified');
     expect(after.last_health_error).toBeNull();
+  });
+
+  // #621: probing with a DRAFT credential (submitted apiKey that is not the
+  // stored row's secret) must not stamp the stored row healthy, clear its
+  // cooldown, or attribute the sample to it — that credential was never tried.
+  it('probe with a draft apiKey leaves the stored key row untouched (#621)', async () => {
+    await post(app, '/api/keys/custom', { baseUrl: ENDPOINT, model: 'relay-a', apiKey: 'stored-secret' });
+    const keyId = customKeyIds()[0]!;
+    const db = getDb();
+    db.prepare("UPDATE api_keys SET status = 'error', last_healthy_at = '2026-01-01 00:00:00', verification_basis = 'models_verified', last_health_error = 'old failure' WHERE id = ?").run(keyId);
+    setCooldown('custom', 'relay-a', keyId, 60_000);
+    clearLastHealthyStampState();
+
+    const seenAuth: string[] = [];
+    globalThis.fetch = vi.fn(async (_url: string, init?: RequestInit) => {
+      // The draft credential is the one actually probed.
+      seenAuth.push(new Headers(init?.headers).get('authorization') ?? '');
+      return jsonResponse({
+        id: 'chatcmpl-probe', object: 'chat.completion', created: 0, model: 'relay-a',
+        choices: [{ index: 0, message: { role: 'assistant', content: 'pong' }, finish_reason: 'stop' }],
+        usage: { prompt_tokens: 3, completion_tokens: 1, total_tokens: 4 },
+      });
+    }) as any;
+
+    const ok = await post(app, '/api/keys/custom/probe', { keyId, apiKey: 'draft-working-key' });
+    expect(ok.status).toBe(200);
+    expect(seenAuth.length).toBeGreaterThan(0);
+    expect(seenAuth.every(a => a.includes('draft-working-key'))).toBe(true);
+
+    const row = db.prepare('SELECT status, last_healthy_at, verification_basis, last_health_error FROM api_keys WHERE id = ?')
+      .get(keyId) as { status: string; last_healthy_at: string; verification_basis: string; last_health_error: string };
+    expect(row).toEqual({ status: 'error', last_healthy_at: '2026-01-01 00:00:00', verification_basis: 'models_verified', last_health_error: 'old failure' });
+    expect(isOnCooldown('custom', 'relay-a', keyId)).toBe(true);
+    const samples = db.prepare("SELECT COUNT(*) AS n FROM requests WHERE platform = 'custom' AND model_id = 'relay-a'").get() as { n: number };
+    expect(samples.n).toBe(0);
+  });
+
+  // #621: when the submitted credential IS a stored pool secret (a sibling
+  // row), the sample and health stamp go to that row, not to endpoint.keyId.
+  it('probe with a sibling pool apiKey stamps that sibling row (#621)', async () => {
+    await post(app, '/api/keys/custom', { baseUrl: ENDPOINT, model: 'relay-a', apiKey: 'stored-secret' });
+    const keyId = customKeyIds()[0]!;
+    const db = getDb();
+    const sib = encrypt('sibling-secret');
+    const siblingId = Number(db.prepare(`
+      INSERT INTO api_keys (platform, label, encrypted_key, iv, auth_tag, status, enabled, base_url)
+      VALUES ('custom', 'sibling', ?, ?, ?, 'error', 1, ?)
+    `).run(sib.encrypted, sib.iv, sib.authTag, ENDPOINT).lastInsertRowid);
+    db.prepare("UPDATE api_keys SET status = 'error', last_healthy_at = '2026-01-01 00:00:00', verification_basis = NULL WHERE id = ?").run(keyId);
+    setCooldown('custom', 'relay-a', siblingId, 60_000);
+    clearLastHealthyStampState();
+
+    globalThis.fetch = vi.fn(async () => jsonResponse({
+      id: 'chatcmpl-probe', object: 'chat.completion', created: 0, model: 'relay-a',
+      choices: [{ index: 0, message: { role: 'assistant', content: 'pong' }, finish_reason: 'stop' }],
+      usage: { prompt_tokens: 3, completion_tokens: 1, total_tokens: 4 },
+    })) as any;
+
+    const ok = await post(app, '/api/keys/custom/probe', { keyId, apiKey: 'sibling-secret' });
+    expect(ok.status).toBe(200);
+
+    const stored = db.prepare('SELECT status, last_healthy_at FROM api_keys WHERE id = ?').get(keyId) as { status: string; last_healthy_at: string };
+    expect(stored).toEqual({ status: 'error', last_healthy_at: '2026-01-01 00:00:00' });
+    const sibling = db.prepare('SELECT status, last_healthy_at, verification_basis FROM api_keys WHERE id = ?').get(siblingId) as { status: string; last_healthy_at: string | null; verification_basis: string | null };
+    expect(sibling.status).toBe('healthy');
+    expect(sibling.last_healthy_at).toBeTruthy();
+    expect(sibling.verification_basis).toBe('inference_verified');
+    expect(isOnCooldown('custom', 'relay-a', siblingId)).toBe(false);
+    const sample = db.prepare("SELECT key_id FROM requests WHERE platform = 'custom' AND model_id = 'relay-a' ORDER BY id DESC LIMIT 1").get() as { key_id: number };
+    expect(sample.key_id).toBe(siblingId);
   });
 
   // #903: relays that enforce `max_tokens > 2` rejected the old probe with a
