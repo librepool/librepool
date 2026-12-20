@@ -2405,6 +2405,11 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
             stop,
             parallel_tool_calls,
             ...samplingParams,
+            // Include BOTH the raw request's fusion object and the resolved
+            // effective config: a changed raw body must conflict even when it
+            // resolves to the same panel, and a changed saved dashboard
+            // default must conflict even when the raw body is unchanged.
+            fusionRaw: fusionConfig,
             fusionEffective: effectiveFusionConfig,
           },
         })
@@ -2491,7 +2496,11 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
         }
       }
       res.setHeader('X-Routed-Via', safeHeaderValue(routedVia));
-      const fusionBody = { ...response, execution_id: requestGroupId };
+      // Store the response WITHOUT execution_id; the replay path stamps the
+      // current request's id via withExecutionId so a replay never returns the
+      // first request's id.
+      const fusionResponse: Record<string, unknown> = { ...response };
+      delete fusionResponse.execution_id;
       if (
         fusionIdemKey
         && fusionIdemFingerprint
@@ -2501,11 +2510,11 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
           hashIdempotencyKey(fusionIdemKey),
           fusionIdemFingerprint,
           200,
-          fusionBody,
+          fusionResponse,
           requestGroupId,
         );
       }
-      res.json(fusionBody);
+      res.json(withExecutionId(fusionResponse, requestGroupId));
     } catch (err: any) {
       if (err instanceof FusionError) {
         res.status(err.status).json({

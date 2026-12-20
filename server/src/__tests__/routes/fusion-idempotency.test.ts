@@ -111,6 +111,10 @@ describe('fusion Idempotency-Key (#669)', () => {
     expect(replay.status).toBe(200);
     expect(replay.headers.get('x-routed-via')).toBe('idempotency');
     expect(replay.body.choices[0].message.content).toBe(first.body.choices[0].message.content);
+    // Each response (including the replay) carries THIS request's execution id.
+    expect(first.body.execution_id).toBeTruthy();
+    expect(replay.body.execution_id).toBeTruthy();
+    expect(replay.body.execution_id).not.toBe(first.body.execution_id);
     expect(calls.length).toBe(firstCalls);
 
     const changedPrompt = await request('POST', '/v1/chat/completions', {
@@ -135,13 +139,14 @@ describe('fusion Idempotency-Key (#669)', () => {
     expect(calls.length).toBeGreaterThan(firstCalls);
   });
 
-  it('replays when the raw fusion request changes but resolves to the same effective config (#669 review)', async () => {
+  it('conflicts when the raw fusion request changes even if it resolves to the same effective config (#669 review)', async () => {
     const addKey = await request('POST', '/api/keys', { platform: 'groq', key: 'gsk_fusion_idem_raw', label: 'fusion-raw' });
     expect(addKey.status).toBe(201);
     const model = getDb().prepare("SELECT model_id FROM models WHERE platform = 'groq' AND enabled = 1 ORDER BY id LIMIT 1").get() as { model_id: string };
     const db = getDb();
     // Saved default matches the explicit strategy/expose_panel below so the
-    // omitted and explicit raw fusion objects resolve identically.
+    // omitted and explicit raw fusion objects resolve identically — the raw
+    // request still changed, so it must conflict rather than replay.
     db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('fusion_config', ?)").run(JSON.stringify({
       mode: 'auto', models: [], judge: null, k: 2, strategy: 'synthesize', expose_panel: true,
     }));
@@ -160,13 +165,12 @@ describe('fusion Idempotency-Key (#669)', () => {
     expect(first.status).toBe(200);
     const firstCalls = calls.length;
 
-    const replay = await request('POST', '/v1/chat/completions', {
+    const conflict = await request('POST', '/v1/chat/completions', {
       ...base,
       fusion: { models: [model.model_id], strategy: 'synthesize', expose_panel: true },
     }, headers);
-    expect(replay.status).toBe(200);
-    expect(replay.headers.get('x-routed-via')).toBe('idempotency');
-    expect(replay.body.choices[0].message.content).toBe(first.body.choices[0].message.content);
+    expect(conflict.status).toBe(409);
+    expect(conflict.body.error.message).toBe('idempotency_key_conflict');
     expect(calls.length).toBe(firstCalls);
   });
 
