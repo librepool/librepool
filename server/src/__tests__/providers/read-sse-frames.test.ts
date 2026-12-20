@@ -99,6 +99,15 @@ describe('readSseFrames data: prefix (issue #1087)', () => {
     expect(chunks.some(c => c.choices?.[0]?.finish_reason === 'stop')).toBe(true);
   });
 
+  it('does not emit a partial prefix of a malformed multi-line event (#706)', async () => {
+    const body = `data: ${CONTENT_CHUNK}\ndata: not-json\n\ndata: ${FINISH_CHUNK}\n\ndata: [DONE]\n\n`;
+    const provider = makeProvider();
+    vi.spyOn(global, 'fetch').mockResolvedValue(sseResponse(body));
+
+    const chunks = await collect(provider.streamChatCompletion('k', MESSAGES, 'm'));
+    expect(chunks.map(c => c.choices?.[0]?.delta?.content ?? '')).not.toContain('hello');
+  });
+
   it('parses a final frame with no trailing newline', async () => {
     const body = `data: ${CONTENT_CHUNK}\n\ndata: ${FINISH_CHUNK}`;
     const provider = makeProvider();

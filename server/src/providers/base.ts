@@ -623,11 +623,14 @@ export abstract class BaseProvider {
       }
       // Fallback for upstreams that emit consecutive data: frames with no
       // blank-line separator (the previous per-line parser handled these):
-      // parse each buffered line individually, preserving order.
+      // parse each buffered line individually, preserving order. Only take
+      // this path when every line parses on its own; otherwise this is a
+      // malformed/split multi-line event and emitting a prefix would be wrong.
       const out: Array<ChatCompletionChunk | 'done'> = [];
       for (const data of lines) {
+        if (data === '') continue;
         const parsed = parseData(data);
-        if (parsed === null) continue;
+        if (parsed === null) return [];
         out.push(parsed);
         if (parsed === 'done') break;
       }

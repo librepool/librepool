@@ -938,9 +938,12 @@ export class GoogleProvider extends BaseProvider {
       if (chosen !== null) return yield* handlePayload(chosen);
       // Fallback for upstreams that emit consecutive data: frames with no
       // blank-line separator (the previous per-line parser handled these):
-      // dispatch each buffered line individually, preserving order.
-      for (const raw of lines) {
-        if (!raw || !isCompletePayload(raw)) continue;
+      // dispatch each buffered line individually, preserving order. Only take
+      // this path when every line is complete on its own; otherwise this is a
+      // malformed/split multi-line event and emitting a prefix would be wrong.
+      const usable = lines.filter(raw => raw !== '');
+      if (!usable.every(isCompletePayload)) return false;
+      for (const raw of usable) {
         const finished = yield* handlePayload(raw);
         if (finished) return finished;
       }
