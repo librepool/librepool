@@ -1,0 +1,85 @@
+// @vitest-environment jsdom
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
+import { I18nProvider } from '@/i18n'
+import en from '@/i18n/locales/en.json'
+import type { Conversation, ConversationSummary } from '@/lib/playground-conversations'
+import PlaygroundPage from './PlaygroundPage'
+
+let root: Root
+let container: HTMLDivElement
+let client: QueryClient
+
+const summary: ConversationSummary = {
+  id: 1, title: 'Renamed title', model: null, messageCount: 2, createdAt: 1, updatedAt: 2,
+}
+const conversation: Conversation = {
+  id: 1,
+  title: 'Renamed title',
+  model: null,
+  systemPrompt: null,
+  createdAt: 1,
+  updatedAt: 2,
+  messages: [
+    { role: 'user', content: 'Hello there' },
+    { role: 'assistant', content: 'Hi' },
+  ],
+}
+
+beforeAll(() => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  HTMLElement.prototype.scrollIntoView ??= () => {}
+  window.matchMedia ??= vi.fn().mockReturnValue({ matches: false, addEventListener() {}, removeEventListener() {} })
+  globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} }
+})
+
+beforeEach(() => {
+  localStorage.clear()
+  localStorage.setItem('playground.conversationId', '1')
+  localStorage.setItem('playground.sidebarOpen', 'true')
+  container = document.body.appendChild(document.createElement('div'))
+  root = createRoot(container)
+  client = new QueryClient({ defaultOptions: { queries: { enabled: false } } })
+  client.setQueryData(['playground-conversations'], [summary])
+  client.setQueryData(['unified-key'], { apiKey: 'gateway-key' })
+})
+
+afterEach(() => {
+  act(() => root.unmount())
+  container.remove()
+  client.clear()
+  localStorage.clear()
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
+
+it('keeps a renamed title when leaving the conversation via New chat', async () => {
+  const puts: Array<{ title: string }> = []
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input)
+    if (init?.method === 'PUT' && url.endsWith('/api/conversations/1')) {
+      const body = JSON.parse(String(init.body))
+      puts.push(body)
+      return Response.json({ ...conversation, title: body.title, messages: body.messages ?? conversation.messages })
+    }
+    if (url.endsWith('/api/conversations/1')) return Response.json(conversation)
+    return Response.json({})
+  }))
+
+  await act(async () => root.render(
+    <QueryClientProvider client={client}>
+      <I18nProvider initialLocale="en"><PlaygroundPage /></I18nProvider>
+    </QueryClientProvider>,
+  ))
+  await vi.waitFor(() => expect(container.textContent).toContain('Hi'))
+
+  const newChat = Array.from(container.querySelectorAll('button'))
+    .find(button => button.textContent?.trim() === en.playgroundSessions.newChat)
+  expect(newChat).toBeTruthy()
+  await act(async () => newChat!.click())
+
+  await vi.waitFor(() => expect(puts.length).toBeGreaterThan(0))
+  expect(puts[0].title).toBe('Renamed title')
+})

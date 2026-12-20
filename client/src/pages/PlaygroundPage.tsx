@@ -580,14 +580,16 @@ export default function PlaygroundPage() {
   //
   // `target` is the row a send was bound to when it STARTED. A reply always
   // saves there, never into whatever conversation is open by the time it lands.
-  const persistConversation = async (msgs: ChatMessage[], target?: Promise<number | null>) => {
+  const persistConversation = async (msgs: ChatMessage[], target?: Promise<number | null>, titleSnapshot?: string) => {
     const id = await (target ?? conversationIdFor(msgs))
     if (id === null) return
     try {
       const saved = await updateConversation(id, {
         // Auto-title once, from the opening question; a rename makes the title
-        // non-empty for good, so it is never recomputed over.
-        title: titleRef.current || autoTitle(msgs),
+        // non-empty for good, so it is never recomputed over. A title snapshot
+        // keeps a rename from being lost when a flush races resetConversationState
+        // clearing titleRef (#303).
+        title: (titleSnapshot ?? titleRef.current) || autoTitle(msgs),
         messages: toStoredMessages(msgs),
         model: selectedModel,
         systemPrompt: systemPrompt.trim() || null,
@@ -620,7 +622,10 @@ export default function PlaygroundPage() {
   // mid-stream should keep the part that had already arrived. The last
   // completed exchange saved itself; this only ever adds to that.
   const flushCurrentConversation = () => {
-    if (messages.length > 0) void persistConversation(messages)
+    // Capture the title before the async save boundary: the caller resets the
+    // conversation right after this returns, which clears titleRef (#303).
+    const title = titleRef.current
+    if (messages.length > 0) void persistConversation(messages, undefined, title)
   }
 
   // Switch to a saved conversation: transcript, model and system prompt all
