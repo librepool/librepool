@@ -837,9 +837,9 @@ export class GoogleProvider extends BaseProvider {
       dataLines = [];
       return [lines];
     };
-    // A buffered event that already decodes (or is [DONE]) is flushed as soon
-    // as the next data: line arrives, so upstreams without blank-line
-    // separators still stream incrementally (#706).
+    // Dispatch only on a blank line or EOF: flushing when the next data: line
+    // arrives would split a multi-line event whose first line is already valid
+    // JSON.
     const consumeLine = (line: string): string[][] => {
       if (line === '') return takeEvent();
       const trimmed = line.trim();
@@ -847,12 +847,7 @@ export class GoogleProvider extends BaseProvider {
       if (!trimmed || trimmed.startsWith(':')) return [];
       if (trimmed.startsWith('data:')) {
         const data = trimmed.slice(5).replace(/^ /, '');
-        const ready = dataLines.length > 0 &&
-          eventCandidates(dataLines).some(isCompletePayload)
-          ? takeEvent()
-          : [];
         dataLines.push(data);
-        return ready;
       }
       return [];
     };

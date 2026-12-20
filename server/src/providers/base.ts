@@ -593,8 +593,10 @@ export abstract class BaseProvider {
     // (#1960), shared with the adapters that parse their own frames.
     const read = this.watchedStreamRead(reader, chatTimeoutMs, inactivityTimeoutMs);
     // SSE event framing (#646): data: lines are concatenated with '\n' and
-    // dispatched when a blank line ends the event (or at EOF). A malformed
-    // event is skipped, exactly like a single malformed data: line was before.
+    // dispatched when a blank line ends the event (or at EOF) — never on the
+    // arrival of the next data: line, which would split a multi-line event. A
+    // malformed event is skipped, exactly like a single malformed data: line
+    // was before.
     let dataLines: string[] = [];
     const parseData = (data: string): ChatCompletionChunk | 'done' | null => {
       if (data === '[DONE]') return 'done';
@@ -611,12 +613,6 @@ export abstract class BaseProvider {
       if (lines.length > 1) candidates.push(lines.join(''));
       return candidates;
     };
-    // A buffered event that already decodes (or is [DONE]) can be flushed as
-    // soon as the next data: line arrives, so upstreams that never emit the
-    // blank-line separator still stream incrementally instead of buffering
-    // the whole response until EOF (#706).
-    const eventComplete = (lines: string[]): boolean =>
-      eventCandidates(lines).some(raw => raw === '[DONE]' || parseData(raw) !== null);
     const flushEvent = (): Array<ChatCompletionChunk | 'done'> => {
       if (dataLines.length === 0) return [];
       const lines = dataLines;
@@ -643,10 +639,8 @@ export abstract class BaseProvider {
       if (!trimmed || trimmed.startsWith(':')) return [];
       if (trimmed.startsWith('data:')) {
         const data = trimmed.slice(5).replace(/^ /, '');
-        const out = dataLines.length > 0 && eventComplete(dataLines) ? flushEvent() : [];
-        if (out.includes('done')) return out;
         dataLines.push(data);
-        return out;
+        return [];
       }
       return [];
     };
