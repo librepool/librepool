@@ -31,6 +31,7 @@ export interface ProviderHttpError extends Error {
  *  forever, since the value feeds the cooldown expiry directly. A day is longer
  *  than any real free-tier reset window, so clamping cannot mask a genuine hint. */
 const MAX_RETRY_AFTER_MS = 24 * 60 * 60 * 1000;
+const MAX_SSE_EVENT_CHARS = 2_000_000;
 
 /** Parse an HTTP `Retry-After` header (delta-seconds or an HTTP-date) into a
  *  millisecond delay, clamped to MAX_RETRY_AFTER_MS. Returns undefined when
@@ -592,18 +593,80 @@ export abstract class BaseProvider {
     // First-byte grace, stall watchdog and the fallback silent-window watch
     // (#1960), shared with the adapters that parse their own frames.
     const read = this.watchedStreamRead(reader, chatTimeoutMs, inactivityTimeoutMs);
-    const parseLine = (line: string): ChatCompletionChunk | 'done' | null => {
-      const trimmed = line.trim();
-      if (!trimmed || !trimmed.startsWith('data:')) return null;
-      const data = trimmed.slice(5).replace(/^ /, '');
+    // SSE event framing (#646): data: lines are concatenated with '\n' and
+    // dispatched when a blank line ends the event (or at EOF) — never on the
+    // arrival of the next data: line, which would split a multi-line event. A
+    // malformed event is skipped, exactly like a single malformed data: line
+    // was before.
+    let dataLines: string[] = [];
+    let dataLineChars = 0;
+    const parseData = (data: string, commit = true): ChatCompletionChunk | 'done' | null => {
       if (data === '[DONE]') return 'done';
       try {
         const chunk = JSON.parse(data) as ChatCompletionChunk;
-        if (chunk.choices?.some(c => c.finish_reason != null)) sawFinishReason = true;
+        if (commit && chunk.choices?.some(c => c.finish_reason != null)) sawFinishReason = true;
         return chunk;
       } catch {
-        return null; // Skip malformed chunks
+        return null;
       }
+    };
+    const eventCandidates = (lines: string[]): string[] => {
+      const candidates = [lines.join('\n')];
+      if (lines.length > 1) candidates.push(lines.join(''));
+      return candidates;
+    };
+    const isCompleteData = (data: string): boolean => parseData(data, false) !== null;
+    const flushEvent = (): Array<ChatCompletionChunk | 'done'> => {
+      if (dataLines.length === 0) return [];
+      const lines = dataLines;
+      dataLines = [];
+      dataLineChars = 0;
+      for (const data of eventCandidates(lines)) {
+        const parsed = parseData(data);
+        if (parsed !== null) return [parsed];
+      }
+      // Fallback for upstreams that emit consecutive data: frames with no
+      // blank-line separator (the previous per-line parser handled these):
+      // parse each buffered line individually, preserving order. Only take
+      // this path when every line parses on its own; otherwise this is a
+      // malformed/split multi-line event and emitting a prefix would be wrong.
+      const out: Array<ChatCompletionChunk | 'done'> = [];
+      for (const data of lines) {
+        if (data === '') continue;
+        const parsed = parseData(data, false);
+        if (parsed === null) return [];
+        out.push(parsed);
+      }
+      // Commit finish_reason only after every line validated: a rejected
+      // malformed event must not mark the stream complete.
+      for (const parsed of out) {
+        if (parsed !== 'done' && parsed.choices?.some(c => c.finish_reason != null)) sawFinishReason = true;
+      }
+      return out;
+    };
+    const consumeLine = (line: string): Array<ChatCompletionChunk | 'done'> => {
+      if (line === '') return flushEvent();
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith(':')) return [];
+      if (trimmed.startsWith('data:')) {
+        const data = trimmed.slice(5).replace(/^ /, '');
+        // Upstreams that send consecutive complete data: frames with no blank
+        // line separator still stream: once a second complete payload arrives,
+        // the first is safely its own frame. Keep the batch when the next line
+        // is incomplete so malformed multi-line events still emit no prefix.
+        if (dataLines.length === 1 && isCompleteData(dataLines[0]!) && isCompleteData(data)) {
+          const flushed = flushEvent();
+          dataLines.push(data);
+          dataLineChars = data.length;
+          if (dataLineChars > MAX_SSE_EVENT_CHARS) throw new Error('Oversized SSE event');
+          return flushed;
+        }
+        dataLines.push(data);
+        dataLineChars += data.length;
+        if (dataLineChars > MAX_SSE_EVENT_CHARS) throw new Error('Oversized SSE event');
+        return [];
+      }
+      return [];
     };
 
     try {
@@ -615,9 +678,10 @@ export abstract class BaseProvider {
         const lines = buffer.split(/\r\n|\r|\n/);
         buffer = lines.pop() ?? '';
         for (const line of lines) {
-          const parsed = parseLine(line);
-          if (parsed === 'done') return;
-          if (parsed) yield parsed;
+          for (const parsed of consumeLine(line)) {
+            if (parsed === 'done') return;
+            yield parsed;
+          }
         }
       }
       // SSE permits a final event with no trailing newline; process it (and
@@ -625,10 +689,15 @@ export abstract class BaseProvider {
       buffer += decoder.decode();
       if (buffer) {
         for (const line of buffer.split(/\r\n|\r|\n/)) {
-          const parsed = parseLine(line);
-          if (parsed === 'done') return;
-          if (parsed) yield parsed;
+          for (const parsed of consumeLine(line)) {
+            if (parsed === 'done') return;
+            yield parsed;
+          }
         }
+      }
+      for (const parsed of flushEvent()) {
+        if (parsed === 'done') return;
+        yield parsed;
       }
     } finally {
       reader.cancel().catch(() => { /* upstream already gone */ });

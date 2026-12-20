@@ -895,6 +895,124 @@ describe('GoogleProvider', () => {
     expect(chunks[chunks.length - 1].choices[0].finish_reason).toBe('stop');
   });
 
+  it('streams an event whose JSON is split across multiple data: lines (#646)', async () => {
+    const first = '{"candidates":[{"content":{"parts":[{"text":"Hel"}]}}]}';
+    const second = '{"candidates":[{"content":{"parts":[]},"finishReason":"STOP"}]}';
+    const splitField = second.indexOf(',"finishReason"') + 1;
+    vi.spyOn(global, 'fetch').mockResolvedValueOnce(sseResponse([
+      `data: ${first.slice(0, 20)}\ndata: ${first.slice(20)}\n\n`,
+      `data: ${second.slice(0, splitField)}\ndata: ${second.slice(splitField)}\n\n`,
+    ]));
+
+    const chunks = await collect(provider.streamChatCompletion(
+      'test-key',
+      [{ role: 'user', content: 'Hi' }],
+      'gemini-2.5-pro',
+    ));
+
+    expect(chunks.map(c => c.choices[0].delta.content ?? '').join('')).toBe('Hel');
+    expect(chunks[chunks.length - 1].choices[0].finish_reason).toBe('stop');
+  });
+
+  it('streams consecutive data: frames with no blank-line separator (#706)', async () => {
+    const first = '{"candidates":[{"content":{"parts":[{"text":"Hel"}]}}]}';
+    const second = '{"candidates":[{"content":{"parts":[]},"finishReason":"STOP"}]}';
+    vi.spyOn(global, 'fetch').mockResolvedValueOnce(sseResponse([
+      `data: ${first}\ndata: ${second}\ndata: [DONE]\n`,
+    ]));
+
+    const chunks = await collect(provider.streamChatCompletion(
+      'test-key',
+      [{ role: 'user', content: 'Hi' }],
+      'gemini-2.5-pro',
+    ));
+
+    expect(chunks.map(c => c.choices[0].delta.content ?? '').join('')).toBe('Hel');
+    expect(chunks[chunks.length - 1].choices[0].finish_reason).toBe('stop');
+  });
+
+  it('streams consecutive data: frames before EOF (#706)', async () => {
+    const encoder = new TextEncoder();
+    let controller!: ReadableStreamDefaultController<Uint8Array>;
+    const body = new ReadableStream<Uint8Array>({
+      start(c) { controller = c; },
+    });
+    vi.spyOn(global, 'fetch').mockResolvedValueOnce(new Response(body, {
+      status: 200,
+      headers: { 'content-type': 'text/event-stream' },
+    }));
+    const first = '{"candidates":[{"content":{"parts":[{"text":"Hel"}]}}]}';
+    const second = '{"candidates":[{"content":{"parts":[]},"finishReason":"STOP"}]}';
+
+    const gen = provider.streamChatCompletion(
+      'test-key',
+      [{ role: 'user', content: 'Hi' }],
+      'gemini-2.5-pro',
+    );
+    const next = Promise.race([
+      gen.next(),
+      new Promise<null>(resolve => setTimeout(() => resolve(null), 250)),
+    ]);
+    controller.enqueue(encoder.encode(`data: ${first}\ndata: ${second}\n`));
+    const early = await next;
+    if (early === null) {
+      controller.close();
+    }
+    expect(early).not.toBeNull();
+    expect((early as IteratorResult<any>).value?.choices[0].delta.content).toBe('Hel');
+
+    controller.enqueue(encoder.encode('data: [DONE]\n'));
+    controller.close();
+    const rest: any[] = [];
+    for await (const chunk of gen) rest.push(chunk);
+    expect(rest[rest.length - 1]?.choices[0].finish_reason).toBe('stop');
+  });
+
+  it('rejects an event whose data lines exceed the per-event cap (#706)', async () => {
+    const big = 'a'.repeat(700_000);
+    vi.spyOn(global, 'fetch').mockResolvedValueOnce(sseResponse([
+      `data: ${big}\ndata: ${big}\ndata: ${big}\ndata: ${big}\n`,
+    ]));
+
+    await expect(collect(provider.streamChatCompletion(
+      'test-key',
+      [{ role: 'user', content: 'Hi' }],
+      'gemini-2.5-pro',
+    ))).rejects.toThrow(/Oversized Google stream event/);
+  });
+
+  it('does not dispatch a complete Gemini first line when a later line in the event is incomplete (#706)', async () => {
+    vi.spyOn(global, 'fetch').mockResolvedValueOnce(sseResponse([
+      'data: {"candidates":[{"content":{"parts":[{"text":"ghost"}]}}]}\ndata: {"candidates":\n\n',
+      'data: [DONE]\n\n',
+    ]));
+
+    const chunks = await collect(provider.streamChatCompletion(
+      'test-key',
+      [{ role: 'user', content: 'Hi' }],
+      'gemini-2.5-pro',
+    ));
+
+    expect(chunks.map(c => c.choices[0].delta.content ?? '').join('')).toBe('');
+    expect(chunks[chunks.length - 1].choices[0].finish_reason).toBe('stop');
+  });
+
+  it('does not dispatch non-Gemini JSON lines in the per-line fallback (#706)', async () => {
+    vi.spyOn(global, 'fetch').mockResolvedValueOnce(sseResponse([
+      'data: {"candidates":[{"content":{"parts":[{"text":"ghost"}]}}]}\ndata: 1\n\n',
+      'data: [DONE]\n\n',
+    ]));
+
+    const chunks = await collect(provider.streamChatCompletion(
+      'test-key',
+      [{ role: 'user', content: 'Hi' }],
+      'gemini-2.5-pro',
+    ));
+
+    expect(chunks.map(c => c.choices[0].delta.content ?? '').join('')).toBe('');
+    expect(chunks[chunks.length - 1].choices[0].finish_reason).toBe('stop');
+  });
+
   // An abrupt EOF — no `[DONE]`, no `finishReason` — is a truncated generation,
   // not a completion (providers/base.ts:392-397). This adapter used to
   // synthesize `finish_reason: 'stop'` for it, so the client was told a

@@ -815,13 +815,168 @@ export class GoogleProvider extends BaseProvider {
     // Fallback silent-window cap (#1960), same contract as readSseStream.
     const read = this.watchedStreamRead(reader, options?.timeoutMs ?? this.timeoutMs);
 
+    // SSE event framing (#646): Gemini frames use data: lines too, so parse
+    // events per the SSE spec (concatenate data: lines with '\n', dispatch on
+    // blank line or EOF), falling back to direct concatenation for upstreams
+    // that hard-wrap a JSON payload mid-token.
+    let dataLines: string[] = [];
+    let dataLineChars = 0;
+    const eventCandidates = (lines: string[]): string[] => [
+      lines.join('\n'),
+      ...(lines.length > 1 ? [lines.join('')] : []),
+    ];
+    const isCompletePayload = (raw: string): boolean => {
+      if (raw === '[DONE]') return true;
+      try {
+        const parsed = JSON.parse(raw) as unknown;
+        return !!parsed
+          && typeof parsed === 'object'
+          && !Array.isArray(parsed)
+          && Array.isArray((parsed as { candidates?: unknown }).candidates);
+      } catch {
+        return false;
+      }
+    };
+    const takeEvent = (): string[][] => {
+      if (dataLines.length === 0) return [];
+      const lines = dataLines;
+      dataLines = [];
+      dataLineChars = 0;
+      return [lines];
+    };
+    // Dispatch only on a blank line or EOF: flushing when the next data: line
+    // arrives would split a multi-line event whose first line is already valid
+    // JSON.
+    const consumeLine = (line: string): string[][] => {
+      if (line === '') return takeEvent();
+      const trimmed = line.trim();
+      // `data:` with or without the space, same as BaseProvider (#1087).
+      if (!trimmed || trimmed.startsWith(':')) return [];
+      if (trimmed.startsWith('data:')) {
+        const data = trimmed.slice(5).replace(/^ /, '');
+        // Consecutive complete Gemini frames without a blank-line separator
+        // stream as they arrive: on a second complete payload, dispatch the
+        // first as its own frame. Incomplete next lines stay batched so a
+        // malformed multi-line event still emits no prefix.
+        if (dataLines.length === 1 && isCompletePayload(dataLines[0]!) && isCompletePayload(data)) {
+          const flushed = takeEvent();
+          dataLines.push(data);
+          dataLineChars = data.length;
+          if (dataLineChars > MAX_SSE_LINE_CHARS) throw new Error('Oversized Google stream event');
+          return flushed;
+        }
+        dataLines.push(data);
+        dataLineChars += data.length;
+        if (dataLineChars > MAX_SSE_LINE_CHARS) throw new Error('Oversized Google stream event');
+      }
+      return [];
+    };
+    const handlePayload = function* (raw: string): Generator<ChatCompletionChunk, boolean> {
+      if (raw === '[DONE]') {
+        if (!emittedFinish) {
+          emittedFinish = true;
+          yield {
+            id,
+            object: 'chat.completion.chunk',
+            created: Math.floor(Date.now() / 1000),
+            model: modelId,
+            choices: [{
+              index: 0,
+              delta: {},
+              finish_reason: sawToolCalls ? 'tool_calls' : 'stop',
+            }],
+          };
+        }
+        return true;
+      }
+      let chunk: GeminiResponse;
+      try {
+        chunk = JSON.parse(raw) as GeminiResponse;
+      } catch {
+        return false;
+      }
+      const candidate = chunk.candidates?.[0];
+      const parts = candidate?.content?.parts ?? [];
+
+      const text = extractText(parts);
+      const reasoningContent = extractReasoningContent(parts);
+      const toolCalls = extractToolCalls(parts, nextToolIndex).filter(call => {
+        const key = `${call.id}:${call.function.name}:${call.function.arguments}`;
+        if (seenToolCallKeys.has(key)) return false;
+        seenToolCallKeys.add(key);
+        return true;
+      }).map(call => ({ ...call, index: nextToolIndex++ }));
+
+      if ((text && text.length > 0) || (reasoningContent && reasoningContent.length > 0) || toolCalls.length > 0) {
+        sawToolCalls = sawToolCalls || toolCalls.length > 0;
+        yield {
+          id,
+          object: 'chat.completion.chunk',
+          created: Math.floor(Date.now() / 1000),
+          model: modelId,
+          choices: [{
+            index: 0,
+            delta: {
+              ...(text ? { content: text } : {}),
+              ...(reasoningContent ? { reasoning_content: reasoningContent } : {}),
+              ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
+            },
+            finish_reason: null,
+          }],
+        };
+      }
+
+      if (candidate?.finishReason && !emittedFinish) {
+        emittedFinish = true;
+        yield {
+          id,
+          object: 'chat.completion.chunk',
+          created: Math.floor(Date.now() / 1000),
+          model: modelId,
+          choices: [{
+            index: 0,
+            delta: {},
+            finish_reason: sawToolCalls ? 'tool_calls' : toGeminiFinishReason(candidate.finishReason),
+          }],
+        };
+        return true;
+      }
+      return false;
+    };
+    const dispatchEvent = function* (lines: string[]): Generator<ChatCompletionChunk, boolean> {
+      let chosen: string | null = null;
+      for (const raw of eventCandidates(lines)) {
+        if (raw === '[DONE]') { chosen = raw; break; }
+        try {
+          JSON.parse(raw);
+          chosen = raw;
+          break;
+        } catch {
+          // try the direct-concatenation fallback before skipping malformed
+        }
+      }
+      if (chosen !== null) return yield* handlePayload(chosen);
+      // Fallback for upstreams that emit consecutive data: frames with no
+      // blank-line separator (the previous per-line parser handled these):
+      // dispatch each buffered line individually, preserving order. Only take
+      // this path when every line is complete on its own; otherwise this is a
+      // malformed/split multi-line event and emitting a prefix would be wrong.
+      const usable = lines.filter(raw => raw !== '');
+      if (!usable.every(isCompletePayload)) return false;
+      for (const raw of usable) {
+        const finished = yield* handlePayload(raw);
+        if (finished) return finished;
+      }
+      return false;
+    };
+
     try {
       while (true) {
         const { done, value } = await read();
         if (done) break;
 
         buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split('\n');
+        const lines = buffer.split(/\r?\n|\r/);
         buffer = lines.pop() ?? '';
         // Cap retained tail and each line so a newline-less stream cannot grow
         // the heap unboundedly (same 2M-char contract as the Puter adapter).
@@ -829,84 +984,23 @@ export class GoogleProvider extends BaseProvider {
 
         for (const line of lines) {
           if (line.length > MAX_SSE_LINE_CHARS) throw new Error('Oversized Google stream frame');
-          const trimmed = line.trim();
-          // `data:` with or without the space, same as BaseProvider (#1087).
-          if (!trimmed || !trimmed.startsWith('data:')) continue;
-          const raw = trimmed.slice(5).replace(/^ /, '');
-          if (raw === '[DONE]') {
-            if (!emittedFinish) {
-              emittedFinish = true;
-              yield {
-                id,
-                object: 'chat.completion.chunk',
-                created: Math.floor(Date.now() / 1000),
-                model: modelId,
-                choices: [{
-                  index: 0,
-                  delta: {},
-                  finish_reason: sawToolCalls ? 'tool_calls' : 'stop',
-                }],
-              };
-            }
-            return;
-          }
-
-          // Skip malformed SSE frames instead of aborting the whole stream.
-          // Matches the defensive parse in openai-compat / cohere / cloudflare:
-          // a single corrupt chunk shouldn't take down the rest of the response.
-          let chunk: GeminiResponse;
-          try {
-            chunk = JSON.parse(raw) as GeminiResponse;
-          } catch {
-            continue;
-          }
-          const candidate = chunk.candidates?.[0];
-          const parts = candidate?.content?.parts ?? [];
-
-          const text = extractText(parts);
-          const reasoningContent = extractReasoningContent(parts);
-          const toolCalls = extractToolCalls(parts, nextToolIndex).filter(call => {
-            const key = `${call.id}:${call.function.name}:${call.function.arguments}`;
-            if (seenToolCallKeys.has(key)) return false;
-            seenToolCallKeys.add(key);
-            return true;
-          }).map(call => ({ ...call, index: nextToolIndex++ }));
-
-          if ((text && text.length > 0) || (reasoningContent && reasoningContent.length > 0) || toolCalls.length > 0) {
-            sawToolCalls = sawToolCalls || toolCalls.length > 0;
-            yield {
-              id,
-              object: 'chat.completion.chunk',
-              created: Math.floor(Date.now() / 1000),
-              model: modelId,
-              choices: [{
-                index: 0,
-                delta: {
-                  ...(text ? { content: text } : {}),
-                  ...(reasoningContent ? { reasoning_content: reasoningContent } : {}),
-                  ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
-                },
-                finish_reason: null,
-              }],
-            };
-          }
-
-          if (candidate?.finishReason && !emittedFinish) {
-            emittedFinish = true;
-            yield {
-              id,
-              object: 'chat.completion.chunk',
-              created: Math.floor(Date.now() / 1000),
-              model: modelId,
-              choices: [{
-                index: 0,
-                delta: {},
-                finish_reason: sawToolCalls ? 'tool_calls' : toGeminiFinishReason(candidate.finishReason),
-              }],
-            };
-            return;
+          for (const event of consumeLine(line)) {
+            const finished = yield* dispatchEvent(event);
+            if (finished) return;
           }
         }
+      }
+      buffer += decoder.decode();
+      const trailing = buffer ? buffer.split(/\r?\n|\r/) : [];
+      for (const line of trailing) {
+        for (const event of consumeLine(line)) {
+          const finished = yield* dispatchEvent(event);
+          if (finished) return;
+        }
+      }
+      for (const event of takeEvent()) {
+        const finished = yield* dispatchEvent(event);
+        if (finished) return;
       }
     } finally {
       // Runs on normal completion, on the early returns above, AND when the
