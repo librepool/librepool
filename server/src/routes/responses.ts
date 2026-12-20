@@ -11,8 +11,6 @@ import type {
 } from '@librepool/shared/types.js';
 import { routeRequest, hasEnabledToolsModel, resolveStickyPreference, routingReserveTokens, resolveModelGroupCandidates, resolveRoutingChain, failureAttributionFor, type RouteResult, type ResolvedChain, type ChainRow } from '../services/router.js';
 import { getDb } from '../db/index.js';
-import { retiredUpstreamSwitchedOffSql } from '../services/model-state.js';
-import { getActiveProfileId } from '../services/profile-models.js';
 import { resolveAuth, prependSystemPrompt, invalidApiKeyMessage } from '../lib/system-prompt.js';
 import { maybeInjectSystemDate } from '../lib/system-date.js';
 import { isUnifyEnabled, getModelGroups, resolveRequestedIdForDispatch } from '../services/model-groups.js';
@@ -1018,27 +1016,17 @@ export async function handleResponses(req: Request, res: Response): Promise<void
     if (members && members.length > 0) {
       groupChain = resolveModelGroupCandidates(members, resolved!.demotedDbIds);
       if (groupChain.length === 0) {
-        const placeholders = members.map(() => '?').join(',');
-        const anyEnabled = db.prepare(`SELECT 1 FROM models m WHERE m.id IN (${placeholders}) AND m.enabled = 1 AND NOT ${retiredUpstreamSwitchedOffSql(getActiveProfileId(db))} LIMIT 1`).get(...members);
-        // #86: no enabled member is a 404 client mistake; an enabled member
-        // with no usable key is a 503 server configuration gap.
-        if (anyEnabled) {
-          res.status(503).json({
-            error: {
-              message: `Model '${routedModel}' has no providers with an enabled key. Add a provider API key for it, use 'auto' (or omit the 'model' field) to auto-route, or call /v1/models for the available list.`,
-              type: 'service_unavailable',
-              code: 'no_providers_configured',
-            },
-          });
-        } else {
-          res.status(404).json({
-            error: {
-              message: `Model '${routedModel}' is disabled. Use 'auto' (or omit the 'model' field) to auto-route, or call /v1/models for the available list.`,
-              type: 'invalid_request_error',
-              code: 'model_not_found',
-            },
-          });
-        }
+        // #86: every member of the group is disabled (or retired and switched
+        // off), so this is the 404 client-mistake tier. An enabled member with
+        // no usable key stays in groupChain and reaches the fallback loop,
+        // which answers 503 no_providers_configured.
+        res.status(404).json({
+          error: {
+            message: `Model '${routedModel}' is disabled. Use 'auto' (or omit the 'model' field) to auto-route, or call /v1/models for the available list.`,
+            type: 'invalid_request_error',
+            code: 'model_not_found',
+          },
+        });
         return;
       }
       // Read and write the group's sticky member under the same key; the
