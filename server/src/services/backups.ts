@@ -376,7 +376,13 @@ export function createBackup(
   opts: { tables?: string[]; source?: BackupSource; backupPath?: string } = {},
 ): BackupMeta {
   const available = listTables(db);
-  const requested = (opts.tables ?? []).filter((t) => available.includes(t));
+  const requested = opts.tables ?? [];
+  if (requested.length > 0) {
+    const invalid = [...new Set(requested.filter((t) => !available.includes(t)))];
+    if (invalid.length > 0) {
+      throw httpError(`Unknown or excluded table(s): ${invalid.join(', ')}`, 400);
+    }
+  }
   const isFull = requested.length === 0;
   const tables = isFull ? available : requested;
 

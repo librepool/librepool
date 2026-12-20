@@ -168,9 +168,36 @@ describe('Backups API', () => {
     // Operator settings are still in there: that is what a backup is for.
     expect(sql).toMatch(/INSERT INTO "settings"/);
 
-    // Asking for them explicitly does not smuggle them in either.
+    // Asking for them explicitly is rejected rather than silently filtered.
+    const before = (getDb().prepare('SELECT COUNT(*) AS n FROM backups').get() as { n: number }).n;
     const explicit = await request(app, 'POST', '/api/backups', { tables: ['users', 'models'] });
-    expect(explicit.body.backup.tables).toEqual(['models']);
+    expect(explicit.status).toBe(400);
+    expect(explicit.body.error.message).toMatch(/users/);
+    expect((getDb().prepare('SELECT COUNT(*) AS n FROM backups').get() as { n: number }).n).toBe(before);
+  });
+
+  it('rejects unknown or excluded-only table lists instead of creating a full backup (#270)', async () => {
+    for (const tables of [['users'], ['does_not_exist'], ['requests', 'requestz']]) {
+      const before = (getDb().prepare('SELECT COUNT(*) AS n FROM backups').get() as { n: number }).n;
+      const res = await request(app, 'POST', '/api/backups', { tables });
+      expect(res.status).toBe(400);
+      expect(res.body.error.message).toMatch(/Unknown or excluded table/);
+      expect((getDb().prepare('SELECT COUNT(*) AS n FROM backups').get() as { n: number }).n).toBe(before);
+    }
+  });
+
+  it('treats an explicit empty tables list as a full backup (#270)', async () => {
+    const created = await request(app, 'POST', '/api/backups', { tables: [] });
+    expect(created.status).toBe(201);
+    expect(created.body.backup.isFull).toBe(true);
+    expect(created.body.backup.tables).toContain('models');
+  });
+
+  it('creates a partial requests-only backup for a valid non-empty list (#270)', async () => {
+    const created = await request(app, 'POST', '/api/backups', { tables: ['requests'] });
+    expect(created.status).toBe(201);
+    expect(created.body.backup.isFull).toBe(false);
+    expect(created.body.backup.tables).toEqual(['requests']);
   });
 
   it('records the schema version and encryption-key fingerprint in the dump header', async () => {
