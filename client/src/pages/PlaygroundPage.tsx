@@ -687,11 +687,17 @@ export default function PlaygroundPage() {
     titlesByIdRef.current.set(id, title)
     const renamePromise: Promise<void> = updateConversation(id, { title })
       .then(saved => {
+        // A newer rename owns the title map now; a late success must not
+        // resurrect this superseded title (#303).
+        if (renamePromisesRef.current.get(id) !== renamePromise) return
         titlesByIdRef.current.set(id, saved.title)
         if (conversationIdRef.current === id) titleRef.current = saved.title
         refreshConversations()
       })
       .catch(err => {
+        // Roll back only if no newer rename superseded this one; otherwise a
+        // late failure would revert the newer optimistic/saved title (#303).
+        if (renamePromisesRef.current.get(id) !== renamePromise) return
         // Roll back the optimistic map entry so a transcript save does not
         // persist a rename the server rejected (#303).
         if (previousTitle === undefined) titlesByIdRef.current.delete(id)

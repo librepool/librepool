@@ -201,3 +201,47 @@ it('does not send an optimistic rename on a save that starts while rename is in 
   await vi.waitFor(() => expect(errorSpy).toHaveBeenCalled())
   expect(puts.find(body => body.messages)?.title).toBe('Renamed title')
 })
+
+it('ignores a superseded rename failure after a newer rename succeeds', async () => {
+  const puts: Array<Record<string, any>> = []
+  const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+  let releaseFirst!: () => void
+  const firstGate = new Promise<void>(resolve => { releaseFirst = resolve })
+  const newChat = await mountWithRenamedConversation(puts, undefined, 'First title', firstGate)
+
+  const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+  const startRename = async (title: string) => {
+    const row = Array.from(container.querySelectorAll('button'))
+      .find(button => button.textContent?.trim() === 'Renamed title')!
+    await act(async () => {
+      row.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+    })
+    const input = container.querySelector<HTMLInputElement>(
+      `input[aria-label="${en.playgroundSessions.renamePlaceholder}"]`,
+    )!
+    await act(async () => {
+      setValue.call(input, title)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    })
+  }
+
+  // First rename is held and will fail; second rename is submitted and
+  // succeeds while the first PUT is still pending.
+  await startRename('First title')
+  await vi.waitFor(() => expect(puts.some(body => body.title === 'First title')).toBe(true))
+  await startRename('Second title')
+  await vi.waitFor(() => expect(puts.some(body => body.title === 'Second title')).toBe(true))
+  await act(async () => new Promise(resolve => setTimeout(resolve, 25)))
+
+  // The superseded first rename now fails: it must not roll back the map.
+  releaseFirst()
+  await act(async () => new Promise(resolve => setTimeout(resolve, 25)))
+
+  await act(async () => newChat.click())
+  await vi.waitFor(() => expect(puts.some(body => body.messages)).toBe(true))
+  expect(puts.find(body => body.messages)?.title).toBe('Second title')
+  errorSpy.mockRestore()
+})
