@@ -2394,7 +2394,7 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
     const fusionIdemKey = normalizeIdempotencyKey(fusionIdemRaw);
     const fusionIdemFingerprint = fusionIdemKey
       ? computeIdempotencyFingerprint({
-          model: requestedModel,
+          model: effectiveFusionConfig.models?.join(',') ?? requestedModel,
           messages,
           temperature,
           top_p,
@@ -2501,7 +2501,7 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
           hashIdempotencyKey(fusionIdemKey),
           fusionIdemFingerprint,
           200,
-          JSON.parse(JSON.stringify(fusionBody)),
+          structuredClone(fusionBody),
           requestGroupId,
         );
       }
