@@ -406,7 +406,8 @@ function convertRequest(input: AnthropicRequest): ConvertedRequest {
   const system = flattenSystem(input.system);
   if (system) messages.push({ role: 'system', content: system });
 
-  for (const message of input.messages) {
+  for (let messageIndex = 0; messageIndex < input.messages.length; messageIndex++) {
+    const message = input.messages[messageIndex]!;
     // A `system` turn inlined in the messages array → fold into system context
     // (flatten text blocks). Anthropic clients occasionally send this; the real
     // API rejects it, but we'd rather route the request than 400.
@@ -419,14 +420,19 @@ function convertRequest(input: AnthropicRequest): ConvertedRequest {
     }
 
     if (typeof message.content === 'string') {
-      messages.push({ role: message.role, content: message.content });
+      // Drop empty user strings. An explicit empty assistant string may be a
+      // client prefill; whether it really is final is decided after the loop,
+      // once we know which input turns actually produced output.
+      if (message.content.length > 0 || message.role === 'assistant') {
+        messages.push({ role: message.role, content: message.content });
+      }
       continue;
     }
 
     const textParts: string[] = [];
     const imageBlocks: ChatContentBlock[] = [];
     const toolCalls: ChatToolCall[] = [];
-    const toolResults: ChatMessage[] = [];
+    const toolResults: Array<{ message: ChatMessage; images: ChatContentBlock[] }> = [];
 
     for (const block of message.content) {
       const type = (block as any).type;
@@ -461,11 +467,13 @@ function convertRequest(input: AnthropicRequest): ConvertedRequest {
           resultText = resultText ? `${resultText}\n${text}` : text;
         }
         toolResults.push({
-          role: 'tool',
-          tool_call_id: String((block as any).tool_use_id ?? ''),
-          content: resultText || (images.length > 0 ? 'Image attached in the next message.' : ''),
+          message: {
+            role: 'tool',
+            tool_call_id: String((block as any).tool_use_id ?? ''),
+            content: resultText || (images.length > 0 ? 'Image attached in the next message.' : ''),
+          },
+          images,
         });
-        if (images.length > 0) { imageBlocks.push(...images); hasImage = true; }
       } else if (type === 'server_tool_use') {
         // A replayed web search (ours, or real Anthropic's): the routed model
         // has no server tool, so the search and its results come back as text.
@@ -487,16 +495,61 @@ function convertRequest(input: AnthropicRequest): ConvertedRequest {
     const text = textParts.join('\n');
 
     if (message.role === 'assistant') {
-      messages.push({
-        role: 'assistant',
-        content: text.length > 0 ? text : null,
-        ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
-      });
+      // Drop an assistant turn that converts to nothing (content: [] or only
+      // blocks the converter drops); a null-content assistant turn without
+      // tool_calls is rejected by strict upstreams.
+      if (toolCalls.length > 0) {
+        messages.push({
+          role: 'assistant',
+          content: text.length > 0 ? text : null,
+          tool_calls: toolCalls,
+        });
+      } else if (text.length > 0) {
+        messages.push({ role: 'assistant', content: text });
+      } else {
+        // Empty / thinking-only assistant turn: keep a placeholder prefill;
+        // the sweep below removes it unless it is the last non-system turn.
+        messages.push({ role: 'assistant', content: '' });
+      }
     } else {
       // User turn. Anthropic carries tool results inside a user message; split
       // them into the `tool` messages OpenAI expects (which must directly
       // follow the assistant's tool_calls), then any fresh user text/images.
-      messages.push(...toolResults);
+      // Skip stray tool results with no preceding assistant tool_call to pair
+      // with, and drop the turn when nothing survives conversion. Walk back
+      // past inlined system messages so a valid tool_result still pairs with
+      // the assistant tool_calls it answers.
+      let priorIndex = messages.length - 1;
+      while (priorIndex >= 0 && messages[priorIndex].role === 'system') priorIndex--;
+      const prior = priorIndex >= 0 ? messages[priorIndex] : undefined;
+      const pendingToolCallIds = new Set(
+        prior?.role === 'assistant' && prior.tool_calls
+          ? prior.tool_calls.map(call => call.id)
+          : [],
+      );
+      // Keep tool messages directly after their assistant tool_calls (strict
+      // upstreams reject an intervening system message); re-append any
+      // trailing system turns afterwards.
+      const trailingSystem = prior?.role === 'assistant' && prior.tool_calls && priorIndex < messages.length - 1
+        ? messages.splice(priorIndex + 1)
+        : [];
+      for (const result of toolResults) {
+        if (!pendingToolCallIds.has(String(result.message.tool_call_id))) {
+          // Even a stray tool_result's attached images came from the user;
+          // keep them on the user turn rather than silently discarding them.
+          if (result.images.length > 0) {
+            imageBlocks.push(...result.images);
+            hasImage = true;
+          }
+          continue;
+        }
+        messages.push(result.message);
+        if (result.images.length > 0) {
+          imageBlocks.push(...result.images);
+          hasImage = true;
+        }
+      }
+      messages.push(...trailingSystem);
       if (imageBlocks.length > 0) {
         const blocks: ChatContentBlock[] = [];
         if (text.length > 0) blocks.push({ type: 'text', text });
@@ -505,6 +558,20 @@ function convertRequest(input: AnthropicRequest): ConvertedRequest {
       } else if (text.length > 0) {
         messages.push({ role: 'user', content: text });
       }
+    }
+  }
+
+  // An empty assistant placeholder is only a valid prefill when it is the last
+  // non-system message actually dispatched; drop any that ended up mid-
+  // conversation (strict upstreams reject empty assistant turns). Ignore
+  // trailing system turns when deciding which message is the final turn.
+  let lastConversational = -1;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i].role !== 'system') { lastConversational = i; break; }
+  }
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (i !== lastConversational && messages[i].role === 'assistant' && messages[i].content === '') {
+      messages.splice(i, 1);
     }
   }
 
@@ -640,6 +707,10 @@ export async function handleMessages(req: Request, res: Response): Promise<void>
     const message = documentRejectionMessage(converted.documentRejections);
     console.warn(`[anthropic] 400 unsupported document block: ${converted.documentRejections.join('; ')}`);
     sendError(res, 400, 'invalid_request_error', message);
+    return;
+  }
+  if (!converted.messages.some(message => message.role !== 'system')) {
+    sendError(res, 400, 'invalid_request_error', 'messages must contain at least one non-empty message');
     return;
   }
   let { messages } = converted;
