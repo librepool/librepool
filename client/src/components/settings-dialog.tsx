@@ -26,6 +26,7 @@ import { Tooltip } from '@/components/tooltip'
 import { SUPPORTED_LOCALES, type Locale, useI18n } from '@/i18n'
 import { type Theme, useTheme } from '@/theme-context'
 import { apiFetch } from '@/lib/api'
+import { toast } from '@/lib/toast'
 import { useDesktopLoginItem } from '@/lib/desktop-login-item'
 
 // Small info affordance used next to labels a first-time user can't be expected
@@ -595,8 +596,9 @@ function GeneralSection({ open }: { open: boolean }) {
       body: JSON.stringify({ enabled: next }),
     })
       .then(res => setReadyOnlyModels(res.enabled))
-      .catch(() => {
+      .catch((err: unknown) => {
         setReadyOnlyModels(prev)
+        toast.error(err instanceof Error ? err.message : t('common.unknownError'))
       })
   }
 
@@ -606,8 +608,9 @@ function GeneralSection({ open }: { open: boolean }) {
     apiFetch<{ mode: SystemDateMode }>('/api/settings/system-date', {
       method: 'PUT',
       body: JSON.stringify({ mode: next }),
-    }).catch(() => {
+    }).catch((err: unknown) => {
       setSystemDateMode(prev)
+      toast.error(err instanceof Error ? err.message : t('common.unknownError'))
     })
   }
 
