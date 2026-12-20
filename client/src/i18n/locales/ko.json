@@ -80,6 +80,7 @@
     "delete": "삭제",
     "confirm": "확인",
     "copy": "복사",
+    "copyCode": "코드 복사",
     "copied": "복사됨",
     "copyFailed": "복사하지 못했습니다 — 텍스트를 선택해 직접 복사하세요",
     "show": "쇼",

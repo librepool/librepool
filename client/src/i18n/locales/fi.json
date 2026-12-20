@@ -80,6 +80,7 @@
     "delete": "Poista",
     "confirm": "Vahvista",
     "copy": "Selvä",
+    "copyCode": "Kopioi koodi",
     "copied": "Kopioitu",
     "copyFailed": "Kopiointi epäonnistui — valitse teksti ja kopioi käsin",
     "show": "Ohjelma",

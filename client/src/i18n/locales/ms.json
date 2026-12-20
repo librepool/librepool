@@ -80,6 +80,7 @@
     "delete": "Padam",
     "confirm": "Sahkan",
     "copy": "Salin",
+    "copyCode": "Salin kod",
     "copied": "disalin",
     "copyFailed": "Gagal menyalin — pilih teks dan salin secara manual",
     "show": "Tunjuk",
