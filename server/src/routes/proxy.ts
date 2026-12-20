@@ -25,12 +25,14 @@ import { routeOutputBudget } from '../lib/output-cap.js';
 import { resolveTaskType } from '../lib/task-type.js';
 import { normalizeMessageImages } from '../lib/image-normalize.js';
 import { repairToolArguments, toolSchemaMap } from '../lib/tool-args.js';
+import { truncateUnits } from '../lib/truncate.js';
 import { invalidToolArgumentsError, invalidToolCallReasons, isToolArgumentValidationEnabled } from '../lib/tool-validate.js';
 import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
 import { InlineToolCallStream, rescueInlineToolCalls } from '../lib/tool-call-rescue.js';
+import { newRescuedToolCallId } from '../lib/rescue-tool-call-ids.js';
 import { ToolCallAccumulator } from '../lib/tool-call-accumulator.js';
 import { getContextHandoffMode, recordIncomingMessages, maybeInjectContextHandoff, recordSuccessfulModel, hasPriorModel, HANDOFF_MAX_TOKENS } from '../services/context-handoff.js';
-import { isFusionModel, runFusion, fusionConfigSchema, FusionError, FUSION_MODEL_ID } from '../services/fusion.js';
+import { isFusionModel, runFusion, fusionConfigSchema, FusionError, FUSION_MODEL_ID, resolveEffectiveConfig } from '../services/fusion.js';
 import { isRetryableError, isPaymentRequiredError, isModelNotFoundError, isModelAccessForbiddenError, isClientAbortError, newClientAbortError, newHedgeAbortError, isUpstreamClassificationOutput } from '../lib/error-classify.js';
 import { logRequest } from '../lib/request-log.js';
 import { observeServedModel } from '../lib/served-model.js';
@@ -52,6 +54,14 @@ import { applyDecisionRouting, routingStrategyHeader } from '../services/routing
 import { startStreamKeepalive, streamKeepaliveMs } from '../lib/stream-keepalive.js';
 
 export const proxyRouter = Router();
+
+// In-flight non-streaming fusion idempotency claims (#669 review). The
+// lookup/store idempotency flow has no pending state, so two concurrent
+// identical fusion requests could both miss and dispatch a full panel+judge
+// run. A duplicate that arrives while the original is still active waits for
+// it to settle and then replays the stored response (or runs if the original
+// failed without storing). Released in finally on every outcome.
+const fusionIdemInFlight = new Map<string, { fingerprint: string; settled: Promise<void>; release: () => void }>();
 
 // Virtual "auto" model — see lib/auto-model.ts. Requesting this id means
 // "let the router decide", identical to omitting `model` entirely.
@@ -400,7 +410,7 @@ proxyRouter.get(['/models/:id', '/models/*rest'], (req: Request, res: Response) 
   const id = Array.isArray(capture) ? capture.join('/') : String(capture ?? '');
   if (!id || id.length > MODEL_RETRIEVE_MAX_ID_LEN) {
     res.status(404).json({
-      error: { message: `Model not found: ${id.slice(0, 80)}`, type: 'invalid_request_error', code: 'model_not_found', param: 'id' },
+      error: { message: `Model not found: ${truncateUnits(id, 80)}`, type: 'invalid_request_error', code: 'model_not_found', param: 'id' },
     });
     return;
   }
@@ -455,6 +465,7 @@ function buildCatalogEntries(filters: {
                AND EXISTS (
                  SELECT 1 FROM api_keys k
                  WHERE k.platform = m.platform AND k.enabled = 1
+                   AND k.status IN ('healthy', 'unknown')
                    AND (m.key_id IS NULL OR k.id = m.key_id)
                )
            ) AS usable,
@@ -2375,10 +2386,99 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
       return;
     }
 
+    // Idempotency-Key for non-streaming fusion (#669). Streaming returned above
+    // and bypasses idempotency, same as the normal chat path. The fingerprint
+    // uses the effective fusion config (inline fields merged over saved
+    // dashboard defaults) and the same generation options as the normal chat
+    // fingerprint, so the same key with a different panel, prompt or default
+    // conflicts instead of replaying a wrong answer.
+    const effectiveFusionConfig = resolveEffectiveConfig(fusionConfig);
+    const fusionIdemRaw = req.headers['idempotency-key'] ?? req.headers['Idempotency-Key'];
+    const fusionIdemKey = normalizeIdempotencyKey(fusionIdemRaw);
+    const fusionIdemFingerprint = fusionIdemKey
+      ? computeIdempotencyFingerprint({
+          model: effectiveFusionConfig.models && effectiveFusionConfig.models.length > 0
+            ? effectiveFusionConfig.models.join(',')
+            : `fusion:${effectiveFusionConfig.mode ?? 'auto'}`,
+          messages,
+          temperature,
+          top_p,
+          max_tokens,
+          tools,
+          tool_choice,
+          generationOptions: {
+            stop,
+            parallel_tool_calls,
+            ...samplingParams,
+            // Include BOTH the raw request's fusion object and the resolved
+            // effective config: a changed raw body must conflict even when it
+            // resolves to the same panel, and a changed saved dashboard
+            // default must conflict even when the raw body is unchanged.
+            fusionRaw: fusionConfig,
+            fusionEffective: effectiveFusionConfig,
+          },
+        })
+      : null;
+    let fusionIdemPending: { fingerprint: string; settled: Promise<void>; release: () => void } | null = null;
+    const fusionIdemKeyHash = fusionIdemKey && fusionIdemFingerprint
+      ? hashIdempotencyKey(fusionIdemKey)
+      : null;
+    if (fusionIdemKeyHash && fusionIdemFingerprint) {
+      const keyHash = fusionIdemKeyHash;
+      for (;;) {
+        const claim = lookupIdempotencyReplay(keyHash, fusionIdemFingerprint);
+        if (claim.kind === 'replay') {
+          res.setHeader('X-Routed-Via', 'idempotency');
+          res.status(claim.status).json(withExecutionId(claim.body, requestGroupId));
+          return;
+        }
+        if (claim.kind === 'conflict') {
+          res.status(409).json({
+            error: { message: 'idempotency_key_conflict', type: 'invalid_request_error' },
+            execution_id: requestGroupId,
+          });
+          return;
+        }
+        const pending = fusionIdemInFlight.get(keyHash);
+        if (!pending) {
+          // Claim the in-flight slot atomically here, in the same synchronous
+          // turn as the lookup miss, so another request cannot race in and
+          // register a second runner for the same key.
+          let release!: () => void;
+          const settled = new Promise<void>((resolve) => { release = resolve; });
+          fusionIdemPending = { fingerprint: fusionIdemFingerprint, settled, release };
+          fusionIdemInFlight.set(keyHash, fusionIdemPending);
+          break;
+        }
+        if (pending.fingerprint !== fusionIdemFingerprint) {
+          res.status(409).json({
+            error: { message: 'idempotency_key_conflict', type: 'invalid_request_error' },
+            execution_id: requestGroupId,
+          });
+          return;
+        }
+        // Identical request already running: wait for it to settle, then
+        // re-check the stored result (or become the runner if it failed).
+        // Stop waiting if this caller disconnects: the waiter owns no claim,
+        // so returning here leaves nothing to release.
+        if (clientAbort.signal.aborted) return;
+        let onAbort: (() => void) | undefined;
+        const disconnected = new Promise<'disconnected'>(resolve => {
+          onAbort = () => resolve('disconnected');
+          clientAbort.signal.addEventListener('abort', onAbort, { once: true });
+        });
+        try {
+          const outcome = await Promise.race([pending.settled.then(() => 'settled' as const), disconnected]);
+          if (outcome === 'disconnected') return;
+        } finally {
+          if (onAbort) clientAbort.signal.removeEventListener('abort', onAbort);
+        }
+      }
+    }
     try {
       const { response, routedVia } = await runFusion({
         messages,
-        config: fusionConfig,
+        config: effectiveFusionConfig,
         options: fusionOptions,
         estimatedTokens: estimatedTotal,
         vision: hasImage,
@@ -2402,7 +2502,25 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
         }
       }
       res.setHeader('X-Routed-Via', safeHeaderValue(routedVia));
-      res.json({ ...response, execution_id: requestGroupId });
+      // Store the response WITHOUT execution_id; the replay path stamps the
+      // current request's id via withExecutionId so a replay never returns the
+      // first request's id.
+      const fusionResponse: Record<string, unknown> = { ...response };
+      delete fusionResponse.execution_id;
+      if (
+        fusionIdemKey
+        && fusionIdemFingerprint
+        && response.choices?.[0]?.finish_reason !== 'length'
+      ) {
+        storeIdempotencyResult(
+          hashIdempotencyKey(fusionIdemKey),
+          fusionIdemFingerprint,
+          200,
+          fusionResponse,
+          requestGroupId,
+        );
+      }
+      res.json(withExecutionId(fusionResponse, requestGroupId));
     } catch (err: any) {
       if (err instanceof FusionError) {
         res.status(err.status).json({
@@ -2415,6 +2533,13 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
         });
       } else {
         res.status(502).json({ error: { message: `fusion error: ${sanitizeProviderErrorMessage(err?.message)}`, type: 'server_error' }, execution_id: requestGroupId });
+      }
+    } finally {
+      if (fusionIdemPending) {
+        if (fusionIdemKeyHash && fusionIdemInFlight.get(fusionIdemKeyHash) === fusionIdemPending) {
+          fusionIdemInFlight.delete(fusionIdemKeyHash);
+        }
+        fusionIdemPending.release();
       }
     }
     return;
@@ -2466,6 +2591,9 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
         // never collide.
         reasoning_effort: samplingParams.reasoning_effort ?? undefined,
         thinking_budget: samplingParams.thinking_budget ?? undefined,
+        stream_options: parsed.data.stream_options?.include_usage === true
+          ? { include_usage: true }
+          : undefined,
         compression: compressionResult.cacheKey,
       })
     : null;
@@ -2742,7 +2870,7 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
   // model picks which preset (Smartest / Fastest / Balanced / Most reliable)
   // this turn routes with. Skipped when the client pinned a model or the
   // conversation is sticky to one. Any doubt routes as Balanced.
-  const routingPick = await applyDecisionRouting(messages, { pinned: pinnedModelId != null || preferredModel != null, preset: resolvedChain?.strategyOverride, signal: clientAbort.signal });
+  const routingPick = await applyDecisionRouting(messages, { pinned: pinnedModelId != null || preferredModel != null, preset: resolvedChain?.strategyOverride, chain: resolvedChain?.chain, signal: clientAbort.signal });
   if (routingPick && !res.headersSent) res.setHeader('X-LibrePool-Routing-Strategy', routingStrategyHeader(routingPick));
 
   await runFallbackLoop({
@@ -3035,11 +3163,11 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
           let heldText = rescue.cleanText;
           if (rescue.detected) {
             if (!rescue.calls) throw new Error(`unparseable inline tool-call dialect from ${route.displayName}: ${inline.heldText.slice(0, 120)}`);
-            let rescuedIds = 0;
+            const rescuedCount = rescue.calls.length;
             for (const c of rescue.calls) {
-              completedCalls.push({ id: `call_rescued_${++rescuedIds}`, type: 'function', function: { name: c.name, arguments: repairToolArguments(c.arguments, schemas.get(c.name)) } });
+              completedCalls.push({ id: newRescuedToolCallId(), type: 'function', function: { name: c.name, arguments: repairToolArguments(c.arguments, schemas.get(c.name)) } });
             }
-            console.log(`[Proxy] Rescued ${rescuedIds} inline tool call(s) from ${route.displayName} into structured tool_calls`);
+            console.log(`[Proxy] Rescued ${rescuedCount} inline tool call(s) from ${route.displayName} into structured tool_calls`);
           }
 
           // Opt-in schema verdict, taken AFTER the rescue so it covers the
@@ -3311,8 +3439,8 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
               throw new Error(`unparseable inline tool-call dialect from ${route.displayName}: ${respText.slice(0, 120)}`);
             }
             const schemas = toolSchemaMap(tools);
-            respMsg.tool_calls = rescue.calls.map((c, i) => ({
-              id: `call_rescued_${i + 1}`,
+            respMsg.tool_calls = rescue.calls.map((c) => ({
+              id: newRescuedToolCallId(),
               type: 'function' as const,
               function: { name: c.name, arguments: repairToolArguments(c.arguments, schemas.get(c.name)) },
             }));

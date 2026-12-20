@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { parseRouteId } from '../lib/route-params.js';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { listSearchEngines, updateSearchEngine, runSearch, searchStatus, SearchError } from '../services/search.js';
@@ -22,9 +23,9 @@ searchRouter.get('/engines', (_req: Request, res: Response) => {
 });
 
 searchRouter.post('/engines/:id/test', async (req: Request, res: Response) => {
-  const id = Number(req.params.id);
+  const id = parseRouteId(req.params.id);
   const parsed = z.object({ query: z.string().trim().min(1).max(400) }).safeParse(req.body);
-  if (!Number.isInteger(id) || id <= 0 || !parsed.success) {
+  if (id === null || id <= 0 || !parsed.success) {
     res.status(400).json({ error: { message: 'A valid engine and query are required' } });
     return;
   }
@@ -44,8 +45,8 @@ const patchSchema = z.object({
 });
 
 searchRouter.patch('/engines/:id', (req: Request, res: Response) => {
-  const id = Number(req.params.id);
-  if (!Number.isInteger(id) || id <= 0) {
+  const id = parseRouteId(req.params.id);
+  if (id === null || id <= 0) {
     res.status(400).json({ error: { message: 'Invalid engine id' } });
     return;
   }

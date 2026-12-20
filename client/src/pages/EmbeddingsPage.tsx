@@ -14,10 +14,12 @@ import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, v
 import { CSS } from '@dnd-kit/utilities'
 import { ArrowDown, ArrowUp, Layers } from 'lucide-react'
 import { apiFetch } from '@/lib/api'
+import { invalidateCustomModelDeletedQueries } from '@/lib/keys'
 import { dragDots } from '@/components/model-table'
 import { Button } from '@/components/ui/button'
 import { ConfirmButton } from '@/components/confirm-button'
 import { EmptyState } from '@/components/empty-state'
+import { QueryError } from '@/components/query-error'
 import { CardSkeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import { PageHeader } from '@/components/page-header'
@@ -191,7 +193,7 @@ export default function EmbeddingsPage() {
   const [localFamilies, setLocalFamilies] = useState<Family[] | null>(null)
   const [localDefault, setLocalDefault] = useState<string | null>(null)
 
-  const { data, isLoading } = useQuery<EmbeddingsData>({
+  const { data, isLoading, isError, error, refetch, isFetching } = useQuery<EmbeddingsData>({
     queryKey: ['embeddings'],
     queryFn: () => apiFetch('/api/embeddings'),
   })
@@ -216,6 +218,9 @@ export default function EmbeddingsPage() {
   const deleteCustom = useMutation({
     mutationFn: (id: number) => apiFetch(`/api/embeddings/custom/${id}`, { method: 'DELETE' }),
     onSuccess: async () => {
+      // #610: deleting the last custom model of an endpoint deletes its key
+      // row server-side — the key/health/keyless queries go stale too.
+      invalidateCustomModelDeletedQueries(queryClient)
       setLocalFamilies(null)
       void queryClient.invalidateQueries({ queryKey: ['embeddings', 'usage'] })
       await queryClient.invalidateQueries({ queryKey: ['embeddings'], exact: true })
@@ -319,6 +324,8 @@ export default function EmbeddingsPage() {
             <CardSkeleton />
             <CardSkeleton />
           </>
+        ) : isError ? (
+          <QueryError error={error} onRetry={() => refetch()} retrying={isFetching} />
         ) : families.length === 0 ? (
           <EmptyState
             icon={Layers}

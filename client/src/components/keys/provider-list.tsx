@@ -8,6 +8,7 @@ import { Switch } from '@/components/ui/switch'
 import { Badge } from '@/components/ui/badge'
 import { SegmentedControl } from '@/components/ui/segmented-control'
 import { EmptyState } from '@/components/empty-state'
+import { QueryError } from '@/components/query-error'
 import { TableSkeleton } from '@/components/ui/skeleton'
 import { Tooltip } from '@/components/tooltip'
 import {
@@ -124,7 +125,7 @@ export function ProviderList({ onAddKey }: { onAddKey: (platform?: Platform) => 
   // the retired Providers page; everything else that page did already lived here.
   const [testTarget, setTestTarget] = useState<{ platform: string; keyId?: number; label: string; endpointScope?: string | null } | null>(null)
   const [addModelTarget, setAddModelTarget] = useState<{ platform: string; keyId?: number } | null>(null)
-  const { data: keys = [], isLoading } = useQuery<ApiKey[]>({
+  const { data: keys = [], isLoading, isError, error, refetch, isFetching } = useQuery<ApiKey[]>({
     queryKey: ['keys'],
     queryFn: () => apiFetch('/api/keys'),
   })
@@ -196,9 +197,7 @@ export function ProviderList({ onAddKey }: { onAddKey: (platform?: Platform) => 
         body: JSON.stringify({ keyId }),
       }),
     onSuccess: (data) => {
-      for (const key of ['keys', 'health', 'fallback', 'search-engines', 'search-status']) {
-        queryClient.invalidateQueries({ queryKey: [key] })
-      }
+      invalidateKeyQueries(queryClient)
       queryClient.invalidateQueries({ queryKey: ['fallback', 'routing'] })
       const capability = (value: boolean | undefined) =>
         value === undefined ? t('keys.probeCapUnknown') : value ? t('keys.probeCapYes') : t('keys.probeCapNo')
@@ -223,10 +222,7 @@ export function ProviderList({ onAddKey }: { onAddKey: (platform?: Platform) => 
         body: JSON.stringify(group === undefined ? { enabled } : { enabled, group }),
       }),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['keys'] })
-      invalidateSearchQueries(queryClient)
-      queryClient.invalidateQueries({ queryKey: ['health'] })
-      queryClient.invalidateQueries({ queryKey: ['fallback'] })
+      invalidateKeyQueries(queryClient)
     },
   })
 
@@ -235,10 +231,7 @@ export function ProviderList({ onAddKey }: { onAddKey: (platform?: Platform) => 
     mutationFn: ({ id, enabled }: { id: number; enabled: boolean }) =>
       apiFetch(`/api/keys/${id}`, { method: 'PATCH', body: JSON.stringify({ enabled }) }),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['keys'] })
-      invalidateSearchQueries(queryClient)
-      queryClient.invalidateQueries({ queryKey: ['health'] })
-      queryClient.invalidateQueries({ queryKey: ['fallback'] })
+      invalidateKeyQueries(queryClient)
     },
   })
 
@@ -452,6 +445,10 @@ export function ProviderList({ onAddKey }: { onAddKey: (platform?: Platform) => 
   }
 
   if (isLoading) return <TableSkeleton rows={4} />
+
+  if (isError) {
+    return <QueryError error={error} onRetry={() => refetch()} retrying={isFetching} />
+  }
 
   if (keys.length === 0) {
     return (

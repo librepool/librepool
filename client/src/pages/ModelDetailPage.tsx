@@ -4,6 +4,7 @@ import { Link, useParams } from 'react-router-dom'
 import { ChevronDown, ChevronLeft, Merge, Save, Split, Trash2 } from 'lucide-react'
 import { useI18n } from '@/i18n'
 import { apiFetch } from '@/lib/api'
+import { invalidateCustomModelDeletedQueries } from '@/lib/keys'
 import { egressMode, proxyHost, type ModelEgress, type ModelEgressMode } from '@/lib/model-egress'
 import { addAlias, aliasesFor, removeAlias } from '@/lib/alias-merge'
 import { Button } from '@/components/ui/button'
@@ -15,6 +16,7 @@ import { CopyButton } from '@/components/copy-button'
 import { TableSkeleton } from '@/components/ui/skeleton'
 import { Tooltip } from '@/components/tooltip'
 import { PageHeader } from '@/components/page-header'
+import { QueryError } from '@/components/query-error'
 import { ModelsTabs } from '@/components/models-tabs'
 import { ModelTableHead, RateLimitBadge, RowContent } from '@/components/model-table'
 import {
@@ -73,7 +75,14 @@ export default function ModelDetailPage() {
     queryFn: () => apiFetch('/api/profiles/active'),
   })
   const activeProfileId = active?.activeProfileId ?? null
-  const { data: entries = [], isLoading: entriesLoading } = useQuery<FallbackEntry[]>({
+  const {
+    data: entries = [],
+    isLoading: entriesLoading,
+    isError: entriesFailed,
+    error: entriesError,
+    refetch: refetchEntries,
+    isFetching: entriesFetching,
+  } = useQuery<FallbackEntry[]>({
     queryKey: ['fallback', 'chain', activeProfileId],
     queryFn: () => apiFetch(activeProfileId != null ? `/api/fallback?profile=${activeProfileId}` : '/api/fallback'),
     enabled: !activePending,
@@ -142,6 +151,8 @@ export default function ModelDetailPage() {
   const modelDeleteMutation = useMutation({
     mutationFn: (modelDbId: number) => apiFetch(`/api/models/${modelDbId}`, { method: 'DELETE' }),
     onSuccess: () => {
+      // #610: deleting an endpoint's last model deletes its key row too.
+      invalidateCustomModelDeletedQueries(queryClient)
       queryClient.invalidateQueries({ queryKey: ['fallback'] })
       queryClient.invalidateQueries({ queryKey: ['fallback', 'routing'] })
       queryClient.invalidateQueries({ queryKey: ['models'] })
@@ -277,7 +288,9 @@ export default function ModelDetailPage() {
           <ChevronLeft className="size-4" />{t('models.backToModels')}
         </Link>
 
-        {isLoading ? (
+        {entriesFailed ? (
+          <QueryError error={entriesError} onRetry={() => refetchEntries()} retrying={entriesFetching} />
+        ) : isLoading ? (
           <TableSkeleton rows={3} />
         ) : members.length === 0 ? (
           <div className="rounded-3xl border border-dashed p-8 text-center">
@@ -451,21 +464,36 @@ function ProviderSettingsRow({
   // Per-model network route (#1947). Saved with the rest of the row.
   const savedMode = egressMode(model.egress)
   const savedProxyUrl = model.egress?.proxyUrl ?? ''
+  // Never seed the editable field with the masked form: submit it back
+  // unchanged only to say "keep the saved password", or type a new URL.
+  const savedProxyIsMasked = savedProxyUrl.includes(':***@')
+  const initialProxyDraft = savedProxyIsMasked ? '' : savedProxyUrl
   const [routeMode, setRouteMode] = useState<ModelEgressMode>(savedMode)
-  const [routeProxyUrl, setRouteProxyUrl] = useState(savedProxyUrl)
+  const [routeProxyUrl, setRouteProxyUrl] = useState(initialProxyDraft)
+  const [clearRouteProxy, setClearRouteProxy] = useState(false)
   // Collapsed by default: most providers never need their own route.
   const [routeOpen, setRouteOpen] = useState(false)
   useEffect(() => {
     setRouteMode(savedMode)
-    setRouteProxyUrl(savedProxyUrl)
-  }, [model.modelDbId, savedMode, savedProxyUrl])
-  const routeDirty = routeMode !== savedMode || (routeMode === 'proxy' && routeProxyUrl.trim() !== savedProxyUrl)
+    setRouteProxyUrl(initialProxyDraft)
+    setClearRouteProxy(false)
+  }, [model.modelDbId, savedMode, savedProxyUrl, initialProxyDraft])
+  const routeProxyDraft = routeProxyUrl.trim()
+  const routeDirty = routeMode !== savedMode || (
+    routeMode === 'proxy' && (
+      routeProxyDraft !== initialProxyDraft ||
+      (clearRouteProxy && Boolean(savedProxyUrl))
+    )
+  )
+  const routeProxyValue = clearRouteProxy && !routeProxyDraft
+    ? undefined
+    : routeProxyDraft || (savedProxyIsMasked ? savedProxyUrl : undefined)
   const routeValue: ModelEgress | null = routeMode === 'inherit'
     ? null
-    : { mode: routeMode, ...(routeMode === 'proxy' && routeProxyUrl.trim() ? { proxyUrl: routeProxyUrl.trim() } : {}) }
+    : { mode: routeMode, ...(routeMode === 'proxy' && routeProxyValue ? { proxyUrl: routeProxyValue } : {}) }
   const testRoute = useMutation({
     mutationFn: (body: { egress: ModelEgress | null }) =>
-      apiFetch<{ ok: boolean; latencyMs?: number; error?: string }>(`/api/models/${model.modelDbId}/egress/test`, {
+      apiFetch<{ ok: boolean; latencyMs?: number; status?: number; error?: string }>(`/api/models/${model.modelDbId}/egress/test`, {
         method: 'POST',
         body: JSON.stringify(body),
       }),
@@ -701,15 +729,33 @@ function ProviderSettingsRow({
             </Select>
           </label>
           {routeMode === 'proxy' && (
-            <label className="flex min-w-56 flex-1 flex-col gap-1 text-xs text-muted-foreground">
-              <span>{t('models.egressProxyUrl')}</span>
+            <div className="flex min-w-56 flex-1 flex-col gap-1 text-xs text-muted-foreground">
+              <div className="flex items-center justify-between gap-2">
+                <span>{t('models.egressProxyUrl')}</span>
+                {savedProxyIsMasked && savedProxyUrl && (
+                  <div className="flex min-w-0 items-center gap-2">
+                    <code className={`truncate font-mono text-[11px] text-muted-foreground${clearRouteProxy ? ' line-through' : ''}`}>
+                      {savedProxyUrl}
+                    </code>
+                    <button
+                      type="button"
+                      onClick={() => { setClearRouteProxy(c => !c); testRoute.reset() }}
+                      className="shrink-0 text-[11px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+                    >
+                      {clearRouteProxy ? t('keys.keyProxyUndo') : t('common.remove')}
+                    </button>
+                  </div>
+                )}
+              </div>
               <Input
                 value={routeProxyUrl}
-                onChange={e => { setRouteProxyUrl(e.target.value); testRoute.reset() }}
+                onChange={e => { setRouteProxyUrl(e.target.value); setClearRouteProxy(false); testRoute.reset() }}
                 placeholder="socks5h://127.0.0.1:7890"
+                autoComplete="off"
+                spellCheck={false}
                 className="font-mono text-xs text-foreground"
               />
-            </label>
+            </div>
           )}
           <Button
             type="button"
@@ -724,17 +770,25 @@ function ProviderSettingsRow({
         <p className="mt-2 text-[11px] text-muted-foreground">
           {routeMode === 'inherit'
             ? t('models.egressInheritNow', { route: inheritRoute })
-            : routeMode === 'proxy' && !routeProxyUrl.trim()
-              ? t('models.egressProxyEmpty')
+            : routeMode === 'proxy' && !routeProxyDraft
+              ? (savedProxyIsMasked && !clearRouteProxy ? t('keys.keyProxyHint') : t('models.egressProxyEmpty'))
               : t('models.egressHint')}
         </p>
-        {testRoute.isSuccess && (
-          <p className={`mt-1 text-xs ${testRoute.data.ok ? 'text-emerald-600 dark:text-emerald-400' : 'text-destructive'}`}>
-            {testRoute.data.ok
-              ? t('models.egressTestOk', { ms: String(testRoute.data.latencyMs ?? 0) })
-              : t('models.egressTestFail', { reason: testRoute.data.error ?? '' })}
-          </p>
-        )}
+        {testRoute.isSuccess && (() => {
+          // A non-2xx status means the route reached the provider but the
+          // provider rejected the probe (401/429/5xx), not a healthy route.
+          // Treat it as a failure even if an older server still sent ok:true.
+          const status = testRoute.data.status
+          const failed = !testRoute.data.ok || (status != null && (status < 200 || status >= 300))
+          const reason = testRoute.data.error ?? (status != null ? t('models.egressTestHttpStatus', { status: String(status) }) : '')
+          return (
+            <p className={`mt-1 text-xs ${failed ? 'text-destructive' : 'text-emerald-600 dark:text-emerald-400'}`}>
+              {failed
+                ? t('models.egressTestFail', { reason })
+                : t('models.egressTestOk', { ms: String(testRoute.data.latencyMs ?? 0) })}
+            </p>
+          )
+        })()}
         {testRoute.isError && <p className="mt-1 text-xs text-destructive">{(testRoute.error as Error).message}</p>}
         </div>
         )}

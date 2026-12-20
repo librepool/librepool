@@ -96,8 +96,8 @@ export function ChainManager() {
   })
   const preview = useMemo(() => {
     const include = parseKeywords(includeDraft)
-    if (include.length === 0) return []
     const exclude = parseKeywords(excludeDraft)
+    if (include.length === 0 && exclude.length === 0) return []
     const seen = new Set<string>()
     return catalog.filter(row => {
       // Retired models stay out when the rule is saved, so leave them out here.
@@ -317,6 +317,7 @@ export function ChainManager() {
                     <option value="smartest">{t('chains.strategySmartest')}</option>
                     <option value="fastest">{t('chains.strategyFastest')}</option>
                     <option value="reliable">{t('chains.strategyReliable')}</option>
+                    <option value="decision">{t('strategies.decision')}</option>
                   </select>
                   <span className="flex-1" />
                   {/* Actions wrap as one group, so a narrow row never strands
@@ -427,7 +428,7 @@ export function ChainManager() {
                         />
                       </label>
                     </div>
-                    {parseKeywords(includeDraft).length > 0 && (
+                    {(parseKeywords(includeDraft).length > 0 || parseKeywords(excludeDraft).length > 0) && (
                       preview.length === 0
                         ? <p className="text-xs text-muted-foreground">{t('chains.rulesNone')}</p>
                         : (

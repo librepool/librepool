@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { parseRouteId } from '../lib/route-params.js';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import type { Platform } from '@librepool/shared/types.js';
@@ -27,6 +28,7 @@ import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
 import { recordRequest, recordTokens } from '../services/ratelimit.js';
 import { recordMonthlyUsage } from '../services/key-budget.js';
 import { contentToString } from '../lib/content.js';
+import { sanitizeNullableLabel } from '../lib/label.js';
 import { providerTimeoutMs } from '../lib/provider-timeout.js';
 import { markKeyHealthyFromRequest } from '../services/health.js';
 
@@ -56,7 +58,7 @@ const modelUpdateSchema = z.object({
   rpdLimit: z.number().int().positive().nullable().optional(),
   tpmLimit: z.number().int().positive().nullable().optional(),
   tpdLimit: z.number().int().positive().nullable().optional(),
-  monthlyTokenBudget: z.string().max(80).optional(),
+  monthlyTokenBudget: budgetInputSchema.optional(),
   contextWindow: z.number().int().positive().nullable().optional(),
   enabled: z.boolean().optional(),
   supportsVision: z.boolean().optional(),
@@ -125,6 +127,7 @@ modelsRouter.post('/', (req: Request, res: Response) => {
   }
 
   const data = parsed.data;
+  const displayName = sanitizeNullableLabel(data.displayName) ?? data.modelId;
   if (!hasProvider(data.platform as Platform) && data.platform !== 'custom') {
     res.status(400).json({ error: { message: `Invalid platform "${data.platform}"` } });
     return;
@@ -198,7 +201,7 @@ modelsRouter.post('/', (req: Request, res: Response) => {
     `).run({
       platform: data.platform,
       modelId: data.modelId,
-      displayName: data.displayName || data.modelId,
+      displayName,
       intelligenceRank: seed.intelligenceRank,
       speedRank: seed.speedRank,
       sizeLabel: seed.sizeLabel,
@@ -235,7 +238,7 @@ modelsRouter.post('/', (req: Request, res: Response) => {
       id: createdId,
       platform: data.platform,
       modelId: data.modelId,
-      displayName: data.displayName || data.modelId,
+      displayName,
       contextWindow: data.contextWindow ?? null,
       rpmLimit: data.rpmLimit ?? null,
       rpdLimit: data.rpdLimit ?? null,
@@ -253,8 +256,8 @@ modelsRouter.post('/', (req: Request, res: Response) => {
 });
 
 modelsRouter.delete('/custom/:id', (req: Request, res: Response) => {
-  const id = Number(req.params.id);
-  if (!Number.isInteger(id)) {
+  const id = parseRouteId(req.params.id);
+  if (id === null) {
     res.status(400).json({ error: { message: 'Invalid id' } });
     return;
   }
@@ -281,8 +284,8 @@ modelsRouter.delete('/custom/:id', (req: Request, res: Response) => {
 });
 
 modelsRouter.patch('/:id', (req: Request, res: Response) => {
-  const id = Number(req.params.id);
-  if (!Number.isInteger(id)) {
+  const id = parseRouteId(req.params.id);
+  if (id === null) {
     res.status(400).json({ error: { message: 'Invalid id' } });
     return;
   }
@@ -301,6 +304,14 @@ modelsRouter.patch('/:id', (req: Request, res: Response) => {
   }
 
   const modelPatch: Partial<typeof parsed.data> = { ...parsed.data };
+  if (modelPatch.displayName !== undefined) {
+    const cleanDisplayName = sanitizeNullableLabel(modelPatch.displayName);
+    if (!cleanDisplayName) {
+      res.status(400).json({ error: { message: 'displayName must contain at least one visible character' } });
+      return;
+    }
+    modelPatch.displayName = cleanDisplayName;
+  }
   delete modelPatch.fallbackEnabled;
   delete modelPatch.egress;
   const modelKeys = Object.keys(modelPatch) as Array<keyof typeof modelPatch>;
@@ -387,8 +398,8 @@ modelsRouter.patch('/:id', (req: Request, res: Response) => {
 });
 
 modelsRouter.delete('/:id', (req: Request, res: Response) => {
-  const id = Number(req.params.id);
-  if (!Number.isInteger(id)) {
+  const id = parseRouteId(req.params.id);
+  if (id === null) {
     res.status(400).json({ error: { message: 'Invalid id' } });
     return;
   }
@@ -441,8 +452,8 @@ function egressTestTarget(db: ReturnType<typeof getDb>, row: ModelRow): string |
 }
 
 modelsRouter.post('/:id/egress/test', async (req: Request, res: Response) => {
-  const id = Number(req.params.id);
-  if (!Number.isInteger(id)) {
+  const id = parseRouteId(req.params.id);
+  if (id === null) {
     res.status(400).json({ error: { message: 'Invalid id' } });
     return;
   }
@@ -477,15 +488,22 @@ modelsRouter.post('/:id/egress/test', async (req: Request, res: Response) => {
       EGRESS_TEST_TIMEOUT_MS,
     ));
     await response.body?.cancel().catch(() => {});
-    res.json({ ok: true, latencyMs: Date.now() - started, status: response.status, target });
+    // A non-2xx answer (wrong key, rate limit, provider 5xx) is not a working
+    // route: report it as a failure naming the status instead of green "ok" (#659).
+    const latencyMs = Date.now() - started;
+    if (!response.ok) {
+      res.json({ ok: false, latencyMs, status: response.status, target, error: `Provider answered HTTP ${response.status}` });
+      return;
+    }
+    res.json({ ok: true, latencyMs, status: response.status, target });
   } catch (err: any) {
     res.json({ ok: false, latencyMs: Date.now() - started, target, error: sanitizeProviderErrorMessage(err?.message ?? String(err)) });
   }
 });
 
 modelsRouter.post('/:id/test', async (req: Request, res: Response) => {
-  const id = Number(req.params.id);
-  if (!Number.isInteger(id)) {
+  const id = parseRouteId(req.params.id);
+  if (id === null) {
     res.status(400).json({ error: { message: 'Invalid id' } });
     return;
   }

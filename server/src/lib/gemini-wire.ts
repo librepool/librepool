@@ -306,6 +306,31 @@ function systemText(system?: GeminiInboundRequest['systemInstruction']): string 
     .join('\n');
 }
 
+/** Only image inline data can be represented as an OpenAI image_url block;
+ *  audio/PDF/video inline payloads have no chat-completions equivalent here. */
+function isImageInlineMimeType(mimeType: string): boolean {
+  return /^image\//i.test(mimeType);
+}
+
+/** First non-image inlineData MIME type in the request, if any. */
+export function geminiUnsupportedInlineMimeType(
+  body: Pick<GeminiInboundRequest, 'contents'>,
+): string | undefined {
+  for (const content of body.contents ?? []) {
+    for (const part of content.parts ?? []) {
+      const inline = part.inlineData ?? (
+        part.inline_data
+          ? { mimeType: part.inline_data.mime_type, data: part.inline_data.data }
+          : undefined
+      );
+      if (inline?.mimeType && inline.data && !isImageInlineMimeType(inline.mimeType)) {
+        return inline.mimeType;
+      }
+    }
+  }
+  return undefined;
+}
+
 export function geminiContentsToMessages(body: GeminiInboundRequest): ChatMessage[] {
   const messages: ChatMessage[] = [];
   // FIFO per name: parallel calls to the same tool without client-echoed ids
@@ -331,7 +356,7 @@ export function geminiContentsToMessages(body: GeminiInboundRequest): ChatMessag
           ? { mimeType: part.inline_data.mime_type, data: part.inline_data.data }
           : undefined
       );
-      if (inline?.mimeType && inline.data) {
+      if (inline?.mimeType && inline.data && isImageInlineMimeType(inline.mimeType)) {
         textBlocks.push({
           type: 'image_url',
           image_url: { url: `data:${inline.mimeType};base64,${inline.data}` },
@@ -391,9 +416,13 @@ export function geminiContentsToMessages(body: GeminiInboundRequest): ChatMessag
 export function geminiToolsToChatTools(
   tools: GeminiInboundRequest['tools'],
 ): ChatToolDefinition[] | undefined {
-  const declarations = (tools ?? []).flatMap(tool => tool.functionDeclarations ?? []);
+  const declarations = (tools ?? []).flatMap(tool =>
+    tool && typeof tool === 'object' && Array.isArray(tool.functionDeclarations)
+      ? tool.functionDeclarations
+      : []);
   const converted = declarations
-    .filter(declaration => !!declaration.name)
+    .filter((declaration): declaration is NonNullable<typeof declaration> =>
+      !!declaration && typeof declaration === 'object' && typeof declaration.name === 'string' && declaration.name.length > 0)
     .map(declaration => ({
       type: 'function' as const,
       function: {
@@ -411,15 +440,15 @@ export function geminiToolsToChatTools(
 
 export function geminiToolChoice(config: GeminiInboundRequest['toolConfig']): ChatToolChoice | undefined {
   const fc = config?.functionCallingConfig;
-  const mode = fc?.mode?.toUpperCase();
+  const mode = typeof fc?.mode === 'string' ? fc.mode.toUpperCase() : undefined;
   // No toolConfig at all must map to undefined: emitting tool_choice on a
   // tool-free request 400s on strict OpenAI-compatible upstreams.
   if (!mode) return undefined;
   if (mode === 'AUTO') return 'auto';
   if (mode === 'NONE') return 'none';
   if (mode === 'ANY') {
-    const name = fc?.allowedFunctionNames?.[0];
-    return name ? { type: 'function', function: { name } } : 'required';
+    const name = Array.isArray(fc?.allowedFunctionNames) ? fc.allowedFunctionNames[0] : undefined;
+    return typeof name === 'string' && name.length > 0 ? { type: 'function', function: { name } } : 'required';
   }
   return undefined;
 }
@@ -521,7 +550,14 @@ export function estimateGeminiTokens(
   for (const content of body.contents ?? []) {
     for (const part of content.parts ?? []) {
       if (typeof part.text === 'string') tokens += Math.ceil(part.text.length / 4);
-      if (part.inlineData?.data || part.inline_data?.data) tokens += GEMINI_IMAGE_TOKENS;
+      const inline = part.inlineData ?? (
+        part.inline_data
+          ? { mimeType: part.inline_data.mime_type, data: part.inline_data.data }
+          : undefined
+      );
+      if (inline?.mimeType && inline.data && isImageInlineMimeType(inline.mimeType)) {
+        tokens += GEMINI_IMAGE_TOKENS;
+      }
       if (part.functionCall) tokens += Math.ceil(JSON.stringify(part.functionCall).length / 4);
       if (part.functionResponse) tokens += Math.ceil(JSON.stringify(part.functionResponse).length / 4);
     }

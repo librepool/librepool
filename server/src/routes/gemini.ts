@@ -12,6 +12,7 @@ import {
   geminiContentsToMessages,
   geminiFinishReason,
   geminiPartsFromResult,
+  geminiUnsupportedInlineMimeType,
   geminiResponseFormat,
   geminiResponseFromResult,
   geminiToolChoice,
@@ -27,12 +28,43 @@ const contentSchema = z.object({
   role: z.enum(['user', 'model']).optional(),
   parts: z.array(partSchema).optional(),
 }).passthrough();
+// Validate the fields we actually translate (#648). These used to be bare
+// passthrough objects, so wrong-typed knobs reached upstream verbatim and
+// malformed tool entries crashed with raw TypeErrors instead of a 400.
+const functionDeclarationSchema = z.object({
+  name: z.string().optional(),
+  description: z.string().optional(),
+  parameters: z.record(z.string(), z.unknown()).optional(),
+  parametersJsonSchema: z.record(z.string(), z.unknown()).optional(),
+}).passthrough();
+const toolSchema = z.object({
+  functionDeclarations: z.array(functionDeclarationSchema).optional(),
+}).passthrough();
+const toolConfigSchema = z.object({
+  functionCallingConfig: z.object({
+    mode: z.string().optional(),
+    allowedFunctionNames: z.array(z.string()).optional(),
+  }).passthrough().optional(),
+}).passthrough();
+const generationConfigSchema = z.object({
+  temperature: z.number().finite().optional(),
+  topP: z.number().finite().optional(),
+  topK: z.number().finite().optional(),
+  maxOutputTokens: z.number().finite().optional(),
+  stopSequences: z.array(z.string()).optional(),
+  responseMimeType: z.string().optional(),
+  responseSchema: z.record(z.string(), z.unknown()).optional(),
+  responseJsonSchema: z.record(z.string(), z.unknown()).optional(),
+  thinkingConfig: z.object({
+    thinkingBudget: z.number().finite().optional(),
+  }).passthrough().optional(),
+}).passthrough();
 const generateSchema = z.object({
   contents: z.array(contentSchema).min(1),
   systemInstruction: z.object({ parts: z.array(partSchema).optional() }).passthrough().optional(),
-  tools: z.array(z.object({}).passthrough()).optional(),
-  toolConfig: z.object({}).passthrough().optional(),
-  generationConfig: z.object({}).passthrough().optional(),
+  tools: z.array(toolSchema).optional(),
+  toolConfig: toolConfigSchema.optional(),
+  generationConfig: generationConfigSchema.optional(),
 }).passthrough();
 
 function sendError(res: Response, status: number, message: string, code = 'INVALID_ARGUMENT'): void {
@@ -248,6 +280,15 @@ async function handleGenerate(req: Request, res: Response, stream: boolean): Pro
   );
   const rawSession = req.headers['x-goog-request-id'] ?? req.headers['x-session-id'];
   const sessionId = Array.isArray(rawSession) ? rawSession[0] : rawSession;
+  const unsupportedInlineMimeType = geminiUnsupportedInlineMimeType(body);
+  if (unsupportedInlineMimeType) {
+    sendError(
+      res,
+      400,
+      `Unsupported inlineData MIME type "${unsupportedInlineMimeType}" on the Gemini surface: only image/* inline data can be translated to chat-completions providers. Send audio, PDF, or video content as text instead, or remove the part.`,
+    );
+    return;
+  }
   const tools = geminiToolsToChatTools(body.tools);
   await runInboundChat(req, res, {
     model: resolveGeminiModel(model),
@@ -259,8 +300,15 @@ async function handleGenerate(req: Request, res: Response, stream: boolean): Pro
     ),
     stream,
     // Gemini CLI never sends maxOutputTokens; the shared 1024-token default
-    // would truncate every response, so match Gemini's own model default.
-    maxTokens: generation?.maxOutputTokens ?? 8192,
+    // would truncate every response, so match Gemini's own model default via
+    // defaultMaxTokens (#573): passing the 8192 fallback as maxTokens made the
+    // token-budget guardrail reject every request over a small budget.
+    maxTokens: typeof generation?.maxOutputTokens === 'number'
+      && Number.isFinite(generation.maxOutputTokens)
+      && generation.maxOutputTokens > 0
+      ? Math.floor(generation.maxOutputTokens)
+      : undefined,
+    defaultMaxTokens: 8192,
     temperature: generation?.temperature,
     topP: generation?.topP,
     topK: generation?.topK,
@@ -290,5 +338,14 @@ geminiRouter.post(/^\/models\/(.+):countTokens$/, (req, res) => {
   if (!authenticate(req, res)) return;
   const body = parseGenerateBody(req, res);
   if (!body) return;
+  const unsupportedInlineMimeType = geminiUnsupportedInlineMimeType(body);
+  if (unsupportedInlineMimeType) {
+    sendError(
+      res,
+      400,
+      `Unsupported inlineData MIME type "${unsupportedInlineMimeType}" on the Gemini surface: only image/* inline data can be translated to chat-completions providers.`,
+    );
+    return;
+  }
   res.json({ totalTokens: estimateGeminiTokens(body) });
 });

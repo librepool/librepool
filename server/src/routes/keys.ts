@@ -1,4 +1,5 @@
 import { specialistKeyError } from '../providers/cloudinary-nyckel.js';
+import { parseRouteId } from '../lib/route-params.js';
 import { speechFlowCredentials } from '../providers/speechflow.js';
 import { jamaiHeaders } from '../providers/jamai.js';
 import { Router } from 'express';
@@ -21,11 +22,12 @@ import {
   isSessionRecentlyReauthenticated,
   type SessionUser,
 } from '../services/auth.js';
-import { getActiveCooldownsForKeys, clearCooldownsForKey, clearApinexCheckinCooldownsForKey } from '../services/ratelimit.js';
+import { getActiveCooldownsForKeys, clearCooldownsForKey, clearApinexCheckinCooldownsForKey, recordRequest, recordTokens } from '../services/ratelimit.js';
+import { logRequest } from '../lib/request-log.js';
 import { markKeyHealthyFromRequest } from '../services/health.js';
 import { getMonthlyBudgetCaps, getMonthlyUsage, nextMonthResetAt } from '../services/key-budget.js';
 import { visibleHealthError, clearKeyHealthFailures } from '../services/health.js';
-import { resolveCustomEndpointKey, customEndpointKeyIds, siblingEndpointKeyId, endpointHasCredential, normalizeGroupLabel, setCustomEndpointGroup } from '../services/custom-endpoint.js';
+import { resolveCustomEndpointKey, customEndpointKeyIds, customEndpointSecrets, siblingEndpointKeyId, endpointHasCredential, normalizeGroupLabel, setCustomEndpointGroup } from '../services/custom-endpoint.js';
 import { registerCustomModels, registerCustomChatModels } from '../services/custom-model-register.js';
 import { registerCustomMediaModel } from '../services/custom-media-register.js';
 import { isSearchPlatform } from '../lib/search-platforms.js';
@@ -33,6 +35,7 @@ import { discoverEndpointModels, probeEndpointModel, classifyModelId, ModelDisco
 import { probeEmbeddingDimensions, registerCustomEmbeddingModel, repairDefaultEmbeddingFamily } from '../services/embeddings.js';
 import { endpointScopeForBaseUrl, normalizeBaseUrl } from '../lib/endpoint-scope.js';
 import { recordCustomModelTombstone } from '../services/custom-model-tombstone.js';
+import { pruneUnavailableSavedFusionConfig } from '../services/fusion.js';
 import {
   builtinDiscoveryEligibility,
   builtinDiscoveryMode,
@@ -99,7 +102,6 @@ const PLATFORMS = [
   'tokenharbor',
   'zro',
   'nabh',
-  'zro',
   'novai',
   'apify',
   'hfspaces',
@@ -115,9 +117,6 @@ const PLATFORMS = [
   'silvr',
   'freetts',
   'freeinference',
-  'meganova',
-  'munito',
-  'kado',
   'voidai',
   'roboflow',
   'freemodel',
@@ -137,7 +136,7 @@ const PLATFORMS = [
   'google', 'groq', 'cerebras', 'sail', 'electronhub', 'experiential', 'router9', 'septor', 'clod', 'speechify', 'blaze', 'lucidity', 'airforce', 'dreamprompting', 'waterfall', 'logfare', 'bai', 'radeon', 'nvidia', 'mistral',
   'openrouter', 'cohere', 'tavily', 'exa', 'firecrawl', 'linkup', 'parallel', 'keenable', 'cloudflare', 'zhipu', 'ollama',
   'kilo', 'pollinations', 'llm7', 'huggingface', 'opencode', 'ovh', 'agnes', 'reka', 'siliconflow',
-  'routeway', 'bazaarlink', 'ainative', 'aion', 'anyapi', 'powertokens', 'cheapllm', 'tokenreply', 'puter', 'llmkiwi', 'requesty', 'navy', 'nara', 'sealion', 'orcarouter', 'unorouter', 'xkiro', 'modelscope',
+  'routeway', 'bazaarlink', 'ainative', 'aion', 'anyapi', 'powertokens', 'cheapllm', 'tokenreply', 'puter', 'requesty', 'navy', 'nara', 'sealion', 'orcarouter', 'unorouter', 'xkiro', 'modelscope',
   'qianfan', 'volcengine', 'longcat', 'xfyun', 'aihorde', 'crowllm', 'sandbase', 'meta', 'clawrouter', '9router', 'runcomputer', 'munito', 'kado', 'freepi', 'custom',
 ] as const;
 
@@ -623,8 +622,8 @@ keysRouter.get('/', (_req: Request, res: Response) => {
 // for up to 24h from a single bad window; once the operator has fixed the cause
 // there is otherwise no way back short of restarting and waiting it out.
 keysRouter.delete('/:id/cooldowns', (req: Request, res: Response) => {
-  const id = Number(req.params.id);
-  if (!Number.isInteger(id)) {
+  const id = parseRouteId(req.params.id);
+  if (id === null) {
     res.status(400).json({ error: 'Invalid key id' });
     return;
   }
@@ -643,8 +642,8 @@ keysRouter.delete('/:id/cooldowns', (req: Request, res: Response) => {
 // Resume APINex after a manual website check-in without clearing unrelated
 // credit, tier, or rate-limit cooldowns on the same key.
 keysRouter.delete('/:id/cooldowns/checkin', (req: Request, res: Response) => {
-  const id = Number(req.params.id);
-  if (!Number.isInteger(id)) {
+  const id = parseRouteId(req.params.id);
+  if (id === null) {
     res.status(400).json({ error: 'Invalid key id' });
     return;
   }
@@ -887,6 +886,11 @@ keysRouter.post('/', (req: Request, res: Response) => {
   }
 
   const { platform } = parsed.data;
+  if (platform === 'custom') {
+    // Custom endpoints need a base_url, which only the dedicated route records.
+    res.status(400).json({ error: { message: 'Use POST /api/keys/custom to add a custom endpoint key' } });
+    return;
+  }
   const label = parsed.data.label === undefined ? undefined : sanitizeLabel(parsed.data.label);
   const isKeyless = resolveProvider(platform)?.keyless === true;
   const rawKey = parsed.data.key?.trim() ?? '';
@@ -1009,6 +1013,7 @@ const modelEntrySchema = z.union([
     supportsVision: z.boolean().optional(),
     monthlyTokenBudget: budgetInputSchema.optional(),
     tpdLimit: z.number().int().positive().nullable().optional(),
+    contextWindow: z.number().int().positive().nullable().optional(),
     // #1506: a kind forwarded from discovery metadata (the endpoint's own
     // `type`/metadata) so an id with no media keyword still routes to the
     // table that can serve it. Absent, the handler falls back to the
@@ -1340,7 +1345,14 @@ async function discoverForBuiltinKey(key: BuiltinKeyRow, apiKey: string | undefi
 
 const registerDiscoveredSchema = z.object({
   keyId: z.number().int().positive(),
-  models: z.array(z.string().trim().min(1).max(256)).min(1).max(500),
+  models: z.array(z.union([
+    z.string().trim().min(1).max(256),
+    z.object({
+      model: z.string().trim().min(1).max(256),
+      contextWindow: z.number().int().positive().nullable().optional(),
+      vision: z.boolean().optional(),
+    }),
+  ])).min(1).max(500),
 });
 
 // Register the models the operator ticked in Fetch models for a built-in key.
@@ -1364,10 +1376,22 @@ keysRouter.post('/discovered-models', (req: Request, res: Response) => {
     return;
   }
 
-  const ids = [...new Set(parsed.data.models)];
-  const nonChat = ids.filter(id => classifyModelId(id) !== undefined);
-  const chat = ids.filter(id => classifyModelId(id) === undefined);
-  const result = registerDiscoveredModels(db, key.platform, chat.map(modelId => ({ modelId })), { explicit: true });
+  const picked = new Map<string, { modelId: string; contextWindow?: number; vision?: boolean }>();
+  for (const m of parsed.data.models) {
+    if (typeof m === 'string') {
+      if (!picked.has(m)) picked.set(m, { modelId: m });
+    } else if (!picked.has(m.model)) {
+      picked.set(m.model, {
+        modelId: m.model,
+        ...(m.contextWindow != null && m.contextWindow > 0 ? { contextWindow: m.contextWindow } : {}),
+        ...(m.vision !== undefined ? { vision: m.vision } : {}),
+      });
+    }
+  }
+  const entries = [...picked.values()];
+  const nonChat = entries.filter(e => classifyModelId(e.modelId) !== undefined).map(e => e.modelId);
+  const chat = entries.filter(e => classifyModelId(e.modelId) === undefined);
+  const result = registerDiscoveredModels(db, key.platform, chat, { explicit: true });
   res.json({
     platform: key.platform,
     created: result.created.length,
@@ -1402,6 +1426,15 @@ keysRouter.post('/custom/probe', async (req: Request, res: Response) => {
 
   const apiKey = parsed.data.apiKey?.trim() || endpoint.storedKey || 'no-key';
 
+  // #621: the row a successful probe may stamp/log against is the row whose
+  // secret was actually probed. A submitted draft credential that matches no
+  // stored pool secret must not mark the stored row healthy or clear its
+  // cooldowns; one that matches a sibling pool row stamps that sibling.
+  const submittedKey = parsed.data.apiKey?.trim() || undefined;
+  const probedKeyId = submittedKey
+    ? customEndpointSecrets(getDb(), endpoint.baseUrl).find(s => s.secret === submittedKey)?.id ?? null
+    : endpoint.keyId;
+
   // Probe a model actually REGISTERED on this endpoint when there is one — the
   // sample must feed the stats of a model the router can pick, not whatever id
   // happens to lead the upstream /models list. Any key of the pool counts
@@ -1425,18 +1458,22 @@ keysRouter.post('/custom/probe', async (req: Request, res: Response) => {
   try {
     const probe = await probeEndpointModel(endpoint.baseUrl, apiKey, registeredModelId);
 
-    // Only a successful probe records a sample. The row mirrors what the proxy
-    // writes on a real request so the decay-weighted stats cache picks it up.
-    if (endpoint.keyId != null) {
-      getDb().prepare(`
-        INSERT INTO requests (platform, model_id, key_id, status, input_tokens, output_tokens, latency_ms, ttfb_ms, request_type)
-        VALUES ('custom', ?, ?, 'success', ?, ?, ?, ?, 'chat')
-      `).run(probe.modelId, endpoint.keyId, probe.inputTokens, probe.outputTokens, probe.latencyMs, probe.latencyMs);
+    // Only a successful probe records a sample. #620: use the same
+    // bookkeeping as a real request / the model-test route — rate-limit
+    // windows (`recordRequest`/`recordTokens`), the durable hourly +
+    // lifetime aggregates and monthly ledger (`logRequest`, which also
+    // notes budget alerts) — instead of a raw INSERT that only the stats
+    // cache could see.
+    if (probedKeyId != null) {
+      recordRequest('custom', probe.modelId, probedKeyId);
+      recordTokens('custom', probe.modelId, probedKeyId, probe.inputTokens + probe.outputTokens);
+      logRequest('custom', probe.modelId, probedKeyId, 'success', probe.inputTokens, probe.outputTokens,
+        probe.latencyMs, null, probe.latencyMs, probe.modelId, null, 'custom-probe');
 
       // A real completion just succeeded, which is stronger evidence than any
       // health ping — lift whatever cooldown was still holding the key back.
-      clearCooldownsForKey(endpoint.keyId);
-      markKeyHealthyFromRequest(endpoint.keyId);
+      clearCooldownsForKey(probedKeyId);
+      markKeyHealthyFromRequest(probedKeyId);
     }
 
     // Phase 1 (#874): a successful tool-call probe is positive evidence the
@@ -1509,9 +1546,9 @@ keysRouter.post('/custom', async (req: Request, res: Response) => {
   const topVision = parsed.data.supportsVision;
   const topMonthlyTokenBudget = parsed.data.monthlyTokenBudget?.trim() || undefined;
   const topTpdLimit = parsed.data.tpdLimit;
-  const entries: { modelId: string; displayName: string | null; supportsTools?: boolean; supportsVision?: boolean; monthlyTokenBudget?: string; tpdLimit?: number | null; kind?: DiscoveredModelKind }[] = [];
+  const entries: { modelId: string; displayName: string | null; supportsTools?: boolean; supportsVision?: boolean; monthlyTokenBudget?: string; tpdLimit?: number | null; contextWindow?: number | null; kind?: DiscoveredModelKind }[] = [];
   const seen = new Set<string>();
-  const addEntry = (rawId: string, rawDisplay?: string, tools?: boolean, vision?: boolean, kind?: DiscoveredModelKind, monthlyTokenBudget?: string, tpdLimit?: number | null) => {
+  const addEntry = (rawId: string, rawDisplay?: string, tools?: boolean, vision?: boolean, kind?: DiscoveredModelKind, monthlyTokenBudget?: string, tpdLimit?: number | null, contextWindow?: number | null) => {
     const modelId = rawId.trim();
     if (!modelId || seen.has(modelId)) return;
     seen.add(modelId);
@@ -1522,13 +1559,14 @@ keysRouter.post('/custom', async (req: Request, res: Response) => {
       supportsVision: vision ?? topVision,
       monthlyTokenBudget: monthlyTokenBudget?.trim() || topMonthlyTokenBudget,
       tpdLimit: tpdLimit !== undefined ? tpdLimit : topTpdLimit,
+      contextWindow,
       kind,
     });
   };
   if (parsed.data.model?.trim()) addEntry(parsed.data.model, parsed.data.displayName);
   for (const m of parsed.data.models ?? []) {
     if (typeof m === 'string') addEntry(m);
-    else addEntry(m.model, m.displayName, m.supportsTools, m.supportsVision, m.kind, m.monthlyTokenBudget, m.tpdLimit);
+    else addEntry(m.model, m.displayName, m.supportsTools, m.supportsVision, m.kind, m.monthlyTokenBudget, m.tpdLimit, m.contextWindow);
   }
   // A lone model submitted through the plural `models` also carries its name in
   // the top-level `displayName` — that is exactly what the dashboard's custom
@@ -1619,14 +1657,14 @@ keysRouter.post('/custom', async (req: Request, res: Response) => {
     }
   }
 
-  const embeddingsRegistered: Array<{ model: string }> = [];
+  const embeddingsRegistered: Array<{ model: string; created: boolean }> = [];
   for (const e of embedEntries) {
     try {
       const existing = db.prepare(
         "SELECT dimensions FROM embedding_models WHERE platform = 'custom' AND model_id = ?",
       ).get(e.modelId) as { dimensions: number } | undefined;
       const dimensions = existing?.dimensions ?? await probeEmbeddingDimensions(baseUrl, providedKey ?? storedKey, e.modelId);
-      registerCustomEmbeddingModel(db, {
+      const reg = registerCustomEmbeddingModel(db, {
         keyId,
         modelId: e.modelId,
         displayName: e.displayName,
@@ -1635,7 +1673,7 @@ keysRouter.post('/custom', async (req: Request, res: Response) => {
         maxInputTokens: null,
         quotaLabel: 'custom endpoint',
       });
-      embeddingsRegistered.push({ model: e.modelId });
+      embeddingsRegistered.push({ model: e.modelId, created: reg.created });
     } catch (err: any) {
       perModelErrors.push({ model: e.modelId, error: err?.message ?? 'embedding registration failed' });
     }
@@ -1667,9 +1705,10 @@ keysRouter.post('/custom', async (req: Request, res: Response) => {
     // picking a whole discovered list re-submits ids that are already there.
     created: registered.filter(m => m.created).length
       + mediaRegistered.filter(m => m.created).length
-      + embeddingsRegistered.length,
+      + embeddingsRegistered.filter(m => m.created).length,
     alreadyRegistered: registered.filter(m => !m.created).length
-      + mediaRegistered.filter(m => !m.created).length,
+      + mediaRegistered.filter(m => !m.created).length
+      + embeddingsRegistered.filter(m => !m.created).length,
     maskedKey: maskKey(storedKey),
   });
 });
@@ -1985,6 +2024,9 @@ keysRouter.delete('/:id', (req: Request, res: Response) => {
     repairDefaultEmbeddingFamily();
   });
   remove();
+  // Model rows are gone: a saved explicit Fusion panel/judge must not keep
+  // naming deleted models (#638). Same prune DELETE /api/models/:id runs.
+  pruneUnavailableSavedFusionConfig();
 
   res.json({ success: true });
 });

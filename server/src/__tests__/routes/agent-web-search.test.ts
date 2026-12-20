@@ -16,7 +16,9 @@ import { createApp } from '../../app.js';
 import { initDb, getDb, getUnifiedApiKey, setSetting } from '../../db/index.js';
 import { encrypt } from '../../lib/crypto.js';
 import { mintDashboardToken } from '../helpers/auth.js';
-import { encodeHitContent, filterHitsByDomain } from '../../lib/web-search-tool.js';
+import { encodeHitContent, filterHitsByDomain, invokeHandlerCaptured } from '../../lib/web-search-tool.js';
+import { maybeServeAnthropicWebSearch } from '../../lib/anthropic-web-search.js';
+import { maybeServeResponsesWebSearch } from '../../lib/responses-web-search.js';
 import { seedSearchEngines } from '../helpers/search-engines.js';
 
 let app: Express;
@@ -339,6 +341,189 @@ describe('agent web search served from the search pool', () => {
       expect(assistants).toHaveLength(1);
       expect(assistants[0].content).toContain('[Searched the web for: version 9. Sources: https://example.com/news/1]');
       expect(assistants[0].content).toContain('Version 9 shipped.');
+    });
+  });
+
+  describe('client disconnect cancellation (#269)', () => {
+    function makeFakeRes() {
+      const listeners = new Map<string, Set<() => void>>();
+      const res: any = {
+        writableEnded: false,
+        destroyed: false,
+        headersSent: false,
+        on(event: string, fn: () => void) {
+          let set = listeners.get(event);
+          if (!set) { set = new Set(); listeners.set(event, set); }
+          set.add(fn);
+          return res;
+        },
+        once(event: string, fn: () => void) { return res.on(event, fn); },
+        off(event: string, fn: () => void) { listeners.get(event)?.delete(fn); return res; },
+        removeListener(event: string, fn: () => void) { return res.off(event, fn); },
+        setHeader() { return res; },
+        removeHeader() { return res; },
+        status() { return res; },
+        json() { res.headersSent = true; res.writableEnded = true; return res; },
+        write() { res.headersSent = true; return true; },
+        end() { res.headersSent = true; res.writableEnded = true; return res; },
+        disconnect() {
+          res.destroyed = true;
+          for (const fn of [...(listeners.get('close') ?? [])]) fn();
+        },
+      };
+      return res;
+    }
+
+    it('aborts an in-flight Anthropic search and skips the remaining searches and next turn', async () => {
+      addSearchKey();
+      const signals: Array<AbortSignal | undefined> = [];
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      runSearchMock.mockImplementation(async (_q: string, opts: any) => {
+        signals.push(opts?.signal);
+        await gate;
+        return { query: 'q', results: HITS, provider: 'tavily', engine: 'tavily-search', modelId: 'search' };
+      });
+      const handler = vi.fn(async (_req: any, capture: any) => {
+        capture.status(200).json({
+          id: 'msg_1', type: 'message', role: 'assistant', model: 'm',
+          content: [
+            { type: 'tool_use', id: 'tu1', name: 'web_search', input: { query: 'first' } },
+            { type: 'tool_use', id: 'tu2', name: 'web_search', input: { query: 'second' } },
+          ],
+          stop_reason: 'tool_use',
+          usage: { input_tokens: 1, output_tokens: 1 },
+        });
+      });
+      const res = makeFakeRes();
+      const req = {
+        body: {
+          model: 'm', max_tokens: 100,
+          messages: [{ role: 'user', content: 'q' }],
+          tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 5 }],
+        },
+      } as any;
+
+      const pending = maybeServeAnthropicWebSearch(handler, req, res);
+      while (runSearchMock.mock.calls.length === 0) await new Promise(r => setTimeout(r, 1));
+      res.disconnect();
+      expect(signals[0]).toBeDefined();
+      expect(signals[0]!.aborted).toBe(true);
+      release();
+      await expect(pending).resolves.toBe(true);
+      expect(handler).toHaveBeenCalledTimes(1);
+      expect(runSearchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('aborts an in-flight Responses search and skips the remaining searches and next turn', async () => {
+      addSearchKey();
+      const signals: Array<AbortSignal | undefined> = [];
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      runSearchMock.mockImplementation(async (_q: string, opts: any) => {
+        signals.push(opts?.signal);
+        await gate;
+        return { query: 'q', results: HITS, provider: 'tavily', engine: 'tavily-search', modelId: 'search' };
+      });
+      const handler = vi.fn(async (_req: any, capture: any) => {
+        capture.status(200).json({
+          id: 'resp_1', object: 'response', status: 'completed', output: [
+            { type: 'function_call', call_id: 'c1', name: 'web_search', arguments: JSON.stringify({ query: 'first' }) },
+            { type: 'function_call', call_id: 'c2', name: 'web_search', arguments: JSON.stringify({ query: 'second' }) },
+          ],
+          usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 },
+        });
+      });
+      const res = makeFakeRes();
+      const req = {
+        body: {
+          model: 'auto', input: 'q',
+          tools: [{ type: 'web_search' }],
+          max_tool_calls: 5,
+        },
+      } as any;
+
+      const pending = maybeServeResponsesWebSearch(handler, req, res);
+      while (runSearchMock.mock.calls.length === 0) await new Promise(r => setTimeout(r, 1));
+      res.disconnect();
+      expect(signals[0]).toBeDefined();
+      expect(signals[0]!.aborted).toBe(true);
+      release();
+      await expect(pending).resolves.toBe(true);
+      expect(handler).toHaveBeenCalledTimes(1);
+      expect(runSearchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('aborts the captured handler when the outer response closes while it is pending', async () => {
+      const res = makeFakeRes();
+      let capture: any;
+      let closed = false;
+      let release!: () => void;
+      const gate = new Promise<void>(resolve => { release = resolve; });
+      const handler = vi.fn(async (_req: any, captured: any) => {
+        capture = captured;
+        captured.on('close', () => { closed = true; });
+        await gate;
+        captured.status(200).json({ ok: true });
+      });
+
+      const pending = invokeHandlerCaptured(handler, {} as any, res, {});
+      expect(capture.destroyed).toBe(false);
+      res.disconnect();
+      expect(capture.destroyed).toBe(true);
+      expect(closed).toBe(true);
+      release();
+      await expect(pending).resolves.toEqual({ status: 200, body: { ok: true }, headers: {} });
+    });
+
+    it('aborts the captured handler when the abort signal fires while it is pending', async () => {
+      const res = makeFakeRes();
+      const controller = new AbortController();
+      let capture: any;
+      let closed = false;
+      let release!: () => void;
+      const gate = new Promise<void>(resolve => { release = resolve; });
+      const handler = vi.fn(async (_req: any, captured: any) => {
+        capture = captured;
+        captured.on('close', () => { closed = true; });
+        await gate;
+        captured.status(200).json({ ok: true });
+      });
+
+      const pending = invokeHandlerCaptured(handler, {} as any, res, {}, controller.signal);
+      expect(capture.destroyed).toBe(false);
+      controller.abort();
+      expect(capture.destroyed).toBe(true);
+      expect(closed).toBe(true);
+      release();
+      await expect(pending).resolves.toEqual({ status: 200, body: { ok: true }, headers: {} });
+    });
+
+    it('aborts the captured handler immediately when the signal is already aborted', async () => {
+      const res = makeFakeRes();
+      const controller = new AbortController();
+      controller.abort();
+      let sawDestroyed: boolean | null = null;
+      const handler = vi.fn(async (_req: any, capture: any) => {
+        sawDestroyed = capture.destroyed;
+        capture.status(200).json({ ok: true });
+      });
+
+      await invokeHandlerCaptured(handler, {} as any, res, {}, controller.signal);
+      expect(sawDestroyed).toBe(true);
+    });
+
+    it('aborts the captured handler immediately when the outer response is already destroyed', async () => {
+      const res = makeFakeRes();
+      res.destroyed = true;
+      let sawDestroyed: boolean | null = null;
+      const handler = vi.fn(async (_req: any, capture: any) => {
+        sawDestroyed = capture.destroyed;
+        capture.status(200).json({ ok: true });
+      });
+
+      await invokeHandlerCaptured(handler, {} as any, res, {});
+      expect(sawDestroyed).toBe(true);
     });
   });
 

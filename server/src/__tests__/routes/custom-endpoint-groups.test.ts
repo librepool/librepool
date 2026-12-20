@@ -4,7 +4,7 @@ import type { Express } from 'express';
 import { createApp } from '../../app.js';
 import { initDb, getDb, getUnifiedApiKey } from '../../db/index.js';
 import { getModelGroups, resolveRequestedIdToMembers } from '../../services/model-groups.js';
-import { groupHandle } from '../../lib/endpoint-scope.js';
+import { endpointHandle, groupHandle } from '../../lib/endpoint-scope.js';
 import { mintDashboardToken, isGatedApiPath } from '../helpers/auth.js';
 
 // Endpoint groups (#1176). A custom endpoint can be filed under an operator-set
@@ -208,8 +208,9 @@ describe('custom endpoint groups (#1176)', () => {
     it('prefers an endpoint handle over a group of the same name', async () => {
       await post(app, '/api/keys/custom', { baseUrl: RELAY_A, model: SHARED_MODEL, apiKey: 'key-a' });
       // Group B under a label that slugs to relay A's endpoint handle.
-      await post(app, '/api/keys/custom', { baseUrl: RELAY_B, model: SHARED_MODEL, apiKey: 'key-b', groupLabel: '127.0.0.1-18191-v1' });
-      expect(resolveRequestedIdToMembers(`custom:${SHARED_MODEL}#127.0.0.1-18191-v1`, getModelGroups()))
+      const handle = endpointHandle(RELAY_A);
+      await post(app, '/api/keys/custom', { baseUrl: RELAY_B, model: SHARED_MODEL, apiKey: 'key-b', groupLabel: handle });
+      expect(resolveRequestedIdToMembers(`custom:${SHARED_MODEL}#${handle}`, getModelGroups()))
         .toEqual([modelRowOn(RELAY_A)]);
     });
   });

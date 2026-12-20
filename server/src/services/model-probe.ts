@@ -180,41 +180,74 @@ export function selectProbeCandidates(
   const phaseB = !isLiveSignalProbeDisabled();
   const maxPerProvider = opts.maxPerProvider ?? getMaxProbesPerProvider();
   const churnPlaceholders = CHURN_PLATFORMS.map(() => '?').join(', ');
-  const orderBy = phaseB
-    ? `CASE WHEN m.platform IN (${churnPlaceholders}) THEN 0 ELSE 1 END ASC,
-       CASE WHEN m.intelligence_rank IS NULL OR m.intelligence_rank <= 0 THEN 1 ELSE 0 END ASC,
+  // Filter fresh pairs in SQL before the LIMIT so a freshly probed or
+  // churn-heavy platform cannot fill the prefetch window and starve others
+  // (#302). An unparseable timestamp is kept, matching the JS staleness check.
+  const freshCutoff = new Date(now - MODEL_PROBE_STALE_MS).toISOString();
+  const freshnessWhere = `m.enabled = 1
+    AND (p.last_probed_at IS NULL
+         OR julianday(p.last_probed_at) IS NULL
+         OR julianday(p.last_probed_at) <= julianday(?))`;
+  const withinPlatformOrder = `CASE WHEN m.intelligence_rank IS NULL OR m.intelligence_rank <= 0 THEN 1 ELSE 0 END ASC,
        m.intelligence_rank ASC,
-       (p.last_probed_at IS NULL) DESC, julianday(p.last_probed_at) ASC, m.id ASC, k.id ASC`
-    : `(p.last_probed_at IS NULL) DESC, julianday(p.last_probed_at) ASC, m.id ASC, k.id ASC`;
-  const rows = db.prepare(`
-    SELECT m.id AS modelDbId, m.platform, m.model_id AS modelId, m.endpoint_scope AS endpointScope,
-           k.id AS keyId, COALESCE(p.last_probed_at, '') AS lastProbedAt
-      FROM models m
-      JOIN api_keys k ON k.platform = m.platform AND k.enabled = 1 AND k.status IN ('healthy', 'unknown')
-     LEFT JOIN model_probe_status p
-            ON p.platform = m.platform AND p.model_id = m.model_id
-           AND p.endpoint_scope = m.endpoint_scope AND p.key_id = k.id
-     WHERE m.enabled = 1
-     ORDER BY ${orderBy}
-     LIMIT ?
-  `).all(...(phaseB ? [...CHURN_PLATFORMS] : []), limit * 8) as Array<{
+       (p.last_probed_at IS NULL) DESC, julianday(p.last_probed_at) ASC, m.id ASC, k.id ASC`;
+  const prePhaseBOrder = `(p.last_probed_at IS NULL) DESC, julianday(p.last_probed_at) ASC, m.id ASC, k.id ASC`;
+
+  let rows: Array<{
     modelDbId: number; platform: string; modelId: string; endpointScope: string;
     keyId: number; lastProbedAt: string;
   }>;
+  if (phaseB) {
+    // Rank per platform in SQL too, so the per-provider cap is applied before
+    // the global LIMIT rather than discarding rows already fetched.
+    rows = db.prepare(`
+      SELECT modelDbId, platform, modelId, endpointScope, keyId, lastProbedAt
+        FROM (
+          SELECT m.id AS modelDbId, m.platform AS platform, m.model_id AS modelId,
+                 m.endpoint_scope AS endpointScope, k.id AS keyId,
+                 COALESCE(p.last_probed_at, '') AS lastProbedAt,
+                 m.intelligence_rank AS intelligenceRank,
+                 p.last_probed_at AS rawLastProbedAt,
+                 ROW_NUMBER() OVER (
+                   PARTITION BY m.platform
+                   ORDER BY ${withinPlatformOrder}
+                 ) AS platformRank
+            FROM models m
+            JOIN api_keys k ON k.platform = m.platform AND k.enabled = 1 AND k.status IN ('healthy', 'unknown')
+           LEFT JOIN model_probe_status p
+                  ON p.platform = m.platform AND p.model_id = m.model_id
+                 AND p.endpoint_scope = m.endpoint_scope AND p.key_id = k.id
+           WHERE ${freshnessWhere}
+        )
+       WHERE platformRank <= ?
+       ORDER BY CASE WHEN platform IN (${churnPlaceholders}) THEN 0 ELSE 1 END ASC,
+                CASE WHEN intelligenceRank IS NULL OR intelligenceRank <= 0 THEN 1 ELSE 0 END ASC,
+                intelligenceRank ASC,
+                (rawLastProbedAt IS NULL) DESC, julianday(rawLastProbedAt) ASC,
+                modelDbId ASC, keyId ASC
+       LIMIT ?
+    `).all(freshCutoff, maxPerProvider, ...CHURN_PLATFORMS, limit) as typeof rows;
+  } else {
+    rows = db.prepare(`
+      SELECT m.id AS modelDbId, m.platform, m.model_id AS modelId, m.endpoint_scope AS endpointScope,
+             k.id AS keyId, COALESCE(p.last_probed_at, '') AS lastProbedAt
+        FROM models m
+        JOIN api_keys k ON k.platform = m.platform AND k.enabled = 1 AND k.status IN ('healthy', 'unknown')
+       LEFT JOIN model_probe_status p
+              ON p.platform = m.platform AND p.model_id = m.model_id
+             AND p.endpoint_scope = m.endpoint_scope AND p.key_id = k.id
+       WHERE ${freshnessWhere}
+       ORDER BY ${prePhaseBOrder}
+       LIMIT ?
+    `).all(freshCutoff, limit) as typeof rows;
+  }
 
   const out: ProbeCandidateRow[] = [];
-  const perProvider = new Map<string, number>();
   for (const row of rows) {
-    if (out.length >= limit) break;
-    if (phaseB) {
-      const count = perProvider.get(row.platform) ?? 0;
-      if (count >= maxPerProvider) continue;
-    }
     if (row.lastProbedAt) {
       const seen = Date.parse(row.lastProbedAt.includes('T') ? row.lastProbedAt : row.lastProbedAt.replace(' ', 'T') + 'Z');
       if (Number.isFinite(seen) && now - seen < MODEL_PROBE_STALE_MS) continue;
     }
-    if (phaseB) perProvider.set(row.platform, (perProvider.get(row.platform) ?? 0) + 1);
     out.push(row);
   }
   return out;

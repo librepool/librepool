@@ -124,6 +124,12 @@ export function stripeIsConfigured(config: StripeConfig): boolean {
   return Boolean(config.secretKey && config.priceId && config.webhookSecret);
 }
 
+/** The webhook only needs the secret key (to build a client) and the signing
+ *  secret; STRIPE_PRICE_ID is a Checkout-only setting (#577). */
+export function stripeWebhookConfigured(config: StripeConfig): boolean {
+  return Boolean(config.secretKey && config.webhookSecret);
+}
+
 /** Checkout needs the secret key and a price to sell, but not the webhook secret. */
 export function stripeCheckoutConfigured(config: StripeConfig): boolean {
   return Boolean(config.secretKey && config.priceId);
@@ -176,6 +182,8 @@ export interface StripePortalSessionLike {
 
 export interface StripeEventLike {
   type: string;
+  /** Event creation time in Unix seconds (StripeEvent.created). */
+  created?: number;
   data: { object: unknown };
 }
 
@@ -465,12 +473,18 @@ function handleSubscriptionUpdated(
     console.error('[catalog] stripe webhook: customer.subscription.updated without a subscription id; ignoring.');
     return { status: 200, body: { received: true, ignored: 'customer.subscription.updated without subscription id' } };
   }
-  const patch: { status?: LicenseStatusValue; cancelAtPeriodEnd?: boolean; expiresAt?: string } = {
+  const patch: {
+    status?: LicenseStatusValue;
+    cancelAtPeriodEnd?: boolean;
+    expiresAt?: string;
+    eventCreated?: number;
+  } = {
     status: mapSubscriptionStatus(asString(sub.status)),
   };
   if (typeof sub.cancel_at_period_end === 'boolean') patch.cancelAtPeriodEnd = sub.cancel_at_period_end;
   const periodEnd = eventPeriodEnd(sub);
   if (periodEnd !== null) patch.expiresAt = new Date(periodEnd * 1000).toISOString();
+  if (typeof event.created === 'number') patch.eventCreated = event.created;
   const ok = store.updateBySubscription(subscriptionId, patch);
   if (!ok) {
     // Diagnostic only: findByStripeCustomerId returns the customer's most
@@ -493,7 +507,10 @@ function handleSubscriptionDeleted(
     console.error('[catalog] stripe webhook: customer.subscription.deleted without a subscription id; ignoring.');
     return { status: 200, body: { received: true, ignored: 'customer.subscription.deleted without subscription id' } };
   }
-  const ok = store.updateBySubscription(subscriptionId, { status: 'canceled' });
+  const ok = store.updateBySubscription(subscriptionId, {
+    status: 'canceled',
+    ...(typeof event.created === 'number' ? { eventCreated: event.created } : {}),
+  });
   if (!ok) {
     console.warn(`[catalog] stripe webhook: customer.subscription.deleted for unknown subscription ${subscriptionId}; nothing updated.`);
   }
@@ -514,7 +531,9 @@ export async function handleStripeWebhook(
   config: StripeConfig,
   deps: StripeWebhookDeps = {},
 ): Promise<WebhookResult> {
-  if (!stripeIsConfigured(config)) {
+  // The webhook needs the secret key and the signing secret only; PRICE_ID is
+  // Checkout-only, so a webhook-only deployment processes events (#577).
+  if (!stripeWebhookConfigured(config)) {
     return { status: 501, body: { ...STRIPE_NOT_CONFIGURED } };
   }
   if (!signature) {

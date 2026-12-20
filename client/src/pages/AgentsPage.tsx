@@ -7,6 +7,7 @@ import { apiFetch } from '@/lib/api'
 import { useI18n } from '@/i18n'
 import { PageHeader } from '@/components/page-header'
 import { CopyButton } from '@/components/copy-button'
+import { QueryError } from '@/components/query-error'
 import { AgentIcon } from '@/components/agent-icons'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -44,7 +45,7 @@ export default function AgentsPage() {
 function WebAgentsPage() {
   const { t } = useI18n()
   const [revealKey, setRevealKey] = useState(false)
-  const { data: keyData } = useQuery<KeyResponse>({
+  const { data: keyData, isError, error, refetch, isFetching } = useQuery<KeyResponse>({
     queryKey: ['api-key'],
     queryFn: () => apiFetch('/api/settings/api-key'),
   })
@@ -61,13 +62,17 @@ function WebAgentsPage() {
       <PageHeader
         title={t('agents.title')}
         description={t('agents.description')}
-        actions={
+        actions={isError ? undefined : (
           <Button variant="outline" size="sm" onClick={() => setRevealKey(value => !value)}>
             {revealKey ? t('common.hide') : t('common.show')} {t('agents.apiKey')}
           </Button>
-        }
+        )}
       />
 
+      {isError ? (
+        <QueryError error={error} onRetry={() => refetch()} retrying={isFetching} />
+      ) : (
+        <>
       <section className="mb-6 rounded-3xl border bg-card p-5">
         <h2 className="text-sm font-medium">{t('agents.quickstartTitle')}</h2>
         <p className="mt-0.5 max-w-prose text-xs text-muted-foreground">{t('agents.quickstart')}</p>
@@ -168,6 +173,8 @@ function WebAgentsPage() {
           )
         })}
       </div>
+        </>
+      )}
     </div>
   )
 }

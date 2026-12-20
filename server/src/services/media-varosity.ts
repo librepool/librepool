@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { proxyFetch } from '../lib/proxy.js';
-import { assessProviderUrl } from '../lib/url-guard.js';
+import { assessProviderUrl, normalizeHostname } from '../lib/url-guard.js';
 import { cpuCanRunSharp } from '../lib/image-normalize.js';
 import { parseRetryAfterMs } from '../providers/base.js';
 import { VAROSITY_BASE_URL } from '../providers/varosity.js';
@@ -85,8 +85,8 @@ function session(key: string | null, modality: 'image' | 'audio' | 'video', clie
     let url: URL;
     try { if (typeof value !== 'string') throw new Error(); url = new URL(value); }
     catch { throw new VarosityMediaError('Varosity returned no valid output URL'); }
-    const storage = url.hostname === STORAGE_HOST && /^\/storage\/v1\/object\/public\/varosity-(assets|audio)\//.test(url.pathname);
-    const fal = /^v\d+[a-z]?\.fal\.media$/.test(url.hostname) && url.pathname.startsWith('/files/');
+    const storage = normalizeHostname(url.hostname) === STORAGE_HOST && /^\/storage\/v1\/object\/public\/varosity-(assets|audio)\//.test(url.pathname);
+    const fal = /^v\d+[a-z]?\.fal\.media$/.test(normalizeHostname(url.hostname)) && url.pathname.startsWith('/files/');
     if (url.protocol !== 'https:' || url.username || url.password || url.port || url.hash || !(storage || fal) || !(await assessProviderUrl(url.href)).allowed) {
       throw new VarosityMediaError('Varosity returned an unsafe output URL');
     }

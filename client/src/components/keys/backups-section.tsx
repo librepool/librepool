@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { apiFetch, getToken } from '@/lib/api'
 import { toast } from '@/lib/toast'
@@ -37,7 +37,7 @@ export function formatBytes(bytes: number): string {
 
 // The dump is a file download, not JSON, so it goes through fetch directly
 // rather than apiFetch — with the same bearer token the rest of /api uses.
-async function downloadBackupFile(id: number, filename: string): Promise<void> {
+export async function downloadBackupFile(id: number, filename: string): Promise<void> {
   const token = getToken()
   const base = import.meta.env.BASE_URL.replace(/\/$/, '')
   const res = await fetch(`${base}/api/backups/${id}/download`, {
@@ -55,7 +55,8 @@ async function downloadBackupFile(id: number, filename: string): Promise<void> {
   document.body.appendChild(a)
   a.click()
   a.remove()
-  URL.revokeObjectURL(url)
+  // Defer revocation so lazily-resolving browsers don't cancel the download.
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
 /**
@@ -109,7 +110,12 @@ function BackupsPanel() {
     queryFn: () => apiFetch(`/api/backups?page=${page}&pageSize=${pageSize}`),
   })
 
-  const { data: schedule } = useQuery<{ schedule: BackupSchedule }>({
+  const {
+    data: schedule,
+    isPending: schedulePending,
+    isError: scheduleError,
+    refetch: refetchSchedule,
+  } = useQuery<{ schedule: BackupSchedule }>({
     queryKey: ['backup-schedule'],
     queryFn: () => apiFetch('/api/backups/schedule'),
   })
@@ -155,6 +161,12 @@ function BackupsPanel() {
 
   const total = list?.total ?? 0
   const totalPages = Math.max(1, Math.ceil(total / pageSize))
+
+  // The list can shrink under us (delete, restore, pruning auto-dumps). Never
+  // stay on a page past the new last page: refetch the last valid page instead.
+  useEffect(() => {
+    if (list && page > totalPages) setPage(totalPages)
+  }, [list, page, totalPages])
 
   return (
     <div className="mt-5 space-y-6 border-t pt-5">
@@ -268,32 +280,46 @@ function BackupsPanel() {
                 </li>
               ))}
             </ul>
-            {totalPages > 1 && (
-              <div className="flex items-center justify-between gap-3">
-                <Button variant="ghost" size="xs" disabled={page <= 1} onClick={() => setPage(p => p - 1)}>
-                  {t('backups.prevPage')}
-                </Button>
-                <span className="text-[11px] text-muted-foreground">{page} / {totalPages}</span>
-                <Button variant="ghost" size="xs" disabled={page >= totalPages} onClick={() => setPage(p => p + 1)}>
-                  {t('backups.nextPage')}
-                </Button>
-              </div>
-            )}
           </>
         ) : (
           <p className="rounded-2xl border border-dashed px-3 py-6 text-center text-xs text-muted-foreground">
             {t('backups.empty')}
           </p>
         )}
+        {list && total > 0 && (totalPages > 1 || page > 1) && (
+          <div className="flex items-center justify-between gap-3">
+            <Button variant="ghost" size="xs" disabled={page <= 1} onClick={() => setPage(p => p - 1)}>
+              {t('backups.prevPage')}
+            </Button>
+            <span className="text-[11px] text-muted-foreground">{page} / {Math.max(page, totalPages)}</span>
+            <Button variant="ghost" size="xs" disabled={page >= totalPages} onClick={() => setPage(p => p + 1)}>
+              {t('backups.nextPage')}
+            </Button>
+          </div>
+        )}
       </div>
 
-      {/* Keyed on the stored schedule so the form re-seeds when it loads or
-          changes, rather than copying props into state from an effect. */}
-      <AutoBackupForm
-        key={JSON.stringify(schedule?.schedule ?? null)}
-        schedule={schedule?.schedule ?? null}
-        onSaved={invalidate}
-      />
+      {/* The form must never render fabricated defaults: without the stored
+          schedule, Save would overwrite it wholesale. Wait for the query and
+          show a retry on failure instead. */}
+      {scheduleError && !schedule ? (
+        <div role="alert" className="flex items-center justify-between gap-3 rounded-2xl border border-destructive/40 px-3 py-3 text-xs">
+          <span className="text-destructive">{t('common.error')}</span>
+          <Button variant="outline" size="sm" onClick={() => void refetchSchedule()}>
+            {t('errors.tryAgain')}
+          </Button>
+        </div>
+      ) : schedulePending || !schedule ? (
+        <p className="text-xs text-muted-foreground">{t('common.loading')}</p>
+      ) : (
+        /* Keyed on the stored schedule so the form re-seeds when it loads or
+           changes, rather than copying props into state from an effect. */
+        <AutoBackupForm
+          key={JSON.stringify(schedule.schedule)}
+          schedule={schedule.schedule}
+          onSaved={invalidate}
+        />
+      )}
     </div>
   )
 }

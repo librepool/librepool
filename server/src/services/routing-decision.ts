@@ -3,7 +3,7 @@ import type { ChatMessage, ChatContent } from '@librepool/shared/types.js';
 import { getSetting, setSetting } from '../db/index.js';
 import { setRequestRoutingStrategy } from '../lib/client-context.js';
 import { isClairic, DecisionError, listDecisionModels, runDecision } from './decision.js';
-import { getRoutingStrategy } from './router.js';
+import { chainRoutingPreset, getActiveChainPreset, getRoutingStrategy, type ChainRow } from './router.js';
 import type { PresetStrategy } from './scoring.js';
 import { truncateUnits } from '../lib/truncate.js';
 
@@ -62,19 +62,28 @@ export function getDecisionRoutingSettings(): DecisionRoutingSettings {
   return { model, minProbability: Number.isFinite(n) && n >= 0 && n <= 1 ? n : DEFAULT_MIN_PROBABILITY };
 }
 
-export function setDecisionRoutingSettings(patch: Partial<DecisionRoutingSettings>): void {
-  if (patch.model !== undefined) {
-    const model = patch.model.trim();
+/** Validate a decision-settings patch without persisting anything. Throws on
+ *  any rejected field; callers preflight the whole PUT before writing. */
+export function validateDecisionRoutingSettings(patch: Partial<DecisionRoutingSettings>): void {
+  const model = patch.model !== undefined ? patch.model.trim() : undefined;
+  if (model !== undefined) {
     if (!model) throw new Error('decision model must be a model id or "auto"');
     if (model === 'text-sentiment-analyzer') throw new Error('Nyckel is sentiment-only, not a routing model');
-    setSetting(DECISION_MODEL_KEY, model);
   }
   if (patch.minProbability !== undefined) {
     if (!Number.isFinite(patch.minProbability) || patch.minProbability < 0 || patch.minProbability > 1) {
       throw new Error('minProbability must be between 0 and 1');
     }
-    setSetting(MIN_PROBABILITY_KEY, String(patch.minProbability));
   }
+}
+
+export function setDecisionRoutingSettings(patch: Partial<DecisionRoutingSettings>): void {
+  // Validate every supplied field before writing so a rejected field cannot
+  // leave the other half of the patch persisted.
+  validateDecisionRoutingSettings(patch);
+  const model = patch.model !== undefined ? patch.model.trim() : undefined;
+  if (model !== undefined) setSetting(DECISION_MODEL_KEY, model);
+  if (patch.minProbability !== undefined) setSetting(MIN_PROBABILITY_KEY, String(patch.minProbability));
 }
 
 export type DecisionPickSource = 'decision' | 'cache' | 'low_confidence' | 'timeout' | 'unavailable' | 'error';
@@ -225,13 +234,18 @@ export async function chooseRoutingPreset(messages: readonly ChatMessage[], sign
  */
 export async function applyDecisionRouting(
   messages: readonly ChatMessage[],
-  opts: { pinned?: boolean; preset?: PresetStrategy; signal?: AbortSignal } = {},
+  opts: { pinned?: boolean; preset?: PresetStrategy; signal?: AbortSignal; chain?: readonly ChainRow[] } = {},
 ): Promise<DecisionPick | null> {
   // A request that named an `auto:<axis>` alias already picked its preset
   // (#1628): don't spend a decision call on it — the alias's axis routes the
   // request whatever the decision model would have said, and the pick would
   // only misreport it in X-LibrePool-Routing-Strategy.
-  if (getRoutingStrategy() !== 'decision' || opts.pinned || opts.preset) return null;
+  // A chain's own preset (#1696) outranks the global strategy too: only ask
+  // the decision model when the chain explicitly selects 'decision' (or has
+  // no preset while the global strategy is 'decision').
+  const chainPreset = opts.chain ? chainRoutingPreset(opts.chain) : getActiveChainPreset();
+  const decisionActive = chainPreset ? chainPreset === 'decision' : getRoutingStrategy() === 'decision';
+  if (!decisionActive || opts.pinned || opts.preset) return null;
   const pick = await chooseRoutingPreset(messages, opts.signal);
   setRequestRoutingStrategy(pick.strategy);
   record(pick);

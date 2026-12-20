@@ -21,6 +21,7 @@ import {
 import { ensureAllModelsInProfiles } from './profile-models.js';
 import { applyKeylessDefaults } from './keyless-defaults.js';
 import { resolveCatalogCapabilities } from '../lib/model-capabilities.js';
+import { pruneUnavailableSavedFusionConfig } from './fusion.js';
 
 // Generative-media modalities are routed into the separate media_models table
 // (see services/media.ts), never into the chat `models` table.
@@ -75,6 +76,27 @@ const SETTING_APPLIED_TIER = 'catalog_applied_tier';
 const SETTING_APPLIED_JSON = 'catalog_applied_json';
 const SETTING_LAST_SYNC_MS = 'catalog_last_sync_ms';
 const SETTING_LAST_ERROR = 'catalog_last_error';
+
+// Catalog versions are dotted numeric components (e.g. 2026.06.07), but an
+// unpadded component like 2099.1.2 must compare numerically — not as strings,
+// where '2099.01.10' would wrongly sort below '2099.1.2'.
+function compareCatalogVersions(a: string, b: string): number {
+  const as = a.split('.');
+  const bs = b.split('.');
+  const len = Math.max(as.length, bs.length);
+  for (let i = 0; i < len; i++) {
+    // Missing components compare as zero so 1.0 == 1.0.0.
+    const av = as[i] ?? '0';
+    const bv = bs[i] ?? '0';
+    if (/^\d+$/.test(av) && /^\d+$/.test(bv)) {
+      const diff = Number(av) - Number(bv);
+      if (diff !== 0) return diff < 0 ? -1 : 1;
+    } else if (av !== bv) {
+      return av < bv ? -1 : 1;
+    }
+  }
+  return 0;
+}
 
 export function catalogBaseUrl(): string {
   return (process.env.CATALOG_BASE_URL ?? DEFAULT_BASE_URL).replace(/\/$/, '');
@@ -537,7 +559,11 @@ export function applyCatalog(db: Db, catalog: Catalog): NonNullable<SyncResult['
   // own commit + fsync executed on the event loop. On slow storage that made
   // the 12-hourly sync freeze every in-flight request — including the 3-query
   // profile-activate POST — for minutes.
-  return db.transaction(() => applyCatalogInner(db, catalog))();
+  const counts = db.transaction(() => applyCatalogInner(db, catalog))();
+  // #638: models removed/retired/tombstoned by this apply must not linger in
+  // a saved explicit Fusion panel or judge.
+  pruneUnavailableSavedFusionConfig();
+  return counts;
 }
 
 /**
@@ -1171,13 +1197,65 @@ function applyCatalogInner(db: Db, catalog: Catalog): NonNullable<SyncResult['co
  * Fetch the catalog, verify its signature, and apply it if it moves us forward.
  * `force` skips the `since` short-circuit — used right after a license key is
  * added or removed, where the tier can change without the version changing.
+ *
+ * Single-flight (#671): only one pass runs per process. Non-forced callers
+ * join the running pass; a `force` caller arriving mid-pass queues exactly one
+ * follow-up forced pass (and shares it with other forced callers), because the
+ * running pass may have been started before the license key/tier changed.
+ * Writers also refuse to stamp a catalog older than the version already
+ * applied, so a slower stale response cannot regress the DB.
  */
-export async function syncCatalog(force = false): Promise<SyncResult> {
-  const db = getDb();
-  const key = getSetting(SETTING_LICENSE_KEY);
-  const applied = getSetting(SETTING_APPLIED_VERSION);
+export function syncCatalog(force = false): Promise<SyncResult> {
+  if (!activeSync) return launchSync(force);
+  if (!force) return activeSync;
+  if (queuedForce) return queuedForce.promise;
+  let resolve!: (result: SyncResult) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<SyncResult>((res, rej) => { resolve = res; reject = rej; });
+  queuedForce = { promise, resolve, reject };
+  return promise;
+}
 
+interface QueuedForce {
+  promise: Promise<SyncResult>;
+  resolve: (result: SyncResult) => void;
+  reject: (error: unknown) => void;
+}
+
+let activeSync: Promise<SyncResult> | null = null;
+let queuedForce: QueuedForce | null = null;
+
+function launchSync(force: boolean): Promise<SyncResult> {
+  const pass = runSyncPass(force);
+  activeSync = pass;
+  const settle = () => {
+    if (activeSync !== pass) return;
+    // Start a pending forced follow-up inside this same continuation that
+    // clears the finished pass, so no observer can see activeSync === null
+    // while a follow-up is owed (which would let a new force caller start a
+    // concurrent second pass and defeat single-flight).
+    const pending = queuedForce;
+    if (pending) {
+      queuedForce = null;
+      const follow = launchSync(true);
+      activeSync = follow;
+      follow.then(pending.resolve, pending.reject);
+    } else {
+      activeSync = null;
+    }
+  };
+  pass.then(settle, settle);
+  return pass;
+}
+
+async function runSyncPass(force: boolean): Promise<SyncResult> {
   try {
+    // The prologue reads are inside the try too (#265): a locked/busy DB on a
+    // scheduled tick must be reported as a sync failure, not an unhandled
+    // rejection that trips the fatal process safety net.
+    const db = getDb();
+    const key = getSetting(SETTING_LICENSE_KEY);
+    const applied = getSetting(SETTING_APPLIED_VERSION);
     const headers: Record<string, string> = {};
     if (key) headers.Authorization = `Bearer ${key}`;
     const url = new URL(`${catalogBaseUrl()}/v1/latest`);
@@ -1214,7 +1292,7 @@ export async function syncCatalog(force = false): Promise<SyncResult> {
       console.warn(`[keyless] could not enable no-key providers: ${(err as Error).message}`);
     }
 
-    if (catalog.version < MIN_CATALOG_VERSION) {
+    if (compareCatalogVersions(catalog.version, MIN_CATALOG_VERSION) < 0) {
       // Older than the bundled baseline (e.g. monthly snapshot lagging a fresh
       // app release) — applying it would roll back migrations. Wait it out.
       setSetting(SETTING_LAST_SYNC_MS, String(Date.now()));
@@ -1222,8 +1300,24 @@ export async function syncCatalog(force = false): Promise<SyncResult> {
       return { ok: true, action: 'skipped_older', version: catalog.version, tier: catalog.tier };
     }
 
-    const sameAsApplied = applied === catalog.version && getSetting(SETTING_APPLIED_TIER) === catalog.tier;
-    if (!sameAsApplied) {
+    // Compare and write the applied stamp in one transaction (#671): another
+    // pass may have applied a newer catalog while this fetch was in flight.
+    return db.transaction((): SyncResult => {
+      const currentVersion = getSetting(SETTING_APPLIED_VERSION) ?? '';
+      const currentTier = getSetting(SETTING_APPLIED_TIER);
+      if (currentVersion && compareCatalogVersions(catalog.version, currentVersion) < 0) {
+        setSetting(SETTING_LAST_SYNC_MS, String(Date.now()));
+        setSetting(SETTING_LAST_ERROR, '');
+        return { ok: true, action: 'skipped_older', version: catalog.version, tier: catalog.tier };
+      }
+      const sameAsApplied = currentVersion !== '' &&
+        compareCatalogVersions(catalog.version, currentVersion) === 0 &&
+        currentTier === catalog.tier;
+      if (sameAsApplied) {
+        setSetting(SETTING_LAST_SYNC_MS, String(Date.now()));
+        setSetting(SETTING_LAST_ERROR, '');
+        return { ok: true, action: 'up_to_date', version: catalog.version, tier: catalog.tier };
+      }
       const counts = applyCatalog(db, catalog);
       setSetting(SETTING_APPLIED_VERSION, catalog.version);
       setSetting(SETTING_APPLIED_TIER, catalog.tier);
@@ -1241,17 +1335,19 @@ export async function syncCatalog(force = false): Promise<SyncResult> {
       setSetting(SETTING_LAST_SYNC_MS, String(Date.now()));
       setSetting(SETTING_LAST_ERROR, '');
       return { ok: true, action: 'applied', version: catalog.version, tier: catalog.tier, counts };
-    }
-
-    setSetting(SETTING_LAST_SYNC_MS, String(Date.now()));
-    setSetting(SETTING_LAST_ERROR, '');
-    return { ok: true, action: 'up_to_date', version: catalog.version, tier: catalog.tier };
+    })();
   } catch (err) {
     // describeFetchError adds the network cause (ECONNRESET, ENOTFOUND, ...)
     // so "Last sync problem" says more than a bare "fetch failed".
     const message = describeFetchError(err);
     console.warn(`[catalog-sync] ${message}`);
-    setSetting(SETTING_LAST_ERROR, message);
+    try {
+      setSetting(SETTING_LAST_ERROR, message);
+    } catch (writeErr) {
+      // The same DB fault that caused the failure can reject this write too;
+      // never let error reporting escape as an unhandled rejection.
+      console.warn(`[catalog-sync] could not record sync error: ${writeErr instanceof Error ? writeErr.message : writeErr}`);
+    }
     return { ok: false, action: 'error', detail: message };
   }
 }
@@ -1323,24 +1419,30 @@ export async function storeActivatedLicense(key: string, activation: LicenseActi
 
 /** Revalidate the stored license against the catalog service and cache the result. */
 export async function refreshLicenseStatus(): Promise<LicenseStatus | null> {
-  const key = getSetting(SETTING_LICENSE_KEY);
-  if (!key) return null;
   try {
-    const res = await catalogFetch(`${catalogBaseUrl()}/v1/license/check`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${key}` },
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-    });
-    if (!res.ok && res.status !== 401) throw new Error(`HTTP ${res.status}`);
-    const body = (await res.json()) as Omit<LicenseStatus, 'checkedAtMs'>;
-    const status: LicenseStatus = { ...body, checkedAtMs: Date.now() };
-    setSetting(SETTING_LICENSE_STATUS, JSON.stringify(status));
-    return status;
+    const key = getSetting(SETTING_LICENSE_KEY);
+    if (!key) return null;
+    try {
+      const res = await catalogFetch(`${catalogBaseUrl()}/v1/license/check`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${key}` },
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      });
+      if (!res.ok && res.status !== 401) throw new Error(`HTTP ${res.status}`);
+      const body = (await res.json()) as Omit<LicenseStatus, 'checkedAtMs'>;
+      const status: LicenseStatus = { ...body, checkedAtMs: Date.now() };
+      setSetting(SETTING_LICENSE_STATUS, JSON.stringify(status));
+      return status;
+    } catch (err) {
+      // Offline or service down: keep the cached status. Entitlement is enforced
+      // server-side at /v1/latest anyway — this cache is informational UI state.
+      console.warn(`[catalog-sync] license check unreachable: ${err instanceof Error ? err.message : err}`);
+      return getCachedLicenseStatus();
+    }
   } catch (err) {
-    // Offline or service down: keep the cached status. Entitlement is enforced
-    // server-side at /v1/latest anyway — this cache is informational UI state.
-    console.warn(`[catalog-sync] license check unreachable: ${err instanceof Error ? err.message : err}`);
-    return getCachedLicenseStatus();
+    // A DB read/write failure here must not reject into the scheduler (#265).
+    console.warn(`[catalog-sync] license status refresh failed: ${err instanceof Error ? err.message : err}`);
+    return null;
   }
 }
 
@@ -1423,9 +1525,19 @@ export function startCatalogSync(scheduler: Scheduler): void {
   const run = async () => {
     cancelRetryTimer?.();
     cancelRetryTimer = null;
-    void refreshLicenseStatus();
-    const result = await syncCatalog();
-    if (result.ok) {
+    void refreshLicenseStatus().catch((err) => {
+      console.warn(`[catalog-sync] license status refresh failed: ${err instanceof Error ? err.message : err}`);
+    });
+    let ok = false;
+    try {
+      ok = (await syncCatalog()).ok;
+    } catch (err) {
+      // A scheduled tick must never reject into NodeScheduler's void fn():
+      // installProcessSafetyNet treats an unhandled rejection as fatal (#265).
+      console.warn(`[catalog-sync] sync pass failed: ${err instanceof Error ? err.message : err}`);
+      ok = false;
+    }
+    if (ok) {
       failures = 0;
       return;
     }

@@ -80,6 +80,17 @@ describe('Ollama emulation', () => {
     expect(shown.body.modified_at).toBeTruthy();
   });
 
+  // #631: #583 moved JSON parsing into per-router mounts and dropped the
+  // catch-all parser, leaving /api/show without one — every probe answered
+  // 400 "model is required", including the advertised `auto` model.
+  it('answers POST /api/show for auto:latest with model details', async () => {
+    setSetting('ollama_emulation', 'open-loopback');
+    const shown = await request(app, 'POST', '/api/show', { model: 'auto:latest' });
+    expect(shown.status).toBe(200);
+    expect(shown.body.modified_at).toBeTruthy();
+    expect(shown.body.parameters).toMatch(/^num_ctx \d+$/);
+  });
+
   it('answers load/unload probes without calling any provider', async () => {
     setSetting('ollama_emulation', 'open-loopback');
     const fetchSpy = vi.spyOn(global, 'fetch');
@@ -320,6 +331,62 @@ describe('Ollama emulation', () => {
     expect(sent[0]).toBeGreaterThan(1024);
     expect(sent[1]).toBe(sent[0]);
     expect(sent[2]).toBe(200);
+  });
+
+  it('ignores non-finite and out-of-range Ollama sampling options (#695)', async () => {
+    setSetting('ollama_emulation', 'open-loopback');
+    const originalFetch = global.fetch;
+    const upstreams: any[] = [];
+    vi.spyOn(global, 'fetch').mockImplementation(async (url, init) => {
+      if (String(url).includes('api.groq.com/openai/v1/chat/completions')) {
+        upstreams.push(JSON.parse(String(init?.body)));
+        return Response.json({
+          id: 'x', object: 'chat.completion', created: 1, model: 'x',
+          choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }],
+        });
+      }
+      return originalFetch(url, init);
+    });
+    const messages = [{ role: 'user', content: 'hi' }];
+
+    const fractional = await request(app, 'POST', '/api/chat', {
+      model: 'auto', stream: false, messages,
+      options: { num_predict: 2.5, temperature: -5, top_p: 3, top_k: -1 },
+    });
+    expect(fractional.status).toBe(200);
+    expect(upstreams[0].max_tokens).toBeGreaterThan(1024);
+    expect(upstreams[0]).not.toHaveProperty('temperature');
+    expect(upstreams[0]).not.toHaveProperty('top_p');
+
+    // 1e400 is Infinity after JSON.parse; JSON.stringify would turn it into
+    // null, so send the raw JSON body.
+    const server = app.listen(0, '127.0.0.1');
+    if (!server.listening) await new Promise<void>(resolve => server.once('listening', () => resolve()));
+    const port = (server.address() as { port: number }).port;
+    let raw: Response | undefined;
+    try {
+      raw = await fetch(`http://127.0.0.1:${port}/api/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{"model":"auto","stream":false,"messages":[{"role":"user","content":"hi"}],"options":{"temperature":1e400,"top_p":1e400,"num_predict":1e400}}',
+      });
+      await raw.text();
+    } finally {
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+    expect(raw?.status).toBe(200);
+    expect(upstreams[1]).not.toHaveProperty('temperature');
+    expect(upstreams[1]).not.toHaveProperty('top_p');
+    expect(upstreams[1].max_tokens).toBeGreaterThan(1024);
+
+    const valid = await request(app, 'POST', '/api/generate', {
+      model: 'auto', stream: false, prompt: 'hi',
+      options: { num_predict: 200, temperature: 0.7, top_p: 0.9, top_k: 40 },
+    });
+    expect(valid.status).toBe(200);
+    expect(upstreams[2].max_tokens).toBe(200);
+    expect(upstreams[2].temperature).toBe(0.7);
+    expect(upstreams[2].top_p).toBe(0.9);
   });
 
   it('keeps unset num_predict within the token budget instead of rejecting it', async () => {

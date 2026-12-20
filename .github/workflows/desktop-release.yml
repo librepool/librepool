@@ -47,6 +47,7 @@ jobs:
   build:
     name: Build (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -155,6 +156,9 @@ jobs:
       # hosts, so the Windows expectations are asserted on Windows.
       - name: Run desktop tests
         run: npm --prefix desktop test
+
+      - name: Typecheck desktop
+        run: npm --prefix desktop run typecheck
 
       - name: Build client + desktop bundles
         shell: bash
@@ -678,6 +682,7 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/') && (vars.MSSTORE_SUBMIT == 'draft' || vars.MSSTORE_SUBMIT == 'auto')
     needs: [build]
     runs-on: windows-latest
+    timeout-minutes: 45
     # Shared with msstore-catchup.yml: one Store submission at a time.
     concurrency:
       group: msstore-submission
@@ -738,6 +743,7 @@ jobs:
     name: Verify and combine macOS artifacts
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -787,6 +793,7 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/')
     needs: [build, macos-release]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

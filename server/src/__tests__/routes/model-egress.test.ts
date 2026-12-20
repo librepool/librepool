@@ -91,6 +91,38 @@ describe('model network route API (#1947)', () => {
     expect(getModelEgress(getDb(), id)?.proxyUrl).toBe('socks5h://alice:hunter2@127.0.0.1:7890');
   });
 
+  it('keeps the stored password when only the host of a masked URL changes (#321)', async () => {
+    const id = addModel('zz-egress-mask-host');
+    await request('PATCH', `/api/models/${id}`, { egress: { mode: 'proxy', proxyUrl: 'socks5h://alice:hunter2@127.0.0.1:7890' } });
+    const changed = await request('PATCH', `/api/models/${id}`, {
+      egress: { mode: 'proxy', proxyUrl: 'socks5h://alice:***@new-proxy.internal:1080' },
+    });
+    expect(changed.status).toBe(200);
+    expect(getModelEgress(getDb(), id)).toEqual({
+      mode: 'proxy',
+      proxyUrl: 'socks5h://alice:hunter2@new-proxy.internal:1080',
+    });
+    expect(await listedEgress(id)).toEqual({
+      mode: 'proxy',
+      proxyUrl: 'socks5h://alice:***@new-proxy.internal:1080',
+    });
+  });
+
+  it('rejects a mask marker password when no matching stored credential exists (#321)', async () => {
+    const id = addModel('zz-egress-mask-stray');
+    const stray = await request('PATCH', `/api/models/${id}`, {
+      egress: { mode: 'proxy', proxyUrl: 'socks5h://alice:***@proxy.internal:1080' },
+    });
+    expect(stray.status).toBe(400);
+    expect(storedRow(id)).toBeUndefined();
+    await request('PATCH', `/api/models/${id}`, { egress: { mode: 'proxy', proxyUrl: 'socks5h://alice:hunter2@127.0.0.1:7890' } });
+    const otherUser = await request('PATCH', `/api/models/${id}`, {
+      egress: { mode: 'proxy', proxyUrl: 'socks5h://bob:***@new-proxy.internal:1080' },
+    });
+    expect(otherUser.status).toBe(400);
+    expect(getModelEgress(getDb(), id)?.proxyUrl).toBe('socks5h://alice:hunter2@127.0.0.1:7890');
+  });
+
   it('saves a direct route and a proxy route with no URL (global address)', async () => {
     const direct = addModel('zz-egress-c');
     const global = addModel('zz-egress-d');
@@ -142,16 +174,33 @@ describe('model network route API (#1947)', () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input);
       if (url.startsWith('http://127.0.0.1:')) return realFetch(input, init);
-      return new Response('{}', { status: 401 });
+      return new Response('{}', { status: 200 });
     });
     const res = await request('POST', `/api/models/${id}/egress/test`, { egress: { mode: 'direct' } });
     expect(res.status).toBe(200);
     expect(res.body.ok).toBe(true);
-    expect(res.body.status).toBe(401);
+    expect(res.body.status).toBe(200);
     expect(String(res.body.target)).toMatch(/^https:\/\/api\.groq\.com\//);
     const providerCalls = fetchSpy.mock.calls.filter(([u]) => String(u).includes('groq.com'));
     expect(providerCalls).toHaveLength(1);
     expect((providerCalls[0][1] as any)?.dispatcher).toBeUndefined();
+  });
+
+  // #659: any HTTP answer was reported as ok:true, so a 401/429/500 from the
+  // provider showed as a green success.
+  it.each([401, 429, 500, 503])('reports upstream HTTP %i as a failed test naming the status', async (status) => {
+    const id = addModel(`zz-egress-${status}`);
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.startsWith('http://127.0.0.1:')) return realFetch(input, init);
+      return new Response('{}', { status });
+    });
+    const res = await request('POST', `/api/models/${id}/egress/test`, { egress: { mode: 'direct' } });
+    expect(res.status).toBe(200);
+    expect(res.body.ok).toBe(false);
+    expect(res.body.status).toBe(status);
+    expect(res.body.error).toContain(`HTTP ${status}`);
+    expect(String(res.body.target)).toMatch(/^https:\/\/api\.groq\.com\//);
   });
 
   it('reports a failing route without throwing', async () => {

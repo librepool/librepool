@@ -2,9 +2,11 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { AudioLines, Clapperboard, Image as ImageIcon, Mic } from 'lucide-react'
 import { apiFetch } from '@/lib/api'
+import { invalidateCustomModelDeletedQueries } from '@/lib/keys'
 import { Switch } from '@/components/ui/switch'
 import { ConfirmButton } from '@/components/confirm-button'
 import { EmptyState } from '@/components/empty-state'
+import { QueryError } from '@/components/query-error'
 import { CardSkeleton } from '@/components/ui/skeleton'
 import { PageHeader } from '@/components/page-header'
 import { ModelsTabs } from '@/components/models-tabs'
@@ -141,7 +143,7 @@ export function MediaModelsView({ modality }: { modality: 'image' | 'video' | 'a
   const { t } = useI18n()
   const queryClient = useQueryClient()
 
-  const { data, isLoading } = useQuery<MediaData>({
+  const { data, isLoading, isError, error, refetch, isFetching } = useQuery<MediaData>({
     queryKey: ['media'],
     queryFn: () => apiFetch('/api/media'),
   })
@@ -169,7 +171,9 @@ export function MediaModelsView({ modality }: { modality: 'image' | 'video' | 'a
 
   const deleteCustom = useMutation({
     mutationFn: (id: number) => apiFetch(`/api/media/custom/${id}`, { method: 'DELETE' }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['media'] }),
+    // #610: deleting the last custom model of an endpoint deletes its key
+    // row server-side — invalidate the key-set queries too (includes media).
+    onSuccess: () => invalidateCustomModelDeletedQueries(queryClient),
   })
 
   const models = data?.models ?? []
@@ -232,6 +236,8 @@ export function MediaModelsView({ modality }: { modality: 'image' | 'video' | 'a
             <CardSkeleton />
             <CardSkeleton />
           </>
+        ) : isError ? (
+          <QueryError error={error} onRetry={() => refetch()} retrying={isFetching} />
         ) : groups.length === 0 ? (
           <EmptyState
             icon={modality === 'image' ? ImageIcon : modality === 'video' ? Clapperboard : AudioLines}
@@ -266,7 +272,7 @@ export function MediaModelsView({ modality }: { modality: 'image' | 'video' | 'a
 
           {isLoading ? (
             <CardSkeleton />
-          ) : sttGroups.length === 0 ? (
+          ) : isError ? null : sttGroups.length === 0 ? (
             <EmptyState icon={Mic} title={t('models.sttEmpty')} />
           ) : (
             renderGroups(sttGroups, '/models/transcription')

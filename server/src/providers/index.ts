@@ -363,7 +363,7 @@ register(new OpenAICompatProvider({
 // ("temporarily overloaded") under load; the router's normal 429 cooldown
 // handles it. Keys can be restricted per model in the PowerTokens dashboard,
 // which surfaces as 403 token_model_forbidden. RPM/RPD/TPD unpublished, so the
-// row lives only in the hosted catalog (premium now, free after 30 days), the
+// row lives only in the hosted catalog (premium now, free after 15 days), the
 // same pattern as anyapi/bai. Default 60s timeout is enough.
 register(new OpenAICompatProvider({
   platform: 'powertokens',
@@ -834,13 +834,13 @@ register(new OpenAICompatProvider({
 
 // Meta Model API (dev.meta.ai) — OpenAI-compatible Chat Completions at
 // https://api.meta.ai/v1, Bearer MODEL_API_KEY created in the dev.meta.ai
-// dashboard (API keys tab). TEMPORARY free lane approved by Alex 2026-12-12:
-// muse-ember-1.1 is free Dec 8 until 11:59pm PT Dec 15, 2026, rate limited
-// to 150 RPM / 3,000,000 TPM per team while free; after that $0.07 input /
-// $0.002 cached / $0.35 output per 1M tokens (own pricing docs, checked
-// 2026-12-12). The catalog seed row must be removed/rechecked Dec 16, 2026
-// (review item in the r/FreeAICredits state file). Serving not probed (no
-// key held). Added 2026-12-12 via r/FreeAICredits provider discovery.
+// dashboard (API keys tab). Added 2026-12-12 via r/FreeAICredits provider
+// discovery for the temporary muse-ember-1.1 free promo (ended 11:59pm PT
+// Dec 15, 2026; now paid at $0.07 input / $0.002 cached / $0.35 output per
+// 1M tokens). The catalog seed row and scraper stub were removed on
+// 2026-12-16 (#445); the adapter stays registered for users who configured
+// a key, but the free catalog advertises no Meta lane. Serving not probed
+// (no key held).
 register(new OpenAICompatProvider({
   platform: 'meta',
   name: 'Meta Model API',

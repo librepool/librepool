@@ -5,6 +5,7 @@ import { useI18n } from '@/i18n'
 import { apiFetch } from '@/lib/api'
 import { CopyButton } from '@/components/copy-button'
 import { PageHeader } from '@/components/page-header'
+import { QueryError } from '@/components/query-error'
 import { ModelsTabs } from '@/components/models-tabs'
 import { Switch } from '@/components/ui/switch'
 import { apiBaseUrl, ApiUsageBlock } from '@/components/api-usage'
@@ -21,7 +22,7 @@ export default function MediaDetailPage({ modality }: { modality: 'image' | 'vid
   const label = id ? decodeURIComponent(id) : ''
   const queryClient = useQueryClient()
 
-  const { data, isLoading } = useQuery<{ models: MediaModel[] }>({
+  const { data, isLoading, isError, error, refetch, isFetching } = useQuery<{ models: MediaModel[] }>({
     queryKey: ['media'],
     queryFn: () => apiFetch('/api/media'),
   })
@@ -82,7 +83,9 @@ export default function MediaDetailPage({ modality }: { modality: 'image' | 'vid
           <ChevronLeft className="size-4" />{t('models.backToModels')}
         </Link>
 
-        {isLoading ? (
+        {isError ? (
+          <QueryError error={error} onRetry={() => refetch()} retrying={isFetching} />
+        ) : isLoading ? (
           <p className="text-sm text-muted-foreground">{t('common.loading')}</p>
         ) : members.length === 0 ? (
           <div className="rounded-3xl border border-dashed p-8 text-center">

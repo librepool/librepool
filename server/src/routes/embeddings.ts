@@ -1,6 +1,8 @@
 import { Router } from 'express';
+import { parseRouteId } from '../lib/route-params.js';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
+import { QUOTA_LABEL_MAX, sanitizeLabel } from '../lib/label.js';
 import { getDb, setSetting } from '../db/index.js';
 import { decrypt, maskKey } from '../lib/crypto.js';
 import { deleteUnusedCustomEndpointKey } from '../lib/custom-provider-cleanup.js';
@@ -134,15 +136,32 @@ embeddingsRouter.post('/custom', async (req: Request, res: Response) => {
   const family = parsed.data.family?.trim() || modelId;
   const providedKey = parsed.data.apiKey?.trim() || undefined;
   const label = parsed.data.label?.trim() || undefined;
-  const quotaLabel = parsed.data.quotaLabel?.trim() || 'custom endpoint';
+  const quotaLabel = sanitizeLabel(parsed.data.quotaLabel ?? '', QUOTA_LABEL_MAX) || 'custom endpoint';
 
-  const existingKey = db.prepare(`
+  // Choose the credential to probe from the endpoint pool the same way routing
+  // would: prefer enabled healthy/unknown rows, then enabled rows, then the
+  // rest; skip undecryptable rows instead of falling back to 'no-key' while a
+  // usable sibling exists (#272).
+  const existingKeys = db.prepare(`
     SELECT id, encrypted_key, iv, auth_tag
       FROM api_keys
      WHERE platform = 'custom' AND base_url = ?
-     LIMIT 1
-  `).get(baseUrl) as { id: number; encrypted_key: string; iv: string; auth_tag: string } | undefined;
-  const probeKey = providedKey ?? decryptExistingKey(existingKey) ?? 'no-key';
+     ORDER BY CASE
+       WHEN enabled = 1 AND status IN ('healthy', 'unknown') THEN 0
+       WHEN enabled = 1 THEN 1
+       ELSE 2
+     END, id
+  `).all(baseUrl) as Array<{ id: number; encrypted_key: string; iv: string; auth_tag: string }>;
+  const probeCandidates: Array<{ id?: number; key: string }> = [];
+  if (providedKey) {
+    probeCandidates.push({ key: providedKey });
+  } else {
+    for (const row of existingKeys) {
+      const secret = decryptExistingKey(row);
+      if (secret !== null) probeCandidates.push({ id: row.id, key: secret });
+    }
+    if (probeCandidates.length === 0) probeCandidates.push({ key: 'no-key' });
+  }
 
   // A model that is already on record keeps the input_type it has, for the
   // probe as well as for the stored row: the probe has to speak the same
@@ -163,10 +182,23 @@ embeddingsRouter.post('/custom', async (req: Request, res: Response) => {
     : asEmbeddingInputType(parsed.data.inputType);
   const probeInputType = submittedInputType === undefined ? storedInputType : submittedInputType;
 
-  let dimensions: number;
-  try {
-    dimensions = await probeEmbeddingDimensions(baseUrl, probeKey, modelId, probeInputType);
-  } catch (err: any) {
+  let dimensions: number | null = null;
+  let chosenProbeKeyId: number | undefined;
+  let probeError: any;
+  for (const candidate of probeCandidates) {
+    try {
+      dimensions = await probeEmbeddingDimensions(baseUrl, candidate.key, modelId, probeInputType);
+      chosenProbeKeyId = candidate.id;
+      probeError = undefined;
+      break;
+    } catch (err) {
+      // Keep the highest-priority candidate's failure so the operator debugs
+      // the preferred credential, not a lower-priority sibling's last error.
+      probeError ??= err;
+    }
+  }
+  if (dimensions === null) {
+    const err = probeError;
     const status = err instanceof EmbeddingsError ? err.status : 502;
     let message = `custom embedding probe failed: ${err?.message ?? 'unknown error'}`;
     // The upstream 400 that broke this feature in the first place is a
@@ -184,7 +216,11 @@ embeddingsRouter.post('/custom', async (req: Request, res: Response) => {
   const upsert = db.transaction(() => {
     // A new secret for a known endpoint is an ADDITIONAL credential, never a
     // replacement for the stored one (#619).
-    const { keyId, storedKey: storedKeyForMask } = resolveCustomEndpointKey(db, baseUrl, providedKey, label);
+    // Pin the credential that succeeded the probe so the model binds to the
+    // same row and unrelated siblings are not touched (#272).
+    const { keyId, storedKey: storedKeyForMask } = resolveCustomEndpointKey(
+      db, baseUrl, providedKey, label, providedKey ? undefined : chosenProbeKeyId,
+    );
     const { modelDbId } = registerCustomEmbeddingModel(db, {
       keyId,
       modelId,
@@ -291,8 +327,8 @@ embeddingsRouter.put('/', (req: Request, res: Response) => {
 });
 
 embeddingsRouter.delete('/custom/:id', (req: Request, res: Response) => {
-  const id = Number(req.params.id);
-  if (!Number.isInteger(id)) {
+  const id = parseRouteId(req.params.id);
+  if (id === null) {
     res.status(400).json({ error: { message: 'Invalid id' } });
     return;
   }
@@ -334,6 +370,17 @@ embeddingsRouter.get('/usage', (_req: Request, res: Response) => {
      AND r.status = 'success'
      AND r.platform = em.platform
      AND r.model_id = em.model_id
+     -- #619: a custom row belongs to its bound key's endpoint (embedding_models
+     -- has no endpoint_scope column; the bound key's base_url is the scope).
+     -- Only count requests served through that endpoint's key pool, mirroring
+     -- the media usage join. Catalog rows keep the platform+model join.
+     AND (em.platform <> 'custom' OR COALESCE((
+           SELECT RTRIM(TRIM(k.base_url), '/') FROM api_keys k
+            WHERE k.id = r.key_id AND k.platform = 'custom'
+         ), '') = COALESCE((
+           SELECT RTRIM(TRIM(k2.base_url), '/') FROM api_keys k2
+            WHERE k2.id = em.key_id AND k2.platform = 'custom'
+         ), ''))
      AND r.created_at >= datetime('now', 'start of month')
     GROUP BY em.family
   `).all() as { family: string; requests_today: number; tokens_month: number }[];

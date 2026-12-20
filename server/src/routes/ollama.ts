@@ -32,8 +32,29 @@ export const isLoopback = (req: Request): boolean => isLoopbackRequest(req);
 // which would cut long answers.
 const OLLAMA_DEFAULT_MAX_TOKENS = 8192;
 
+function finiteOption(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
 function ollamaMaxTokens(numPredict: unknown): number | undefined {
-  return typeof numPredict === 'number' && numPredict > 0 ? numPredict : undefined;
+  // Ignore fractional values rather than silently flooring user intent
+  // (matches the /v1 surface's integer max_tokens validation).
+  return finiteOption(numPredict) && Number.isInteger(numPredict) && numPredict > 0 ? numPredict : undefined;
+}
+
+// Ollama forwards these sampling knobs to OpenAI-compatible/Gemini upstreams,
+// so invalid values must be ignored rather than poisoning every failover
+// candidate with an upstream 400 (#695). Bounds mirror routes/proxy.ts.
+function ollamaTemperature(value: unknown): number | undefined {
+  return finiteOption(value) && value >= 0 && value <= 2 ? value : undefined;
+}
+
+function ollamaTopP(value: unknown): number | undefined {
+  return finiteOption(value) && value >= 0 && value <= 1 ? value : undefined;
+}
+
+function ollamaTopK(value: unknown): number | undefined {
+  return finiteOption(value) && Number.isInteger(value) && value > 0 ? value : undefined;
 }
 
 function authorize(req: Request, res: Response): boolean {
@@ -74,6 +95,13 @@ function ollamaDoneReason(finishReason: string | null | undefined): string {
 
 // Epoch-0 renders as "55 years ago" in Ollama UIs; boot time is honest enough.
 const CATALOG_MODIFIED_AT = new Date().toISOString();
+
+function ollamaCapabilities(supportsTools: boolean, supportsVision: boolean): string[] {
+  const capabilities = ['completion'];
+  if (supportsTools) capabilities.push('tools');
+  if (supportsVision) capabilities.push('vision');
+  return capabilities;
+}
 
 function ollamaModel(model: ReturnType<typeof buildModelListing>['models'][number]) {
   return {
@@ -154,7 +182,10 @@ ollamaRouter.post('/api/show', (req, res) => {
         'general.architecture': 'librepool',
         'general.context_length': autoContextWindow ?? 128000,
       },
-      capabilities: ['completion', 'tools'],
+      capabilities: ollamaCapabilities(
+        models.some(entry => entry.supportsTools),
+        models.some(entry => entry.supportsVision),
+      ),
     });
     return;
   }
@@ -174,9 +205,7 @@ ollamaRouter.post('/api/show', (req, res) => {
       'general.architecture': model.ownedBy,
       'general.context_length': model.contextWindow ?? 128000,
     },
-    capabilities: model.supportsTools
-      ? ['completion', 'tools']
-      : ['completion'],
+    capabilities: ollamaCapabilities(model.supportsTools, model.supportsVision),
   });
 });
 
@@ -424,9 +453,9 @@ ollamaRouter.post('/api/chat', (req, res) => {
     stream: body.stream !== false,
     maxTokens: ollamaMaxTokens(options?.num_predict),
     defaultMaxTokens: OLLAMA_DEFAULT_MAX_TOKENS,
-    temperature: typeof options?.temperature === 'number' ? options.temperature : undefined,
-    topP: typeof options?.top_p === 'number' ? options.top_p : undefined,
-    topK: typeof options?.top_k === 'number' ? options.top_k : undefined,
+    temperature: ollamaTemperature(options?.temperature),
+    topP: ollamaTopP(options?.top_p),
+    topK: ollamaTopK(options?.top_k),
     stop: Array.isArray(options?.stop)
       ? options.stop.filter((value): value is string => typeof value === 'string')
       : undefined,
@@ -549,9 +578,9 @@ ollamaRouter.post('/api/generate', (req, res) => {
     stream: body.stream !== false,
     maxTokens: ollamaMaxTokens(options?.num_predict),
     defaultMaxTokens: OLLAMA_DEFAULT_MAX_TOKENS,
-    temperature: typeof options?.temperature === 'number' ? options.temperature : undefined,
-    topP: typeof options?.top_p === 'number' ? options.top_p : undefined,
-    topK: typeof options?.top_k === 'number' ? options.top_k : undefined,
+    temperature: ollamaTemperature(options?.temperature),
+    topP: ollamaTopP(options?.top_p),
+    topK: ollamaTopK(options?.top_k),
     stop: Array.isArray(options?.stop)
       ? options.stop.filter((value): value is string => typeof value === 'string')
       : undefined,
@@ -620,6 +649,11 @@ ollamaRouter.post('/api/embed', (req, res) => {
 // always falls through to that router; otherwise this exact path is Ollama's
 // legacy embeddings endpoint and is governed by the emulation auth mode.
 ollamaRouter.post('/api/embeddings', (req: Request, res: Response, next: NextFunction) => {
+  // A verified URL-token request injected the unified key itself (#625):
+  // letting handleEmbed's authorize() answer is always correct, never 401.
+  if ((req as Request & { urlTokenAuthenticated?: boolean }).urlTokenAuthenticated) {
+    return handleEmbed(req, res, true);
+  }
   const dashboardToken = req.headers.authorization?.replace(/^Bearer\s+/i, '')
     ?? (req.headers['x-dashboard-token'] as string | undefined);
   if (validateSession(dashboardToken)) {

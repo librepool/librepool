@@ -84,6 +84,9 @@ describe('keyword helpers', () => {
     expect(matchesKeywords('qwen3-coder-mini', ['coder'], ['mini'])).toBe(false);
     expect(matchesKeywords('llama-3.3-70b', ['coder'], [])).toBe(false);
     expect(matchesKeywords('anything', [], [])).toBe(false);
+    // Exclude-only rules mean "all models except these words" (#267).
+    expect(matchesKeywords('anything', [], ['mini'])).toBe(true);
+    expect(matchesKeywords('qwen3-mini', [], ['mini'])).toBe(false);
   });
 });
 
@@ -216,6 +219,41 @@ describe('chain keyword rules (#1868)', () => {
 
     const { chain } = resolveRoutingChain('auto:coding');
     expect(chain.filter(c => c.enabled).map(c => c.model_id)).toContain('zz-test-coder-route');
+  });
+
+  it('applies an exclude-only rule to an auto-following chain on save and on sync (#267)', async () => {
+    const id = (await request('POST', '/api/profiles', { name: 'following' })).body.id;
+    const matchedNow = addCatalogModel('zz-test-exonly-large');
+    const excludedNow = addCatalogModel('zz-test-exonly-mini');
+
+    const saved = await request('PUT', `/api/profiles/${id}`, { exclude_keywords: 'exonly-mini' });
+    expect(saved.status).toBe(200);
+    expect(chainRow(id, matchedNow)?.enabled).toBe(1);
+    expect(chainRow(id, excludedNow)).toBeUndefined();
+
+    const matchedNew = addCatalogModel('zz-test-exonly-large-new');
+    const excludedNew = addCatalogModel('zz-test-exonly-mini-new');
+    ensureAllModelsInProfiles(getDb());
+    ensureModelInProfiles(getDb(), excludedNew);
+    expect(chainRow(id, matchedNew)?.enabled).toBe(1);
+    expect(chainRow(id, excludedNew)).toBeUndefined();
+  });
+
+  it('applies an exclude-only rule to a curated chain on save and on sync (#267)', async () => {
+    const id = await createEmpty('curated-exclude');
+    const matchedNow = addCatalogModel('zz-test-curonly-large');
+    const excludedNow = addCatalogModel('zz-test-curonly-mini');
+
+    const saved = await request('PUT', `/api/profiles/${id}`, { exclude_keywords: 'curonly-mini' });
+    expect(saved.status).toBe(200);
+    expect(chainRow(id, matchedNow)?.enabled).toBe(1);
+    expect(chainRow(id, excludedNow)).toBeUndefined();
+
+    const matchedNew = addCatalogModel('zz-test-curonly-large-new');
+    const excludedNew = addCatalogModel('zz-test-curonly-mini-new');
+    ensureAllModelsInProfiles(getDb());
+    expect(chainRow(id, matchedNew)?.enabled).toBe(1);
+    expect(chainRow(id, excludedNew)).toBeUndefined();
   });
 
   it('clears a rule with null or an empty string', async () => {

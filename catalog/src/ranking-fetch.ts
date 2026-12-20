@@ -93,6 +93,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseEnv } from 'node:util';
 import type { BenchmarkInputs, SeedCatalog } from './types.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -163,13 +164,7 @@ export const LLMSTATS_CATEGORIES = ['general', 'reasoning', 'code', 'math', 'kno
 export function applyEnvFiles(paths: string[], env: Record<string, string | undefined> = process.env): void {
   for (const envPath of paths) {
     if (!fs.existsSync(envPath)) continue;
-    for (const line of fs.readFileSync(envPath, 'utf8').split('\n')) {
-      const trimmed = line.trim();
-      if (!trimmed || trimmed.startsWith('#')) continue;
-      const eq = trimmed.indexOf('=');
-      if (eq === -1) continue;
-      const name = trimmed.slice(0, eq).trim();
-      const value = trimmed.slice(eq + 1).trim();
+    for (const [name, value] of Object.entries(parseEnv(fs.readFileSync(envPath, 'utf8')))) {
       // Empty values never shadow: an empty KEY= placeholder in the first
       // file must not block the real value in the second (or shell "").
       if (name && value && !env[name]) env[name] = value;
@@ -1083,7 +1078,12 @@ export async function fetchAa(
     }
     allData.push(...payload.data);
     const pg = isRecord(payload.pagination) ? payload.pagination : undefined;
-    if (!pg?.has_more || page >= (typeof pg.total_pages === 'number' ? pg.total_pages : 1)) break;
+    // #630: only trust a usable numeric total_pages; when it is missing or
+    // not a number, keep paging while has_more is true (the budget cap and
+    // the T46 page cap still bound the loop). The loop below never ends with
+    // has_more still true: every other exit records the result partial.
+    if (!pg?.has_more) break;
+    if (typeof pg.total_pages === 'number' && Number.isFinite(pg.total_pages) && page >= pg.total_pages) break;
   }
   const payload = {
     intelligence_index_version: version,

@@ -215,6 +215,17 @@ export const PREFIX_MAP: Record<string, string> = {
   THK_LIVE_: 'tokenharbor',
   THK_: 'tokenharbor',
   LLM7_: 'llm7',
+  AISENSE_: 'aisense',
+  CLASSIFIERDEV_: 'classifierdev',
+  FREEAI_: 'freeai',
+  HALX_: 'halx',
+  KILO_: 'kilo',
+  MIXLAYER_: 'mixlayer',
+  MOARK_: 'moark',
+  NUTRIENT_: 'nutrient',
+  OVH_: 'ovh',
+  STTAI_: 'sttai',
+  TANOD_: 'tanod',
 };
 
 export const AUTH_JSON_PROVIDER_MAP: Record<string, string> = {

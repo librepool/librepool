@@ -2,7 +2,7 @@
 
 # LibrePool
 
-**Ücretsiz yapay zekâ model planları için OpenAI uyumlu tek uç nokta. 15 sağlayıcıdan 108 model hazır gelir; 129 sağlayıcı desteklenir.**
+**Ücretsiz yapay zekâ model planları için OpenAI uyumlu tek uç nokta. 15 sağlayıcıdan 108 model hazır gelir; 130 sağlayıcı desteklenir.**
 
 Onlarca sağlayıcının ücretsiz kullanım kotalarını ve özel OpenAI uyumlu sohbet, gömme (embedding), görüntü ve ses uç noktalarını tek bir `/v1` API’sinde birleştirin. Anahtarlar şifreli saklanır. Yönlendirici, her istek için kullanılabilir en iyi modeli seçer; bir sağlayıcı hız sınırına ulaştığında sıradakine geçer ve ücretsiz kotaları aşmamak için kullanımı anahtar bazında izler.
 
@@ -51,7 +51,7 @@ Onlarca sağlayıcının ücretsiz kullanım kotalarını ve özel OpenAI uyumlu
 
 Pek çok yapay zekâ sağlayıcısı ücretsiz plan sunar. Tek başına küçük olan bu planlar birlikte işe yarar; ancak her sağlayıcının SDK’sı, sınırları ve hataları farklıdır. LibrePool hepsini kendi bilgisayarınızda çalışan OpenAI uyumlu tek bir uç noktada toplar.
 
-Yeni kurulumda 15 sağlayıcıdan 108 model ve 129 sağlayıcı için bağdaştırıcı bulunur. Diğer modeller api.librepool.com üzerindeki imzalı katalog akışıyla gelir; yönlendirici bunu sabitlenmiş bir anahtarla doğrular ve günde iki kez eşitler.
+Yeni kurulumda 15 sağlayıcıdan 108 model ve 130 sağlayıcı için bağdaştırıcı bulunur. Diğer modeller api.librepool.com üzerindeki imzalı katalog akışıyla gelir; yönlendirici bunu sabitlenmiş bir anahtarla doğrular ve günde iki kez eşitler.
 
 LibrePool, Tashfeen Ahmed’in [FreeLLMAPI](https://github.com/tashfeenahmed/freellmapi) projesinin bir çatalıdır.
 

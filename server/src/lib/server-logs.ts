@@ -521,7 +521,11 @@ interface LogFilters {
 }
 
 function matches(entry: ServerLogEntry, filters: LogFilters): boolean {
-  if (filters.levels && !filters.levels.has(entry.level)) return false;
+  if (filters.levels) {
+    const wanted = filters.levels.has(entry.level)
+      || (entry.level === 'trace' && filters.levels.has('debug'));
+    if (!wanted) return false;
+  }
   if (filters.provider !== null && entry.provider !== filters.provider) return false;
   if (filters.event !== null && entry.event !== filters.event) return false;
   if (filters.needle !== null) {

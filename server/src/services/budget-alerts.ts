@@ -102,7 +102,8 @@ export function noteBudgetAlerts(keyId: number, now = Date.now()): void {
     const month = new Date(now).toISOString().slice(0, 7);
     const skey = stateKey(keyId, month);
     const fired = firedList(getSetting(skey));
-    const fresh = crossings.filter(c => !fired.includes(`${c.kind}:${c.threshold}`));
+    const token = (c: BudgetCrossing) => `${c.kind}:${c.threshold}:${c.cap}`;
+    const fresh = crossings.filter(c => !fired.includes(token(c)));
     if (fresh.length === 0) return;
 
     const row = getDb()
@@ -120,7 +121,7 @@ export function noteBudgetAlerts(keyId: number, now = Date.now()): void {
         { event: 'key_budget_threshold', provider: row?.platform ?? undefined },
       );
     }
-    setSetting(skey, JSON.stringify([...fired, ...fresh.map(c => `${c.kind}:${c.threshold}`)]));
+    setSetting(skey, JSON.stringify([...fired, ...fresh.map(token)]));
     dispatchBudgetWebhook(keyId, label, row?.platform ?? null, fresh, now);
   } catch {
     // Alerting is observational; a failure here must never fail a request.

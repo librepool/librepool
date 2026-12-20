@@ -128,6 +128,18 @@ describe('key parser', () => {
     });
   });
 
+  it('detects env prefixes for every allowlisted platform (#261)', () => {
+    const platforms = ['aisense', 'classifierdev', 'freeai', 'halx', 'kilo', 'mixlayer', 'moark', 'nutrient', 'ovh', 'sttai', 'tanod'];
+    for (const platform of platforms) {
+      const prefix = `${platform.toUpperCase()}_`;
+      expect(detectPlatform(prefix), prefix).toBe(platform);
+      const result = parseKeysFromFile(`${prefix}API_KEY=sk_test_${platform}_1234567890`, '.env');
+      expect(result.keys, prefix).toEqual([
+        expect.objectContaining({ platform }),
+      ]);
+    }
+  });
+
   it('detects current provider prefixes', () => {
     expect(detectPlatform('GOOGLE_')).toBe('google');
     expect(detectPlatform('OLLAMA_CLOUD_')).toBe('ollama');

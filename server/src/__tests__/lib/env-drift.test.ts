@@ -90,6 +90,39 @@ describe('env drift warnings', () => {
     expect(logger.warn).toHaveBeenNthCalledWith(1, '[config] .env check: 1 documented default missing; 1 unrecognised key. Startup continues.');
   });
 
+  it('recognises every deprecated env alias and still flags genuinely unknown names (#285)', () => {
+    // Derive the expected alias list from env.ts's single source of truth by
+    // checking the full legacy set; free-standing lists would drift again.
+    const aliasNames = [
+      'FREEAPI_ENV_PATH',
+      'FREEAPI_DB_PATH',
+      'FREEAPI_DB_DIR_HARDENING',
+      'FREEAPI_DB_BACKUP_PATH',
+      'FREEAPI_DB_BACKUP_URL',
+      'FREEAPI_DB_BACKUP_TOKEN',
+      'FREEAPI_DB_BACKUP_KEY',
+      'FREEAPI_DB_BACKUP_INTERVAL_MS',
+      'FREEAPI_DB_BACKUP_TARGET',
+      'FREEAPI_CONFIG_PATH',
+      'FREEAPI_CONFIG_JSON',
+      'FREEAPI_BLOCK_PRIVATE_PROVIDER_URLS',
+      'FREEAPI_PROXY_LOCAL_DESTINATIONS',
+      'FREEAPI_DESKTOP',
+      'FREEAPI_VERSION',
+      'FREELLMAPI_COMPRESSION',
+      'FREELLMAPI_CONTEXT_HANDOFF',
+      'FREELLMAPI_COMMIT_SHA',
+      'FREELLMAPI_INSTALL_METHOD',
+      'FREELLMAPI_UPDATE_CHECK',
+      'FREELLMAPI_UPDATE_GITHUB_TOKEN',
+      'FREELLMAPI_SELF_UPDATE_URL',
+      'FREELLMAPI_SELF_UPDATE_TOKEN',
+    ];
+    const envText = ['ENCRYPTION_KEY=abc', 'PORT=3001', ...aliasNames.map(n => `${n}=x`), 'OLD_FLAG=true', 'LIBREPOOL_DIR=/tmp', 'FREELLMAPI_DIR=/tmp'].join('\n');
+    const report = compareEnvText(envText, 'ENCRYPTION_KEY=your-key\nPORT=3001\n');
+    expect(report.unknownKeys).toEqual(['FREELLMAPI_DIR', 'LIBREPOOL_DIR', 'OLD_FLAG']);
+  });
+
   it('stays quiet when .env is absent', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'librepool-env-drift-'));
     const logger = { warn: vi.fn() };

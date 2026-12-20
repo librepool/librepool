@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Express } from 'express';
 import { createApp } from '../../app.js';
 import { initDb, getDb } from '../../db/index.js';
-import { decrypt } from '../../lib/crypto.js';
+import { decrypt, encrypt } from '../../lib/crypto.js';
 import { mintDashboardToken, isGatedApiPath } from '../helpers/auth.js';
 
 const realFetch = globalThis.fetch;
@@ -124,6 +124,27 @@ describe('custom provider modalities', () => {
     expect((db.prepare("SELECT display_name FROM embedding_models WHERE platform = 'custom' AND model_id = 'embed-dirty'").get() as any).display_name).toBe(clean);
   });
 
+  it('sanitizes and bounds quotaLabel on custom media and embedding registration (#647)', async () => {
+    const dirty = '  quota\nline\t' + 'q'.repeat(220) + '\u0000  ';
+    const clean = ('quota line ' + 'q'.repeat(220)).slice(0, 80);
+    const db = getDb();
+
+    const media = await post(app, '/api/media/custom', {
+      baseUrl: 'http://127.0.0.1:8391/v1', model: 'media-quota', modality: 'image', apiKey: 'media-quota-secret',
+      quotaLabel: dirty,
+    });
+    expect(media.status).toBe(201);
+    expect((db.prepare("SELECT quota_label FROM media_models WHERE platform = 'custom' AND model_id = 'media-quota'").get() as any).quota_label).toBe(clean);
+
+    globalThis.fetch = vi.fn(async () => embeddingResponse(3)) as any;
+    const embed = await post(app, '/api/embeddings/custom', {
+      baseUrl: 'http://127.0.0.1:8392/v1', model: 'embed-quota', family: 'embed-quota-family', apiKey: 'embed-quota-secret',
+      quotaLabel: dirty,
+    });
+    expect(embed.status).toBe(201);
+    expect((db.prepare("SELECT quota_label FROM embedding_models WHERE platform = 'custom' AND model_id = 'embed-quota'").get() as any).quota_label).toBe(clean);
+  });
+
   it('registers a custom embedding provider after probing dimensions', async () => {
     const fetchMock = vi.fn(async () => embeddingResponse(3));
     globalThis.fetch = fetchMock as any;
@@ -152,6 +173,197 @@ describe('custom provider modalities', () => {
     expect(row.dimensions).toBe(3);
     expect(row.base_url).toBe('http://127.0.0.1:8181/v1');
     expect(decrypt(row.encrypted_key, row.iv, row.auth_tag)).toBe('embed-secret');
+  });
+
+  it('probes a custom embedding endpoint with a usable credential and leaves disabled siblings alone (#272)', async () => {
+    const db = getDb();
+    const baseUrl = 'http://127.0.0.1:8480/v1';
+    const a = encrypt('revoked-key');
+    const aId = Number(db.prepare(`
+      INSERT INTO api_keys (platform, label, encrypted_key, iv, auth_tag, status, enabled, base_url)
+      VALUES ('custom', 'Disabled sibling', ?, ?, ?, 'error', 0, ?)
+    `).run(a.encrypted, a.iv, a.authTag, baseUrl).lastInsertRowid);
+    const b = encrypt('working-key');
+    const bId = Number(db.prepare(`
+      INSERT INTO api_keys (platform, label, encrypted_key, iv, auth_tag, status, enabled, base_url)
+      VALUES ('custom', 'Healthy sibling', ?, ?, ?, 'healthy', 1, ?)
+    `).run(b.encrypted, b.iv, b.authTag, baseUrl).lastInsertRowid);
+
+    const seenAuth: string[] = [];
+    const fetchMock = vi.fn(async (_url: any, init: any) => {
+      seenAuth.push(init.headers.Authorization ?? init.headers.authorization);
+      return embeddingResponse(4);
+    });
+    globalThis.fetch = fetchMock as any;
+
+    const { status, body } = await post(app, '/api/embeddings/custom', {
+      baseUrl,
+      model: 'pooled-embed',
+      family: 'pooled-family',
+    });
+
+    expect(status).toBe(201);
+    expect(body.dimensions).toBe(4);
+    expect(body.keyId).toBe(bId);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(seenAuth).toEqual(['Bearer working-key']);
+    expect((db.prepare('SELECT key_id FROM embedding_models WHERE id = ?').get(body.modelDbId) as any).key_id).toBe(bId);
+    const aRow = db.prepare('SELECT enabled, status FROM api_keys WHERE id = ?').get(aId) as any;
+    expect(aRow).toEqual({ enabled: 0, status: 'error' });
+    expect((db.prepare('SELECT enabled, status FROM api_keys WHERE id = ?').get(bId) as any)).toEqual({ enabled: 1, status: 'unknown' });
+  });
+
+  it('skips undecryptable sibling credentials during the embedding probe (#272)', async () => {
+    const db = getDb();
+    const baseUrl = 'http://127.0.0.1:8481/v1';
+    db.prepare(`
+      INSERT INTO api_keys (platform, label, encrypted_key, iv, auth_tag, status, enabled, base_url)
+      VALUES ('custom', 'Undecryptable sibling', 'not-ciphertext', ?, ?, 'unknown', 1, ?)
+    `).run('0'.repeat(24), '0'.repeat(32), baseUrl);
+    const b = encrypt('working-key');
+    const bId = Number(db.prepare(`
+      INSERT INTO api_keys (platform, label, encrypted_key, iv, auth_tag, status, enabled, base_url)
+      VALUES ('custom', 'Healthy sibling', ?, ?, ?, 'unknown', 1, ?)
+    `).run(b.encrypted, b.iv, b.authTag, baseUrl).lastInsertRowid);
+
+    const seenAuth: string[] = [];
+    const fetchMock = vi.fn(async (_url: any, init: any) => {
+      seenAuth.push(init.headers.Authorization ?? init.headers.authorization);
+      return embeddingResponse(5);
+    });
+    globalThis.fetch = fetchMock as any;
+
+    const { status, body } = await post(app, '/api/embeddings/custom', {
+      baseUrl,
+      model: 'undecryptable-embed',
+      family: 'undecryptable-family',
+    });
+
+    expect(status).toBe(201);
+    expect(body.keyId).toBe(bId);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(seenAuth).toEqual(['Bearer working-key']);
+  });
+
+  it('falls back to the next sibling credential when the highest-priority probe fails (#272)', async () => {
+    const db = getDb();
+    const baseUrl = 'http://127.0.0.1:8482/v1';
+    const first = encrypt('first-bad-key');
+    const firstId = Number(db.prepare(`
+      INSERT INTO api_keys (platform, label, encrypted_key, iv, auth_tag, status, enabled, base_url)
+      VALUES ('custom', 'First sibling', ?, ?, ?, 'healthy', 1, ?)
+    `).run(first.encrypted, first.iv, first.authTag, baseUrl).lastInsertRowid);
+    const second = encrypt('second-good-key');
+    const secondId = Number(db.prepare(`
+      INSERT INTO api_keys (platform, label, encrypted_key, iv, auth_tag, status, enabled, base_url)
+      VALUES ('custom', 'Second sibling', ?, ?, ?, 'healthy', 1, ?)
+    `).run(second.encrypted, second.iv, second.authTag, baseUrl).lastInsertRowid);
+
+    const seenAuth: string[] = [];
+    const fetchMock = vi.fn(async (_url: any, init: any) => {
+      const auth = init.headers.Authorization ?? init.headers.authorization;
+      seenAuth.push(auth);
+      if (auth === 'Bearer first-bad-key') {
+        return new Response(JSON.stringify({ error: { message: 'first key unauthorized' } }), {
+          status: 401,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return embeddingResponse(6);
+    });
+    globalThis.fetch = fetchMock as any;
+
+    const { status, body } = await post(app, '/api/embeddings/custom', {
+      baseUrl,
+      model: 'fallback-embed',
+      family: 'fallback-family',
+    });
+
+    expect(status).toBe(201);
+    expect(body.dimensions).toBe(6);
+    expect(body.keyId).toBe(secondId);
+    expect(body.keyId).not.toBe(firstId);
+    expect(seenAuth).toEqual(['Bearer first-bad-key', 'Bearer second-good-key']);
+    expect((db.prepare('SELECT key_id FROM embedding_models WHERE id = ?').get(body.modelDbId) as any).key_id).toBe(secondId);
+  });
+
+  it('reports the highest-priority candidate error when every sibling probe fails (#272)', async () => {
+    const db = getDb();
+    const baseUrl = 'http://127.0.0.1:8483/v1';
+    const first = encrypt('first-key');
+    db.prepare(`
+      INSERT INTO api_keys (platform, label, encrypted_key, iv, auth_tag, status, enabled, base_url)
+      VALUES ('custom', 'Preferred sibling', ?, ?, ?, 'healthy', 1, ?)
+    `).run(first.encrypted, first.iv, first.authTag, baseUrl);
+    const second = encrypt('second-key');
+    db.prepare(`
+      INSERT INTO api_keys (platform, label, encrypted_key, iv, auth_tag, status, enabled, base_url)
+      VALUES ('custom', 'Disabled sibling', ?, ?, ?, 'error', 0, ?)
+    `).run(second.encrypted, second.iv, second.authTag, baseUrl);
+
+    const seenAuth: string[] = [];
+    const fetchMock = vi.fn(async (_url: any, init: any) => {
+      const auth = init.headers.Authorization ?? init.headers.authorization;
+      seenAuth.push(auth);
+      if (auth === 'Bearer first-key') {
+        return new Response(JSON.stringify({ error: { message: 'preferred key rate limited' } }), {
+          status: 429,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({ error: { message: 'disabled key rejected' } }), {
+        status: 401,
+        headers: { 'content-type': 'application/json' },
+      });
+    });
+    globalThis.fetch = fetchMock as any;
+
+    const { status, body } = await post(app, '/api/embeddings/custom', {
+      baseUrl,
+      model: 'all-fail-embed',
+      family: 'all-fail-family',
+    });
+
+    expect(status).toBe(429);
+    expect(seenAuth).toEqual(['Bearer first-key', 'Bearer second-key']);
+    expect(body.error.message).toContain('preferred key rate limited');
+    expect(body.error.message).not.toContain('disabled key rejected');
+  });
+
+  it('reports created/alreadyRegistered accurately for existing embedding models (#275)', async () => {
+    const fetchMock = vi.fn(async () => embeddingResponse(3));
+    globalThis.fetch = fetchMock as any;
+    const baseUrl = 'http://127.0.0.1:8482/v1';
+    const body = { baseUrl, model: 'my-embedding-model', apiKey: 'embed-secret' };
+
+    const first = await post(app, '/api/keys/custom', body);
+    expect(first.status).toBe(201);
+    expect(first.body.created).toBe(1);
+    expect(first.body.alreadyRegistered).toBe(0);
+    expect(first.body.embeddings).toEqual([{ model: 'my-embedding-model', created: true }]);
+
+    const second = await post(app, '/api/keys/custom', body);
+    expect(second.status).toBe(201);
+    expect(second.body.created).toBe(0);
+    expect(second.body.alreadyRegistered).toBe(1);
+    expect(second.body.embeddings).toEqual([{ model: 'my-embedding-model', created: false }]);
+  });
+
+  it('sums existing chat and new embedding models in created/alreadyRegistered (#275)', async () => {
+    const fetchMock = vi.fn(async () => embeddingResponse(3));
+    globalThis.fetch = fetchMock as any;
+    const baseUrl = 'http://127.0.0.1:8483/v1';
+    const chat = await post(app, '/api/keys/custom', { baseUrl, model: 'relay-a', apiKey: 'embed-secret' });
+    expect(chat.status).toBe(201);
+
+    const mixed = await post(app, '/api/keys/custom', {
+      baseUrl,
+      models: ['relay-a', 'fresh-embedding-model'],
+    });
+    expect(mixed.status).toBe(201);
+    expect(mixed.body.created).toBe(1);
+    expect(mixed.body.alreadyRegistered).toBe(1);
+    expect(mixed.body.embeddings).toEqual([{ model: 'fresh-embedding-model', created: true }]);
   });
 
   it('rejects a custom embedding provider with mismatched family dimensions', async () => {

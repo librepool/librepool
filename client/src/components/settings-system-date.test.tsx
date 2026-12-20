@@ -4,7 +4,10 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { I18nProvider } from '@/i18n'
 import { ThemeProvider } from '@/theme'
+import { toast } from '@/lib/toast'
 import { SettingsDialog } from './settings-dialog'
+
+vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }))
 
 let root: Root
 let container: HTMLDivElement
@@ -14,6 +17,7 @@ beforeAll(() => {
 })
 
 beforeEach(() => {
+  vi.mocked(toast.error).mockReset()
   window.matchMedia = window.matchMedia ?? (() => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} })) as unknown as typeof window.matchMedia
   container = document.createElement('div')
   document.body.appendChild(container)
@@ -92,6 +96,7 @@ describe('SettingsDialog — system date injection (#1931)', () => {
     await waitFor(() => {
       expect(putCalls).toEqual([{ mode: 'always' }])
       expect(radio('Always').getAttribute('aria-checked')).toBe('true')
+      expect(toast.error).not.toHaveBeenCalled()
     })
 
     // Rollback on PUT error
@@ -100,6 +105,7 @@ describe('SettingsDialog — system date injection (#1931)', () => {
     await waitFor(() => {
       expect(putCalls).toHaveLength(2)
       expect(radio('Always').getAttribute('aria-checked')).toBe('true')
+      expect(toast.error).toHaveBeenCalledWith('boom')
     })
   })
 })

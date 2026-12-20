@@ -422,6 +422,52 @@ describe('Anthropic-compatible /v1/messages', () => {
     expect(msgDelta!.data.usage).toEqual({ input_tokens: 40, output_tokens: 3 });
   });
 
+  it('counts reasoning_content in the non-streaming output-token estimate when usage is omitted (#287)', async () => {
+    const args = '{"city":"Tokyo"}';
+    const reasoning = 'thinking '.repeat(50);
+    mockJson({
+      id: 'chatcmpl-r', object: 'chat.completion', created: 1, model: 'openai/gpt-oss-120b',
+      choices: [{
+        index: 0,
+        message: {
+          role: 'assistant',
+          content: 'ok',
+          reasoning_content: reasoning,
+          tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'get_weather', arguments: args } }],
+        },
+        finish_reason: 'tool_calls',
+      }],
+    });
+    const { status, body } = await request(app, '/v1/messages', {
+      model: 'claude-sonnet-4-5', max_tokens: 128,
+      messages: [{ role: 'user', content: 'weather in tokyo?' }],
+      tools: [WEATHER_TOOL],
+    }, anthropicHeaders());
+    expect(status).toBe(200);
+    const expected = Math.ceil(('ok'.length + args.length + reasoning.length) / 4);
+    expect(body.usage.output_tokens).toBe(expected);
+    const row = getDb().prepare('SELECT output_tokens FROM requests ORDER BY id DESC LIMIT 1').get() as { output_tokens: number };
+    expect(row.output_tokens).toBe(expected);
+  });
+
+  it('uses explicit non-streaming usage verbatim even when reasoning_content is present (#287)', async () => {
+    mockJson({
+      id: 'chatcmpl-r2', object: 'chat.completion', created: 1, model: 'openai/gpt-oss-120b',
+      choices: [{
+        index: 0,
+        message: { role: 'assistant', content: 'ok', reasoning_content: 'long reasoning '.repeat(100) },
+        finish_reason: 'stop',
+      }],
+      usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+    });
+    const { status, body } = await request(app, '/v1/messages', {
+      model: 'claude-sonnet-4-5', max_tokens: 128,
+      messages: [{ role: 'user', content: 'hi' }],
+    }, anthropicHeaders());
+    expect(status).toBe(200);
+    expect(body.usage).toEqual({ input_tokens: 10, output_tokens: 5 });
+  });
+
   it('keeps the estimated usage when the upstream stream reports none', async () => {
     const chunk = (delta: any, finish: string | null = null) => ({ id: 'c1', object: 'chat.completion.chunk', created: 1, model: 'm', choices: [{ index: 0, delta, finish_reason: finish }] });
     mockStream(sse(chunk({ role: 'assistant' }), chunk({ content: 'Hello world' }, 'stop'), '[DONE]'));
@@ -489,6 +535,249 @@ describe('Anthropic-compatible /v1/messages', () => {
     expect(body.error.type).toBe('invalid_request_error');
   });
 
+  it('rejects an empty user content array with 400 and dispatches nothing (#665)', async () => {
+    const upstreamCalls: string[] = [];
+    const origFetch = global.fetch;
+    vi.spyOn(global, 'fetch').mockImplementation(async (url, init) => {
+      const urlStr = String(url);
+      if (urlStr.includes('api.groq.com')) upstreamCalls.push(urlStr);
+      return origFetch(url as any, init);
+    });
+
+    const { status, body } = await request(app, '/v1/messages', {
+      model: 'groq/compound', max_tokens: 32,
+      messages: [{ role: 'user', content: [] }],
+    }, anthropicHeaders());
+
+    expect(status).toBe(400);
+    expect(body).toMatchObject({ type: 'error', error: { type: 'invalid_request_error' } });
+    expect(body.error.message).toContain('messages must contain at least one non-empty message');
+    expect(upstreamCalls).toEqual([]);
+    const db = getDb();
+    expect(db.prepare('SELECT COUNT(*) c FROM requests').get()).toMatchObject({ c: 0 });
+    expect(db.prepare('SELECT COUNT(*) c FROM request_attempts').get()).toMatchObject({ c: 0 });
+  });
+
+  it('rejects a thinking-only user message with 400 and dispatches nothing (#665)', async () => {
+    const upstreamCalls: string[] = [];
+    const origFetch = global.fetch;
+    vi.spyOn(global, 'fetch').mockImplementation(async (url, init) => {
+      const urlStr = String(url);
+      if (urlStr.includes('api.groq.com')) upstreamCalls.push(urlStr);
+      return origFetch(url as any, init);
+    });
+
+    const { status, body } = await request(app, '/v1/messages', {
+      model: 'groq/compound', max_tokens: 32,
+      messages: [{ role: 'user', content: [{ type: 'thinking', thinking: 'hidden' }] }],
+    }, anthropicHeaders());
+
+    expect(status).toBe(400);
+    expect(body).toMatchObject({ type: 'error', error: { type: 'invalid_request_error' } });
+    expect(body.error.message).toContain('messages must contain at least one non-empty message');
+    expect(upstreamCalls).toEqual([]);
+    const db = getDb();
+    expect(db.prepare('SELECT COUNT(*) c FROM requests').get()).toMatchObject({ c: 0 });
+    expect(db.prepare('SELECT COUNT(*) c FROM request_attempts').get()).toMatchObject({ c: 0 });
+  });
+
+  it('skips an empty assistant turn and still routes the valid user turn (#665)', async () => {
+    const captured = mockJson(textCompletion('ok'));
+    const { status } = await request(app, '/v1/messages', {
+      model: 'claude-sonnet-4-5', max_tokens: 32,
+      messages: [
+        { role: 'user', content: 'first' },
+        { role: 'assistant', content: [] },
+        { role: 'assistant', content: [{ type: 'thinking', thinking: 'hidden' }] },
+        { role: 'user', content: 'second' },
+      ],
+    }, anthropicHeaders());
+
+    expect(status).toBe(200);
+    expect(captured.body.messages).toEqual([
+      { role: 'user', content: 'first' },
+      { role: 'user', content: 'second' },
+    ]);
+  });
+
+  it('drops a mid-conversation empty assistant string (#665)', async () => {
+    const captured = mockJson(textCompletion('ok'));
+    const { status } = await request(app, '/v1/messages', {
+      model: 'claude-sonnet-4-5', max_tokens: 32,
+      messages: [
+        { role: 'user', content: 'a' },
+        { role: 'assistant', content: '' },
+        { role: 'user', content: 'b' },
+      ],
+    }, anthropicHeaders());
+    expect(status).toBe(200);
+    expect(captured.body.messages).toEqual([
+      { role: 'user', content: 'a' },
+      { role: 'user', content: 'b' },
+    ]);
+  });
+
+  it('keeps a final empty assistant string as a prefill (#665)', async () => {
+    const captured = mockJson(textCompletion('ok'));
+    const { status } = await request(app, '/v1/messages', {
+      model: 'claude-sonnet-4-5', max_tokens: 32,
+      messages: [
+        { role: 'user', content: 'a' },
+        { role: 'assistant', content: '' },
+      ],
+    }, anthropicHeaders());
+    expect(status).toBe(200);
+    expect(captured.body.messages).toEqual([
+      { role: 'user', content: 'a' },
+      { role: 'assistant', content: '' },
+    ]);
+  });
+
+  it('keeps an empty assistant prefill when only a trailing system turn follows (#665)', async () => {
+    const captured = mockJson(textCompletion('ok'));
+    const { status } = await request(app, '/v1/messages', {
+      model: 'claude-sonnet-4-5', max_tokens: 32,
+      messages: [
+        { role: 'user', content: 'a' },
+        { role: 'assistant', content: '' },
+        { role: 'system', content: 'note' },
+      ],
+    }, anthropicHeaders());
+    expect(status).toBe(200);
+    expect(captured.body.messages).toContainEqual({ role: 'assistant', content: '' });
+  });
+
+  it('keeps a final empty assistant array turn as a prefill (#665)', async () => {
+    const captured = mockJson(textCompletion('ok'));
+    const { status } = await request(app, '/v1/messages', {
+      model: 'claude-sonnet-4-5', max_tokens: 32,
+      messages: [
+        { role: 'user', content: 'a' },
+        { role: 'assistant', content: [] },
+      ],
+    }, anthropicHeaders());
+    expect(status).toBe(200);
+    expect(captured.body.messages[captured.body.messages.length - 1]).toEqual({ role: 'assistant', content: '' });
+  });
+
+  it('keeps an empty assistant string as prefill when trailing turns convert to nothing (#665)', async () => {
+    const captured = mockJson(textCompletion('ok'));
+    const { status } = await request(app, '/v1/messages', {
+      model: 'claude-sonnet-4-5', max_tokens: 32,
+      messages: [
+        { role: 'user', content: 'a' },
+        { role: 'assistant', content: '' },
+        { role: 'user', content: [{ type: 'thinking', thinking: 'hidden' }] },
+      ],
+    }, anthropicHeaders());
+    expect(status).toBe(200);
+    expect(captured.body.messages[captured.body.messages.length - 1]).toEqual({ role: 'assistant', content: '' });
+  });
+
+  it('pairs a tool_result with its assistant tool_calls across an inlined system turn (#665)', async () => {
+    const captured = mockJson(textCompletion('ok'));
+    const { status } = await request(app, '/v1/messages', {
+      model: 'claude-sonnet-4-5', max_tokens: 32,
+      messages: [
+        { role: 'user', content: 'run it' },
+        { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_1', name: 'get_weather', input: {} }] },
+        { role: 'system', content: 'note' },
+        { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: 'sunny' }] },
+      ],
+      tools: [{ name: 'get_weather', input_schema: { type: 'object', properties: {} } }],
+    }, anthropicHeaders());
+    expect(status).toBe(200);
+    const roles = captured.body.messages.map((m: any) => m.role);
+    expect(roles).toContain('tool');
+    const toolIdx = roles.indexOf('tool');
+    const assistantIdx = roles.lastIndexOf('assistant', toolIdx);
+    expect(captured.body.messages[assistantIdx].tool_calls?.[0]?.id).toBe('toolu_1');
+    expect(captured.body.messages[toolIdx]).toMatchObject({ role: 'tool', tool_call_id: 'toolu_1', content: 'sunny' });
+  });
+
+  it('keeps images attached to a stray tool_result on the user turn (#665)', async () => {
+    const captured = mockJson(textCompletion('ok'));
+    const { status } = await request(app, '/v1/messages', {
+      model: 'claude-sonnet-4-5', max_tokens: 32,
+      messages: [{
+        role: 'user',
+        content: [
+          { type: 'tool_result', tool_use_id: 'toolu_orphan', content: [
+            { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'iVBORw0KGgo=' } },
+          ] },
+          { type: 'text', text: 'hello' },
+        ],
+      }],
+    }, anthropicHeaders());
+
+    expect(status).toBe(200);
+    const userMsg = captured.body.messages.find((m: any) => m.role === 'user');
+    expect(userMsg.content).toEqual([
+      { type: 'text', text: 'hello' },
+      { type: 'image_url', image_url: { url: 'data:image/png;base64,iVBORw0KGgo=' } },
+    ]);
+  });
+
+  it('keeps images on a stray tool_result even when it is the only content (#665)', async () => {
+    const captured = mockJson(textCompletion('ok'));
+    const { status } = await request(app, '/v1/messages', {
+      model: 'claude-sonnet-4-5', max_tokens: 32,
+      messages: [{
+        role: 'user',
+        content: [
+          { type: 'tool_result', tool_use_id: 'toolu_orphan', content: [
+            { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'iVBORw0KGgo=' } },
+          ] },
+        ],
+      }],
+    }, anthropicHeaders());
+
+    expect(status).toBe(200);
+    const userMsg = captured.body.messages.find((m: any) => m.role === 'user');
+    expect(userMsg.content).toEqual([
+      { type: 'image_url', image_url: { url: 'data:image/png;base64,iVBORw0KGgo=' } },
+    ]);
+  });
+
+  it('skips stray tool_result blocks with no preceding assistant tool_calls (#665)', async () => {
+    const captured = mockJson(textCompletion('ok'));
+    const { status } = await request(app, '/v1/messages', {
+      model: 'claude-sonnet-4-5', max_tokens: 32,
+      messages: [{
+        role: 'user',
+        content: [
+          { type: 'tool_result', tool_use_id: 'toolu_orphan', content: 'orphan result' },
+          { type: 'text', text: 'hello' },
+        ],
+      }],
+    }, anthropicHeaders());
+
+    expect(status).toBe(200);
+    expect(captured.body.messages).toEqual([{ role: 'user', content: 'hello' }]);
+  });
+
+  it('keeps a valid tool_result paired across an inlined system message (#665)', async () => {
+    const captured = mockJson(textCompletion('ok'));
+    const { status } = await request(app, '/v1/messages', {
+      model: 'claude-sonnet-4-5', max_tokens: 64,
+      messages: [
+        { role: 'user', content: 'weather?' },
+        { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_across', name: 'get_weather', input: { city: 'Paris' } }] },
+        { role: 'system', content: 'note between' },
+        { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_across', content: 'Sunny, 35C' }] },
+      ],
+      tools: [WEATHER_TOOL],
+    }, anthropicHeaders());
+
+    expect(status).toBe(200);
+    const msgs = captured.body.messages;
+    const assistantIdx = msgs.findIndex((m: any) => m.role === 'assistant' && m.tool_calls);
+    const toolIdx = msgs.findIndex((m: any) => m.role === 'tool');
+    expect(toolIdx).toBe(assistantIdx + 1);
+    expect(msgs[toolIdx]).toMatchObject({ role: 'tool', tool_call_id: 'toolu_across', content: 'Sunny, 35C' });
+    expect(msgs.some((m: any) => m.role === 'system' && m.content === 'note between')).toBe(true);
+  });
+
   it('accepts a system role inlined in the messages array (does not 400; folds into system)', async () => {
     const captured = mockJson(textCompletion('ok'));
     const { status } = await request(app, '/v1/messages', {
@@ -539,6 +828,33 @@ describe('Anthropic-compatible /v1/messages', () => {
     }, anthropicHeaders());
     expect(response.status).toBe(200);
     expect(captured.body).toBeTruthy();
+  });
+
+  it('hides Claude family aliases that collide with a listed model id (#641)', async () => {
+    const db = getDb();
+    try {
+      // A real catalog row whose unified id (display-name slug) equals a
+      // Claude family alias id.
+      db.prepare(`
+        INSERT INTO models (platform, model_id, display_name, intelligence_rank, speed_rank, size_label, enabled, source)
+        VALUES ('groq', 'real-sonnet-row', 'Claude Sonnet 4 5', 50, 50, 'Medium', 1, 'user')
+      `).run();
+
+      const anth = await send(app, 'GET', '/v1/models', undefined, anthropicHeaders());
+      const sonnet = anth.body.data.filter((m: any) => m.id === 'claude-sonnet-4-5');
+      expect(sonnet).toHaveLength(1);
+      expect(sonnet[0].display_name).toBe('Claude Sonnet 4 5');
+      // Non-colliding family aliases are still listed.
+      expect(anth.body.data.some((m: any) => m.id === 'claude-opus-4-5')).toBe(true);
+      // No duplicate ids at all in the Anthropic listing.
+      const ids = anth.body.data.map((m: any) => m.id);
+      expect(new Set(ids).size).toBe(ids.length);
+
+      const openai = await send(app, 'GET', '/v1/models', undefined, { Authorization: `Bearer ${getUnifiedApiKey()}` });
+      expect(openai.body.data.filter((m: any) => m.id === 'claude-sonnet-4-5')).toHaveLength(1);
+    } finally {
+      db.prepare("DELETE FROM models WHERE platform = 'groq' AND model_id = 'real-sonnet-row'").run();
+    }
   });
 
   it('gates Claude Code discovery aliases and routes a selected alias', async () => {

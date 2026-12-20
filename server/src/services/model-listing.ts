@@ -125,7 +125,20 @@ export function readyNowFilter(): {
 // writes a cooldown row (see services/ratelimit.ts, lib/fallback-loop.ts), so
 // status alone reports a cooling-down model as ready.
 function executionStatusFor(modelDbIds: number[], available: number): 'ready' | 'needsKey' | 'exhausted' {
-  if (available !== 1) return 'needsKey';
+  if (available !== 1) {
+    // #639: an enabled key that the router refuses (invalid/error status)
+    // is a dead key, not a missing one — the model is exhausted, not needsKey.
+    if (modelDbIds.length === 0) return 'needsKey';
+    const db = getDb();
+    const hasEnabledKey = !!db.prepare(`
+      SELECT 1 FROM api_keys k
+      JOIN models m ON m.id IN (${modelDbIds.map(() => '?').join(', ')})
+      WHERE k.platform = m.platform AND k.enabled = 1
+        AND (m.key_id IS NULL OR k.id = m.key_id)
+      LIMIT 1
+    `).get(...modelDbIds);
+    return hasEnabledKey ? 'exhausted' : 'needsKey';
+  }
   return modelDbIds.some(id => hasUsableKeyForModel(id)) ? 'ready' : 'exhausted';
 }
 
@@ -208,12 +221,17 @@ function routableModelSql(profileId: number | null): string {
 export function buildModelListing(): ModelListing {
   const db = getDb();
   const routable = routableModelSql(getActiveProfileId(db));
+  // #639: only keys the router would actually pick (healthy, or not yet
+  // probed) make a model available — an invalid/error-only key must not list
+  // the model as servable or inflate the auto context window.
+  const usableKeySql = `k.platform = m.platform
+          AND k.enabled = 1
+          AND k.status IN ('healthy', 'unknown')
+          AND (m.key_id IS NULL OR k.id = m.key_id)`;
   const availableExpr = `
     (CASE WHEN ${routable} AND EXISTS (
         SELECT 1 FROM api_keys k
-        WHERE k.platform = m.platform
-          AND k.enabled = 1
-          AND (m.key_id IS NULL OR k.id = m.key_id)
+        WHERE ${usableKeySql}
       ) THEN 1 ELSE 0 END)`;
 
   let allListed: NormalizedModel[];

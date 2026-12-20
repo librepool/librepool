@@ -1010,4 +1010,19 @@ describe('--profile never replaces the default setup', () => {
     expect(read('config', 'custom_providers', 'librepool.json')).toBe(provider);
     expect(JSON.parse(read('config', 'custom_providers', 'librepool-work.json')).name).toBe('librepool-work');
   });
+
+  it('adds a second ZCode provider without overwriting the default model selection', () => {
+    setup('zcode');
+    const file = path.join(home, '.zcode', 'v2', 'provider_config.json');
+    const initial = JSON.parse(read('.zcode', 'v2', 'provider_config.json'));
+    initial.config.defaultModelSelection = { providerId: 'another-provider', modelId: 'another-model' };
+    fs.writeFileSync(file, JSON.stringify(initial, null, 2));
+
+    setup('zcode', 'work');
+
+    const after = JSON.parse(read('.zcode', 'v2', 'provider_config.json'));
+    expect(after.config.defaultModelSelection).toEqual({ providerId: 'another-provider', modelId: 'another-model' });
+    expect(after.config.providerConfigRules.providerRules.map((p: { providerId: string }) => p.providerId))
+      .toEqual(['librepool', 'librepool-work']);
+  });
 });

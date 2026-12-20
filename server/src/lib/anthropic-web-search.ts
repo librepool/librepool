@@ -208,8 +208,16 @@ export async function maybeServeAnthropicWebSearch(
     sse?.block(block);
   };
 
+  // A disconnected client must stop in-flight searches and later turns (#269).
+  const clientAbort = new AbortController();
+  if (res.destroyed) clientAbort.abort();
+  const onResClose = () => { if (!res.writableEnded) clientAbort.abort(); };
+  res.on('close', onResClose);
+  const aborted = () => clientAbort.signal.aborted || res.destroyed;
+
   try {
     for (let turn = 0; turn < maxTurns; turn++) {
+      if (aborted()) return true;
       const lastTurn = turn === maxTurns - 1;
       let toolChoice = body.tool_choice;
       // A forced web_search choice would loop forever after the first search.
@@ -223,8 +231,8 @@ export async function maybeServeAnthropicWebSearch(
         tools,
         ...(toolChoice !== undefined ? { tool_choice: toolChoice } : {}),
       };
-      const captured = await invokeHandlerCaptured(handler, req, res, innerBody);
-      if (res.writableEnded || res.destroyed) return true;
+      const captured = await invokeHandlerCaptured(handler, req, res, innerBody, clientAbort.signal);
+      if (res.writableEnded || aborted()) return true;
 
       if (captured.status !== 200 || captured.body?.type !== 'message') {
         if (sse?.committed) {
@@ -280,6 +288,7 @@ export async function maybeServeAnthropicWebSearch(
       // for the client and as tool_result for the routed model.
       const toolResults: Block[] = [];
       for (const block of content) {
+        if (aborted()) return true;
         if (!isOurSearchCall(block)) {
           emit(block);
           continue;
@@ -290,7 +299,8 @@ export async function maybeServeAnthropicWebSearch(
           outcome = { ok: false, query, errorCode: 'max_uses_exceeded', message: 'max uses exceeded' };
         } else {
           searchesRun++;
-          outcome = await performWebSearch(block.input?.query, filter);
+          outcome = await performWebSearch(block.input?.query, filter, clientAbort.signal);
+          if (aborted()) return true;
           if (outcome.ok) searchRequests++;
         }
         const serverId = newServerToolUseId();
@@ -309,6 +319,7 @@ export async function maybeServeAnthropicWebSearch(
     }
     return true;
   } finally {
+    res.off('close', onResClose);
     sse?.stopHeartbeat();
   }
   return true;

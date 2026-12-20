@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { isLoopbackAddress } from './loopback.js';
+import { isLoopbackAddress, forwardedHops, forwardedHopForHosts, headerText, unbracket } from './loopback.js';
 
 // First-run setup from the host of a local-only Docker install.
 //
@@ -61,11 +61,6 @@ export function setContainerGatewayForTests(value: string | null | undefined): v
 const stripMapped = (address: string): string =>
   address.startsWith('::ffff:') ? address.slice(7) : address;
 
-const unbracket = (value: string): string => {
-  const v = value.trim();
-  return v.startsWith('[') && v.endsWith(']') ? v.slice(1, -1) : v;
-};
-
 // The compose file publishes on 127.0.0.0/8 or ::1 (also written [::1]).
 // `localhost` is not accepted because compose itself rejects it.
 export function isLocalOnlyDockerInstall(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -74,9 +69,6 @@ export function isLocalOnlyDockerInstall(env: NodeJS.ProcessEnv = process.env): 
   if (!bind) return false;
   return isLoopbackAddress(unbracket(bind));
 }
-
-const headerText = (value: string | string[] | undefined): string =>
-  Array.isArray(value) ? value.join(',') : (value ?? '');
 
 // Any proxy header that names a client which is not loopback withdraws the
 // exemption. Every hop counts, not only the right-most: a caller can only make
@@ -88,15 +80,16 @@ function namesRemoteClient(headers: Record<string, string | string[] | undefined
   const realIp = headerText(headers['x-real-ip']).trim();
   if (realIp && !isLoopbackAddress(unbracket(realIp))) return true;
 
-  const forwarded = headerText(headers['forwarded']).trim();
-  if (forwarded) {
-    const fors = [...forwarded.matchAll(/for\s*=\s*("?)([^;,"]*)\1/gi)].map((m) => m[2].trim());
-    // A Forwarded header with no readable for= value is not trusted either.
-    if (fors.length === 0) return true;
-    for (const value of fors) {
-      // for="[::1]:1234" or for=127.0.0.1 (a port only appears with brackets for IPv6).
-      const host = value.startsWith('[') ? value.slice(1, value.indexOf(']')) : value.split(':').length === 2 ? value.split(':')[0] : value;
-      if (!isLoopbackAddress(host)) return true;
+  const hops = forwardedHops(headers['forwarded']);
+  if (hops !== null) {
+    if (hops.length === 0) return true;
+    for (const hop of hops) {
+      const hosts = forwardedHopForHosts(hop);
+      // A hop with no readable for= value is not trusted either.
+      if (hosts.length === 0) return true;
+      for (const host of hosts) {
+        if (!isLoopbackAddress(host)) return true;
+      }
     }
   }
   return false;

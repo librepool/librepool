@@ -239,12 +239,51 @@ describe('stripSchemaKeys', () => {
     expect(stripSchemaKeys(undefined, keys)).toBe(undefined);
   });
 
-  it('keeps a property literally named like a stripped key only when it is a value, not a key', () => {
-    // A property whose *value* mentions additionalProperties is untouched;
-    // only object KEYS named additionalProperties are removed.
-    const input = { type: 'object', properties: { additionalProperties: { type: 'boolean' } } };
-    // Here `additionalProperties` is a property NAME nested under `properties`,
-    // so it is a schema key and gets stripped — documenting the known limitation.
-    expect(stripSchemaKeys(input, keys)).toEqual({ type: 'object', properties: {} });
+  it('preserves user-defined properties and data named like a stripped keyword', () => {
+    const input = {
+      $schema: 'https://json-schema.org/draft/2020-12/schema',
+      type: 'object',
+      properties: {
+        additionalProperties: { type: 'string', $schema: 'drop-me' },
+        $schema: { type: 'object', additionalProperties: { type: 'number' } },
+        name: { type: 'string' },
+      },
+      required: ['additionalProperties'],
+      additionalProperties: false,
+      default: { additionalProperties: 'value', $schema: 'data' },
+      examples: [{ additionalProperties: 1 }],
+      enum: [{ additionalProperties: true }],
+    };
+    expect(stripSchemaKeys(input, keys)).toEqual({
+      type: 'object',
+      properties: {
+        additionalProperties: { type: 'string' },
+        $schema: { type: 'object' },
+        name: { type: 'string' },
+      },
+      required: ['additionalProperties'],
+      default: { additionalProperties: 'value', $schema: 'data' },
+      examples: [{ additionalProperties: 1 }],
+      enum: [{ additionalProperties: true }],
+    });
+  });
+
+  it('walks patternProperties, defs, prefixItems and composition schemas at schema positions', () => {
+    const input = {
+      type: 'object',
+      patternProperties: { '^additionalProperties$': { type: 'string', additionalProperties: false } },
+      $defs: { $schema: { type: 'string', $schema: 'drop' } },
+      prefixItems: [{ type: 'object', additionalProperties: false }],
+      not: { additionalProperties: true },
+      dependencies: { a: { additionalProperties: false }, b: ['additionalProperties'] },
+    };
+    expect(stripSchemaKeys(input, keys)).toEqual({
+      type: 'object',
+      patternProperties: { '^additionalProperties$': { type: 'string' } },
+      $defs: { $schema: { type: 'string' } },
+      prefixItems: [{ type: 'object' }],
+      not: {},
+      dependencies: { a: {}, b: ['additionalProperties'] },
+    });
   });
 });

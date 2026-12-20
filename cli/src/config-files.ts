@@ -425,25 +425,39 @@ function mergeToml(existing: string, generated: string): string {
   return `${sections.join('\n\n')}\n`;
 }
 
+// Normalize an env line the way the server's parseDotEnv does (#640): trim
+// leading whitespace, strip a leading `export `, and trim the key around `=`.
+// Returns null for blank/comment/valueless lines so they pass through.
+function envLineKey(line: string): string | null {
+  const trimmed = line.trimStart();
+  if (!trimmed || trimmed.startsWith('#')) return null;
+  const separator = trimmed.indexOf('=');
+  if (separator < 1) return null;
+  let key = trimmed.slice(0, separator).trim();
+  if (/^export\s/.test(key)) key = key.slice(6).trim();
+  return key || null;
+}
+
 function mergeEnv(existing: string, generated: string): string {
-  const replacements = new Map(
-    generated.split(/\r?\n/)
-      .filter(line => line && !line.startsWith('#') && line.includes('='))
-      .map(line => [line.slice(0, line.indexOf('=')), line]),
-  );
+  const replacements = new Map<string, string>();
+  for (const line of generated.split(/\r?\n/)) {
+    const key = envLineKey(line);
+    if (key) replacements.set(key, line);
+  }
   // An absent or empty file has no lines: splitting '' yields [''] and that
   // empty line survived as a blank first line in every freshly written .env.
   // Trailing blank lines go too, or an appended key lands after a gap.
   const lines = existing.trim() ? existing.replace(/(?:\r?\n)+$/, '').split(/\r?\n/) : [];
   const seen = new Set<string>();
   const output = lines.map(line => {
-    const separator = line.indexOf('=');
-    if (separator < 1 || line.trimStart().startsWith('#')) return line;
-    const key = line.slice(0, separator);
+    const key = envLineKey(line);
+    if (!key) return line;
     const replacement = replacements.get(key);
     if (!replacement) return line;
     seen.add(key);
-    return replacement;
+    // Keep an existing `export ` prefix so a sourced .env still exports the
+    // updated key to child processes.
+    return /^\s*export\s/.test(line) ? `export ${replacement}` : replacement;
   });
   for (const [key, line] of replacements) {
     if (!seen.has(key)) output.push(line);
@@ -537,19 +551,31 @@ export function applyGeneratedFiles(files: GeneratedFile[], dryRun: boolean): Ap
     }
     return plans.map(({ file: _file, exists: _exists, ...result }) => result);
   } catch (error) {
+    const rollbackFailures: string[] = [];
     for (const { plan, destination, temporary, mode, backup } of committed.reverse()) {
-      // Leave a concurrent external edit intact, along with the recovery backup.
-      if (fs.readFileSync(destination, 'utf8') !== plan.rendered) continue;
-      if (backup) {
-        fs.copyFileSync(backup, temporary);
-        // copyFileSync creates a fresh temporary with default umask perms; the
-        // backup was staged at the destination's mode (0600 for sensitive
-        // files), and a restore must not loosen it (#664).
-        fs.chmodSync(temporary, mode);
-        fs.renameSync(temporary, destination);
-      } else {
-        fs.unlinkSync(destination);
+      try {
+        // Leave a concurrent external edit intact, along with the recovery backup.
+        if (fs.readFileSync(destination, 'utf8') !== plan.rendered) continue;
+        if (backup) {
+          fs.copyFileSync(backup, temporary);
+          // copyFileSync creates a fresh temporary with default umask perms; the
+          // backup was staged at the destination's mode (0600 for sensitive
+          // files), and a restore must not loosen it (#664).
+          fs.chmodSync(temporary, mode);
+          fs.renameSync(temporary, destination);
+        } else {
+          fs.unlinkSync(destination);
+        }
+      } catch (rollbackError) {
+        // A destination that vanished, is locked or unreadable must not mask
+        // the original failure or abandon the rest of the rollback (#277).
+        // Keep its recovery backup (if any) and report the path below.
+        const reason = rollbackError instanceof Error ? rollbackError.message : String(rollbackError);
+        rollbackFailures.push(`${plan.path}${backup ? ` (backup kept at ${backup})` : ''}: ${reason}`);
       }
+    }
+    if (rollbackFailures.length && error instanceof Error) {
+      error.message += `; rollback failed for ${rollbackFailures.join('; ')}`;
     }
     throw error;
   } finally {

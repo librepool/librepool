@@ -29,6 +29,23 @@ describe('safe config writes', () => {
     expect(merged).toBe('DEEPSEEK_API_KEY=sk-keep\nLIBREPOOL_API_KEY=k\n');
   });
 
+  // #640: mergeEnv matched the literal text before `=`, so `export KEY=...` or
+  // spaced keys got a duplicate assignment appended instead of replaced.
+  it.each([
+    ['export KEY=old', 'export LIBREPOOL_API_KEY=old', 'export LIBREPOOL_API_KEY=new'],
+    ['spaced KEY = old', 'LIBREPOOL_API_KEY = old', 'LIBREPOOL_API_KEY=new'],
+    ['leading whitespace', '  LIBREPOOL_API_KEY=old', 'LIBREPOOL_API_KEY=new'],
+    ['export with spaced key', 'export  LIBREPOOL_API_KEY = old', 'export LIBREPOOL_API_KEY=new'],
+  ])('replaces an existing env line written as %s in place', (_label, line, expected) => {
+    const merged = renderFile(
+      { path: '/unused/.env', format: 'env', content: 'LIBREPOOL_API_KEY=new\n' },
+      `${line}\nOTHER=keep\n`,
+    );
+    expect(merged).toBe(`${expected}\nOTHER=keep\n`);
+    expect(merged.match(/LIBREPOOL_API_KEY/g)).toHaveLength(1);
+    expect(merged).not.toContain('old');
+  });
+
   it('merges keyed JSON arrays per owner instead of replacing them (ZCode)', () => {
     const existing = JSON.stringify({
       schemaVersion: 1,
@@ -784,6 +801,102 @@ describe('safe config writes', () => {
     expect(fs.existsSync(files[2].path)).toBe(false);
     expect(fs.readdirSync(directory).some(file => file.endsWith('.tmp'))).toBe(false);
     expect(applyGeneratedFiles(files, false).every(file => file.changed)).toBe(true);
+  });
+
+  it('keeps the original error and restores the rest when one rollback destination is unreadable (#277)', () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'librepool-cli-'));
+    temporary.push(directory);
+    const unreadable = path.join(directory, 'unreadable');
+    const healthy = path.join(directory, 'healthy');
+    const locked = path.join(directory, 'locked');
+    const files = [unreadable, healthy, locked].map(name => ({
+      path: name, format: 'env' as const, content: 'KEY=new\n',
+    }));
+    for (const file of files) fs.writeFileSync(file.path, 'KEY=old\n');
+    const unreadableReal = fs.realpathSync(unreadable);
+    const lockedReal = fs.realpathSync(locked);
+
+    const renameSync = fs.renameSync;
+    const readFileSync = fs.readFileSync;
+    let commitFailed = false;
+    const rename = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+      if (to === lockedReal) {
+        commitFailed = true;
+        throw Object.assign(new Error('file locked'), { code: 'EBUSY' });
+      }
+      renameSync(from, to);
+    });
+    const read = vi.spyOn(fs, 'readFileSync').mockImplementation(((file: fs.PathOrFileDescriptor, ...rest: unknown[]) => {
+      if (commitFailed && file === unreadableReal) throw Object.assign(new Error('gone'), { code: 'ENOENT' });
+      return (readFileSync as (...args: unknown[]) => unknown)(file, ...rest);
+    }) as typeof fs.readFileSync);
+    let thrown: unknown;
+    try {
+      applyGeneratedFiles(files, false);
+    } catch (error) {
+      thrown = error;
+    } finally {
+      rename.mockRestore();
+      read.mockRestore();
+    }
+
+    expect(thrown).toBeInstanceOf(Error);
+    const message = (thrown as Error).message;
+    expect(message).toContain('file locked');
+    expect(message).toContain(unreadable);
+    expect(message).toContain('backup kept at');
+    // The healthy file was still restored after the unreadable entry.
+    expect(fs.readFileSync(healthy, 'utf8')).toBe('KEY=old\n');
+    expect(fs.readFileSync(locked, 'utf8')).toBe('KEY=old\n');
+    // The unreadable destination's backup remains available for recovery.
+    const backups = fs.readdirSync(directory).filter(file => path.join(directory, file).startsWith(unreadable + '.backup-'));
+    expect(backups).toHaveLength(1);
+    expect(fs.readFileSync(path.join(directory, backups[0]!), 'utf8')).toBe('KEY=old\n');
+  });
+
+  it('continues rollback after a restore operation itself fails (#277)', () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'librepool-cli-'));
+    temporary.push(directory);
+    const first = path.join(directory, 'first');
+    const second = path.join(directory, 'second');
+    const locked = path.join(directory, 'locked');
+    const files = [first, second, locked].map(name => ({
+      path: name, format: 'env' as const, content: 'KEY=new\n',
+    }));
+    for (const file of files) fs.writeFileSync(file.path, 'KEY=old\n');
+    const lockedReal = fs.realpathSync(locked);
+
+    const copyFileSync = fs.copyFileSync;
+    let commitFailed = false;
+    const renameSync = fs.renameSync;
+    const rename = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+      if (to === lockedReal) {
+        commitFailed = true;
+        throw new Error('file locked');
+      }
+      renameSync(from, to);
+    });
+    const copy = vi.spyOn(fs, 'copyFileSync').mockImplementation((from, to, mode) => {
+      if (commitFailed && String(from).startsWith(second + '.backup-')) throw new Error('backup unreadable');
+      return copyFileSync(from, to, mode);
+    });
+    let thrown: unknown;
+    try {
+      applyGeneratedFiles(files, false);
+    } catch (error) {
+      thrown = error;
+    } finally {
+      rename.mockRestore();
+      copy.mockRestore();
+    }
+
+    expect(thrown).toBeInstanceOf(Error);
+    expect((thrown as Error).message).toContain('file locked');
+    expect((thrown as Error).message).toContain(second);
+    expect((thrown as Error).message).toContain('backup unreadable');
+    // The first file is restored even though restoring the second failed.
+    expect(fs.readFileSync(first, 'utf8')).toBe('KEY=old\n');
+    expect(fs.readFileSync(locked, 'utf8')).toBe('KEY=old\n');
   });
 
   it('does not write in dry-run mode', () => {

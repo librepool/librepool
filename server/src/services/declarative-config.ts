@@ -2,7 +2,9 @@ import fs from 'fs';
 import { z } from 'zod';
 import type { Db } from '../db/types.js';
 import { getDb, getSetting } from '../db/index.js';
-import { encrypt } from '../lib/crypto.js';
+import { decrypt, encrypt } from '../lib/crypto.js';
+import { clearCooldownsForKey } from './ratelimit.js';
+import { clearKeyHealthFailures } from './health.js';
 import { resolveProvider } from '../providers/index.js';
 import { setCustomWeights, setRoutingStrategy, setKeySelectionStrategy } from './router.js';
 import { ensureModelInProfiles } from './profile-models.js';
@@ -15,7 +17,7 @@ import {
   syncCatalog,
   validateLicenseKey,
 } from './catalog-sync.js';
-import { endpointRefMatches, endpointScopeForBaseUrl } from '../lib/endpoint-scope.js';
+import { endpointRefMatchStrength, endpointScopeForBaseUrl } from '../lib/endpoint-scope.js';
 import {
   clearCatalogModelTombstone,
   isCatalogManagedModel,
@@ -23,16 +25,18 @@ import {
   type ModelOverridePatch,
 } from './model-state.js';
 import { customEndpointSecrets, NO_KEY } from './custom-endpoint.js';
+import { sanitizeNullableLabel } from '../lib/label.js';
+import { budgetInputSchema } from '../lib/budget-input.js';
 
 const modelEntrySchema = z.union([
   z.string().min(1),
   z.object({
     model: z.string().min(1),
-    displayName: z.string().optional(),
+    displayName: z.string().max(200).optional(),
     intelligenceRank: z.number().int().min(1).max(1000).optional(),
     speedRank: z.number().int().min(1).max(1000).optional(),
     sizeLabel: z.string().min(1).max(40).optional(),
-    monthlyTokenBudget: z.string().max(80).optional(),
+    monthlyTokenBudget: budgetInputSchema.optional(),
     contextWindow: z.number().int().positive().nullable().optional(),
     supportsVision: z.boolean().optional(),
     supportsTools: z.boolean().optional(),
@@ -67,7 +71,7 @@ const modelSchema = z.object({
   // id (#651). Accepts the endpoint URL or its short handle. Ignored for
   // catalog platforms, where (platform, modelId) is already unique.
   endpoint: z.string().min(1).optional(),
-  displayName: z.string().min(1).optional(),
+  displayName: z.string().min(1).max(200).optional(),
   intelligenceRank: z.number().int().min(1).max(1000).optional(),
   speedRank: z.number().int().min(1).max(1000).optional(),
   sizeLabel: z.string().min(1).max(40).optional(),
@@ -75,7 +79,7 @@ const modelSchema = z.object({
   rpdLimit: z.number().int().positive().nullable().optional(),
   tpmLimit: z.number().int().positive().nullable().optional(),
   tpdLimit: z.number().int().positive().nullable().optional(),
-  monthlyTokenBudget: z.string().max(80).optional(),
+  monthlyTokenBudget: budgetInputSchema.optional(),
   contextWindow: z.number().int().positive().nullable().optional(),
   enabled: z.boolean().optional(),
   supportsVision: z.boolean().optional(),
@@ -178,13 +182,45 @@ interface NormalizedCustomModel {
   fallbackEnabled?: boolean;
 }
 
-function readConfigFromEnv(): { source: string; value: unknown } | null {
-  // The LIBREPOOL_* names win; FREEAPI_* stays accepted like the other aliases in env.ts.
-  const inline = process.env.LIBREPOOL_CONFIG_JSON?.trim() || process.env.FREEAPI_CONFIG_JSON?.trim();
-  if (inline) return { source: 'LIBREPOOL_CONFIG_JSON', value: JSON.parse(inline) };
+class DeclarativeConfigLoadError extends Error {}
 
-  const configPath = process.env.LIBREPOOL_CONFIG_PATH?.trim() || process.env.FREEAPI_CONFIG_PATH?.trim();
-  if (configPath) return { source: configPath, value: JSON.parse(fs.readFileSync(configPath, 'utf8')) };
+function configLoadError(message: string, cause: unknown): DeclarativeConfigLoadError {
+  const detail = cause instanceof Error ? cause.message : String(cause);
+  return new DeclarativeConfigLoadError(`${message}: ${detail}`, { cause });
+}
+
+function readConfigFromEnv(): { source: string; value: unknown } | null {
+  // The LIBREPOOL_* names win; FREEAPI_* stays accepted like the other aliases
+  // in env.ts. Report the exact variable that supplied the config (#249).
+  const inlineLibre = process.env.LIBREPOOL_CONFIG_JSON?.trim();
+  const inlineLegacy = process.env.FREEAPI_CONFIG_JSON?.trim();
+  const inlineName = inlineLibre ? 'LIBREPOOL_CONFIG_JSON' : inlineLegacy ? 'FREEAPI_CONFIG_JSON' : '';
+  const inline = inlineLibre || inlineLegacy;
+  if (inline && inlineName) {
+    try {
+      return { source: inlineName, value: JSON.parse(inline) };
+    } catch (err) {
+      throw configLoadError(`Failed to parse declarative config from ${inlineName}`, err);
+    }
+  }
+
+  const pathLibre = process.env.LIBREPOOL_CONFIG_PATH?.trim();
+  const pathLegacy = process.env.FREEAPI_CONFIG_PATH?.trim();
+  const pathEnvName = pathLibre ? 'LIBREPOOL_CONFIG_PATH' : pathLegacy ? 'FREEAPI_CONFIG_PATH' : '';
+  const configPath = pathLibre || pathLegacy;
+  if (configPath && pathEnvName) {
+    let raw: string;
+    try {
+      raw = fs.readFileSync(configPath, 'utf8');
+    } catch (err) {
+      throw configLoadError(`Failed to read declarative config from ${pathEnvName} (${configPath})`, err);
+    }
+    try {
+      return { source: configPath, value: JSON.parse(raw) };
+    } catch (err) {
+      throw configLoadError(`Failed to parse declarative config from ${pathEnvName} (${configPath})`, err);
+    }
+  }
 
   return null;
 }
@@ -204,6 +240,24 @@ class DeclarativeEntryError extends Error {}
 function encryptedKey(raw: string) {
   const { encrypted, iv, authTag } = encrypt(raw);
   return { encrypted, iv, authTag };
+}
+
+/** #624: a rotated credential must not inherit the old secret's verification
+ *  trail or cooldowns. Only called when the secret actually changed —
+ *  re-applying the same secret keeps its health evidence. */
+function clearRotatedCredentialTrail(db: Db, id: number): void {
+  db.prepare(`
+    UPDATE api_keys
+       SET last_checked_at = NULL, last_health_error = NULL,
+           last_healthy_at = NULL, verification_basis = NULL
+     WHERE id = ?
+  `).run(id);
+  clearCooldownsForKey(id);
+  clearKeyHealthFailures(id);
+}
+
+function plaintextOf(encryptedKey: string, iv: string, authTag: string): string | null {
+  try { return decrypt(encryptedKey, iv, authTag); } catch { return null; }
 }
 
 // Boot-time skip guard for `keys` entries (#600). When a platform stops being
@@ -244,14 +298,17 @@ function upsertApiKey(db: Db, input: z.infer<typeof keySchema>): number {
   if (!keyToStore) throw new Error(`key is required for ${platform}`);
   const key = encryptedKey(keyToStore);
 
-  const existing = db.prepare('SELECT id FROM api_keys WHERE platform = ? AND label = ? AND base_url IS NULL LIMIT 1')
-    .get(platform, label) as { id: number } | undefined;
+  const existing = db.prepare('SELECT id, encrypted_key, iv, auth_tag FROM api_keys WHERE platform = ? AND label = ? AND base_url IS NULL LIMIT 1')
+    .get(platform, label) as { id: number; encrypted_key: string; iv: string; auth_tag: string } | undefined;
   if (existing) {
     db.prepare(`
       UPDATE api_keys
          SET encrypted_key = ?, iv = ?, auth_tag = ?, enabled = ?, status = 'unknown'
        WHERE id = ?
     `).run(key.encrypted, key.iv, key.authTag, enabled, existing.id);
+    if (plaintextOf(existing.encrypted_key, existing.iv, existing.auth_tag) !== keyToStore) {
+      clearRotatedCredentialTrail(db, existing.id);
+    }
     return existing.id;
   }
   const inserted = db.prepare(`
@@ -297,6 +354,9 @@ function upsertCustomEndpointKey(
          SET label = ?, encrypted_key = ?, iv = ?, auth_tag = ?, enabled = ?, status = 'unknown'
        WHERE id = ?
     `).run(label, key.encrypted, key.iv, key.authTag, enabled, target.id);
+    if (target.secret !== (providedKey ?? NO_KEY)) {
+      clearRotatedCredentialTrail(db, target.id);
+    }
     return target.id;
   }
   const inserted = db.prepare(`
@@ -309,7 +369,7 @@ function upsertCustomEndpointKey(
 function normalizeModelEntry(entry: z.infer<typeof modelEntrySchema>): NormalizedCustomModel {
   if (typeof entry === 'string') return { modelId: entry.trim(), displayName: entry.trim() };
   const modelId = entry.model.trim();
-  return { ...entry, modelId, displayName: entry.displayName?.trim() || modelId };
+  return { ...entry, modelId, displayName: sanitizeNullableLabel(entry.displayName) ?? modelId };
 }
 
 function ensureFallbackRow(db: Db, modelDbId: number, enabled = true, updateExisting = true): void {
@@ -431,7 +491,16 @@ function resolveDeclaredModel(
   ).all(platform, modelId) as DeclaredModelRow[];
 
   if (endpoint) {
-    const named = rows.filter(r => r.endpoint_scope && endpointRefMatches(endpoint, r.endpoint_scope));
+    // Exact URL/handle matches win. A legacy readable-slug ref is applied only
+    // when it names a single row; if it matches several colliding variants it
+    // resolves to nothing rather than picking one or reporting ambiguity (#323).
+    const exact = rows.filter(r =>
+      r.endpoint_scope && endpointRefMatchStrength(endpoint, r.endpoint_scope) === 'exact');
+    const legacy = exact.length === 0
+      ? rows.filter(r =>
+          r.endpoint_scope && endpointRefMatchStrength(endpoint, r.endpoint_scope) === 'legacy')
+      : [];
+    const named = exact.length > 0 ? exact : legacy.length === 1 ? legacy : [];
     if (named.length === 1) return named[0];
     if (named.length === 0) {
       throw new DeclarativeEntryError(
@@ -455,10 +524,17 @@ function resolveDeclaredModel(
 function upsertModel(db: Db, input: z.infer<typeof modelSchema>): void {
   const platform = input.platform.trim();
   const modelId = input.modelId.trim();
+  const displayName = input.displayName === undefined ? undefined : (sanitizeNullableLabel(input.displayName) ?? modelId);
   clearCatalogModelTombstone(db, 'chat', platform, modelId);
   const existing = resolveDeclaredModel(db, platform, modelId, input.endpoint);
 
   if (!existing) {
+    if (platform === 'custom') {
+      throw new DeclarativeEntryError(
+        `${platform}/${modelId}: no custom model exists to edit. ` +
+        'A "models" entry edits a model that already exists — register it under "customProviders" first.',
+      );
+    }
     // A declaratively-created model is user-owned: catalog sync must never
     // update or prune it (see applyCatalog). Patching an EXISTING catalog row
     // below does NOT flip ownership — the row's existence is still catalog-
@@ -472,7 +548,7 @@ function upsertModel(db: Db, input: z.infer<typeof modelSchema>): void {
     `).run(
       platform,
       modelId,
-      input.displayName ?? modelId,
+      displayName ?? modelId,
       input.intelligenceRank ?? 50,
       input.speedRank ?? 50,
       input.sizeLabel ?? 'User',
@@ -492,6 +568,7 @@ function upsertModel(db: Db, input: z.infer<typeof modelSchema>): void {
   }
 
   const patch = modelPatchFromInput(input);
+  if (displayName !== undefined) patch.displayName = displayName;
   const assignments: string[] = [];
   const values: unknown[] = [];
   const columnMap: Record<keyof ModelOverridePatch, string> = {
@@ -661,7 +738,18 @@ export async function activateConfiguredLicense(key: string): Promise<void> {
 }
 
 export function applyDeclarativeConfigFromEnv(): DeclarativeConfigResult {
-  const loaded = readConfigFromEnv();
+  let loaded: { source: string; value: unknown } | null;
+  try {
+    loaded = readConfigFromEnv();
+  } catch (err) {
+    if (!(err instanceof DeclarativeConfigLoadError)) throw err;
+    // Reading/parsing the config is the one failure that isn't attributable to
+    // a single entry; warn loudly naming its source and skip the whole config
+    // so the server still boots on dashboard-managed state (#249).
+    const warning = `${err.message}; declarative config skipped`;
+    console.warn(`[config] warning: ${warning}`);
+    return { applied: false, admin: false, license: false, keys: 0, customModels: 0, models: 0, fallback: 0, routing: false, warnings: [warning] };
+  }
   if (!loaded) {
     return { applied: false, admin: false, license: false, keys: 0, customModels: 0, models: 0, fallback: 0, routing: false, warnings: [] };
   }

@@ -9,14 +9,17 @@ import { truncateUnits } from './truncate.js';
 // to a space, and it is trimmed and bounded like every other operator label
 // (groupLabel is trim().max(80)).
 export const LABEL_MAX = 200;
+// Custom media/embedding quota labels have the same one-line, bounded contract
+// as the dashboard's group label (groupLabel is trim().max(80)).
+export const QUOTA_LABEL_MAX = 80;
 
-export function sanitizeLabel(label: string): string {
+export function sanitizeLabel(label: string, max = LABEL_MAX): string {
   // eslint-disable-next-line no-control-regex -- collapsing control chars is the point.
-  return truncateUnits(label.replace(/[\r\n\t\u0000-\u001f\u007f]+/g, ' ').trim(), LABEL_MAX);
+  return truncateUnits(label.replace(/[\r\n\t\u0000-\u001f\u007f]+/g, ' ').trim(), max);
 }
 
 /** Sanitize an optional stored label/display name; blank becomes null/undefined. */
-export function sanitizeNullableLabel(label: string | null | undefined): string | null {
+export function sanitizeNullableLabel(label: string | null | undefined, max = LABEL_MAX): string | null {
   if (label == null) return null;
-  return sanitizeLabel(label) || null;
+  return sanitizeLabel(label, max) || null;
 }

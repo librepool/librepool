@@ -11,8 +11,8 @@ export type NativeLocale = (typeof NATIVE_LOCALES)[number];
 export const DEFAULT_NATIVE_LOCALE: NativeLocale = 'en';
 
 // `navigator.language`-style value → closest supported locale (primary subtag).
-export function normalizeLocale(raw: string | undefined | null): NativeLocale {
-  const l = (raw ?? '').toLowerCase();
+export function normalizeLocale(raw: unknown): NativeLocale {
+  const l = (typeof raw === 'string' ? raw : '').toLowerCase();
   if (l.startsWith('zh')) return 'zh-CN';
   if (l.startsWith('pt')) return 'pt-BR';
   if (l.startsWith('fr')) return 'fr';
@@ -63,6 +63,16 @@ const STRINGS: Record<NativeLocale, Strings> = {
     updateReadyBody: "Restart LibrePool to finish updating. It also installs the next time you quit.",
     updateReadyBodyRestartOnly: "To finish updating, use “Restart to Update”. Quitting alone does not install it.",
     restartToUpdate: "Restart Now",
+    lanAccessTitle: 'Allow LAN access',
+    lanAccessMessage: 'Expose LibrePool to your local network?',
+    lanAccessEnable: 'Enable LAN access',
+    lanAccessCancel: 'Cancel',
+    lanAccessWarning: "The server will bind to 0.0.0.0 so other devices (Tailscale, VMs, phones on your Wi-Fi) can reach it at http://<this-machine-ip>:{port}/v1 (OpenAI-style clients) or http://<this-machine-ip>:{port} (Claude / Anthropic clients, no /v1).\n\nThe API is protected only by your unified API key. Only do this on a network you trust. The app will restart to apply the change.",
+    trayHiddenTitle: 'LibrePool has no menu-bar icon',
+    trayHiddenMessage: 'macOS is not showing the LibrePool menu-bar icon.',
+    trayHiddenDetail: "The app and its API are running normally, but the icon everything else hangs off is not being drawn, so there is nothing to click.\n\nTo bring it back: System Settings > Menu Bar, find LibrePool and set it to Allow. On a Mac with a notch, quitting a few other menu-bar apps can also free up the room it needs.\n\nUntil then, relaunching LibrePool from Finder opens the dashboard.",
+    trayHiddenContinue: 'Continue in Background',
+    startupFailedTitle: 'LibrePool failed to start',
   },
   'zh-CN': {
     tooltip: 'LibrePool — 本地 LLM 路由器',
@@ -103,6 +113,16 @@ const STRINGS: Record<NativeLocale, Strings> = {
     updateReadyBody: "重启 LibrePool 以完成更新。下次退出时也会自动安装。",
     updateReadyBodyRestartOnly: "要完成更新，请使用“重启以更新”。仅退出应用不会安装更新。",
     restartToUpdate: "立即重启",
+    lanAccessTitle: '允许局域网访问',
+    lanAccessMessage: '将 LibrePool 暴露给本地网络？',
+    lanAccessEnable: '启用局域网访问',
+    lanAccessCancel: '取消',
+    lanAccessWarning: '服务器将绑定到 0.0.0.0，其他设备（Tailscale、虚拟机、连接同一 Wi-Fi 的手机）可通过 http://<本机IP>:{port}/v1（OpenAI 风格客户端）或 http://<本机IP>:{port}（Claude / Anthropic 客户端，无需 /v1）访问。\n\nAPI 仅受你的统一 API 密钥保护。请仅在可信网络上开启。应用将重启以应用更改。',
+    trayHiddenTitle: 'LibrePool 没有菜单栏图标',
+    trayHiddenMessage: 'macOS 未显示 LibrePool 菜单栏图标。',
+    trayHiddenDetail: '应用及其 API 运行正常，但作为所有操作入口的图标没有被绘制，因此没有可点击的内容。\n\n恢复方法：打开“系统设置 > 菜单栏”，找到 LibrePool 并设为“允许”。在带刘海的 Mac 上，退出几个其他菜单栏应用也能腾出所需空间。\n\n在此之前，从访达重新启动 LibrePool 可打开仪表板。',
+    trayHiddenContinue: '在后台继续',
+    startupFailedTitle: 'LibrePool 启动失败',
   },
   fr: {
     tooltip: 'LibrePool — routeur LLM local',
@@ -143,6 +163,16 @@ const STRINGS: Record<NativeLocale, Strings> = {
     updateReadyBody: "Redémarrez LibrePool pour terminer la mise à jour. Elle s’installe aussi à la prochaine fermeture.",
     updateReadyBodyRestartOnly: "Pour terminer la mise à jour, utilisez « Redémarrer pour mettre à jour ». Quitter l’application ne l’installe pas.",
     restartToUpdate: "Redémarrer maintenant",
+    lanAccessTitle: 'Autoriser l’accès LAN',
+    lanAccessMessage: 'Exposer LibrePool à votre réseau local ?',
+    lanAccessEnable: 'Activer l’accès LAN',
+    lanAccessCancel: 'Annuler',
+    lanAccessWarning: 'Le serveur écoutera sur 0.0.0.0 afin que d’autres appareils (Tailscale, VM, téléphones sur votre Wi-Fi) puissent y accéder à http://<ip-de-cette-machine>:{port}/v1 (clients de style OpenAI) ou http://<ip-de-cette-machine>:{port} (clients Claude / Anthropic, sans /v1).\n\nL’API n’est protégée que par votre clé API unifiée. Ne faites cela que sur un réseau de confiance. L’application redémarrera pour appliquer la modification.',
+    trayHiddenTitle: 'LibrePool n’a pas d’icône dans la barre des menus',
+    trayHiddenMessage: 'macOS n’affiche pas l’icône de LibrePool dans la barre des menus.',
+    trayHiddenDetail: 'L’application et son API fonctionnent normalement, mais l’icône qui sert de point d’accès à tout le reste n’est pas dessinée, il n’y a donc rien à cliquer.\n\nPour la faire revenir : Réglages Système > Barre des menus, trouvez LibrePool et réglez-la sur Autoriser. Sur un Mac avec encoche, quitter quelques autres applications de la barre des menus peut aussi libérer la place nécessaire.\n\nEn attendant, relancer LibrePool depuis le Finder ouvre le tableau de bord.',
+    trayHiddenContinue: 'Continuer en arrière-plan',
+    startupFailedTitle: 'Échec du démarrage de LibrePool',
   },
   es: {
     tooltip: 'LibrePool — enrutador LLM local',
@@ -183,6 +213,16 @@ const STRINGS: Record<NativeLocale, Strings> = {
     updateReadyBody: "Reinicia LibrePool para terminar de actualizar. También se instala la próxima vez que salgas.",
     updateReadyBodyRestartOnly: "Para terminar de actualizar, usa «Reiniciar para actualizar». Con solo salir no se instala.",
     restartToUpdate: "Reiniciar ahora",
+    lanAccessTitle: 'Permitir acceso LAN',
+    lanAccessMessage: '¿Exponer LibrePool a tu red local?',
+    lanAccessEnable: 'Activar acceso LAN',
+    lanAccessCancel: 'Cancelar',
+    lanAccessWarning: 'El servidor se enlazará a 0.0.0.0 para que otros dispositivos (Tailscale, máquinas virtuales, teléfonos en tu Wi-Fi) puedan acceder en http://<ip-de-esta-máquina>:{port}/v1 (clientes estilo OpenAI) o http://<ip-de-esta-máquina>:{port} (clientes Claude / Anthropic, sin /v1).\n\nLa API solo está protegida por tu clave API unificada. Hazlo únicamente en una red de confianza. La aplicación se reiniciará para aplicar el cambio.',
+    trayHiddenTitle: 'LibrePool no tiene icono en la barra de menús',
+    trayHiddenMessage: 'macOS no está mostrando el icono de LibrePool en la barra de menús.',
+    trayHiddenDetail: 'La aplicación y su API funcionan con normalidad, pero no se dibuja el icono del que depende todo lo demás, así que no hay nada que pulsar.\n\nPara recuperarlo: Ajustes del Sistema > Barra de menús, busca LibrePool y ponlo en Permitir. En un Mac con muesca, cerrar otras aplicaciones de la barra de menús también puede liberar el espacio necesario.\n\nMientras tanto, volver a abrir LibrePool desde Finder abre el panel.',
+    trayHiddenContinue: 'Continuar en segundo plano',
+    startupFailedTitle: 'LibrePool no pudo iniciarse',
   },
   'pt-BR': {
     tooltip: 'LibrePool — roteador LLM local',
@@ -223,6 +263,16 @@ const STRINGS: Record<NativeLocale, Strings> = {
     updateReadyBody: "Reinicie o LibrePool para concluir a atualização. Ela também é instalada na próxima vez que você sair.",
     updateReadyBodyRestartOnly: "Para concluir a atualização, use “Reiniciar para atualizar”. Apenas sair não a instala.",
     restartToUpdate: "Reiniciar agora",
+    lanAccessTitle: 'Permitir acesso à LAN',
+    lanAccessMessage: 'Expor o LibrePool à sua rede local?',
+    lanAccessEnable: 'Ativar acesso à LAN',
+    lanAccessCancel: 'Cancelar',
+    lanAccessWarning: 'O servidor será vinculado a 0.0.0.0 para que outros dispositivos (Tailscale, VMs, celulares no seu Wi-Fi) possam acessá-lo em http://<ip-desta-máquina>:{port}/v1 (clientes no estilo OpenAI) ou http://<ip-desta-máquina>:{port} (clientes Claude / Anthropic, sem /v1).\n\nA API é protegida apenas pela sua chave de API unificada. Faça isso somente em uma rede confiável. O aplicativo será reiniciado para aplicar a alteração.',
+    trayHiddenTitle: 'O LibrePool não tem ícone na barra de menus',
+    trayHiddenMessage: 'O macOS não está exibindo o ícone do LibrePool na barra de menus.',
+    trayHiddenDetail: 'O aplicativo e sua API estão funcionando normalmente, mas o ícone do qual tudo depende não está sendo desenhado, então não há nada para clicar.\n\nPara trazê-lo de volta: Ajustes do Sistema > Barra de Menus, encontre o LibrePool e defina como Permitir. Em um Mac com entalhe, encerrar alguns outros aplicativos da barra de menus também pode liberar o espaço necessário.\n\nAté lá, reabrir o LibrePool pelo Finder abre o painel.',
+    trayHiddenContinue: 'Continuar em segundo plano',
+    startupFailedTitle: 'Falha ao iniciar o LibrePool',
   },
   it: {
     tooltip: 'LibrePool — router LLM locale',
@@ -263,6 +313,16 @@ const STRINGS: Record<NativeLocale, Strings> = {
     updateReadyBody: "Riavvia LibrePool per completare l’aggiornamento. Viene installato anche alla prossima chiusura.",
     updateReadyBodyRestartOnly: "Per completare l’aggiornamento, usa «Riavvia per aggiornare». La sola chiusura non lo installa.",
     restartToUpdate: "Riavvia ora",
+    lanAccessTitle: 'Consenti accesso LAN',
+    lanAccessMessage: 'Esporre LibrePool alla rete locale?',
+    lanAccessEnable: 'Abilita accesso LAN',
+    lanAccessCancel: 'Annulla',
+    lanAccessWarning: 'Il server si collegherà a 0.0.0.0 così che altri dispositivi (Tailscale, VM, telefoni sulla tua Wi-Fi) possano raggiungerlo su http://<ip-di-questa-macchina>:{port}/v1 (client in stile OpenAI) o http://<ip-di-questa-macchina>:{port} (client Claude / Anthropic, senza /v1).\n\nL’API è protetta solo dalla tua chiave API unificata. Fallo solo su una rete fidata. L’app si riavvierà per applicare la modifica.',
+    trayHiddenTitle: 'LibrePool non ha un’icona nella barra dei menu',
+    trayHiddenMessage: 'macOS non mostra l’icona di LibrePool nella barra dei menu.',
+    trayHiddenDetail: 'L’app e la sua API funzionano normalmente, ma l’icona da cui dipende tutto il resto non viene disegnata, quindi non c’è nulla da cliccare.\n\nPer ripristinarla: Impostazioni di Sistema > Barra dei menu, trova LibrePool e impostala su Consenti. Su un Mac con notch, chiudere alcune altre app nella barra dei menu può liberare lo spazio necessario.\n\nFino ad allora, riavviare LibrePool dal Finder apre il pannello.',
+    trayHiddenContinue: 'Continua in background',
+    startupFailedTitle: 'Avvio di LibrePool non riuscito',
   },
 };
 

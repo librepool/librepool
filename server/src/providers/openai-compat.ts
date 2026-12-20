@@ -7,8 +7,10 @@ import type {
   Platform,
 } from '@librepool/shared/types.js';
 import { BaseProvider, providerHttpError, type CompletionOptions, type KeyValidationResult } from './base.js';
+import { truncateUnits } from '../lib/truncate.js';
 import { extendedBodyParams, resolveMaxTokens } from '../lib/sampling-params.js';
 import { rescueInlineToolCalls } from '../lib/tool-call-rescue.js';
+import { newRescuedToolCallId } from '../lib/rescue-tool-call-ids.js';
 import { extractThinkFromMessage } from '../lib/think-tags.js';
 import { repairToolArguments, toolSchemaMap } from '../lib/tool-args.js';
 import { invalidToolCallReasons, isToolArgumentValidationEnabled } from '../lib/tool-validate.js';
@@ -18,6 +20,7 @@ import { providerTimeoutMs } from '../lib/provider-timeout.js';
 import { isAbortLikeError } from '../lib/error-classify.js';
 import { contentToString } from '../lib/content.js';
 import { bearerAuthHeader, isAnonymousCredential } from '../lib/credential.js';
+import { normalizeHostname } from '../lib/url-guard.js';
 import { createHash } from 'node:crypto';
 
 // Shared with the media/embeddings custom-endpoint paths; re-exported so
@@ -39,7 +42,7 @@ const MOONSHOT_HOST_SUFFIXES = ['moonshot.ai', 'moonshot.cn', 'kimi.com'];
 export function isMoonshotEndpoint(baseUrl: string): boolean {
   let host: string;
   try {
-    host = new URL(baseUrl).hostname.toLowerCase();
+    host = normalizeHostname(new URL(baseUrl).hostname);
   } catch {
     return false;
   }
@@ -60,7 +63,7 @@ const OPENCODE_HOST_SUFFIXES = ['opencode.ai'];
 export function isOpencodeEndpoint(baseUrl: string): boolean {
   let host: string;
   try {
-    host = new URL(baseUrl).hostname.toLowerCase();
+    host = normalizeHostname(new URL(baseUrl).hostname);
   } catch {
     return false;
   }
@@ -89,7 +92,7 @@ export const ANTHROPIC_MODELS_PAGE_LIMIT = 1000;
 export function isAnthropicEndpoint(baseUrl: string): boolean {
   let host: string;
   try {
-    host = new URL(baseUrl).hostname.toLowerCase();
+    host = normalizeHostname(new URL(baseUrl).hostname);
   } catch {
     return false;
   }
@@ -126,7 +129,7 @@ export function inBandCreditsError(text: string | null | undefined): string | nu
     t.includes('top up') || t.includes('top-up') ||
     t.includes('complete a quest') || t.includes('pollinations');
   if (!topUpMarker) return null;
-  return text.trim().slice(0, 200);
+  return truncateUnits(text.trim(), 200);
 }
 
 /**
@@ -284,9 +287,10 @@ export class OpenAICompatProvider extends BaseProvider {
     this.forwardsPartial = opts.platform === 'custom' && isMoonshotEndpoint(opts.baseUrl);
     // #2315: 1min.ai rejects replay fields. Other custom hosts (including
     // OpenCode Zen and DeepSeek) can require them on a tool follow-up.
-    let host: string | undefined;
+    let host = '';
     try { host = new URL(opts.baseUrl).hostname; } catch { /* Invalid endpoints fail at dispatch. */ }
-    this.strictCustomMessages = opts.platform === 'custom' && (host === '1min.ai' || host === 'api.1min.ai');
+    this.strictCustomMessages = opts.platform === 'custom'
+      && ['1min.ai', 'api.1min.ai'].includes(normalizeHostname(host));
     this.quotaProbe = opts.quotaProbe;
     this.safetyIdentifierFromKey = opts.safetyIdentifierFromKey ?? false;
   }
@@ -352,8 +356,8 @@ export class OpenAICompatProvider extends BaseProvider {
     const rescue = rescueInlineToolCalls(failed, toolNames);
     if (!rescue.detected || !rescue.calls?.length) return null;
     const schemas = toolSchemaMap(options?.tools);
-    const rescued = rescue.calls.map((c, i) => ({
-      id: `call_rescued_${i + 1}`,
+    const rescued = rescue.calls.map((c) => ({
+      id: newRescuedToolCallId(),
       type: 'function' as const,
       function: { name: c.name, arguments: repairToolArguments(c.arguments, schemas.get(c.name)) },
     }));
