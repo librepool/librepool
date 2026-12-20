@@ -388,6 +388,19 @@ describe('Analytics API', () => {
       expect(typeof groq.p95LatencyMs).toBe('number');
     });
 
+    // #611: by-model restricts tokens/sec to success rows; by-platform must
+    // too — error/canceled rows carry partial output tokens that would skew it.
+    it('excludes error and canceled rows from tokens/sec (#611)', async () => {
+      insertRaw({ platform: 'groq', status: 'success', outputTokens: 1000, latencyMs: 100, createdAt: '2026-05-29 11:00:00' });
+      insertRaw({ platform: 'groq', status: 'error', outputTokens: 500, latencyMs: 1000, error: 'mid-stream boom', createdAt: '2026-05-29 11:01:00' });
+      insertRaw({ platform: 'groq', status: 'canceled', outputTokens: 9999, latencyMs: 10, createdAt: '2026-05-29 11:02:00' });
+
+      const { status, body } = await request(app, '/api/analytics/by-platform?range=24h');
+      expect(status).toBe(200);
+      const groq = body.find((r: any) => r.platform === 'groq');
+      expect(groq.avgTokensPerSecond).toBe(10000);
+    });
+
     it('reports null TTFT and tokens/sec when no rows qualify', async () => {
       insertRaw({ platform: 'nokey', status: 'success', outputTokens: 0, latencyMs: 0, ttfbMs: null, createdAt: '2026-05-29 11:00:00' });
 
