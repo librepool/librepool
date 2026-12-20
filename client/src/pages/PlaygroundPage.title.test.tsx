@@ -55,8 +55,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-it('keeps a renamed title when leaving the conversation via New chat', async () => {
-  const puts: Array<{ title: string }> = []
+async function mountWithRenamedConversation(puts: Array<Record<string, any>>, extraFetch?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>) {
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
     if (init?.method === 'PUT' && url.endsWith('/api/conversations/1')) {
@@ -65,21 +64,59 @@ it('keeps a renamed title when leaving the conversation via New chat', async () 
       return Response.json({ ...conversation, title: body.title, messages: body.messages ?? conversation.messages })
     }
     if (url.endsWith('/api/conversations/1')) return Response.json(conversation)
+    if (extraFetch) return extraFetch(input, init)
     return Response.json({})
   }))
-
   await act(async () => root.render(
     <QueryClientProvider client={client}>
       <I18nProvider initialLocale="en"><PlaygroundPage /></I18nProvider>
     </QueryClientProvider>,
   ))
   await vi.waitFor(() => expect(container.textContent).toContain('Hi'))
+  return Array.from(container.querySelectorAll('button'))
+    .find(button => button.textContent?.trim() === en.playgroundSessions.newChat)!
+}
 
-  const newChat = Array.from(container.querySelectorAll('button'))
-    .find(button => button.textContent?.trim() === en.playgroundSessions.newChat)
-  expect(newChat).toBeTruthy()
-  await act(async () => newChat!.click())
+it('keeps a renamed title when leaving the conversation via New chat', async () => {
+  const puts: Array<Record<string, any>> = []
+  const newChat = await mountWithRenamedConversation(puts)
+  await act(async () => newChat.click())
 
   await vi.waitFor(() => expect(puts.length).toBeGreaterThan(0))
   expect(puts[0].title).toBe('Renamed title')
+})
+
+it('keeps a renamed title when a streamed reply lands after New chat', async () => {
+  const puts: Array<Record<string, any>> = []
+  let releaseReply!: () => void
+  const replyGate = new Promise<void>(resolve => { releaseReply = resolve })
+  const newChat = await mountWithRenamedConversation(puts, async (input) => {
+    if (String(input).endsWith('/v1/chat/completions')) {
+      await replyGate
+      return Response.json({
+        choices: [{ message: { role: 'assistant', content: 'late reply' }, finish_reason: 'stop' }],
+      })
+    }
+    return Response.json({})
+  })
+
+  const textarea = container.querySelector<HTMLTextAreaElement>('[data-testid="liquid-composer"] textarea')!
+  const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
+  await act(async () => {
+    setValue.call(textarea, 'follow up')
+    textarea.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await act(async () => {
+    textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+  })
+  await act(async () => newChat.click())
+  releaseReply()
+
+  await vi.waitFor(() => {
+    const replyPut = puts.find(body => body.messages?.some((m: { content?: string }) => m.content === 'late reply'))
+    expect(replyPut).toBeTruthy()
+  })
+  for (const body of puts) {
+    expect(body.title).toBe('Renamed title')
+  }
 })

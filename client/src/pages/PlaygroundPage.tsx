@@ -525,7 +525,11 @@ export default function PlaygroundPage() {
 
   // Adopt a conversation the server just handed back as the one this page is
   // writing to, and remember it for the next reload.
+  // Titles per conversation id, so a save bound to an older conversation
+  // never reads the title of whatever conversation is open when it lands.
+  const titlesByIdRef = useRef(new Map<number, string>())
   const adoptConversation = (id: number, title: string) => {
+    titlesByIdRef.current.set(id, title)
     conversationIdRef.current = id
     titleRef.current = title
     setConversationId(id)
@@ -584,18 +588,24 @@ export default function PlaygroundPage() {
     const id = await (target ?? conversationIdFor(msgs))
     if (id === null) return
     try {
+      // Prefer this conversation's tracked title (updates on rename), then the
+      // snapshot captured before an async boundary, then the current titleRef.
+      // Never read a titleRef that reset/switch has cleared or replaced (#303).
+      const trackedTitle = titlesByIdRef.current.get(id)
+      const title = trackedTitle ?? titleSnapshot ?? titleRef.current
       const saved = await updateConversation(id, {
         // Auto-title once, from the opening question; a rename makes the title
         // non-empty for good, so it is never recomputed over. A title snapshot
         // keeps a rename from being lost when a flush races resetConversationState
         // clearing titleRef (#303).
-        title: (titleSnapshot ?? titleRef.current) || autoTitle(msgs),
+        title: title || autoTitle(msgs),
         messages: toStoredMessages(msgs),
         model: selectedModel,
         systemPrompt: systemPrompt.trim() || null,
       })
       // The server now stores this turn's images; later saves send references.
       rememberStoredImages(msgs, saved.messages)
+      titlesByIdRef.current.set(id, saved.title)
       if (conversationIdRef.current === id) titleRef.current = saved.title
       refreshConversations()
     } catch (err) {
@@ -665,8 +675,10 @@ export default function PlaygroundPage() {
   const handleRenameConversation = (id: number, title: string) => {
     // Title only: a rename must not race the transcript of an in-flight answer
     // away, which is exactly what re-sending messages here would risk.
+    titlesByIdRef.current.set(id, title)
     updateConversation(id, { title })
       .then(saved => {
+        titlesByIdRef.current.set(id, saved.title)
         if (conversationIdRef.current === id) titleRef.current = saved.title
         refreshConversations()
       })
@@ -942,7 +954,8 @@ export default function PlaygroundPage() {
     // below waits on the same promise. It is captured now, so the reply saves
     // into THIS conversation even if the user opens another one meanwhile.
     const target = conversationIdFor(newMessages)
-    const save = (msgs: ChatMessage[]) => persistConversation(msgs, target)
+    const titleSnapshot = titleRef.current
+    const save = (msgs: ChatMessage[]) => persistConversation(msgs, target, titleSnapshot)
 
     // One controller for the whole send, web search included, so leaving the
     // conversation (or clearing it) cancels the search as well as the answer.
