@@ -172,7 +172,7 @@ if (isDesktopApp) {
   }
 }
 
-function Navbar() {
+export function Navbar() {
   const { t } = useI18n()
   const location = useLocation()
   const navigate = useNavigate()
