@@ -108,50 +108,55 @@ function parseArgs(argv: string[]): Options {
     sources: [...ALL_SOURCES],
     offline: false,
   };
-  const arg = (name: string): string | undefined => {
-    const i = argv.indexOf(`--${name}`);
-    return i !== -1 ? argv[i + 1] : undefined;
-  };
-  const has = (name: string): boolean => argv.includes(`--${name}`);
-  if (has('help') || has('h')) {
+  const showHelp = (): never => {
     console.log(
       'node scripts/fetch-rankings.ts [--dry-run] [--apply] [--seed <path>] [--map <path>] [--budget <path>] [--sources aa,benchlm,llmstats] [--offline]\n' +
         'Default is --dry-run (prints what would change; seed untouched). --apply writes the seed back with a .bak backup first.',
     );
     process.exit(0);
-  }
-  if (has('apply')) {
-    opts.apply = true;
-    opts.dryRun = false;
-  }
-  if (has('dry-run')) {
-    opts.dryRun = true;
-    opts.apply = false;
-  }
-  if (has('offline')) opts.offline = true;
-  const seed = arg('seed');
-  if (seed) opts.seedPath = path.resolve(seed);
-  const map = arg('map');
-  if (map) opts.mapPath = path.resolve(map);
-  const budget = arg('budget');
-  if (budget) opts.budgetPath = path.resolve(budget);
-  const sources = arg('sources');
-  if (sources !== undefined) {
-    const list = sources
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean) as RankingSource[];
-    if (list.length === 0) usageError('--sources needs at least one of aa,benchlm,llmstats');
-    for (const s of list) {
-      if (!ALL_SOURCES.includes(s)) usageError(`unknown source "${s}" (want aa, benchlm, llmstats)`);
+  };
+  const valueFlags = new Set(['seed', 'map', 'budget', 'sources']);
+  const setValue = (name: string, value: string): void => {
+    if (!value) usageError(`--${name} needs a value`);
+    if (name === 'seed') opts.seedPath = path.resolve(value);
+    else if (name === 'map') opts.mapPath = path.resolve(value);
+    else if (name === 'budget') opts.budgetPath = path.resolve(value);
+    else if (name === 'sources') {
+      const list = value
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean) as RankingSource[];
+      if (list.length === 0) usageError('--sources needs at least one of aa,benchlm,llmstats');
+      for (const s of list) {
+        if (!ALL_SOURCES.includes(s)) usageError(`unknown source "${s}" (want aa, benchlm, llmstats)`);
+      }
+      opts.sources = list;
     }
-    opts.sources = list;
-  }
-  for (const a of argv) {
-    if (a.startsWith('--') && !['--dry-run', '--apply', '--offline', '--help', '--h'].includes(a)) {
-      const name = a.slice(2);
-      if (!['seed', 'map', 'budget', 'sources'].includes(name)) usageError(`unknown flag ${a}`);
+  };
+  for (let i = 0; i < argv.length; i++) {
+    const token = argv[i]!;
+    if (token === '-h' || token === '--help' || token === '--h') showHelp();
+    if (token === '--dry-run') { opts.dryRun = true; opts.apply = false; continue; }
+    if (token === '--apply') { opts.apply = true; opts.dryRun = false; continue; }
+    if (token === '--offline') { opts.offline = true; continue; }
+    if (token.startsWith('--')) {
+      const eq = token.indexOf('=');
+      const name = eq === -1 ? token.slice(2) : token.slice(2, eq);
+      if (!valueFlags.has(name)) usageError(`unknown flag ${token}`);
+      if (eq !== -1) {
+        setValue(name, token.slice(eq + 1));
+      } else {
+        const next = argv[i + 1];
+        if (next === undefined || next.startsWith('--') || next === '-h') {
+          usageError(`--${name} needs a value`);
+        }
+        setValue(name, next);
+        i++;
+      }
+      continue;
     }
+    if (token.startsWith('-')) usageError(`unknown flag ${token}`);
+    usageError(`unexpected argument ${token}`);
   }
   return opts;
 }
