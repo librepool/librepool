@@ -2394,7 +2394,9 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
     const fusionIdemKey = normalizeIdempotencyKey(fusionIdemRaw);
     const fusionIdemFingerprint = fusionIdemKey
       ? computeIdempotencyFingerprint({
-          model: effectiveFusionConfig.models?.join(',') ?? requestedModel,
+          model: effectiveFusionConfig.models && effectiveFusionConfig.models.length > 0
+            ? effectiveFusionConfig.models.join(',')
+            : `fusion:${effectiveFusionConfig.mode ?? 'auto'}`,
           messages,
           temperature,
           top_p,
@@ -2435,7 +2437,16 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
           return;
         }
         const pending = fusionIdemInFlight.get(keyHash);
-        if (!pending) break;
+        if (!pending) {
+          // Claim the in-flight slot atomically here, in the same synchronous
+          // turn as the lookup miss, so another request cannot race in and
+          // register a second runner for the same key.
+          let release!: () => void;
+          const settled = new Promise<void>((resolve) => { release = resolve; });
+          fusionIdemPending = { fingerprint: fusionIdemFingerprint, settled, release };
+          fusionIdemInFlight.set(keyHash, fusionIdemPending);
+          break;
+        }
         if (pending.fingerprint !== fusionIdemFingerprint) {
           res.status(409).json({
             error: { message: 'idempotency_key_conflict', type: 'invalid_request_error' },
@@ -2462,14 +2473,6 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
       }
     }
     try {
-      // Register the in-flight claim inside the try so the finally below always
-      // deletes it and releases waiters, no matter where the fused run fails.
-      if (fusionIdemKeyHash && fusionIdemFingerprint) {
-        let release!: () => void;
-        const settled = new Promise<void>((resolve) => { release = resolve; });
-        fusionIdemPending = { fingerprint: fusionIdemFingerprint, settled, release };
-        fusionIdemInFlight.set(fusionIdemKeyHash, fusionIdemPending);
-      }
       const { response, routedVia } = await runFusion({
         messages,
         config: effectiveFusionConfig,
