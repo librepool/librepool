@@ -97,6 +97,8 @@ export function DictationButton({ onUnavailable, model, apiKey, disabled, onText
       setPhase('recording')
     } catch (err: unknown) {
       if (recorder) {
+        // Detach handlers first so a synchronous onstop during stop() cannot
+        // transcribe or notify the parent a second time.
         recorder.ondataavailable = null
         recorder.onstop = null
         try {

@@ -168,6 +168,7 @@ it('cleans up the recorder and notifies onStreamChange(null) when recorder.start
   expect(instances).toHaveLength(1)
   expect(instances[0].ondataavailable).toBeNull()
   expect(instances[0].onstop).toBeNull()
+  expect(onStreamChange).toHaveBeenCalledTimes(1)
   expect(onStreamChange).toHaveBeenCalledWith(null)
   expect(toast.error).toHaveBeenCalled()
   expect(fetchSpy).not.toHaveBeenCalled()
