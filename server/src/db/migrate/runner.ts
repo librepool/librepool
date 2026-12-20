@@ -295,19 +295,14 @@ function resolveMigrationFilePath(
   filename: string,
   options: MigrationRunnerOptions,
 ): string | null {
-  const migrationsDir = getMigrationsDir(options);
-  const candidates = [filename];
-  if (filename.endsWith('.ts')) {
-    candidates.push(`${filename.slice(0, -3)}.js`);
-  } else if (filename.endsWith('.js')) {
-    candidates.push(`${filename.slice(0, -3)}.ts`);
-  }
-
-  for (const candidate of candidates) {
-    const migrationPath = path.join(migrationsDir, candidate);
-    if (fs.existsSync(migrationPath)) return migrationPath;
-  }
-  return null;
+  // Hash only the exact registered source file. Compiled builds load the
+  // imported module without the .ts source on disk; falling back to a
+  // generated .js sibling would hash build output instead, which differs from
+  // source-run checksums and can change with a rebuild, causing false
+  // "edited after being applied" errors. Unreadable files degrade to
+  // unverified, matching bundled desktop builds.
+  const migrationPath = path.join(getMigrationsDir(options), filename);
+  return fs.existsSync(migrationPath) ? migrationPath : null;
 }
 
 function getMigrationRecords(options: MigrationRunnerOptions): MigrationRecord[] {

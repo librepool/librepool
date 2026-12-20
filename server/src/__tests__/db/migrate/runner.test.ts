@@ -1,3 +1,4 @@
+import { createHash } from 'crypto';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -281,6 +282,11 @@ describe('migration runner', () => {
       await expect(runMigrations(db, 'up', { migrationsDir })).resolves.toBeUndefined();
       const applied = db.prepare('SELECT COUNT(*) AS count FROM migrations').get() as { count: number };
       expect(applied.count).toBe(1);
+      const backfilled = db.prepare('SELECT checksum FROM migrations WHERE filename = ?').get(filename) as {
+        checksum: string | null;
+      };
+      const expected = createHash('sha256').update(fs.readFileSync(path.join(migrationsDir, filename))).digest('hex');
+      expect(backfilled.checksum).toBe(expected);
     } finally {
       db.close();
     }
@@ -295,6 +301,28 @@ describe('migration runner', () => {
         .run('20260608_000001_bundled_only.ts', 'deadbeef');
 
       await expect(runMigrations(db, 'up', { migrationsDir })).resolves.toBeUndefined();
+    } finally {
+      db.close();
+    }
+  });
+
+  it('does not hash a compiled .js sibling in place of a missing registered .ts source', async () => {
+    const migrationsDir = createMigrationsDir();
+    const filename = '20260608_000001_create_widgets.ts';
+    fs.writeFileSync(
+      path.join(migrationsDir, filename.replace(/\.ts$/, '.js')),
+      "export function up() {}\nexport function down() {}\n",
+    );
+    const db = new Database(':memory:');
+    try {
+      createChecksummedMigrationsTable(db);
+      db.prepare('INSERT INTO migrations (filename, checksum) VALUES (?, ?)').run(filename, 'deadbeef');
+
+      await expect(runMigrations(db, 'up', { migrationsDir })).resolves.toBeUndefined();
+      const row = db.prepare('SELECT checksum FROM migrations WHERE filename = ?').get(filename) as {
+        checksum: string;
+      };
+      expect(row.checksum).toBe('deadbeef');
     } finally {
       db.close();
     }
