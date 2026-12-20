@@ -1,10 +1,17 @@
 // #299: Idempotency-Key was honoured only on non-streaming
 // /v1/chat/completions, so retries against /v1/responses called the provider
 // again and double-spent free-tier quota.
-const { mockRouteRequest } = vi.hoisted(() => ({ mockRouteRequest: vi.fn() }));
+const { mockRouteRequest, mockRunFusion } = vi.hoisted(() => ({
+  mockRouteRequest: vi.fn(),
+  mockRunFusion: vi.fn(),
+}));
 vi.mock('../../services/router.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../services/router.js')>();
   return { ...actual, routeRequest: mockRouteRequest };
+});
+vi.mock('../../services/fusion.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../services/fusion.js')>();
+  return { ...actual, runFusion: mockRunFusion };
 });
 
 import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest';
@@ -39,7 +46,7 @@ function authHeaders(key = getUnifiedApiKey()) {
   return { Authorization: `Bearer ${key}` };
 }
 
-function installProvider(answer = 'hello once') {
+function installProvider(answer = 'hello once', finishReason = 'stop') {
   const state = { calls: 0, streamCalls: 0 };
   mockRouteRequest.mockImplementation(() => ({
     provider: {
@@ -47,7 +54,7 @@ function installProvider(answer = 'hello once') {
         state.calls++;
         return {
           id: 'c', object: 'chat.completion', created: 0, model: 'fake-model',
-          choices: [{ index: 0, message: { role: 'assistant', content: answer }, finish_reason: 'stop' }],
+          choices: [{ index: 0, message: { role: 'assistant', content: answer }, finish_reason: finishReason }],
           usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
         };
       },
@@ -60,6 +67,26 @@ function installProvider(answer = 'hello once') {
     platform: 'fake', displayName: 'Fake Model', rpdLimit: null, tpdLimit: null,
   }));
   return state;
+}
+
+function fusionResult(answer = 'fused answer', finishReason = 'stop') {
+  return {
+    response: {
+      id: 'chat-fusion',
+      object: 'chat.completion' as const,
+      created: 1,
+      model: 'fusion',
+      choices: [{
+        index: 0,
+        message: { role: 'assistant' as const, content: answer },
+        finish_reason: finishReason,
+      }],
+      usage: { prompt_tokens: 5, completion_tokens: 7, total_tokens: 12 },
+      _fusion: { panel: [{ platform: 'fake', model: 'fake-model' }], judge: null, synthesized: false },
+      x_fusion: { strategy: 'best_of', synthesized: false },
+    },
+    routedVia: 'fusion(fake/fake-model)',
+  };
 }
 
 function makeProfile(name: string) {
@@ -87,6 +114,7 @@ describe('/v1/responses Idempotency-Key (#299)', () => {
     db.prepare('DELETE FROM requests').run();
     db.prepare('DELETE FROM rate_limit_cooldowns').run();
     mockRouteRequest.mockReset();
+    mockRunFusion.mockReset();
   });
 
   afterEach(() => {
@@ -158,6 +186,56 @@ describe('/v1/responses Idempotency-Key (#299)', () => {
     const profileReplay = await post('/v1/responses', body, { ...authHeaders(profileKey), ...headers });
     expect(profileReplay.status).toBe(200);
     expect(profileReplay.headers.get('x-routed-via')).toBe('idempotency');
+    expect(state.calls).toBe(2);
+  });
+
+  it('replays a fusion response without running the panel again', async () => {
+    mockRunFusion.mockResolvedValue(fusionResult('fused once'));
+    const body = {
+      model: 'fusion',
+      input: 'compare answers',
+      fusion: { strategy: 'best_of', expose_panel: true },
+    };
+    const h = { ...authHeaders(), 'Idempotency-Key': 'resp-idem-fusion' };
+
+    const first = await post('/v1/responses', body, h);
+    expect(first.status).toBe(200);
+    expect(first.body.output_text).toBe('fused once');
+    expect(mockRunFusion).toHaveBeenCalledTimes(1);
+
+    const replay = await post('/v1/responses', body, h);
+    expect(replay.status).toBe(200);
+    expect(replay.headers.get('x-routed-via')).toBe('idempotency');
+    expect(replay.body).toEqual(first.body);
+    expect(mockRunFusion).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not store a truncated fusion response as an idempotent replay', async () => {
+    mockRunFusion.mockResolvedValue(fusionResult('partial answer', 'length'));
+    const body = {
+      model: 'fusion',
+      input: 'long answer please',
+      fusion: { strategy: 'best_of' },
+    };
+    const h = { ...authHeaders(), 'Idempotency-Key': 'resp-idem-fusion-length' };
+
+    const first = await post('/v1/responses', body, h);
+    expect(first.status).toBe(200);
+    const second = await post('/v1/responses', body, h);
+    expect(second.status).toBe(200);
+    expect(second.headers.get('x-routed-via')).not.toBe('idempotency');
+    expect(mockRunFusion).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not store a truncated ordinary response as an idempotent replay', async () => {
+    const state = installProvider('cut off', 'length');
+    const body = { model: 'auto', input: 'hello' };
+    const h = { ...authHeaders(), 'Idempotency-Key': 'resp-idem-length' };
+
+    expect((await post('/v1/responses', body, h)).status).toBe(200);
+    const second = await post('/v1/responses', body, h);
+    expect(second.status).toBe(200);
+    expect(second.headers.get('x-routed-via')).not.toBe('idempotency');
     expect(state.calls).toBe(2);
   });
 
