@@ -20,7 +20,9 @@ function parseUnionPlatforms(): string[] {
     }
   }
   expect(values.length).toBeGreaterThan(0);
-  return values;
+  // The docs state the count of unique union members; deduplicate so a
+  // repeated member line cannot inflate the pinned figure.
+  return [...new Set(values)];
 }
 
 const enPlatforms = () => readFileSync(new URL('../../../../docs/en/providers/01-supported-platforms.md', import.meta.url), 'utf8');
