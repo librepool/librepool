@@ -92,6 +92,33 @@ describe('BackupsSection auto-backup schedule query gate (#352)', () => {
     expect(puts).toHaveLength(0)
   })
 
+  it('keeps the loaded form when a background refetch fails', async () => {
+    let gets = 0
+    apiFetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url === '/api/backups/schedule' && init?.method === 'PUT') {
+        puts.push(JSON.parse(String(init.body)))
+        return { schedule: JSON.parse(String(init.body)) }
+      }
+      if (url === '/api/backups/schedule') {
+        gets += 1
+        if (gets === 1) return { schedule: storedSchedule }
+        throw new Error('Failed to fetch')
+      }
+      if (url.startsWith('/api/backups/tables')) return { tables: [] }
+      return { items: [], total: 0 }
+    })
+    render(); expand(); await flush()
+    const save = saveButton()
+    expect(save).toBeDefined()
+    await act(async () => { save!.click() })
+    await flush()
+    // The save succeeded and invalidated the schedule query; its refetch failed
+    // but the already-loaded data must keep the form mounted.
+    expect(puts).toEqual([storedSchedule])
+    expect(container.querySelector('[role="alert"]')).toBeNull()
+    expect(container.querySelector('input[value="04:30"]')).not.toBeNull()
+  })
+
   it('seeds the stored schedule once loaded and saves the edited values', async () => {
     apiFetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
       if (url === '/api/backups/schedule' && init?.method === 'PUT') {

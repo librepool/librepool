@@ -295,7 +295,7 @@ function BackupsPanel() {
       {/* The form must never render fabricated defaults: without the stored
           schedule, Save would overwrite it wholesale. Wait for the query and
           show a retry on failure instead. */}
-      {scheduleError ? (
+      {scheduleError && !schedule ? (
         <div role="alert" className="flex items-center justify-between gap-3 rounded-2xl border border-destructive/40 px-3 py-3 text-xs">
           <span className="text-destructive">{t('common.error')}</span>
           <Button variant="outline" size="sm" onClick={() => void refetchSchedule()}>
