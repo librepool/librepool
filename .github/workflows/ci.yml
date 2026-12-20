@@ -62,3 +62,36 @@ jobs:
       - name: Start the packed CLI
         if: matrix.node-version != '20'
         run: npm run test:cli-package
+
+  catalog-desktop:
+    name: Catalog & desktop (Node ${{ matrix.node-version }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # catalog requires Node >=22.13 and desktop tests import server/src from
+        # the root workspace install, so cover both supported LTS lines.
+        node-version: ['22', '24']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: 'npm'
+          cache-dependency-path: |
+            package-lock.json
+            catalog/package-lock.json
+            desktop/package-lock.json
+
+      - name: Install root dependencies
+        run: npm ci
+
+      - name: Test and typecheck catalog
+        working-directory: catalog
+        run: npm ci && npm test && npm run typecheck
+
+      - name: Test desktop
+        working-directory: desktop
+        run: npm ci && npm test
