@@ -1172,14 +1172,18 @@ function zcode(ctx: GenerateContext): Generation {
             manualProviderModelRules: [],
           },
           providerOrder: [provider],
-          defaultModelSelection: { providerId: provider, modelId: model.id },
+          ...(ctx.profile === 'default'
+            ? { defaultModelSelection: { providerId: provider, modelId: model.id } }
+            : {}),
         },
       },
     }],
     notes: [
       'Install ZCode from https://zcode.z.ai (or the community terminal client: npm i -g zcode-app-cli).',
       'Quit ZCode Desktop before running this so it does not save its in-memory registry over the file.',
-      `${provider}/${model.id} is now the default model; pick another under ${provider} in the model picker (or /model in the CLI). Other providers are kept.`,
+      ...(ctx.profile === 'default'
+        ? [`${provider}/${model.id} is now the default model; pick another under ${provider} in the model picker (or /model in the CLI). Other providers are kept.`]
+        : [`${provider}/${model.id} is in the model picker; the default model is unchanged. Other providers are kept.`]),
       'The API key lives in the provider file (written 0600): ZCode has no env lookup for custom providers.',
     ],
   };
