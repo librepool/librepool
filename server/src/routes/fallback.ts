@@ -93,7 +93,9 @@ const routingSchema = z.object({
   // Decision routing (#1354): which decision model picks the preset ('auto' or
   // a decision model id) and the top probability below which it routes as
   // Balanced. Saved whatever the strategy, so they can be set before switching.
-  decisionModel: z.string().trim().min(1).max(200).optional(),
+  decisionModel: z.string().trim().min(1).max(200)
+    .refine(value => value !== 'text-sentiment-analyzer', { message: 'Nyckel is sentiment-only, not a routing model' })
+    .optional(),
   decisionMinProbability: z.number().min(0).max(1).optional(),
 });
 
@@ -106,15 +108,51 @@ fallbackRouter.put('/routing', (req: Request, res: Response) => {
     res.status(400).json({ error: { message: parsed.error.issues.map(e => e.message).join(', ') } });
     return;
   }
-  // Persist the weights before flipping the strategy so the new mode reads the
-  // intended vector immediately. setCustomWeights throws on an all-zero vector.
+  // Validate every supplied field before writing any of them, so a rejected
+  // field (decision model, peak hours, zero weights) cannot leave a partially
+  // applied routing config behind.
   if (parsed.data.weights) {
-    try {
-      setCustomWeights(parsed.data.weights);
-    } catch (err: any) {
-      res.status(400).json({ error: { message: err?.message ?? 'Invalid custom weights' } });
+    const { reliability, speed, intelligence } = parsed.data.weights;
+    if (![reliability, speed, intelligence].every(v => Number.isFinite(v) && v >= 0) || reliability + speed + intelligence <= 0) {
+      res.status(400).json({ error: { message: 'Custom weights must be non-negative numbers and not all zero' } });
       return;
     }
+  }
+  if (parsed.data.decisionModel !== undefined) {
+    try {
+      // Preflight the decision settings before any other routing field is
+      // persisted; setDecisionRoutingSettings validates before writing.
+      setDecisionRoutingSettings({ model: parsed.data.decisionModel, minProbability: parsed.data.decisionMinProbability });
+    } catch (err: any) {
+      res.status(400).json({ error: { message: err?.message ?? 'Invalid decision routing settings' } });
+      return;
+    }
+  } else if (parsed.data.decisionMinProbability !== undefined) {
+    try {
+      setDecisionRoutingSettings({ minProbability: parsed.data.decisionMinProbability });
+    } catch (err: any) {
+      res.status(400).json({ error: { message: err?.message ?? 'Invalid decision routing settings' } });
+      return;
+    }
+  }
+  try {
+    if (parsed.data.peakHoursAdjust !== undefined || parsed.data.peakStartHour !== undefined
+      || parsed.data.peakEndHour !== undefined || parsed.data.peakTimezone !== undefined) {
+      setPeakHoursConfig({
+        enabled: parsed.data.peakHoursAdjust,
+        startHour: parsed.data.peakStartHour,
+        endHour: parsed.data.peakEndHour,
+        timezone: parsed.data.peakTimezone,
+      });
+    }
+  } catch (err: any) {
+    res.status(400).json({ error: { message: err?.message ?? 'Invalid peak-hours settings' } });
+    return;
+  }
+  // Persist the weights before flipping the strategy so the new mode reads the
+  // intended vector immediately. All values were validated above.
+  if (parsed.data.weights) {
+    setCustomWeights(parsed.data.weights);
   }
   if (parsed.data.strategy !== undefined) {
     setRoutingStrategy(parsed.data.strategy as RoutingStrategy);
@@ -127,18 +165,6 @@ fallbackRouter.put('/routing', (req: Request, res: Response) => {
   }
   if (parsed.data.cooldownCeilingMs !== undefined) {
     setCooldownCeilingMs(parsed.data.cooldownCeilingMs);
-  }
-  setDecisionRoutingSettings({ model: parsed.data.decisionModel, minProbability: parsed.data.decisionMinProbability });
-  try {
-    setPeakHoursConfig({
-      enabled: parsed.data.peakHoursAdjust,
-      startHour: parsed.data.peakStartHour,
-      endHour: parsed.data.peakEndHour,
-      timezone: parsed.data.peakTimezone,
-    });
-  } catch (err: any) {
-    res.status(400).json({ error: { message: err?.message ?? 'Invalid peak-hours settings' } });
-    return;
   }
   // `presets` is the raw preset table (unchanged); `weights` is what the router
   // will actually use right now, which differs from the preset while the

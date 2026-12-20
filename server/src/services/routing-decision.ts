@@ -63,18 +63,20 @@ export function getDecisionRoutingSettings(): DecisionRoutingSettings {
 }
 
 export function setDecisionRoutingSettings(patch: Partial<DecisionRoutingSettings>): void {
-  if (patch.model !== undefined) {
-    const model = patch.model.trim();
+  // Validate every supplied field before writing so a rejected field cannot
+  // leave the other half of the patch persisted.
+  const model = patch.model !== undefined ? patch.model.trim() : undefined;
+  if (model !== undefined) {
     if (!model) throw new Error('decision model must be a model id or "auto"');
     if (model === 'text-sentiment-analyzer') throw new Error('Nyckel is sentiment-only, not a routing model');
-    setSetting(DECISION_MODEL_KEY, model);
   }
   if (patch.minProbability !== undefined) {
     if (!Number.isFinite(patch.minProbability) || patch.minProbability < 0 || patch.minProbability > 1) {
       throw new Error('minProbability must be between 0 and 1');
     }
-    setSetting(MIN_PROBABILITY_KEY, String(patch.minProbability));
   }
+  if (model !== undefined) setSetting(DECISION_MODEL_KEY, model);
+  if (patch.minProbability !== undefined) setSetting(MIN_PROBABILITY_KEY, String(patch.minProbability));
 }
 
 export type DecisionPickSource = 'decision' | 'cache' | 'low_confidence' | 'timeout' | 'unavailable' | 'error';
