@@ -200,6 +200,21 @@ export class ScraperStateStore {
   }
 }
 
+/** Write the seed catalog atomically: temp file in the same directory then
+ *  rename, so a crash mid-write leaves either the old or the new complete
+ *  JSON (never a truncated file that would stop the feed booting). */
+export function writeSeedAtomic(seedPath: string, seed: SeedCatalog): void {
+  fs.mkdirSync(path.dirname(seedPath), { recursive: true });
+  const tmpPath = `${seedPath}.tmp-${process.pid}`;
+  try {
+    fs.writeFileSync(tmpPath, JSON.stringify(seed, null, 2) + '\n', 'utf8');
+    fs.renameSync(tmpPath, seedPath);
+  } catch (err) {
+    try { fs.unlinkSync(tmpPath); } catch { /* already renamed or never created */ }
+    throw err;
+  }
+}
+
 export function hashModelList(modelIds: string[]): string {
   const normalized = [...modelIds].sort().join('\n');
   return crypto.createHash('sha256').update(normalized).digest('hex');
