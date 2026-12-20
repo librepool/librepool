@@ -675,6 +675,7 @@ export default function PlaygroundPage() {
   const handleRenameConversation = (id: number, title: string) => {
     // Title only: a rename must not race the transcript of an in-flight answer
     // away, which is exactly what re-sending messages here would risk.
+    const previousTitle = titlesByIdRef.current.get(id)
     titlesByIdRef.current.set(id, title)
     updateConversation(id, { title })
       .then(saved => {
@@ -683,6 +684,10 @@ export default function PlaygroundPage() {
         refreshConversations()
       })
       .catch(err => {
+        // Roll back the optimistic map entry so a later transcript save does
+        // not persist a rename the server rejected (#303).
+        if (previousTitle === undefined) titlesByIdRef.current.delete(id)
+        else titlesByIdRef.current.set(id, previousTitle)
         console.error('[playground] could not rename the conversation', err)
         toast.error(t('playgroundSessions.renameFailed'))
       })

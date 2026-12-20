@@ -55,12 +55,19 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-async function mountWithRenamedConversation(puts: Array<Record<string, any>>, extraFetch?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>) {
+async function mountWithRenamedConversation(
+  puts: Array<Record<string, any>>,
+  extraFetch?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>,
+  rejectTitle?: string,
+) {
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
     if (init?.method === 'PUT' && url.endsWith('/api/conversations/1')) {
       const body = JSON.parse(String(init.body))
       puts.push(body)
+      if (rejectTitle !== undefined && body.title === rejectTitle) {
+        return Response.json({ error: { message: 'rename rejected' } }, { status: 500 })
+      }
       return Response.json({ ...conversation, title: body.title, messages: body.messages ?? conversation.messages })
     }
     if (url.endsWith('/api/conversations/1')) return Response.json(conversation)
@@ -119,4 +126,40 @@ it('keeps a renamed title when a streamed reply lands after New chat', async () 
   for (const body of puts) {
     expect(body.title).toBe('Renamed title')
   }
+})
+
+it('does not persist a failed rename on a later save', async () => {
+  const puts: Array<Record<string, any>> = []
+  const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+  const newChat = await mountWithRenamedConversation(puts, undefined, 'Rejected title')
+
+  const conversationButton = Array.from(container.querySelectorAll('button'))
+    .find(button => button.textContent?.trim() === 'Renamed title')!
+  await act(async () => {
+    conversationButton.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+  })
+  const renameInput = container.querySelector<HTMLInputElement>(
+    `input[aria-label="${en.playgroundSessions.renamePlaceholder}"]`,
+  )!
+  const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+  await act(async () => {
+    setValue.call(renameInput, 'Rejected title')
+    renameInput.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await act(async () => {
+    renameInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+  })
+
+  await vi.waitFor(() => expect(puts.some(body => body.title === 'Rejected title')).toBe(true))
+  await vi.waitFor(() => expect(errorSpy).toHaveBeenCalledWith(
+    '[playground] could not rename the conversation', expect.anything(),
+  ))
+  await act(async () => newChat.click())
+
+  await vi.waitFor(() => {
+    const flushPut = puts.find(body => body.messages)
+    expect(flushPut).toBeTruthy()
+  })
+  const flushPut = puts.find(body => body.messages)
+  expect(flushPut?.title).toBe('Renamed title')
 })
