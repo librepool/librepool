@@ -47,7 +47,7 @@ function keylessPlatforms(): Map<string, string> {
 /**
  * No-key platforms a catalog document serves. Counts enabled rows only, so a
  * platform the free tier has not reached yet (its rows are still inside the
- * 30-day window) is not in a free catalog at all.
+ * 15-day window) is not in a free catalog at all.
  */
 export function keylessPlatformsInCatalog(catalog: CatalogRows): string[] {
   const keyless = keylessPlatforms();
