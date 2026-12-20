@@ -1233,6 +1233,7 @@ function launchSync(force: boolean): Promise<SyncResult> {
     if (pending) {
       queuedForce = null;
       const follow = launchSync(true);
+      activeSync = follow;
       follow.then(pending.resolve, pending.reject);
     } else {
       activeSync = null;
