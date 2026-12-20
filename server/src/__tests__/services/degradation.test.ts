@@ -214,6 +214,20 @@ describe('degraded-mode state machine', () => {
     expect(updateDegradationState(1_000).state).toBe('normal');
   });
 
+  it('counts a custom endpoint with models but no enabled key as an unhealthy provider (#666 review)', () => {
+    seedKey('groq', { status: 'healthy' });
+    const disabledKey = seedKey('custom', { status: 'healthy', enabled: 0 });
+    getDb().prepare("UPDATE api_keys SET base_url = ? WHERE id = ?").run('http://127.0.0.1:9201/v1', disabledKey);
+    getDb().prepare(`
+      INSERT INTO models (platform, model_id, display_name, intelligence_rank, speed_rank, size_label,
+                          enabled, key_id, endpoint_scope, source)
+      VALUES ('custom', 'orphan-model', 'Orphan', 50, 50, 'Custom', 1, ?, ?, 'user')
+    `).run(disabledKey, 'http://127.0.0.1:9201/v1');
+
+    const snap = computeHealthSnapshot();
+    expect(snap).toEqual({ healthyProviders: 1, totalProviders: 2, ratio: 0.5 });
+  });
+
   it('normalizes endpoint_scope so trailing-slash variants group with their key (#666 review)', () => {
     const seedCustom = (keyBaseUrl: string, scope: string, enabledModel: boolean) => {
       const id = seedKey('custom', { status: 'healthy' });

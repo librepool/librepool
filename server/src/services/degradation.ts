@@ -193,10 +193,12 @@ export function computeHealthSnapshot(): HealthSnapshot {
       if (group.healthyKeys.length > 0) healthyProviders++;
       continue;
     }
-    // Key-level eligibility does not depend on the model row (provider caps,
-    // monthly budget): evaluate it once per key outside the models loop so
-    // an outage over many models x keys doesn't multiply persisted-counter
-    // queries. Model-specific scope/cooldown/limits stay in the inner loop.
+    // Key-level eligibility that does not depend on the model row (provider
+    // request/minute caps, monthly budget): evaluate it once per key outside
+    // the models loop so an outage over many models x keys doesn't multiply
+    // persisted-counter queries. Model-specific scope/cooldown/limits and the
+    // provider daily token window (its billed-token multiplier is per model)
+    // stay in the inner loop.
     const eligibleKeys: Array<{ id: number; platform: string; scope: ReturnType<typeof parseModelScope> }> = [];
     for (const key of group.healthyKeys) {
       if (!canUseProvider(key.platform, key.id, now)) continue;
@@ -225,7 +227,15 @@ export function computeHealthSnapshot(): HealthSnapshot {
     if (usable) healthyProviders++;
   }
 
-  const totalProviders = groups.size;
+  // Count custom endpoints that have model rows but no enabled key too: the
+  // endpoint still exists and must sit in the denominator as unhealthy, or the
+  // ratio would be inflated. Built-in catalog platforms without keys are left
+  // out, as before.
+  const providerIds = new Set<string>(groups.keys());
+  for (const id of modelsByProvider.keys()) {
+    if (id.startsWith('custom')) providerIds.add(id);
+  }
+  const totalProviders = providerIds.size;
   const ratio = totalProviders === 0 ? 1 : healthyProviders / totalProviders;
   const snapshot: HealthSnapshot = { healthyProviders, totalProviders, ratio };
   lastSnapshot = snapshot;
