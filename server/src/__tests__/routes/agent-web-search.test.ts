@@ -16,7 +16,7 @@ import { createApp } from '../../app.js';
 import { initDb, getDb, getUnifiedApiKey, setSetting } from '../../db/index.js';
 import { encrypt } from '../../lib/crypto.js';
 import { mintDashboardToken } from '../helpers/auth.js';
-import { encodeHitContent, filterHitsByDomain } from '../../lib/web-search-tool.js';
+import { encodeHitContent, filterHitsByDomain, invokeHandlerCaptured } from '../../lib/web-search-tool.js';
 import { maybeServeAnthropicWebSearch } from '../../lib/anthropic-web-search.js';
 import { maybeServeResponsesWebSearch } from '../../lib/responses-web-search.js';
 import { seedSearchEngines } from '../helpers/search-engines.js';
@@ -452,6 +452,78 @@ describe('agent web search served from the search pool', () => {
       await expect(pending).resolves.toBe(true);
       expect(handler).toHaveBeenCalledTimes(1);
       expect(runSearchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('aborts the captured handler when the outer response closes while it is pending', async () => {
+      const res = makeFakeRes();
+      let capture: any;
+      let closed = false;
+      let release!: () => void;
+      const gate = new Promise<void>(resolve => { release = resolve; });
+      const handler = vi.fn(async (_req: any, captured: any) => {
+        capture = captured;
+        captured.on('close', () => { closed = true; });
+        await gate;
+        captured.status(200).json({ ok: true });
+      });
+
+      const pending = invokeHandlerCaptured(handler, {} as any, res, {});
+      expect(capture.destroyed).toBe(false);
+      res.disconnect();
+      expect(capture.destroyed).toBe(true);
+      expect(closed).toBe(true);
+      release();
+      await expect(pending).resolves.toEqual({ status: 200, body: { ok: true }, headers: {} });
+    });
+
+    it('aborts the captured handler when the abort signal fires while it is pending', async () => {
+      const res = makeFakeRes();
+      const controller = new AbortController();
+      let capture: any;
+      let closed = false;
+      let release!: () => void;
+      const gate = new Promise<void>(resolve => { release = resolve; });
+      const handler = vi.fn(async (_req: any, captured: any) => {
+        capture = captured;
+        captured.on('close', () => { closed = true; });
+        await gate;
+        captured.status(200).json({ ok: true });
+      });
+
+      const pending = invokeHandlerCaptured(handler, {} as any, res, {}, controller.signal);
+      expect(capture.destroyed).toBe(false);
+      controller.abort();
+      expect(capture.destroyed).toBe(true);
+      expect(closed).toBe(true);
+      release();
+      await expect(pending).resolves.toEqual({ status: 200, body: { ok: true }, headers: {} });
+    });
+
+    it('aborts the captured handler immediately when the signal is already aborted', async () => {
+      const res = makeFakeRes();
+      const controller = new AbortController();
+      controller.abort();
+      let sawDestroyed: boolean | null = null;
+      const handler = vi.fn(async (_req: any, capture: any) => {
+        sawDestroyed = capture.destroyed;
+        capture.status(200).json({ ok: true });
+      });
+
+      await invokeHandlerCaptured(handler, {} as any, res, {}, controller.signal);
+      expect(sawDestroyed).toBe(true);
+    });
+
+    it('aborts the captured handler immediately when the outer response is already destroyed', async () => {
+      const res = makeFakeRes();
+      res.destroyed = true;
+      let sawDestroyed: boolean | null = null;
+      const handler = vi.fn(async (_req: any, capture: any) => {
+        sawDestroyed = capture.destroyed;
+        capture.status(200).json({ ok: true });
+      });
+
+      await invokeHandlerCaptured(handler, {} as any, res, {});
+      expect(sawDestroyed).toBe(true);
     });
   });
 
