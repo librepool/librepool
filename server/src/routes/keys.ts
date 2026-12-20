@@ -886,6 +886,11 @@ keysRouter.post('/', (req: Request, res: Response) => {
   }
 
   const { platform } = parsed.data;
+  if (platform === 'custom') {
+    // Custom endpoints need a base_url, which only the dedicated route records.
+    res.status(400).json({ error: { message: 'Use POST /api/keys/custom to add a custom endpoint key' } });
+    return;
+  }
   const label = parsed.data.label === undefined ? undefined : sanitizeLabel(parsed.data.label);
   const isKeyless = resolveProvider(platform)?.keyless === true;
   const rawKey = parsed.data.key?.trim() ?? '';
