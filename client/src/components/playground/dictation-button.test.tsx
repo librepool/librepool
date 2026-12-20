@@ -166,3 +166,28 @@ it('stops the stream and shows an error when recorder.start throws (#305)', asyn
   expect(toast.error).toHaveBeenCalled()
   expect(button.dataset.phase).toBe('idle')
 })
+
+
+it('does not call parent callbacks or transcribe when unmounted while recording (#305)', async () => {
+  const pending = deferred<ReturnType<typeof stream>>()
+  getUserMedia.mockReturnValue(pending.promise)
+  const { Recorder } = fakeRecorderClass()
+  vi.stubGlobal('MediaRecorder', Recorder)
+  const onStreamChange = vi.fn()
+  const onText = vi.fn()
+  const onPhaseChange = vi.fn()
+  const { button } = await mount({ onStreamChange, onText, onPhaseChange })
+
+  await act(async () => { button.click() })
+  const s = stream()
+  await act(async () => { pending.resolve(s); await pending.promise })
+  onStreamChange.mockClear()
+  const fetchSpy = vi.mocked(globalThis.fetch)
+  fetchSpy.mockClear()
+
+  act(() => root.unmount())
+  expect(s.track.stop).toHaveBeenCalled()
+  expect(onStreamChange).not.toHaveBeenCalled()
+  expect(fetchSpy).not.toHaveBeenCalled()
+  expect(onText).not.toHaveBeenCalled()
+})

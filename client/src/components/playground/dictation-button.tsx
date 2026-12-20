@@ -84,9 +84,10 @@ export function DictationButton({ onUnavailable, model, apiKey, disabled, onText
       chunksRef.current = []
       recorder.ondataavailable = e => { if (e.data.size > 0) chunksRef.current.push(e.data) }
       recorder.onstop = () => {
-        onStreamChange?.(null)
         stream?.getTracks().forEach(track => track.stop())
         if (streamRef.current === stream) streamRef.current = null
+        if (!mountedRef.current) return
+        onStreamChange?.(null)
         void transcribe(new Blob(chunksRef.current, { type: recorder.mimeType || mimeType || 'audio/webm' }))
       }
       recorder.start()
@@ -111,6 +112,7 @@ export function DictationButton({ onUnavailable, model, apiKey, disabled, onText
   }
 
   async function transcribe(blob: Blob) {
+    if (!mountedRef.current) return
     setPhase('transcribing')
     try {
       if (blob.size === 0) throw new Error('nothing was recorded')
@@ -127,11 +129,11 @@ export function DictationButton({ onUnavailable, model, apiKey, disabled, onText
         throw new Error(body?.error?.message || `HTTP ${res.status}`)
       }
       const data = await res.json() as { text?: string }
-      onText(data.text ?? '')
+      if (mountedRef.current) onText(data.text ?? '')
     } catch (err: unknown) {
-      toast.error(t('playground.dictationFailed', { reason: err instanceof Error ? err.message : String(err) }))
+      if (mountedRef.current) toast.error(t('playground.dictationFailed', { reason: err instanceof Error ? err.message : String(err) }))
     } finally {
-      setPhase('idle')
+      if (mountedRef.current) setPhase('idle')
     }
   }
 
