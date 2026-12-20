@@ -21,11 +21,17 @@ const LAST_RUN_SETTING = 'backup_last_run_day';
 const DEFAULT_AUTO_DUMP_RETENTION = 10;
 export const AUTO_DUMP_SOURCES: ReadonlySet<string> = new Set(['scheduled', 'pre-update']);
 
+// #340: upper bound so a typo'd value cannot keep auto dumps forever. 0 still
+// disables the prune.
+const MAX_AUTO_DUMP_RETENTION = 10_000;
+
 export function getAutoDumpRetention(): number {
   const raw = process.env.AUTO_BACKUP_DUMP_RETENTION;
   if (raw === undefined || raw.trim() === '') return DEFAULT_AUTO_DUMP_RETENTION;
   const parsed = Number(raw);
-  if (!Number.isInteger(parsed) || parsed < 0) return DEFAULT_AUTO_DUMP_RETENTION;
+  if (!Number.isInteger(parsed) || parsed < 0 || parsed > MAX_AUTO_DUMP_RETENTION) {
+    return DEFAULT_AUTO_DUMP_RETENTION;
+  }
   return parsed;
 }
 
