@@ -19,6 +19,7 @@ import { fitGeminiThinkingBudget } from '../lib/gemini-thinking.js';
 
 export { sanitizeForGemini } from '../lib/gemini-wire.js';
 
+const MAX_SSE_LINE_CHARS = 2_000_000;
 const API_BASE = 'https://generativelanguage.googleapis.com/v1beta';
 
 /**
@@ -821,8 +822,12 @@ export class GoogleProvider extends BaseProvider {
         buffer += decoder.decode(value, { stream: true });
         const lines = buffer.split('\n');
         buffer = lines.pop() ?? '';
+        // Cap retained tail and each line so a newline-less stream cannot grow
+        // the heap unboundedly (same 2M-char contract as the Puter adapter).
+        if (buffer.length > MAX_SSE_LINE_CHARS) throw new Error('Oversized Google stream frame');
 
         for (const line of lines) {
+          if (line.length > MAX_SSE_LINE_CHARS) throw new Error('Oversized Google stream frame');
           const trimmed = line.trim();
           // `data:` with or without the space, same as BaseProvider (#1087).
           if (!trimmed || !trimmed.startsWith('data:')) continue;
