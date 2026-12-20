@@ -25,6 +25,7 @@ import { copyText } from '@/lib/clipboard'
 import { toast } from '@/lib/toast'
 import { apiBaseUrl } from '@/components/api-usage'
 import { COMMAND_PALETTE_EVENT } from '@/components/command-palette-state'
+import { QueryError } from '@/components/query-error'
 import { useI18n } from '@/i18n'
 import type { FallbackEntry } from '@/lib/routing'
 import { useTheme } from '@/theme-context'
@@ -94,16 +95,22 @@ export function CommandPalette() {
   }, [show, hide])
 
   // Model index + unified key load lazily, only while the palette is open.
-  const { data: entries = [] } = useQuery<FallbackEntry[]>({
+  const {
+    data: entriesData, isError: entriesError, error: entriesErrorDetail,
+    refetch: refetchEntries, isFetching: entriesFetching,
+  } = useQuery<FallbackEntry[]>({
     queryKey: ['fallback'],
     queryFn: () => apiFetch('/api/fallback'),
     enabled: open,
   })
-  const { data: keyData } = useQuery<{ apiKey: string }>({
+  const {
+    data: keyData, isError: keyError, error: keyErrorDetail,
+  } = useQuery<{ apiKey: string }>({
     queryKey: ['unified-key'],
     queryFn: () => apiFetch('/api/settings/api-key'),
     enabled: open,
   })
+  const entries = entriesData ?? []
 
   const commands = useMemo<Command[]>(() => {
     const go = (to: string) => () => navigate(to)
@@ -140,7 +147,15 @@ export function CommandPalette() {
         keywords: 'copy api key unified token',
         icon: Copy,
         run: () => {
-          if (!keyData?.apiKey) return
+          if (!keyData?.apiKey) {
+            const message = keyError instanceof Error
+              ? keyError.message
+              : keyErrorDetail instanceof Error
+                ? keyErrorDetail.message
+                : t('common.error')
+            toast.error(message)
+            return
+          }
           void copyAndToast(keyData.apiKey, t('setup.copiedKey'), t('common.copyFailed'))
         },
       },
@@ -174,7 +189,7 @@ export function CommandPalette() {
       })
     }
     return [...pages, ...actions, ...models]
-  }, [entries, keyData, navigate, resolvedDark, setTheme, t])
+  }, [entries, keyData, keyError, keyErrorDetail, navigate, resolvedDark, setTheme, t])
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -251,6 +266,16 @@ export function CommandPalette() {
           <kbd className="rounded border px-1.5 py-0.5 text-[10px] text-muted-foreground">esc</kbd>
         </div>
         <div ref={listRef} id="command-palette-list" role="listbox" className="max-h-80 overflow-y-auto p-1.5">
+          {entriesError && entriesData === undefined && (
+            <div className="p-1.5">
+              <QueryError
+                compact
+                error={entriesErrorDetail}
+                onRetry={() => refetchEntries()}
+                retrying={entriesFetching}
+              />
+            </div>
+          )}
           {filtered.length === 0 && (
             <p className="px-3 py-8 text-center text-sm text-muted-foreground">{t('palette.empty')}</p>
           )}
