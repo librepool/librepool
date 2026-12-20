@@ -410,7 +410,7 @@ analyticsRouter.get('/by-platform', (req: Request, res: Response) => {
       AVG(r.latency_ms) as avg_latency_ms,
       AVG(r.ttfb_ms) as avg_ttfb_ms,
       SUM(CASE WHEN r.status = 'error' THEN 1 ELSE 0 END) as error_count,
-      AVG(CASE WHEN r.output_tokens > 0 AND r.latency_ms > 0
+      AVG(CASE WHEN r.status = 'success' AND r.output_tokens > 0 AND r.latency_ms > 0
         THEN r.output_tokens / (r.latency_ms / 1000.0) ELSE NULL END) as avg_tokens_per_second,
       SUM(r.input_tokens) as total_input_tokens,
       SUM(r.output_tokens) as total_output_tokens
