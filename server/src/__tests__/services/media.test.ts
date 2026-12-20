@@ -588,6 +588,35 @@ describe('media service', () => {
       });
     });
 
+    it('retries a sibling key for the same video model after an upstream 429 (#637)', async () => {
+      addMedia('pollinations', 'nova-reel', 'video');
+      addKey('pollinations', 'sk_pollinations_one');
+      addKey('pollinations', 'sk_pollinations_two');
+      const seenAuth: string[] = [];
+      const fetchMock = vi.fn(async (_url: unknown, init?: RequestInit) => {
+        const auth = new Headers(init?.headers).get('authorization') ?? '';
+        seenAuth.push(auth);
+        if (seenAuth.length === 1) return new Response('slow down', { status: 429, headers: { 'Retry-After': '60' } });
+        return new Response(Buffer.from('MP4DATA'), { status: 200, headers: { 'content-type': 'video/mp4' } });
+      });
+      globalThis.fetch = fetchMock as any;
+
+      try {
+        const result = await runVideoGeneration('nova-reel', { prompt: 'sunrise' });
+        expect(result.video.toString()).toBe('MP4DATA');
+        expect(seenAuth).toHaveLength(2);
+        expect(seenAuth[0]).not.toBe(seenAuth[1]);
+        expect(seenAuth.every(h => h.startsWith('Bearer sk_pollinations_'))).toBe(true);
+        // The rate-limited key is benched so the next request skips it.
+        const cooled = getDb().prepare(
+          "SELECT COUNT(*) AS n FROM rate_limit_cooldowns WHERE platform = 'pollinations' AND model_id = 'nova-reel'",
+        ).get() as { n: number };
+        expect(cooled.n).toBe(1);
+      } finally {
+        clearAllCooldowns();
+      }
+    });
+
     it('preserves the upstream Retry-After in the key cooldown on 429 (#560)', async () => {
       addMedia('pollinations', 'nova-reel', 'video');
       addKey('pollinations', 'sk_pollinations_test');
