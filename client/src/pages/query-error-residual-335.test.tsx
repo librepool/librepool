@@ -312,6 +312,37 @@ describe('CommandPalette query error (#335)', () => {
 })
 
 describe('CommandPalette copy-key states (#335)', () => {
+  it('keeps the empty state after a failed refetch when stale data is still shown', async () => {
+    let failing = false
+    apiFetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/fallback') {
+        if (failing) throw new Error('refetch down')
+        return []
+      }
+      if (url === '/api/settings/api-key') return {}
+      return {}
+    })
+    await mount(<CommandPalette />)
+    await act(async () => { window.dispatchEvent(new Event(COMMAND_PALETTE_EVENT)) })
+    await flush()
+
+    failing = true
+    await act(async () => { await queryClient.refetchQueries({ queryKey: ['fallback'] }) })
+    await flush()
+    const dialog = document.body.querySelector('[role="dialog"]')!
+    // Stale data is still shown, so there is no error banner...
+    expect(dialog.querySelector('[role="alert"]')).toBeNull()
+    const input = dialog.querySelector('input')!
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!
+      setter.call(input, 'zzzz-no-match')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await flush()
+    // ...and a no-match filter still gets the empty-state message, not a blank list.
+    expect(dialog.textContent).toContain('No results')
+  })
+
   it('stays silent when no key is configured or the key read is still pending', async () => {
     let hang = true
     apiFetchMock.mockImplementation(async (url: string) => {
