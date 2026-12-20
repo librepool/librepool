@@ -39,13 +39,22 @@ test('passage runs 0 to 1 while a block crosses the screen', () => {
   assert.equal(passage(3000, 500, 1000), 0);
 });
 
-test('numbers on the page match the README', () => {
+test('numbers on the page match the README and the provider registry', () => {
   const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
-  const page = readFileSync(new URL('index.html', site), 'utf8').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ');
-  for (const claim of ['108 models', '15 providers', '129 providers']) {
+  const rawPage = readFileSync(new URL('index.html', site), 'utf8');
+  const page = rawPage.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ');
+  // Source of truth for the provider count: every registered adapter in the
+  // server registry. Adding a provider without updating the docs fails here.
+  const registry = readFileSync(new URL('../server/src/providers/index.ts', import.meta.url), 'utf8');
+  const providerCount = [...registry.matchAll(/\bregister\(new\b/g)].length;
+  assert.ok(providerCount > 0, 'found registered providers');
+  const claims = ['108 models', '15 providers', `${providerCount} providers`];
+  for (const claim of claims) {
     assert.ok(readme.includes(claim), `README: ${claim}`);
     assert.ok(page.includes(claim), `page: ${claim}`);
   }
+  assert.ok(readme.includes(`adapters for ${providerCount}`), `README adapters: ${providerCount}`);
+  assert.ok(rawPage.includes(`data-count="${providerCount}"`), `page data-count: ${providerCount}`);
 });
 
 test('every local image exists and stays under 400 KB', () => {
