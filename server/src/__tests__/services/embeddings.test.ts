@@ -73,6 +73,51 @@ describe('embeddings service', () => {
     }
   });
 
+  it('benches custom embedding keys for 401/403/402/429 and skips them on the next request (#268)', async () => {
+    const db = getDb();
+    const keyId = addCustomKey('https://embeddings.example/v1', 'first-key');
+    getDb().prepare(`INSERT INTO embedding_models (family, platform, model_id, display_name, dimensions, priority, enabled, quota_label, key_id)
+      VALUES ('bench-embed', 'custom', 'bench-embed', 'Bench', 2, 1, 1, '', ?)`).run(keyId);
+
+    for (const [status, duration, source] of [
+      [401, 60 * 60_000, 'heuristic'],
+      [403, 60 * 60_000, 'heuristic'],
+      [402, 12 * 60 * 60_000, 'credit'],
+      [429, 60_000, 'heuristic'],
+    ] as const) {
+      clearCooldownsForKey(keyId);
+      db.prepare('DELETE FROM rate_limit_cooldowns').run();
+      mockFetch(async () => new Response('fail', { status }));
+      await expect(runEmbeddings('bench-embed', ['hello'])).rejects.toBeTruthy();
+      expect(isOnCooldown('custom', 'bench-embed', keyId), String(status)).toBe(true);
+      const row = db.prepare(`SELECT expires_at_ms, set_at_ms, source FROM rate_limit_cooldowns
+        WHERE platform = 'custom' AND model_id = 'bench-embed' AND key_id = ?`).get(keyId) as any;
+      expect(row, String(status)).toBeDefined();
+      expect(row.source, String(status)).toBe(source);
+      expect(row.expires_at_ms - row.set_at_ms, String(status)).toBe(duration);
+    }
+
+    // With a healthy sibling endpoint behind it, the benched key is skipped on
+    // the next request and only the sibling is called.
+    clearCooldownsForKey(keyId);
+    db.prepare('DELETE FROM rate_limit_cooldowns').run();
+    const keyB = addCustomKey('https://embeddings-b.example/v1', 'second-key');
+    db.prepare(`INSERT INTO embedding_models (family, platform, model_id, display_name, dimensions, priority, enabled, quota_label, key_id)
+      VALUES ('bench-embed', 'custom', 'bench-embed-b', 'Bench B', 2, 2, 1, '', ?)`).run(keyB);
+    const calls: string[] = [];
+    mockFetch(async (url) => {
+      calls.push(String(url));
+      if (String(url).includes('embeddings.example')) return new Response('unauthorized', { status: 401 });
+      return okEmbeddingResponse(2);
+    });
+    await expect(runEmbeddings('bench-embed', ['hello'])).resolves.toMatchObject({ dimensions: 2 });
+    expect(calls.filter(u => u.includes('embeddings.example'))).toHaveLength(1);
+    expect(calls.filter(u => u.includes('embeddings-b.example'))).toHaveLength(1);
+    await expect(runEmbeddings('bench-embed', ['hello'])).resolves.toMatchObject({ dimensions: 2 });
+    expect(calls.filter(u => u.includes('embeddings.example'))).toHaveLength(1);
+    expect(calls.filter(u => u.includes('embeddings-b.example'))).toHaveLength(2);
+  });
+
   it('routes JamAI embeddings with project-scoped auth, native payload and fixed vectors', async () => {
     addKey('jamai', 'proj_example:jamai_pat_testsecret');
     getDb().prepare(`INSERT INTO embedding_models (family, platform, model_id, display_name, dimensions, priority, enabled, quota_label)
