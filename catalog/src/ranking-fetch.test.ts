@@ -1071,3 +1071,48 @@ test('nextSeedVersion: future-dated / nonstandard current versions still strictl
     assert.ok(v > cur, `${cur} -> ${v}`);
   }
 });
+
+// T46 / #84: an upstream that always reports has_more: true must not keep the
+// AA pagination loop fetching forever; the absolute page cap stops it with a
+// partial result.
+test('AA client: caps pagination when upstream always reports has_more true (#84)', async () => {
+  const dir = tmpDir();
+  const urls: string[] = [];
+  const fetchFn: FetchFn = (async (url: string) => {
+    urls.push(url);
+    return stubResponse(200, {
+      intelligence_index_version: 5,
+      pagination: { page: Number(url.at(-1)), has_more: true },
+      data: [AA_FIXTURE.data[0]],
+    });
+  }) as FetchFn;
+  const budgetPath = path.join(dir, 'b.json');
+  const r = await fetchAa('k', TEST_MAP, {
+    fetchFn, budgetPath, cachePath: path.join(dir, 'c.json'), nowMs: NOW_MS,
+  });
+  assert.equal(urls.length, 50);
+  assert.equal(r.rawCount, 50);
+  assert.equal(r.partial, true);
+  assert.ok(urls[0].endsWith('page=1'));
+  assert.ok(urls[49].endsWith('page=50'));
+});
+
+test('AA client: a normal three-page payload fetches three pages and is not partial (#84)', async () => {
+  const dir = tmpDir();
+  const urls: string[] = [];
+  const fetchFn: FetchFn = (async (url: string) => {
+    urls.push(url);
+    const page = Number(url.at(-1));
+    return stubResponse(200, {
+      intelligence_index_version: 5,
+      pagination: { page, total_pages: 3, has_more: page < 3 },
+      data: [AA_FIXTURE.data[page - 1]],
+    });
+  }) as FetchFn;
+  const r = await fetchAa('k', TEST_MAP, {
+    fetchFn, budgetPath: path.join(dir, 'b.json'), cachePath: path.join(dir, 'c.json'), nowMs: NOW_MS,
+  });
+  assert.equal(urls.length, 3);
+  assert.equal(r.rawCount, 3);
+  assert.equal(r.partial, false);
+});
