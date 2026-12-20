@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { apiFetch, getToken } from '@/lib/api'
 import { toast } from '@/lib/toast'
@@ -156,6 +156,12 @@ function BackupsPanel() {
   const total = list?.total ?? 0
   const totalPages = Math.max(1, Math.ceil(total / pageSize))
 
+  // The list can shrink under us (delete, restore, pruning auto-dumps). Never
+  // stay on a page past the new last page: refetch the last valid page instead.
+  useEffect(() => {
+    if (list && page > totalPages) setPage(totalPages)
+  }, [list, page, totalPages])
+
   return (
     <div className="mt-5 space-y-6 border-t pt-5">
       {/* What a dump does and does not carry: the one thing an operator must
@@ -268,22 +274,22 @@ function BackupsPanel() {
                 </li>
               ))}
             </ul>
-            {totalPages > 1 && (
-              <div className="flex items-center justify-between gap-3">
-                <Button variant="ghost" size="xs" disabled={page <= 1} onClick={() => setPage(p => p - 1)}>
-                  {t('backups.prevPage')}
-                </Button>
-                <span className="text-[11px] text-muted-foreground">{page} / {totalPages}</span>
-                <Button variant="ghost" size="xs" disabled={page >= totalPages} onClick={() => setPage(p => p + 1)}>
-                  {t('backups.nextPage')}
-                </Button>
-              </div>
-            )}
           </>
         ) : (
           <p className="rounded-2xl border border-dashed px-3 py-6 text-center text-xs text-muted-foreground">
             {t('backups.empty')}
           </p>
+        )}
+        {list && total > 0 && (totalPages > 1 || page > 1) && (
+          <div className="flex items-center justify-between gap-3">
+            <Button variant="ghost" size="xs" disabled={page <= 1} onClick={() => setPage(p => p - 1)}>
+              {t('backups.prevPage')}
+            </Button>
+            <span className="text-[11px] text-muted-foreground">{page} / {Math.max(page, totalPages)}</span>
+            <Button variant="ghost" size="xs" disabled={page >= totalPages} onClick={() => setPage(p => p + 1)}>
+              {t('backups.nextPage')}
+            </Button>
+          </div>
         )}
       </div>
 
