@@ -85,8 +85,8 @@ export function DictationButton({ onUnavailable, model, apiKey, disabled, onText
       chunksRef.current = []
       recorder.ondataavailable = e => { if (e.data.size > 0) chunksRef.current.push(e.data) }
       recorder.onstop = () => {
-        stream?.getTracks().forEach(track => track.stop())
-        if (streamRef.current === stream) streamRef.current = null
+        recorder.stream.getTracks().forEach(track => track.stop())
+        if (streamRef.current === recorder.stream) streamRef.current = null
         if (!mountedRef.current) return
         onStreamChange?.(null)
         void transcribe(new Blob(chunksRef.current, { type: recorder.mimeType || mimeType || 'audio/webm' }))
