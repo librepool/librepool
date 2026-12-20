@@ -20,9 +20,10 @@ describe('endpoint scope (#651)', () => {
       .toMatch(/^https-relay-a\.example\.com-v1-[0-9a-f]{10}$/);
     expect(endpointHandle('http://127.0.0.1:11434/v1'))
       .toMatch(/^http-127\.0\.0\.1-11434-v1-[0-9a-f]{10}$/);
-    // Idempotent, which is what lets a handle and the raw URL both resolve.
-    expect(endpointHandle(endpointHandle('https://relay-a.example.com/v1')))
-      .toBe(endpointHandle('https://relay-a.example.com/v1'));
+    // A raw URL-ish string that merely looks like a handle is still hashed,
+    // not returned verbatim.
+    expect(endpointHandle('relay-0123456789')).toMatch(/-[0-9a-f]{10}$/);
+    expect(endpointHandle('relay-0123456789')).not.toBe('relay-0123456789');
     // Different endpoints never collapse onto one handle.
     expect(endpointHandle('https://relay-a.example.com/v1'))
       .not.toBe(endpointHandle('https://relay-b.example.com/v1'));
@@ -62,5 +63,8 @@ describe('endpoint scope (#651)', () => {
     expect(endpointRefMatches('http://relay-a.example.com/v1', scope)).toBe(false);
     expect(endpointRefMatches('', scope)).toBe(false);
     expect(endpointRefMatches('anything', '')).toBe(false);
+    // A ref that only looks like a handle (not the endpoint's actual handle)
+    // does not resolve.
+    expect(endpointRefMatches('relay-a.example.com-v1-0123456789', scope)).toBe(false);
   });
 });

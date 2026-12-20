@@ -54,23 +54,19 @@ function slugifyReadable(raw: string): string {
   return slug || 'endpoint';
 }
 
-const ENDPOINT_HANDLE_RE = /^[a-z0-9][a-z0-9.-]*-[0-9a-f]{10}$/;
-
 /**
  * A short, typable handle for a scope, used only for naming. The readable part
  * keeps the scheme + host/path, and a short hash of the exact normalized URL
  * makes distinct endpoints collision-resistant even when their slugified forms
  * coincide (http vs https, `a-b` vs `a--b`, trailing punctuation, etc.).
  * Derived purely from the scope, so it is stable — adding or removing OTHER
- * endpoints never renames an existing one — and idempotent so a handle matches
- * itself.
+ * endpoints never renames an existing one.
  *
  *   https://relay-a.example.com/v1  →  https-relay-a.example.com-v1-<hash>
  *   http://127.0.0.1:11434/v1       →  http-127.0.0.1-11434-v1-<hash>
  */
 export function endpointHandle(scope: string): string {
   const raw = scope.trim();
-  if (ENDPOINT_HANDLE_RE.test(raw)) return raw;
   const normalized = normalizeBaseUrl(raw);
   const hash = createHash('sha256').update(normalized).digest('hex').slice(0, 10);
   const schemeMatch = normalized.match(/^([a-z][a-z0-9+.-]*):\/\//i);
@@ -120,11 +116,15 @@ export function qualifiedModelMemberId(
 export function endpointRefMatches(requested: string, endpointScope: string): boolean {
   const ref = requested.trim();
   if (!ref || !endpointScope) return false;
-  // Compare the exact normalized URL first so an unambiguous raw URL never
-  // depends on slug/hash equality; then compare handles, which are themselves
-  // collision-resistant and idempotent.
-  if (normalizeBaseUrl(ref) === normalizeBaseUrl(endpointScope)) return true;
-  return endpointHandle(ref) === endpointHandle(endpointScope);
+  // Compare the exact normalized URL first, but only for refs that actually
+  // look like URLs (contain a scheme): group labels are also compared against
+  // endpoint references, and a label that happens to equal the scope string
+  // must not win over the documented endpoint-handle precedence. Then compare
+  // against the scope's handle directly — no syntactic "looks like a handle"
+  // shortcut, so a raw URL that happens to resemble one can never be mistaken
+  // for a produced handle.
+  if (ref.includes('://') && normalizeBaseUrl(ref) === normalizeBaseUrl(endpointScope)) return true;
+  return ref === endpointHandle(endpointScope);
 }
 
 /**
