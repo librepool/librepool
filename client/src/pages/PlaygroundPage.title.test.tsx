@@ -60,6 +60,8 @@ async function mountWithRenamedConversation(
   extraFetch?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>,
   rejectTitle?: string | readonly string[],
   holdRejectedRename?: Promise<void>,
+  holdSuccessTitle?: string,
+  holdSuccessGate?: Promise<void>,
 ) {
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
@@ -72,6 +74,9 @@ async function mountWithRenamedConversation(
       if (rejectedTitles.includes(body.title)) {
         if (holdRejectedRename) await holdRejectedRename
         return Response.json({ error: { message: 'rename rejected' } }, { status: 500 })
+      }
+      if (holdSuccessTitle !== undefined && body.title === holdSuccessTitle && holdSuccessGate) {
+        await holdSuccessGate
       }
       return Response.json({ ...conversation, title: body.title, messages: body.messages ?? conversation.messages })
     }
@@ -291,4 +296,52 @@ it('rolls overlapping failed renames back to the last server-confirmed title', a
   await act(async () => newChat.click())
   await vi.waitFor(() => expect(puts.some(body => body.messages)).toBe(true))
   expect(puts.find(body => body.messages)?.title).toBe('Renamed title')
+})
+
+it('records a superseded rename success so a later failed rename rolls back to it', async () => {
+  const puts: Array<Record<string, any>> = []
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  let releaseSuccess!: () => void
+  let releaseFailure!: () => void
+  const successGate = new Promise<void>(resolve => { releaseSuccess = resolve })
+  const failureGate = new Promise<void>(resolve => { releaseFailure = resolve })
+  const newChat = await mountWithRenamedConversation(
+    puts, undefined, 'Second title', failureGate, 'First title', successGate,
+  )
+
+  const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+  const startRename = async (title: string) => {
+    const row = Array.from(container.querySelectorAll('button'))
+      .find(button => button.textContent?.trim() === 'Renamed title')!
+    await act(async () => {
+      row.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+    })
+    const input = container.querySelector<HTMLInputElement>(
+      `input[aria-label="${en.playgroundSessions.renamePlaceholder}"]`,
+    )!
+    await act(async () => {
+      setValue.call(input, title)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    })
+  }
+
+  // The older rename is held and will succeed; the newer rename is also held
+  // and will fail. The older success lands while the newer rename is pending,
+  // so it is superseded but still the server-confirmed title.
+  await startRename('First title')
+  await vi.waitFor(() => expect(puts.some(body => body.title === 'First title')).toBe(true))
+  await startRename('Second title')
+  await vi.waitFor(() => expect(puts.some(body => body.title === 'Second title')).toBe(true))
+
+  releaseSuccess()
+  await act(async () => new Promise(resolve => setTimeout(resolve, 25)))
+  releaseFailure()
+  await act(async () => new Promise(resolve => setTimeout(resolve, 25)))
+
+  await act(async () => newChat.click())
+  await vi.waitFor(() => expect(puts.some(body => body.messages)).toBe(true))
+  expect(puts.find(body => body.messages)?.title).toBe('First title')
 })

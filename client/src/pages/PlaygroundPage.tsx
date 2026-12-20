@@ -689,17 +689,22 @@ export default function PlaygroundPage() {
   const handleRenameConversation = (id: number, title: string) => {
     // Title only: a rename must not race the transcript of an in-flight answer
     // away, which is exactly what re-sending messages here would risk.
-    // Roll back to the last server-confirmed title, not whatever an earlier
-    // overlapping rename optimistically wrote into the map.
-    const previousTitle = confirmedTitlesByIdRef.current.get(id)
     titlesByIdRef.current.set(id, title)
     const renamePromise: Promise<void> = updateConversation(id, { title })
       .then(saved => {
-        // A newer rename owns the title map now; a late success must not
-        // resurrect this superseded title (#303).
-        if (renamePromisesRef.current.get(id) !== renamePromise) return
-        titlesByIdRef.current.set(id, saved.title)
+        // The server confirmed this title even if a newer rename superseded
+        // it: remember it so a later failed rename rolls back to THIS, not to
+        // the title from before the successful PUT (#303).
         confirmedTitlesByIdRef.current.set(id, saved.title)
+        const pending = renamePromisesRef.current.get(id)
+        if (pending !== undefined && pending !== renamePromise) {
+          // A newer rename still owns the optimistic map entry; do not
+          // resurrect this superseded title before that one settles (#303).
+          return
+        }
+        // Current rename, or a superseded success that landed after the newer
+        // rename already failed/cleared: repair the tracked title.
+        titlesByIdRef.current.set(id, saved.title)
         if (conversationIdRef.current === id) titleRef.current = saved.title
         refreshConversations()
       })
@@ -707,10 +712,12 @@ export default function PlaygroundPage() {
         // Roll back only if no newer rename superseded this one; otherwise a
         // late failure would revert the newer optimistic/saved title (#303).
         if (renamePromisesRef.current.get(id) !== renamePromise) return
-        // Roll back the optimistic map entry so a transcript save does not
-        // persist a rename the server rejected (#303).
-        if (previousTitle === undefined) titlesByIdRef.current.delete(id)
-        else titlesByIdRef.current.set(id, previousTitle)
+        // Roll back to the live server-confirmed title (a superseded older
+        // rename may have succeeded while this one was pending), not a
+        // snapshot taken when this rename started (#303).
+        const confirmedTitle = confirmedTitlesByIdRef.current.get(id)
+        if (confirmedTitle === undefined) titlesByIdRef.current.delete(id)
+        else titlesByIdRef.current.set(id, confirmedTitle)
         console.error('[playground] could not rename the conversation', err)
         toast.error(t('playgroundSessions.renameFailed'))
       })
