@@ -524,6 +524,21 @@ describe('Analytics API', () => {
     });
   });
 
+  it('includes the boundary hour bucket in /timeline like /summary (#308)', async () => {
+    vi.setSystemTime(new Date('2026-05-29T12:37:00.000Z'));
+    // Inside the 24h window and inside the boundary hour bucket, before the
+    // unfloored cutoff of 2026-05-28 12:37:00.
+    insertRequest('2026-05-28 12:30:00');
+
+    const timeline = await request(app, '/api/analytics/timeline?range=24h&interval=hour');
+    const summary = await request(app, '/api/analytics/summary?range=24h');
+    expect(timeline.status).toBe(200);
+    expect(summary.status).toBe(200);
+    const timelineTotal = timeline.body.reduce((sum: number, b: any) => sum + b.requests, 0);
+    expect(timelineTotal).toBe(summary.body.totalRequests);
+    expect(timelineTotal).toBe(1);
+  });
+
   describe('90d range', () => {
     it('accepts range=90d across the analytics endpoints', async () => {
       insertRequest('2026-02-01 12:00:00'); // ~117 days ago — outside 90d
