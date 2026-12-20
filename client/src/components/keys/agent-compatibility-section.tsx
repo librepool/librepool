@@ -7,6 +7,7 @@ import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { CopyButton } from '@/components/copy-button'
+import { QueryError } from '@/components/query-error'
 
 type GeminiFamily = 'default' | 'pro' | 'flash' | 'flashLite'
 type GeminiMap = Record<GeminiFamily, string>
@@ -45,26 +46,47 @@ export function AgentCompatibilitySection() {
   const queryClient = useQueryClient()
   const [tokenLabel, setTokenLabel] = useState('')
   const [newToken, setNewToken] = useState<string | null>(null)
-  const { data: mapData } = useQuery<{ map: GeminiMap }>({
+  const {
+    data: mapData, isError: mapError, error: mapErrorDetail,
+    refetch: refetchMap, isFetching: mapFetching,
+  } = useQuery<{ map: GeminiMap }>({
     queryKey: ['gemini-map'],
     queryFn: () => apiFetch('/api/settings/gemini-map'),
   })
-  const { data: compatibility } = useQuery<Compatibility>({
+  const {
+    data: compatibility, isError: compatibilityError, error: compatibilityErrorDetail,
+    refetch: refetchCompatibility, isFetching: compatibilityFetching,
+  } = useQuery<Compatibility>({
     queryKey: ['agent-compatibility'],
     queryFn: () => apiFetch('/api/settings/agent-compatibility'),
   })
-  const { data: mcp } = useQuery<{ enabled: boolean }>({
+  const {
+    data: mcp, isError: mcpError, error: mcpErrorDetail,
+    refetch: refetchMcp, isFetching: mcpFetching,
+  } = useQuery<{ enabled: boolean }>({
     queryKey: ['enable-mcp'],
     queryFn: () => apiFetch('/api/settings/enable-mcp'),
   })
-  const { data: models = [] } = useQuery<MappableModel[]>({
+  const {
+    data: modelsData, isError: modelsError, error: modelsErrorDetail,
+    refetch: refetchModels, isFetching: modelsFetching,
+  } = useQuery<MappableModel[]>({
     queryKey: ['fallback'],
     queryFn: () => apiFetch('/api/fallback'),
   })
-  const { data: tokenData } = useQuery<{ tokens: UrlToken[] }>({
+  const {
+    data: tokenData, isError: tokensError, error: tokensErrorDetail,
+    refetch: refetchTokens, isFetching: tokensFetching,
+  } = useQuery<{ tokens: UrlToken[] }>({
     queryKey: ['url-tokens'],
     queryFn: () => apiFetch('/api/settings/url-tokens'),
   })
+  const models = modelsData ?? []
+  const mapUnavailable = (mapError && mapData === undefined)
+    || (modelsError && modelsData === undefined)
+  const compatibilityUnavailable = (compatibilityError && compatibility === undefined)
+    || (mcpError && mcp === undefined)
+  const tokensUnavailable = tokensError && tokenData === undefined
   const [mapDraft, setMapDraft] = useState<GeminiMap | null>(null)
   const displayedMap = mapDraft ?? mapData?.map ?? null
 
@@ -131,76 +153,99 @@ export function AgentCompatibilitySection() {
             {t('common.save')}
           </Button>
         </div>
-        <div className="space-y-2">
-          {families.map(family => (
-            <div key={family.key} className="flex items-center gap-3">
-              <span className="w-40 shrink-0 text-xs font-medium">{t(family.labelKey)}</span>
-              <Select
-                value={displayedMap?.[family.key] ?? 'auto'}
-                onValueChange={value => setMapDraft(current =>
-                  ({ ...(current ?? displayedMap ?? {
-                    default: 'auto',
-                    pro: 'auto',
-                    flash: 'auto',
-                    flashLite: 'auto',
-                  }), [family.key]: value }))}
-              >
-                <SelectTrigger className="w-[320px] max-w-full"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="auto">{t('keys.anthropicAuto')}</SelectItem>
-                  {options.map(model => (
-                    <SelectItem key={model.modelId} value={model.modelId}>{model.displayName}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          ))}
-        </div>
+        {mapUnavailable ? (
+          <QueryError
+            compact
+            error={mapError && mapData === undefined ? mapErrorDetail : modelsErrorDetail}
+            onRetry={() => Promise.all([refetchMap(), refetchModels()])}
+            retrying={mapFetching || modelsFetching}
+          />
+        ) : !mapData || !modelsData ? (
+          <p className="text-xs text-muted-foreground">{t('common.loading')}</p>
+        ) : (
+          <div className="space-y-2">
+            {families.map(family => (
+              <div key={family.key} className="flex items-center gap-3">
+                <span className="w-40 shrink-0 text-xs font-medium">{t(family.labelKey)}</span>
+                <Select
+                  value={displayedMap?.[family.key] ?? 'auto'}
+                  onValueChange={value => setMapDraft(current =>
+                    ({ ...(current ?? displayedMap ?? {
+                      default: 'auto',
+                      pro: 'auto',
+                      flash: 'auto',
+                      flashLite: 'auto',
+                    }), [family.key]: value }))}
+                >
+                  <SelectTrigger className="w-[320px] max-w-full"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="auto">{t('keys.anthropicAuto')}</SelectItem>
+                    {options.map(model => (
+                      <SelectItem key={model.modelId} value={model.modelId}>{model.displayName}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            ))}
+          </div>
+        )}
       </section>
 
       <section className="rounded-3xl border bg-card p-5">
         <h2 className="text-sm font-medium">{t('keys.compatibilityTitle')}</h2>
         <p className="mt-0.5 mb-4 max-w-prose text-xs text-muted-foreground">{t('keys.compatibilityDesc')}</p>
-        <div className="space-y-4">
-          <div className="flex items-center justify-between gap-4">
-            <div>
-              <p className="text-xs font-medium">{t('keys.ollamaMode')}</p>
-              <p className="text-xs text-muted-foreground">{t('keys.ollamaModeHint')}</p>
+        {compatibilityUnavailable ? (
+          <QueryError
+            compact
+            error={compatibilityError && compatibility === undefined
+              ? compatibilityErrorDetail : mcpErrorDetail}
+            onRetry={() => Promise.all([refetchCompatibility(), refetchMcp()])}
+            retrying={compatibilityFetching || mcpFetching}
+          />
+        ) : !compatibility || !mcp ? (
+          <p className="text-xs text-muted-foreground">{t('common.loading')}</p>
+        ) : (
+          <div className="space-y-4">
+            <div className="flex items-center justify-between gap-4">
+              <div>
+                <p className="text-xs font-medium">{t('keys.ollamaMode')}</p>
+                <p className="text-xs text-muted-foreground">{t('keys.ollamaModeHint')}</p>
+              </div>
+              <Select
+                value={compatibility.ollamaEmulation}
+                onValueChange={value => saveCompatibility.mutate({ ollamaEmulation: value as OllamaMode })}
+              >
+                <SelectTrigger className="w-44"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="off">{t('keys.ollamaOff')}</SelectItem>
+                  <SelectItem value="open-loopback">{t('keys.ollamaLoopback')}</SelectItem>
+                  <SelectItem value="key-required">{t('keys.ollamaKeyRequired')}</SelectItem>
+                </SelectContent>
+              </Select>
             </div>
-            <Select
-              value={compatibility?.ollamaEmulation ?? 'off'}
-              onValueChange={value => saveCompatibility.mutate({ ollamaEmulation: value as OllamaMode })}
-            >
-              <SelectTrigger className="w-44"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="off">{t('keys.ollamaOff')}</SelectItem>
-                <SelectItem value="open-loopback">{t('keys.ollamaLoopback')}</SelectItem>
-                <SelectItem value="key-required">{t('keys.ollamaKeyRequired')}</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="flex items-center justify-between gap-4">
-            <div>
-              <p className="text-xs font-medium">{t('keys.claudeAliases')}</p>
-              <p className="text-xs text-muted-foreground">{t('keys.claudeAliasesHint')}</p>
+            <div className="flex items-center justify-between gap-4">
+              <div>
+                <p className="text-xs font-medium">{t('keys.claudeAliases')}</p>
+                <p className="text-xs text-muted-foreground">{t('keys.claudeAliasesHint')}</p>
+              </div>
+              <Switch
+                checked={compatibility.exposeClaudeDiscoveryAliases}
+                onCheckedChange={checked =>
+                  saveCompatibility.mutate({ exposeClaudeDiscoveryAliases: checked })}
+              />
             </div>
-            <Switch
-              checked={compatibility?.exposeClaudeDiscoveryAliases ?? false}
-              onCheckedChange={checked =>
-                saveCompatibility.mutate({ exposeClaudeDiscoveryAliases: checked })}
-            />
-          </div>
-          <div className="flex items-center justify-between gap-4">
-            <div>
-              <p className="text-xs font-medium">{t('keys.mcpServer')}</p>
-              <p className="text-xs text-muted-foreground">{t('keys.mcpServerHint')}</p>
+            <div className="flex items-center justify-between gap-4">
+              <div>
+                <p className="text-xs font-medium">{t('keys.mcpServer')}</p>
+                <p className="text-xs text-muted-foreground">{t('keys.mcpServerHint')}</p>
+              </div>
+              <Switch
+                checked={mcp.enabled}
+                onCheckedChange={checked => saveMcp.mutate(checked)}
+              />
             </div>
-            <Switch
-              checked={mcp?.enabled ?? false}
-              onCheckedChange={checked => saveMcp.mutate(checked)}
-            />
           </div>
-        </div>
+        )}
       </section>
 
       <section className="rounded-3xl border bg-card p-5">
@@ -226,28 +271,39 @@ export function AgentCompatibilitySection() {
             </div>
           </div>
         )}
-        <div className="space-y-2">
-          {(tokenData?.tokens ?? []).map(token => (
-            <div key={token.id} className="flex items-center justify-between gap-3 rounded-xl bg-muted/40 px-3 py-2">
-              <div>
-                <p className="text-xs font-medium">{token.label || token.tokenPrefix}</p>
-                <p className="font-mono text-[11px] text-muted-foreground">{token.tokenPrefix}</p>
+        {tokensUnavailable ? (
+          <QueryError
+            compact
+            error={tokensErrorDetail}
+            onRetry={() => refetchTokens()}
+            retrying={tokensFetching}
+          />
+        ) : !tokenData ? (
+          <p className="text-xs text-muted-foreground">{t('common.loading')}</p>
+        ) : (
+          <div className="space-y-2">
+            {tokenData.tokens.map(token => (
+              <div key={token.id} className="flex items-center justify-between gap-3 rounded-xl bg-muted/40 px-3 py-2">
+                <div>
+                  <p className="text-xs font-medium">{token.label || token.tokenPrefix}</p>
+                  <p className="font-mono text-[11px] text-muted-foreground">{token.tokenPrefix}</p>
+                </div>
+                {token.revokedAt ? (
+                  <span className="text-xs text-muted-foreground">{t('keys.revoked')}</span>
+                ) : (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={revokeToken.isPending}
+                    onClick={() => revokeToken.mutate(token.id)}
+                  >
+                    {t('keys.revoke')}
+                  </Button>
+                )}
               </div>
-              {token.revokedAt ? (
-                <span className="text-xs text-muted-foreground">{t('keys.revoked')}</span>
-              ) : (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={revokeToken.isPending}
-                  onClick={() => revokeToken.mutate(token.id)}
-                >
-                  {t('keys.revoke')}
-                </Button>
-              )}
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        )}
       </section>
     </div>
   )

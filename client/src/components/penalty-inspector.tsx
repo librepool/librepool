@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, ChevronDown, Clock3, Eraser, Gauge, RefreshCcw } from 'lucide-react'
 import { useI18n } from '@/i18n'
 import { apiFetch } from '@/lib/api'
+import { QueryError } from '@/components/query-error'
 
 // Collapse state persists so a returning user keeps their last choice; a fresh
 // install (no stored value) defaults to collapsed to keep the routing page calm.
@@ -83,7 +84,9 @@ function penaltyClass(value: number): string {
 export function PenaltyInspector() {
   const { t } = useI18n()
   const [collapsed, setCollapsed] = useState<boolean>(readCollapsed)
-  const { data } = useQuery<PenaltyInspectorData>({
+  const {
+    data, isError, error, refetch, isFetching,
+  } = useQuery<PenaltyInspectorData>({
     queryKey: ['fallback', 'penalty-inspector'],
     queryFn: () => apiFetch('/api/fallback/penalty-inspector'),
     refetchInterval: 5_000,
@@ -114,6 +117,13 @@ export function PenaltyInspector() {
     },
   })
 
+  if (isError && data === undefined) {
+    return (
+      <section className="rounded-lg border bg-card p-4">
+        <QueryError compact error={error} onRetry={() => refetch()} retrying={isFetching} />
+      </section>
+    )
+  }
   const rows = data?.rows ?? []
   if (rows.length === 0) return null
 
