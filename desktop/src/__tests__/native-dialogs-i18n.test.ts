@@ -15,6 +15,7 @@ const NATIVE_DIALOG_KEYS = [
   'trayHiddenMessage',
   'trayHiddenDetail',
   'trayHiddenContinue',
+  'openDashboard',
   'startupFailedTitle',
 ] as const;
 
