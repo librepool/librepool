@@ -899,6 +899,8 @@ describe('media service', () => {
       globalThis.fetch = vi.fn(async () => new Response('nope', { status: 401 })) as any;
       await expect(runVideoGeneration('nova-reel', { prompt: 'x' }))
         .rejects.toMatchObject({ status: 502 });
+      // The 401 bench is key-scoped; clear it to exercise the next error mapping.
+      clearAllCooldowns();
 
       globalThis.fetch = vi.fn(async () => new Response('bad prompt', { status: 400 })) as any;
       await expect(runVideoGeneration('nova-reel', { prompt: 'x' }))
@@ -1231,5 +1233,184 @@ describe('media service', () => {
       const log = getDb().prepare("SELECT key_id FROM requests WHERE request_type = 'audio' ORDER BY id DESC LIMIT 1").get() as { key_id: number };
       expect(log.key_id).toBe(keyId);
     });
+  });
+
+  describe('credential failure cooldowns (#276)', () => {
+    type Modality = 'image' | 'video' | 'transcription' | 'speech';
+    const HOUR = 60 * 60_000;
+    const HALF_DAY = 12 * 60 * 60_000;
+    const statusCases = [
+      { status: 401, duration: HOUR, source: 'heuristic' },
+      { status: 402, duration: HALF_DAY, source: 'credit' },
+      { status: 403, duration: HOUR, source: 'heuristic' },
+      { status: 429, duration: 120_000, source: 'heuristic' },
+    ] as const;
+
+    function setupKeys(modality: Modality, model: string, raws: string[]) {
+      const rawIds = new Map<string, number>();
+      const platform = modality === 'video' ? 'pollinations' : 'custom';
+      if (modality === 'video') {
+        for (const raw of raws) {
+          addKey('pollinations', raw);
+          rawIds.set(raw, (getDb().prepare('SELECT id FROM api_keys ORDER BY id DESC LIMIT 1').get() as { id: number }).id);
+        }
+        addMedia('pollinations', model, 'video');
+      } else {
+        const baseUrl = 'http://127.0.0.1:8480/v1';
+        for (const raw of raws) rawIds.set(raw, addCustomKey(baseUrl, raw));
+        registerCustomMediaModel(getDb(), rawIds.get(raws[0]!)!, {
+          modelId: model,
+          displayName: null,
+          modality: modality === 'speech' ? 'audio' : modality,
+        });
+      }
+      return { platform, rawIds };
+    }
+
+    function successResponse(modality: Modality): Response {
+      switch (modality) {
+        case 'image':
+          return jsonResponse({ data: [{ url: 'https://example.test/image.png' }] });
+        case 'video':
+          return new Response(Buffer.from('MP4DATA'), { status: 200, headers: { 'content-type': 'video/mp4' } });
+        case 'transcription':
+          return jsonResponse({ text: 'hello' });
+        case 'speech':
+          return new Response(Buffer.from('MP3DATA'), { status: 200, headers: { 'content-type': 'audio/mpeg' } });
+      }
+    }
+
+    function invoke(modality: Modality, model: string) {
+      switch (modality) {
+        case 'image':
+          return runImageGeneration(model, { prompt: 'a cat' });
+        case 'video':
+          return runVideoGeneration(model, { prompt: 'a cat' });
+        case 'transcription':
+          return runTranscription(model, { file: Buffer.from('audio'), filename: 'clip.wav', responseFormat: 'json' });
+        case 'speech':
+          return runSpeech(model, { input: 'hello' });
+      }
+    }
+
+    const authOf = (init?: RequestInit) => new Headers(init?.headers).get('authorization') ?? '';
+    const rawOf = (auth: string) => auth.replace(/^Bearer /, '');
+
+    async function expectFailoverAndBench(
+      modality: Modality,
+      model: string,
+      status: number,
+      duration: number,
+      source: string,
+      headers?: Record<string, string>,
+    ) {
+      const { platform, rawIds } = setupKeys(modality, model, [`key-${model}-1`, `key-${model}-2`]);
+      const seen: string[] = [];
+      let first = true;
+      globalThis.fetch = vi.fn(async (_url: unknown, init?: RequestInit) => {
+        seen.push(authOf(init));
+        if (first) {
+          first = false;
+          return new Response('failure', { status, headers });
+        }
+        return successResponse(modality);
+      }) as any;
+
+      await expect(invoke(modality, model)).resolves.toMatchObject({ platform });
+      expect(seen).toHaveLength(2);
+      expect(seen[0]).not.toBe(seen[1]);
+      const failedId = rawIds.get(rawOf(seen[0]!))!;
+      const row = getDb().prepare(
+        'SELECT expires_at_ms, source FROM rate_limit_cooldowns WHERE platform = ? AND model_id = ? AND key_id = ?',
+      ).get(platform, model, failedId) as { expires_at_ms: number; source: string } | undefined;
+      expect(row).toBeTruthy();
+      expect(row!.source).toBe(source);
+      const remaining = row!.expires_at_ms - Date.now();
+      expect(remaining).toBeGreaterThan(duration - 5_000);
+      expect(remaining).toBeLessThanOrEqual(duration);
+
+      // The next request skips the benched key and succeeds through the sibling.
+      const nextSeen: string[] = [];
+      globalThis.fetch = vi.fn(async (_url: unknown, init?: RequestInit) => {
+        nextSeen.push(authOf(init));
+        return successResponse(modality);
+      }) as any;
+      await expect(invoke(modality, model)).resolves.toMatchObject({ platform });
+      expect(nextSeen).toEqual([seen[1]]);
+    }
+
+    for (const modality of ['image', 'video', 'transcription', 'speech'] as const) {
+      for (const c of statusCases) {
+        it(`${modality}: benches a ${c.status} key and skips it next time`, async () => {
+          const model = `cool-${modality}-${c.status}`;
+          await expectFailoverAndBench(
+            modality, model, c.status, c.duration, c.source,
+            c.status === 429 ? { 'Retry-After': '120' } : undefined,
+          );
+        });
+      }
+    }
+
+    it.each([432, 433])('image: benches a %i credits-spent key', async status => {
+      const model = `cool-image-${status}`;
+      const { platform, rawIds } = setupKeys('image', model, [`key-${model}-1`, `key-${model}-2`]);
+      const seen: string[] = [];
+      globalThis.fetch = vi.fn(async (_url: unknown, init?: RequestInit) => {
+        seen.push(authOf(init));
+        return new Response('credits spent', { status });
+      }) as any;
+
+      await expect(invoke('image', model)).rejects.toMatchObject({ status: 502 });
+      expect(seen).toHaveLength(1);
+      const failedId = rawIds.get(rawOf(seen[0]!))!;
+      const row = getDb().prepare(
+        'SELECT expires_at_ms, source FROM rate_limit_cooldowns WHERE platform = ? AND model_id = ? AND key_id = ?',
+      ).get(platform, model, failedId) as { expires_at_ms: number; source: string } | undefined;
+      expect(row).toBeTruthy();
+      expect(row!.source).toBe('credit');
+      const remaining = row!.expires_at_ms - Date.now();
+      expect(remaining).toBeGreaterThan(HALF_DAY - 5_000);
+      expect(remaining).toBeLessThanOrEqual(HALF_DAY);
+
+      // The next request skips the benched key and succeeds through the sibling.
+      const nextSeen: string[] = [];
+      globalThis.fetch = vi.fn(async (_url: unknown, init?: RequestInit) => {
+        nextSeen.push(authOf(init));
+        return successResponse('image');
+      }) as any;
+      await expect(invoke('image', model)).resolves.toMatchObject({ platform });
+      expect(nextSeen).toHaveLength(1);
+      expect(nextSeen[0]).not.toBe(seen[0]);
+    });
+
+    for (const modality of ['image', 'video', 'transcription', 'speech'] as const) {
+      it(`${modality}: retries a benched key after its cooldown expires`, async () => {
+        const model = `expire-${modality}`;
+        const { platform } = setupKeys(modality, model, [`only-${model}-key`]);
+        const keyId = (getDb().prepare('SELECT id FROM api_keys ORDER BY id DESC LIMIT 1').get() as { id: number }).id;
+        let calls = 0;
+        globalThis.fetch = vi.fn(async () => {
+          calls += 1;
+          if (calls === 1) return new Response('invalid key', { status: 401 });
+          return successResponse(modality);
+        }) as any;
+
+        await expect(invoke(modality, model)).rejects.toMatchObject({ status: 502 });
+        expect(calls).toBe(1);
+        const row = getDb().prepare(
+          'SELECT expires_at_ms FROM rate_limit_cooldowns WHERE platform = ? AND model_id = ? AND key_id = ?',
+        ).get(platform, model, keyId) as { expires_at_ms: number } | undefined;
+        expect(row).toBeTruthy();
+
+        // While benched, the key is not called again.
+        await expect(invoke(modality, model)).rejects.toBeInstanceOf(Error);
+        expect(calls).toBe(1);
+
+        // Once the persisted cooldown expires, the key is eligible again.
+        getDb().prepare('UPDATE rate_limit_cooldowns SET expires_at_ms = ? WHERE key_id = ?').run(Date.now() - 1_000, keyId);
+        await expect(invoke(modality, model)).resolves.toMatchObject({ platform });
+        expect(calls).toBe(2);
+      });
+    }
   });
 });
