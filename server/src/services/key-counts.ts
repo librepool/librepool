@@ -43,9 +43,11 @@ function loadUsableKeys(db: Db): { map: Map<string, number>; rows: UsableKeyRow[
 }
 
 export function listUsableKeys(db: Db): UsableKeyRow[] {
-  return loadUsableKeys(db).rows;
+  // Defensive copies: callers must never be able to mutate cached state that is
+  // shared by routing and every dashboard surface.
+  return loadUsableKeys(db).rows.map(row => ({ ...row }));
 }
 
 export function usableKeyCountsByPlatform(db: Db): Map<string, number> {
-  return loadUsableKeys(db).map;
+  return new Map(loadUsableKeys(db).map);
 }
