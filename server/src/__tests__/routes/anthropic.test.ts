@@ -554,6 +554,62 @@ describe('Anthropic-compatible /v1/messages', () => {
     ]);
   });
 
+  it('drops a mid-conversation empty assistant string (#665)', async () => {
+    const captured = mockJson(textCompletion('ok'));
+    const { status } = await request(app, '/v1/messages', {
+      model: 'claude-sonnet-4-5', max_tokens: 32,
+      messages: [
+        { role: 'user', content: 'a' },
+        { role: 'assistant', content: '' },
+        { role: 'user', content: 'b' },
+      ],
+    }, anthropicHeaders());
+    expect(status).toBe(200);
+    expect(captured.body.messages).toEqual([
+      { role: 'user', content: 'a' },
+      { role: 'user', content: 'b' },
+    ]);
+  });
+
+  it('keeps a final empty assistant string as a prefill (#665)', async () => {
+    const captured = mockJson(textCompletion('ok'));
+    const { status } = await request(app, '/v1/messages', {
+      model: 'claude-sonnet-4-5', max_tokens: 32,
+      messages: [
+        { role: 'user', content: 'a' },
+        { role: 'assistant', content: '' },
+      ],
+    }, anthropicHeaders());
+    expect(status).toBe(200);
+    expect(captured.body.messages).toEqual([
+      { role: 'user', content: 'a' },
+      { role: 'assistant', content: '' },
+    ]);
+  });
+
+  it('keeps images attached to a stray tool_result on the user turn (#665)', async () => {
+    const captured = mockJson(textCompletion('ok'));
+    const { status } = await request(app, '/v1/messages', {
+      model: 'claude-sonnet-4-5', max_tokens: 32,
+      messages: [{
+        role: 'user',
+        content: [
+          { type: 'tool_result', tool_use_id: 'toolu_orphan', content: [
+            { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'iVBORw0KGgo=' } },
+          ] },
+          { type: 'text', text: 'hello' },
+        ],
+      }],
+    }, anthropicHeaders());
+
+    expect(status).toBe(200);
+    const userMsg = captured.body.messages.find((m: any) => m.role === 'user');
+    expect(userMsg.content).toEqual([
+      { type: 'text', text: 'hello' },
+      { type: 'image_url', image_url: { url: 'data:image/png;base64,iVBORw0KGgo=' } },
+    ]);
+  });
+
   it('skips stray tool_result blocks with no preceding assistant tool_calls (#665)', async () => {
     const captured = mockJson(textCompletion('ok'));
     const { status } = await request(app, '/v1/messages', {

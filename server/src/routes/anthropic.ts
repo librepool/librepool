@@ -405,7 +405,8 @@ function convertRequest(input: AnthropicRequest): ConvertedRequest {
   const system = flattenSystem(input.system);
   if (system) messages.push({ role: 'system', content: system });
 
-  for (const message of input.messages) {
+  for (let messageIndex = 0; messageIndex < input.messages.length; messageIndex++) {
+    const message = input.messages[messageIndex]!;
     // A `system` turn inlined in the messages array → fold into system context
     // (flatten text blocks). Anthropic clients occasionally send this; the real
     // API rejects it, but we'd rather route the request than 400.
@@ -418,9 +419,10 @@ function convertRequest(input: AnthropicRequest): ConvertedRequest {
     }
 
     if (typeof message.content === 'string') {
-      // Keep an explicit empty assistant string (client prefill), but drop an
-      // empty user string — it carries nothing to send upstream.
-      if (message.content.length > 0 || message.role === 'assistant') {
+      // Keep an explicit empty assistant string only as the final prefill
+      // turn; drop empty user strings and empty mid-conversation assistant
+      // turns (strict upstreams reject both, and the array form is dropped).
+      if (message.content.length > 0 || (message.role === 'assistant' && messageIndex === input.messages.length - 1)) {
         messages.push({ role: message.role, content: message.content });
       }
       continue;
@@ -527,7 +529,15 @@ function convertRequest(input: AnthropicRequest): ConvertedRequest {
         ? messages.splice(priorIndex + 1)
         : [];
       for (const result of toolResults) {
-        if (!pendingToolCallIds.has(String(result.message.tool_call_id))) continue;
+        if (!pendingToolCallIds.has(String(result.message.tool_call_id))) {
+          // Even a stray tool_result's attached images came from the user;
+          // keep them on the user turn rather than silently discarding them.
+          if (result.images.length > 0) {
+            imageBlocks.push(...result.images);
+            hasImage = true;
+          }
+          continue;
+        }
         messages.push(result.message);
         if (result.images.length > 0) {
           imageBlocks.push(...result.images);
