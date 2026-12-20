@@ -144,7 +144,7 @@ export function classifyIp(ip: string): AddressClass {
  * against this instead of the raw `url.hostname` (#635).
  */
 export function normalizeHostname(hostname: string): string {
-  return hostname.replace(/^\[|\]$/g, '').replace(/\.$/, '').toLowerCase();
+  return hostname.replace(/^\[|\]$/g, '').replace(/\.+$/, '').toLowerCase();
 }
 
 /**

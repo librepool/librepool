@@ -10,12 +10,14 @@ import { OpenAICompatProvider } from '../../providers/openai-compat.js';
 describe('trailing-dot FQDN host gates (#635)', () => {
   it('normalizeHostname strips the FQDN dot and brackets', () => {
     expect(normalizeHostname('api.moonshot.ai.')).toBe('api.moonshot.ai');
+    expect(normalizeHostname('api.moonshot.ai..')).toBe('api.moonshot.ai');
     expect(normalizeHostname('[::1]')).toBe('::1');
     expect(normalizeHostname('LOCALHOST.')).toBe('localhost');
   });
 
   it('provider endpoint gates accept trailing-dot hosts', () => {
     expect(isMoonshotEndpoint('https://api.moonshot.ai./v1')).toBe(true);
+    expect(isMoonshotEndpoint('https://api.moonshot.ai../v1')).toBe(true);
     expect(isMoonshotEndpoint('https://other.example.')).toBe(false);
     expect(isOpencodeEndpoint('https://opencode.ai./zen/go/v1')).toBe(true);
     expect(isAnthropicEndpoint('https://api.anthropic.com./v1')).toBe(true);
