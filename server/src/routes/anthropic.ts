@@ -14,6 +14,7 @@ import { getDb, getSetting } from '../db/index.js';
 import { resolveAuth, prependSystemPrompt, invalidApiKeyMessage, type ResolvedAuth } from '../lib/system-prompt.js';
 import { maybeInjectSystemDate } from '../lib/system-date.js';
 import { contentToString, estimateInputTokens } from '../lib/content.js';
+import { truncateUnits } from '../lib/truncate.js';
 import { checkVisionCapacity } from '../lib/vision-gate.js';
 import { routeOutputBudget } from '../lib/output-cap.js';
 import { resolveTaskType } from '../lib/task-type.js';
@@ -1006,7 +1007,7 @@ export async function handleMessages(req: Request, res: Response): Promise<void>
         const rescue = rescueInlineToolCalls(respText, new Set((tools ?? []).map(t => t.function.name)));
         if (rescue.detected) {
           if (!rescue.calls) {
-            throw new Error(`unparseable inline tool-call dialect from ${route.displayName}: ${respText.slice(0, 120)}`);
+            throw new Error(`unparseable inline tool-call dialect from ${route.displayName}: ${truncateUnits(respText, 120)}`);
           }
           const schemas = toolSchemaMap(tools);
           respMsg.tool_calls = rescuedToToolCalls(rescue.calls, schemas);
@@ -1478,7 +1479,7 @@ async function streamCompletion(
     if (heldText.length > 0) {
       const rescue = inline.finish(completedCalls.length > 0);
       if (rescue.detected && !rescue.calls && !textBlockOpen) {
-        throw new Error(`unparseable inline tool-call dialect from ${route.displayName}: ${heldText.slice(0, 120)}`);
+        throw new Error(`unparseable inline tool-call dialect from ${route.displayName}: ${truncateUnits(heldText, 120)}`);
       }
       if (rescue.detected && rescue.calls) {
         if (rescue.cleanText.length > 0) emitText(rescue.cleanText);

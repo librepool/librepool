@@ -7,6 +7,7 @@ import type {
   Platform,
 } from '@librepool/shared/types.js';
 import { BaseProvider, providerHttpError, type CompletionOptions, type KeyValidationResult } from './base.js';
+import { truncateUnits } from '../lib/truncate.js';
 import { extendedBodyParams, resolveMaxTokens } from '../lib/sampling-params.js';
 import { rescueInlineToolCalls } from '../lib/tool-call-rescue.js';
 import { extractThinkFromMessage } from '../lib/think-tags.js';
@@ -126,7 +127,7 @@ export function inBandCreditsError(text: string | null | undefined): string | nu
     t.includes('top up') || t.includes('top-up') ||
     t.includes('complete a quest') || t.includes('pollinations');
   if (!topUpMarker) return null;
-  return text.trim().slice(0, 200);
+  return truncateUnits(text.trim(), 200);
 }
 
 /**

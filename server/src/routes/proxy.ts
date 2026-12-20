@@ -25,6 +25,7 @@ import { routeOutputBudget } from '../lib/output-cap.js';
 import { resolveTaskType } from '../lib/task-type.js';
 import { normalizeMessageImages } from '../lib/image-normalize.js';
 import { repairToolArguments, toolSchemaMap } from '../lib/tool-args.js';
+import { truncateUnits } from '../lib/truncate.js';
 import { invalidToolArgumentsError, invalidToolCallReasons, isToolArgumentValidationEnabled } from '../lib/tool-validate.js';
 import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
 import { InlineToolCallStream, rescueInlineToolCalls } from '../lib/tool-call-rescue.js';
@@ -400,7 +401,7 @@ proxyRouter.get(['/models/:id', '/models/*rest'], (req: Request, res: Response) 
   const id = Array.isArray(capture) ? capture.join('/') : String(capture ?? '');
   if (!id || id.length > MODEL_RETRIEVE_MAX_ID_LEN) {
     res.status(404).json({
-      error: { message: `Model not found: ${id.slice(0, 80)}`, type: 'invalid_request_error', code: 'model_not_found', param: 'id' },
+      error: { message: `Model not found: ${truncateUnits(id, 80)}`, type: 'invalid_request_error', code: 'model_not_found', param: 'id' },
     });
     return;
   }
