@@ -210,9 +210,9 @@ export async function maybeServeAnthropicWebSearch(
 
   // A disconnected client must stop in-flight searches and later turns (#269).
   const clientAbort = new AbortController();
+  if (res.destroyed) clientAbort.abort();
   const onResClose = () => { if (!res.writableEnded) clientAbort.abort(); };
   res.on('close', onResClose);
-  if (res.destroyed) clientAbort.abort();
   const aborted = () => clientAbort.signal.aborted || res.destroyed;
 
   try {
