@@ -6,6 +6,8 @@ import type {
   ChatToolDefinition,
 } from '@librepool/shared/types.js';
 import { getDb } from '../db/index.js';
+import { retiredUpstreamSwitchedOffSql } from '../services/model-state.js';
+import { getActiveProfileId } from '../services/profile-models.js';
 import {
   routeRequest,
   resolveRoutingChain,
@@ -136,6 +138,16 @@ function resolvePin(model: string | undefined, messages: ChatMessage[], sessionI
   if (members?.length) {
     const strictChain = resolveModelGroupCandidates(members, resolved!.demotedDbIds);
     if (strictChain.length === 0) {
+      // #86: disabled/unavailable members are a 404 client mistake; only an
+      // enabled member without a usable key is the 503 configuration gap.
+      const placeholders = members.map(() => '?').join(',');
+      const anyEnabled = db.prepare(`SELECT 1 FROM models m WHERE m.id IN (${placeholders}) AND m.enabled = 1 AND NOT ${retiredUpstreamSwitchedOffSql(getActiveProfileId(db))} LIMIT 1`).get(...members);
+      if (!anyEnabled) {
+        const err = new Error(`Model '${requested}' is disabled or is not in the catalog`) as Error & { status?: number; code?: string };
+        err.status = 404;
+        err.code = 'model_not_found';
+        throw err;
+      }
       const err = new Error(`Model '${requested}' has no enabled provider with a usable key`) as Error & { status?: number; code?: string };
       err.status = 503;
       err.code = 'no_providers_configured';

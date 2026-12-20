@@ -6,34 +6,24 @@ import { encrypt } from '../../lib/crypto.js';
 import { setRoutingStrategy } from '../../services/router.js';
 import { mintDashboardToken, isGatedApiPath } from '../helpers/auth.js';
 
-// #29 [T23] characterisation: what each surface answers TODAY when a client
-// pins a model that cannot serve — disabled, enabled-but-no-key, or unknown.
-// No source changes accompany this table; where surfaces differ, the comment
-// on the row records it. Assertions are on the wire: HTTP status plus the
-// error code/type each surface actually renders.
+// #29 [T23] / #86 pinned-model error tiers across surfaces: what each
+// surface answers when a client pins a model that cannot serve — disabled,
+// enabled-but-no-key, or unknown. Assertions are on the wire: HTTP status
+// plus the error code/type each surface actually renders.
 //
-// Surface differences recorded (all observed, none fixed here):
-// - /v1/chat/completions + /v1/completions: unknown/disabled → 404
-//   model_not_found; enabled-but-no-key → 503 no_providers_configured.
-// - /v1/responses: unknown/disabled → 400 model_not_found. Enabled-but-no-key
-//   → 503 no_providers_configured from the fallback loop (the route's own
-//   400 branch only covers the no-group/no-row cases; when the row exists
-//   and is enabled it sets preferredModel and the loop exhausts). So the
-//   no-key tier agrees with /v1/chat/completions; only unknown/disabled
-//   differ (400 vs 404).
-// - /v1/messages: unknown/disabled → 404 not_found_error; enabled-but-no-key
-//   → 503 overloaded_error + code no_providers_configured (the exhaustion
-//   kind remap), again agreeing with /v1/chat/completions on status.
-// - /api/chat (Ollama): unknown id → 404 (message-only). But a
-//   catalog-DISABLED model → 503: getModelGroups includes disabled rows, so
-//   resolvePin takes the group branch, resolveModelGroupCandidates filters
-//   enabled=1 and returns empty, and resolvePin throws 503
-//   no_providers_configured ("has no enabled provider with a usable key") —
-//   the disabled tier collapses into the no-key tier on this surface only.
-//   /v1/chat/completions checks anyEnabled first and 404s it. The Ollama
-//   wire also renders only `{ error: <message string> }` — the code never
-//   reaches the client. And the surface is gated: emulation off by default
-//   → 404 "Ollama emulation is disabled" for ANY model, pinned or not.
+// Unified tiers (#86):
+// - Unknown/disabled model → 404 on every surface: /v1/chat/completions +
+//   /v1/completions answer 404 model_not_found; /v1/responses now answers
+//   404 model_not_found (matching its error code/type/message wording);
+//   /v1/messages answers 404 not_found_error; /api/chat (Ollama) answers 404
+//   message-only (no code field on that wire).
+// - Enabled-but-no-key → 503 on every surface: no_providers_configured on
+//   /v1/chat/completions, /v1/completions, /v1/responses (from the fallback
+//   loop), and /api/chat (message-only); /v1/messages renders the exhaustion
+//   kind as 503 overloaded_error + code no_providers_configured (deliberate
+//   Anthropic remap, out of scope).
+// - The Ollama surface is gated: emulation off by default → 404 "Ollama
+//   emulation is disabled" for ANY model, pinned or not.
 // - Claude-family alias on /v1/messages: never a model_not_found error —
 //   it auto-routes by design (classifyClaudeFamily). With nothing servable
 //   configured it 503s as no_providers_configured, not 404.
@@ -186,11 +176,10 @@ describe('pinned-model errors per surface (#29)', () => {
       expect(res.body.error.message).toContain('no-such-model-xyz');
     });
 
-    // Recorded difference: /v1/responses answers 400 where
-    // /v1/chat/completions answers 404 for the same unknown id.
-    it('/v1/responses → 400 model_not_found "is not in the catalog"', async () => {
+    // #86: /v1/responses now agrees with /v1/chat/completions on 404.
+    it('/v1/responses → 404 model_not_found "is not in the catalog"', async () => {
       const res = await request('POST', '/v1/responses', { model: 'no-such-model-xyz', input: 'hi' }, authHeaders());
-      expect(res.status).toBe(400);
+      expect(res.status).toBe(404);
       expect(res.body.error.code).toBe('model_not_found');
       expect(res.body.error.message).toContain('is not in the catalog');
     });
@@ -202,7 +191,7 @@ describe('pinned-model errors per surface (#29)', () => {
       addModel('disabled-pinned', 'Disabled Pinned Model', 0, 1);
     });
 
-    it.each(SURFACES.filter(s => s.name !== '/v1/responses' && s.name !== '/api/chat'))(
+    it.each(SURFACES.filter(s => s.name !== '/api/chat'))(
       '%s → 404 model_not_found', async (surface) => {
         const res = await request('POST', surface.name, surface.body('disabled-pinned'), authHeaders());
         expect(res.status).toBe(404);
@@ -210,21 +199,19 @@ describe('pinned-model errors per surface (#29)', () => {
       },
     );
 
-    // Recorded difference: /api/chat answers 503 here, not 404 — disabled
-    // rows are group members, the candidate list comes back empty, and
-    // resolvePin throws 503 no_providers_configured. Message-only body.
-    it('/api/chat → 503 (disabled collapses into no-key tier)', async () => {
+    // #86: disabled is its own 404 tier on /api/chat too, not the 503 no-key tier.
+    it('/api/chat → 404 (disabled tier, message-only body)', async () => {
       const res = await request('POST', '/api/chat', {
         model: 'disabled-pinned', stream: false, messages: MESSAGES,
       }, authHeaders());
-      expect(res.status).toBe(503);
+      expect(res.status).toBe(404);
       expect(typeof res.body.error).toBe('string');
-      expect(res.body.error).toContain('has no enabled provider with a usable key');
+      expect(res.body.error).toContain('is disabled');
     });
 
-    it('/v1/responses → 400 model_not_found "is disabled"', async () => {
+    it('/v1/responses → 404 model_not_found "is disabled"', async () => {
       const res = await request('POST', '/v1/responses', { model: 'disabled-pinned', input: 'hi' }, authHeaders());
-      expect(res.status).toBe(400);
+      expect(res.status).toBe(404);
       expect(res.body.error.code).toBe('model_not_found');
       expect(res.body.error.message).toContain('is disabled');
     });
@@ -253,11 +240,9 @@ describe('pinned-model errors per surface (#29)', () => {
       expect(res.body.error.type).toBe('service_unavailable');
     });
 
-    // Recorded: /v1/responses agrees with /v1/chat/completions here — the
-    // enabled row sets preferredModel, routing exhausts in the fallback loop,
-    // and the loop's 503 no_providers_configured is what reaches the client.
-    // (Its route-level 400 branch, whose message says "has no providers with
-    // an enabled key", only fires when the model-group chain is empty.)
+    // /v1/responses agrees with /v1/chat/completions here — the enabled row
+    // sets preferredModel, routing exhausts in the fallback loop, and the
+    // loop's 503 no_providers_configured is what reaches the client.
     it('/v1/responses → 503 no_providers_configured', async () => {
       const res = await request('POST', '/v1/responses', { model: 'keyless-pinned', input: 'hi' }, authHeaders());
       expect(res.status).toBe(503);
