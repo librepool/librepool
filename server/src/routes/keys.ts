@@ -22,7 +22,8 @@ import {
   isSessionRecentlyReauthenticated,
   type SessionUser,
 } from '../services/auth.js';
-import { getActiveCooldownsForKeys, clearCooldownsForKey, clearApinexCheckinCooldownsForKey } from '../services/ratelimit.js';
+import { getActiveCooldownsForKeys, clearCooldownsForKey, clearApinexCheckinCooldownsForKey, recordRequest, recordTokens } from '../services/ratelimit.js';
+import { logRequest } from '../lib/request-log.js';
 import { markKeyHealthyFromRequest } from '../services/health.js';
 import { getMonthlyBudgetCaps, getMonthlyUsage, nextMonthResetAt } from '../services/key-budget.js';
 import { visibleHealthError, clearKeyHealthFailures } from '../services/health.js';
@@ -1436,13 +1437,17 @@ keysRouter.post('/custom/probe', async (req: Request, res: Response) => {
   try {
     const probe = await probeEndpointModel(endpoint.baseUrl, apiKey, registeredModelId);
 
-    // Only a successful probe records a sample. The row mirrors what the proxy
-    // writes on a real request so the decay-weighted stats cache picks it up.
+    // Only a successful probe records a sample. #620: use the same
+    // bookkeeping as a real request / the model-test route — rate-limit
+    // windows (`recordRequest`/`recordTokens`), the durable hourly +
+    // lifetime aggregates and monthly ledger (`logRequest`, which also
+    // notes budget alerts) — instead of a raw INSERT that only the stats
+    // cache could see.
     if (probedKeyId != null) {
-      getDb().prepare(`
-        INSERT INTO requests (platform, model_id, key_id, status, input_tokens, output_tokens, latency_ms, ttfb_ms, request_type)
-        VALUES ('custom', ?, ?, 'success', ?, ?, ?, ?, 'chat')
-      `).run(probe.modelId, probedKeyId, probe.inputTokens, probe.outputTokens, probe.latencyMs, probe.latencyMs);
+      recordRequest('custom', probe.modelId, probedKeyId);
+      recordTokens('custom', probe.modelId, probedKeyId, probe.inputTokens + probe.outputTokens);
+      logRequest('custom', probe.modelId, probedKeyId, 'success', probe.inputTokens, probe.outputTokens,
+        probe.latencyMs, null, probe.latencyMs, probe.modelId, null, 'custom-probe');
 
       // A real completion just succeeded, which is stronger evidence than any
       // health ping — lift whatever cooldown was still holding the key back.
