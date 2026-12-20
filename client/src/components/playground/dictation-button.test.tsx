@@ -151,19 +151,26 @@ it('stops the stream and shows an error when MediaRecorder construction throws (
   expect(button.dataset.phase).toBe('idle')
 })
 
-it('stops the stream and shows an error when recorder.start throws (#305)', async () => {
+it('cleans up the recorder and notifies onStreamChange(null) when recorder.start throws (#305)', async () => {
   const pending = deferred<ReturnType<typeof stream>>()
   getUserMedia.mockReturnValue(pending.promise)
-  const { Recorder } = fakeRecorderClass({ throwOnStart: true })
+  const { Recorder, instances } = fakeRecorderClass({ throwOnStart: true })
   vi.stubGlobal('MediaRecorder', Recorder)
-  const { button } = await mount()
+  const onStreamChange = vi.fn()
+  const { button } = await mount({ onStreamChange })
+  const fetchSpy = vi.mocked(globalThis.fetch)
 
   await act(async () => { button.click() })
   const s = stream()
   await act(async () => { pending.resolve(s); await pending.promise })
 
   expect(s.track.stop).toHaveBeenCalled()
+  expect(instances).toHaveLength(1)
+  expect(instances[0].ondataavailable).toBeNull()
+  expect(instances[0].onstop).toBeNull()
+  expect(onStreamChange).toHaveBeenCalledWith(null)
   expect(toast.error).toHaveBeenCalled()
+  expect(fetchSpy).not.toHaveBeenCalled()
   expect(button.dataset.phase).toBe('idle')
 })
 

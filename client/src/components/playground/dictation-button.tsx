@@ -71,6 +71,7 @@ export function DictationButton({ onUnavailable, model, apiKey, disabled, onText
     startingRef.current = true
     setStarting(true)
     let stream: MediaStream | null = null
+    let recorder: MediaRecorder | null = null
     try {
       const acquired = await navigator.mediaDevices.getUserMedia({ audio: true })
       if (!mountedRef.current || !startingRef.current) {
@@ -80,7 +81,7 @@ export function DictationButton({ onUnavailable, model, apiKey, disabled, onText
       stream = acquired
       streamRef.current = stream
       const mimeType = pickRecordingMimeType(type => MediaRecorder.isTypeSupported(type))
-      const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined)
+      recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined)
       chunksRef.current = []
       recorder.ondataavailable = e => { if (e.data.size > 0) chunksRef.current.push(e.data) }
       recorder.onstop = () => {
@@ -95,9 +96,17 @@ export function DictationButton({ onUnavailable, model, apiKey, disabled, onText
       onStreamChange?.(stream)
       setPhase('recording')
     } catch (err: unknown) {
+      if (recorder) {
+        recorder.ondataavailable = null
+        recorder.onstop = null
+        try {
+          if (recorder.state !== 'inactive') recorder.stop()
+        } catch { /* recorder never started */ }
+      }
       stream?.getTracks().forEach(track => track.stop())
       if (streamRef.current === stream) streamRef.current = null
       recorderRef.current = null
+      if (mountedRef.current) onStreamChange?.(null)
       toast.error(t('playground.dictationFailed', { reason: err instanceof Error ? err.message : String(err) }))
     } finally {
       startingRef.current = false
