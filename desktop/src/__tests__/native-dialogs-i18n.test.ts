@@ -51,8 +51,8 @@ describe('boot-time theme validation (#347)', () => {
 
   it('lets a valid env override win and ignores an invalid one', () => {
     expect(resolveBootThemeChoice('dark', 'light')).toBe('dark');
-    expect(resolveBootThemeChoice('blue', 'light')).toBe('system');
-    expect(resolveBootThemeChoice('', 'light')).toBe('system');
+    expect(resolveBootThemeChoice('blue', 'light')).toBe('light');
+    expect(resolveBootThemeChoice('', 'light')).toBe('light');
     expect(resolveBootThemeChoice(undefined, 'light')).toBe('light');
   });
 });
