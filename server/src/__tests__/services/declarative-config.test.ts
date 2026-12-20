@@ -363,6 +363,48 @@ describe('declarative config with two relays serving one model id', () => {
     expect(rowOn(RELAY_B).display_name).toBe('Only B');
   });
 
+  it('accepts a unique legacy slug and a case-variant endpoint URL (#323)', () => {
+    applyDeclarativeConfig({
+      models: [{ platform: 'custom', modelId: 'shared-model', endpoint: '127.0.0.1-9301-v1', displayName: 'Legacy A' }],
+    });
+    expect(rowOn(RELAY_A).display_name).toBe('Legacy A');
+    expect(rowOn(RELAY_B).display_name).toBe('shared-model');
+
+    applyDeclarativeConfig({
+      models: [{ platform: 'custom', modelId: 'shared-model', endpoint: RELAY_B.toUpperCase(), displayName: 'Case B' }],
+    });
+    expect(rowOn(RELAY_A).display_name).toBe('Legacy A');
+    expect(rowOn(RELAY_B).display_name).toBe('Case B');
+  });
+
+  it('refuses a legacy slug that collides between scheme variants instead of picking one (#323)', () => {
+    applyDeclarativeConfig({
+      customProviders: [
+        { baseUrl: 'http://collide.example/v1', apiKey: 'sk-http', label: 'HTTP', models: ['scheme-model'] },
+        { baseUrl: 'https://collide.example/v1', apiKey: 'sk-https', label: 'HTTPS', models: ['scheme-model'] },
+      ],
+    });
+    const scoped = (scope: string) => getDb().prepare(
+      "SELECT display_name FROM models WHERE platform = 'custom' AND model_id = 'scheme-model' AND endpoint_scope = ?",
+    ).get(scope) as { display_name: string };
+
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const ambiguous = applyDeclarativeConfig({
+      models: [{ platform: 'custom', modelId: 'scheme-model', endpoint: 'collide.example-v1', displayName: 'Ambiguous' }],
+    });
+    warn.mockRestore();
+    expect(ambiguous.models).toBe(0);
+    expect(ambiguous.warnings).toEqual([expect.stringMatching(/no custom endpoint/i)]);
+    expect(scoped('http://collide.example/v1').display_name).toBe('scheme-model');
+    expect(scoped('https://collide.example/v1').display_name).toBe('scheme-model');
+
+    applyDeclarativeConfig({
+      models: [{ platform: 'custom', modelId: 'scheme-model', endpoint: 'https://collide.example/v1', displayName: 'HTTPS only' }],
+    });
+    expect(scoped('http://collide.example/v1').display_name).toBe('scheme-model');
+    expect(scoped('https://collide.example/v1').display_name).toBe('HTTPS only');
+  });
+
   it('rejects an endpoint that serves no such model', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const result = applyDeclarativeConfig({

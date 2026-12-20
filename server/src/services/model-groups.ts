@@ -17,7 +17,7 @@ import { z } from 'zod';
 import { getDb, getSetting, setSetting } from '../db/index.js';
 import {
   ENDPOINT_ID_SEPARATOR,
-  endpointRefMatches,
+  endpointRefMatchStrength,
   groupRefMatches,
   qualifiedModelMemberId,
 } from '../lib/endpoint-scope.js';
@@ -275,14 +275,19 @@ export function resolveRequestedIdToTieredMembers(requested: string, groups: Mod
   if (sepAt > 0) {
     const base = requested.slice(0, sepAt);
     const endpointRef = requested.slice(sepAt + 1);
-    for (const g of groups) {
-      for (const m of g.members) {
-        if (memberId(m) !== base) continue;
-        if (m.endpoint_scope && endpointRefMatches(endpointRef, m.endpoint_scope)) {
-          return [{ modelDbId: m.model_db_id, tier: 'literal' }];
-        }
-      }
-    }
+    // Resolve the endpoint against every member sharing the base first: an
+    // exact URL/handle match wins; a legacy readable-slug match is accepted
+    // only when it names exactly one row, otherwise it is ambiguous between
+    // colliding scheme/punctuation variants and resolves to nothing (#323).
+    const sameBase = groups.flatMap(g => g.members.filter(m => memberId(m) === base));
+    const exactMatches = sameBase.filter(m =>
+      m.endpoint_scope && endpointRefMatchStrength(endpointRef, m.endpoint_scope) === 'exact');
+    const legacyMatches = exactMatches.length === 0
+      ? sameBase.filter(m =>
+          m.endpoint_scope && endpointRefMatchStrength(endpointRef, m.endpoint_scope) === 'legacy')
+      : [];
+    if (exactMatches.length === 1) return [{ modelDbId: exactMatches[0].model_db_id, tier: 'literal' }];
+    if (legacyMatches.length === 1) return [{ modelDbId: legacyMatches[0].model_db_id, tier: 'literal' }];
     const inGroup = groups.flatMap(g => g.members.filter(m =>
       m.platform === 'custom'
       && (memberId(m) === base || m.model_id === base)
