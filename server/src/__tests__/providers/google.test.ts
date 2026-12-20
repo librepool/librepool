@@ -931,6 +931,22 @@ describe('GoogleProvider', () => {
     expect(chunks[chunks.length - 1].choices[0].finish_reason).toBe('stop');
   });
 
+  it('does not dispatch non-Gemini JSON lines in the per-line fallback (#706)', async () => {
+    vi.spyOn(global, 'fetch').mockResolvedValueOnce(sseResponse([
+      'data: {"candidates":[{"content":{"parts":[{"text":"ghost"}]}}]}\ndata: 1\n\n',
+      'data: [DONE]\n\n',
+    ]));
+
+    const chunks = await collect(provider.streamChatCompletion(
+      'test-key',
+      [{ role: 'user', content: 'Hi' }],
+      'gemini-2.5-pro',
+    ));
+
+    expect(chunks.map(c => c.choices[0].delta.content ?? '').join('')).toBe('');
+    expect(chunks[chunks.length - 1].choices[0].finish_reason).toBe('stop');
+  });
+
   // An abrupt EOF — no `[DONE]`, no `finishReason` — is a truncated generation,
   // not a completion (providers/base.ts:392-397). This adapter used to
   // synthesize `finish_reason: 'stop'` for it, so the client was told a

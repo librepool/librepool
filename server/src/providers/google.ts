@@ -825,8 +825,11 @@ export class GoogleProvider extends BaseProvider {
     const isCompletePayload = (raw: string): boolean => {
       if (raw === '[DONE]') return true;
       try {
-        JSON.parse(raw);
-        return true;
+        const parsed = JSON.parse(raw) as unknown;
+        return !!parsed
+          && typeof parsed === 'object'
+          && !Array.isArray(parsed)
+          && Array.isArray((parsed as { candidates?: unknown }).candidates);
       } catch {
         return false;
       }

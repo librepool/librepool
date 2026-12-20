@@ -108,6 +108,15 @@ describe('readSseFrames data: prefix (issue #1087)', () => {
     expect(chunks.map(c => c.choices?.[0]?.delta?.content ?? '')).not.toContain('hello');
   });
 
+  it('does not mark the stream complete from a line rejected by multi-line fallback (#706)', async () => {
+    const body = `data: ${FINISH_CHUNK}\ndata: not-json\n\n`;
+    const provider = makeProvider();
+    vi.spyOn(global, 'fetch').mockResolvedValue(sseResponse(body));
+
+    await expect(collect(provider.streamChatCompletion('k', MESSAGES, 'm')))
+      .rejects.toThrow(/stream ended unexpectedly/);
+  });
+
   it('parses a final frame with no trailing newline', async () => {
     const body = `data: ${CONTENT_CHUNK}\n\ndata: ${FINISH_CHUNK}`;
     const provider = makeProvider();

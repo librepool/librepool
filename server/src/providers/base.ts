@@ -598,11 +598,11 @@ export abstract class BaseProvider {
     // malformed event is skipped, exactly like a single malformed data: line
     // was before.
     let dataLines: string[] = [];
-    const parseData = (data: string): ChatCompletionChunk | 'done' | null => {
+    const parseData = (data: string, commit = true): ChatCompletionChunk | 'done' | null => {
       if (data === '[DONE]') return 'done';
       try {
         const chunk = JSON.parse(data) as ChatCompletionChunk;
-        if (chunk.choices?.some(c => c.finish_reason != null)) sawFinishReason = true;
+        if (commit && chunk.choices?.some(c => c.finish_reason != null)) sawFinishReason = true;
         return chunk;
       } catch {
         return null;
@@ -629,10 +629,15 @@ export abstract class BaseProvider {
       const out: Array<ChatCompletionChunk | 'done'> = [];
       for (const data of lines) {
         if (data === '') continue;
-        const parsed = parseData(data);
+        const parsed = parseData(data, false);
         if (parsed === null) return [];
         out.push(parsed);
         if (parsed === 'done') break;
+      }
+      // Commit finish_reason only after every line validated: a rejected
+      // malformed event must not mark the stream complete.
+      for (const parsed of out) {
+        if (parsed !== 'done' && parsed.choices?.some(c => c.finish_reason != null)) sawFinishReason = true;
       }
       return out;
     };
