@@ -617,6 +617,49 @@ test('AA client: paginates the /free list until has_more is false, one budget un
   assert.equal(loadBudget(budgetPath, NOW_MS).aa.used, 2);
 });
 
+// #630: a missing or non-numeric total_pages must not end pagination on
+// page 1 while has_more is still true — rows past page 1 were silently
+// dropped and the result was recorded as complete.
+test('AA client: keeps paging while has_more is true when total_pages is missing (#630)', async () => {
+  const dir = tmpDir();
+  const urls: string[] = [];
+  const fetchFn: FetchFn = (async (url: string) => {
+    urls.push(url);
+    if (url.endsWith('page=1')) {
+      return stubResponse(200, { intelligence_index_version: 5, pagination: { page: 1, has_more: true }, data: [AA_FIXTURE.data[0]] });
+    }
+    return stubResponse(200, { intelligence_index_version: 5, pagination: { page: 2, has_more: false }, data: [AA_FIXTURE.data[1]] });
+  }) as FetchFn;
+  const r = await fetchAa('k', TEST_MAP, { fetchFn, budgetPath: path.join(dir, 'b.json'), cachePath: path.join(dir, 'c.json'), nowMs: NOW_MS });
+  assert.deepEqual(urls, [
+    'https://artificialanalysis.ai/api/v2/language/models/free?page=1',
+    'https://artificialanalysis.ai/api/v2/language/models/free?page=2',
+  ]);
+  assert.equal(r.rawCount, 2);
+  assert.equal(r.partial, false);
+});
+
+test('AA client: a string total_pages does not stop pagination while has_more is true (#630)', async () => {
+  const dir = tmpDir();
+  const urls: string[] = [];
+  const fetchFn: FetchFn = (async (url: string) => {
+    urls.push(url);
+    const page = Number(url.at(-1));
+    return stubResponse(200, {
+      intelligence_index_version: 5,
+      pagination: { page, total_pages: '2', has_more: page < 2 },
+      data: [AA_FIXTURE.data[page - 1]],
+    });
+  }) as FetchFn;
+  const r = await fetchAa('k', TEST_MAP, { fetchFn, budgetPath: path.join(dir, 'b.json'), cachePath: path.join(dir, 'c.json'), nowMs: NOW_MS });
+  assert.deepEqual(urls, [
+    'https://artificialanalysis.ai/api/v2/language/models/free?page=1',
+    'https://artificialanalysis.ai/api/v2/language/models/free?page=2',
+  ]);
+  assert.equal(r.rawCount, 2);
+  assert.equal(r.partial, false);
+});
+
 test('BenchLM client: paginates limit=100 offsets on pagination.nextOffset (live shape)', async () => {
   const dir = tmpDir();
   const budgetPath = path.join(dir, 'budget.json');
