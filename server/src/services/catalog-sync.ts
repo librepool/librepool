@@ -76,6 +76,26 @@ const SETTING_APPLIED_JSON = 'catalog_applied_json';
 const SETTING_LAST_SYNC_MS = 'catalog_last_sync_ms';
 const SETTING_LAST_ERROR = 'catalog_last_error';
 
+// Catalog versions are dotted numeric components (e.g. 2026.06.07), but an
+// unpadded component like 2099.1.2 must compare numerically — not as strings,
+// where '2099.01.10' would wrongly sort below '2099.1.2'.
+function compareCatalogVersions(a: string, b: string): number {
+  const as = a.split('.');
+  const bs = b.split('.');
+  const len = Math.max(as.length, bs.length);
+  for (let i = 0; i < len; i++) {
+    const av = as[i] ?? '';
+    const bv = bs[i] ?? '';
+    if (/^\d+$/.test(av) && /^\d+$/.test(bv)) {
+      const diff = Number(av) - Number(bv);
+      if (diff !== 0) return diff < 0 ? -1 : 1;
+    } else if (av !== bv) {
+      return av < bv ? -1 : 1;
+    }
+  }
+  return 0;
+}
+
 export function catalogBaseUrl(): string {
   return (process.env.CATALOG_BASE_URL ?? DEFAULT_BASE_URL).replace(/\/$/, '');
 }
@@ -1180,30 +1200,46 @@ function applyCatalogInner(db: Db, catalog: Catalog): NonNullable<SyncResult['co
  * applied, so a slower stale response cannot regress the DB.
  */
 export function syncCatalog(force = false): Promise<SyncResult> {
-  const current = activeSync;
-  if (!current) {
-    const pass = runSyncPass(force);
-    activeSync = pass;
-    const clear = () => { if (activeSync === pass) activeSync = null; };
-    pass.then(clear, clear);
-    return pass;
-  }
-  if (!force) return current;
-  if (queuedForcePromise) return queuedForcePromise;
-  // Clear before starting the follow-up so force callers arriving while it
-  // runs queue a fresh follow-up instead of joining a pass that started
-  // before their key/tier change (and runAfter never self-joins a chaining
-  // cycle on the promise it is resolving).
-  const runAfter = () => { queuedForcePromise = null; return syncCatalog(true); };
-  const queued = current.then(runAfter, runAfter);
-  queuedForcePromise = queued;
-  const clearQueued = () => { if (queuedForcePromise === queued) queuedForcePromise = null; };
-  queued.then(clearQueued, clearQueued);
-  return queued;
+  if (!activeSync) return launchSync(force);
+  if (!force) return activeSync;
+  if (queuedForce) return queuedForce.promise;
+  let resolve!: (result: SyncResult) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<SyncResult>((res, rej) => { resolve = res; reject = rej; });
+  queuedForce = { promise, resolve, reject };
+  return promise;
+}
+
+interface QueuedForce {
+  promise: Promise<SyncResult>;
+  resolve: (result: SyncResult) => void;
+  reject: (error: unknown) => void;
 }
 
 let activeSync: Promise<SyncResult> | null = null;
-let queuedForcePromise: Promise<SyncResult> | null = null;
+let queuedForce: QueuedForce | null = null;
+
+function launchSync(force: boolean): Promise<SyncResult> {
+  const pass = runSyncPass(force);
+  activeSync = pass;
+  const settle = () => {
+    if (activeSync !== pass) return;
+    // Start a pending forced follow-up inside this same continuation that
+    // clears the finished pass, so no observer can see activeSync === null
+    // while a follow-up is owed (which would let a new force caller start a
+    // concurrent second pass and defeat single-flight).
+    const pending = queuedForce;
+    if (pending) {
+      queuedForce = null;
+      const follow = launchSync(true);
+      follow.then(pending.resolve, pending.reject);
+    } else {
+      activeSync = null;
+    }
+  };
+  pass.then(settle, settle);
+  return pass;
+}
 
 async function runSyncPass(force: boolean): Promise<SyncResult> {
   const db = getDb();
@@ -1247,7 +1283,7 @@ async function runSyncPass(force: boolean): Promise<SyncResult> {
       console.warn(`[keyless] could not enable no-key providers: ${(err as Error).message}`);
     }
 
-    if (catalog.version < MIN_CATALOG_VERSION) {
+    if (compareCatalogVersions(catalog.version, MIN_CATALOG_VERSION) < 0) {
       // Older than the bundled baseline (e.g. monthly snapshot lagging a fresh
       // app release) — applying it would roll back migrations. Wait it out.
       setSetting(SETTING_LAST_SYNC_MS, String(Date.now()));
@@ -1260,12 +1296,14 @@ async function runSyncPass(force: boolean): Promise<SyncResult> {
     return db.transaction((): SyncResult => {
       const currentVersion = getSetting(SETTING_APPLIED_VERSION) ?? '';
       const currentTier = getSetting(SETTING_APPLIED_TIER);
-      if (currentVersion && catalog.version < currentVersion) {
+      if (currentVersion && compareCatalogVersions(catalog.version, currentVersion) < 0) {
         setSetting(SETTING_LAST_SYNC_MS, String(Date.now()));
         setSetting(SETTING_LAST_ERROR, '');
         return { ok: true, action: 'skipped_older', version: catalog.version, tier: catalog.tier };
       }
-      const sameAsApplied = currentVersion === catalog.version && currentTier === catalog.tier;
+      const sameAsApplied = currentVersion !== '' &&
+        compareCatalogVersions(catalog.version, currentVersion) === 0 &&
+        currentTier === catalog.tier;
       if (sameAsApplied) {
         setSetting(SETTING_LAST_SYNC_MS, String(Date.now()));
         setSetting(SETTING_LAST_ERROR, '');

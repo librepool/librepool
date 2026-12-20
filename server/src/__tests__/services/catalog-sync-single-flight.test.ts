@@ -142,6 +142,25 @@ describe('syncCatalog single-flight (#671)', () => {
     expect(getSetting('catalog_applied_json')).toBe('{"marker":"newer"}');
   });
 
+  it('compares catalog versions numerically, not lexicographically', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      if (!String(input).includes('/v1/latest')) return new Response('{}', { status: 404 });
+      return signed(catalog('2099.01.10', 'live'));
+    }));
+    setSetting('catalog_applied_version', '2099.1.2');
+    setSetting('catalog_applied_tier', 'monthly');
+    const newer = await syncCatalog(true);
+    expect(newer).toMatchObject({ ok: true, action: 'applied', version: '2099.01.10' });
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      if (!String(input).includes('/v1/latest')) return new Response('{}', { status: 404 });
+      return signed(catalog('2099.1.2', 'monthly'));
+    }));
+    const older = await syncCatalog(true);
+    expect(older).toMatchObject({ ok: true, action: 'skipped_older', version: '2099.1.2' });
+    expect(getSetting('catalog_applied_version')).toBe('2099.01.10');
+  });
+
   it('queues a fresh follow-up for a force caller arriving during the queued pass', async () => {
     let releaseFirst!: () => void;
     let releaseSecond!: () => void;
