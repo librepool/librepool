@@ -2,7 +2,7 @@
 
 # Adding a new provider
 
-A contributor walkthrough that mirrors how the existing 105 built-in platforms are wired. Read [`server/src/providers/index.ts`](../../../server/src/providers/index.ts) alongside this guide — it is both the registry and the best documentation of per-platform judgment calls.
+A contributor walkthrough that mirrors how the existing 129 built-in platforms are wired. Read [`server/src/providers/index.ts`](../../../server/src/providers/index.ts) alongside this guide — it is both the registry and the best documentation of per-platform judgment calls.
 
 ## 1. Declare the platform
 
@@ -10,7 +10,7 @@ Add the id to the `Platform` union in [`shared/types.ts`](../../../shared/types.
 
 ## 2. Choose an adapter
 
-- **OpenAI-compatible endpoint** → no new class. Register `OpenAICompatProvider` with the platform's base URL, as groq, cerebras, openrouter, and ~32 others do.
+- **OpenAI-compatible endpoint** → no new class. Register `OpenAICompatProvider` with the platform's base URL, as groq, cerebras, openrouter, and 39 others do.
 - **Wire-format divergence** → subclass `BaseProvider` in its own file and register it. Existing precedents:
   - `GoogleProvider` — native Gemini wire format;
   - `CohereProvider` / `CloudflareProvider` / `ZhipuProvider` — compatible chat routing plus key-shape or console-detection behavior;

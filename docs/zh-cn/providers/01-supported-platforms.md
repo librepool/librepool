@@ -4,13 +4,12 @@
 
 # 支持的平台
 
-[`shared/types.ts`（第 59 行）](../../../shared/types.ts) 中的 `Platform` 联合类型是平台身份的唯一事实来源；[`server/src/providers/index.ts`](../../../server/src/providers/index.ts) 中的运行时注册表必须与它保持一致。联合类型目前声明了 **107 个成员**：
+[`shared/types.ts`（第 59 行）](../../../shared/types.ts) 中的 `Platform` 联合类型是平台身份的唯一事实来源；[`server/src/providers/index.ts`](../../../server/src/providers/index.ts) 中的运行时注册表必须与它保持一致。联合类型目前声明了 **130 个唯一成员**：
 
-- **105 个内置平台**，启动时注册为适配器（聊天、语音、媒体、搜索和决策提供方）；
-- 加上 **`custom`** 占位（一个按 API 密钥逐个构建的真实 OpenAI 兼容适配器，因为它的 base URL 由用户提供），注册表共 **106 个条目**；
-- 再加 **`sambanova`**——保留在类型联合中但不再注册：它在 V23（2026 年 6 月）被移除，当时它的免费额度被永久收回（一次性 $5 试用额度用完后，每次聊天调用都返回 402「需要绑定支付方式」）。
+- **129 个内置平台**，启动时注册为适配器（聊天、语音、媒体、搜索和决策提供方）；
+- 加上 **`custom`** 占位（一个按 API 密钥逐个构建的真实 OpenAI 兼容适配器，因为它的 base URL 由用户提供），注册表共 **130 个条目**（`sambanova` 的免费额度在 V23 永久收回后，已于 #257 从联合类型中移除）。
 
-105 个内置平台中，**70 个使用专属适配器类**（其中很多是 `OpenAICompatProvider` 的子类），**35 个直接搭载 `OpenAICompatProvider`** 对着各自提供方专属的 base URL。九个平台以免密钥方式注册：`kilo`、`ovh`、`aihorde`（它用文档记载的匿名哨兵密钥自动配置）、仅做决策的 `halx`、`aisense`、`classifierdev` 和 `tanod`，以及搜索提供方 `keenable` 和 `parallel`。下表只列出部分平台；另有若干平台在本目录或 `docs/` 顶层有各自的页面。公开目录的招牌数字比联合类型少，因为若干已注册的网关把免费名册放在托管目录里维护，而不是随每个二进制一起发布。
+129 个内置平台中，**42 个内置**注册直接使用 `new OpenAICompatProvider({...})`，**87 个使用专属适配器类**。再把 `custom` 占位算进来，共有 **43 个直接 `new OpenAICompatProvider({...})`** 注册和 **87 个专属适配器类注册**（其中包括为 `halx`、`aisense`、`classifierdev` 和 `tanod` 创建的四个 `KeylessDecisionProvider` 实例）。共有 **11 个免密钥平台**：`kilo`、`ovh`、`aihorde`（用文档记载的匿名哨兵密钥自动配置）、仅做决策的 `halx`、`aisense`、`classifierdev` 和 `tanod`、搜索提供方 `keenable` 和 `parallel`，以及仅做图像/视频的 `hfspaces` 和仅做语音转写的 `sttai`。计数方法：统计 `Platform` 联合中每个 `| '...'` 成员、`server/src/providers/index.ts` 顶层的 `register(new ...(...));` 注册调用（或 `getAllProviders().length`），以及实例声明 `keyless = true` 的平台。下表只列出部分平台；另有若干平台在本目录或 `docs/` 顶层有各自的页面。公开目录的招牌数字比联合类型少，因为若干已注册的网关把免费名册放在托管目录里维护，而不是随每个二进制一起发布。
 
 ## 目录
 

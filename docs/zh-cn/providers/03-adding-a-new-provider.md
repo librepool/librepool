@@ -4,7 +4,7 @@
 
 # 添加新提供方
 
-一篇贡献者走查，与现有 105 个内置平台的接入方式如出一辙。阅读时请把 [`server/src/providers/index.ts`](../../../server/src/providers/index.ts) 放在手边——它既是注册表，也是各平台取舍判断的最好文档。
+一篇贡献者走查，与现有 129 个内置平台的接入方式如出一辙。阅读时请把 [`server/src/providers/index.ts`](../../../server/src/providers/index.ts) 放在手边——它既是注册表，也是各平台取舍判断的最好文档。
 
 ## 1. 声明平台
 
@@ -12,7 +12,7 @@
 
 ## 2. 选择适配器
 
-- **OpenAI 兼容端点** → 无需新类。带着平台 base URL 注册 `OpenAICompatProvider`，groq、cerebras、openrouter 以及另外约 32 家都是这么做的。
+- **OpenAI 兼容端点** → 无需新类。带着平台 base URL 注册 `OpenAICompatProvider`，groq、cerebras、openrouter 以及另外 39 家都是这么做的。
 - **线上格式有分歧** → 在独立文件里子类化 `BaseProvider` 并注册。现有先例：
   - `GoogleProvider` —— 原生 Gemini 线上格式；
   - `CohereProvider` / `CloudflareProvider` / `ZhipuProvider` —— 兼容聊天路由外加密钥形状或控制台探测行为；
