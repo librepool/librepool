@@ -153,6 +153,10 @@ export function resolveBackupDir(db: Db, override?: string): string {
   // use its lexical path so the walk still runs and the root can be created.
   let realRootBefore: string;
   if (fsExists(root)) {
+    if (fs.lstatSync(root).isSymbolicLink()) {
+      // Never create/chmod through a symlinked data directory itself.
+      throw httpError(`backupPath resolves outside the database directory (${root})`, 400);
+    }
     try {
       realRootBefore = fs.realpathSync(root);
     } catch {
