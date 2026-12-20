@@ -9,6 +9,8 @@ import { hasUsableKeyForModel, routableKeyIdsForModel } from '../services/router
 import { getSoonestCooldownExpiry } from '../services/ratelimit.js';
 import { getQuotaStateForKeys } from '../services/provider-quota.js';
 import { visibleHealthError } from '../services/health.js';
+import { normalizeBaseUrl } from '../lib/endpoint-scope.js';
+import { providerDisplayName, providerIdFor } from '../lib/provider-identity.js';
 import {
   getQuotaForecast,
   LOW_BALANCE_THRESHOLD,
@@ -102,6 +104,12 @@ statusRouter.get('/readyz', (_req: Request, res: Response) => {
   res.status(503).json({ status: 'unavailable', reason });
 });
 
+// One identity per provider entry: catalog platforms stay the bare slug,
+// custom endpoints split by normalized base_url so two relays never merge (#355).
+function endpointIdentity(platform: string, baseUrl: string | null | undefined): string {
+  return providerIdFor(platform, platform === 'custom' ? normalizeBaseUrl(baseUrl ?? '') : null);
+}
+
 /**
  * Platforms that have at least one enabled model a key could route to, but
  * where no enabled model has a key that can serve right now (the router's
@@ -114,43 +122,50 @@ statusRouter.get('/readyz', (_req: Request, res: Response) => {
  */
 function platformsThatCannotServe(db: ReturnType<typeof getDb>, now: number): Set<string> {
   const candidates = db.prepare(`
-    SELECT m.id, m.platform
+    SELECT m.id, m.platform, m.endpoint_scope
     FROM models m
     WHERE m.enabled = 1
       AND EXISTS (
         SELECT 1 FROM api_keys k
         WHERE k.platform = m.platform AND k.enabled = 1 AND k.status IN ('healthy', 'unknown')
+          AND (m.platform <> 'custom' OR COALESCE(rtrim(trim(k.base_url), '/'), '') = m.endpoint_scope)
       )
-    ORDER BY m.platform, EXISTS (
-      SELECT 1 FROM rate_limit_cooldowns c
-      WHERE c.platform = m.platform AND c.model_id = m.model_id AND c.expires_at_ms > ?
-    ), m.id
-  `).all(now) as Array<{ id: number; platform: string }>;
+    ORDER BY m.platform,
+             CASE WHEN m.platform = 'custom' THEN m.endpoint_scope ELSE '' END,
+             EXISTS (
+               SELECT 1 FROM rate_limit_cooldowns c
+               JOIN api_keys ck ON ck.id = c.key_id
+               WHERE c.platform = m.platform AND c.model_id = m.model_id AND c.expires_at_ms > ?
+                 AND (m.platform <> 'custom' OR COALESCE(rtrim(trim(ck.base_url), '/'), '') = m.endpoint_scope)
+             ), m.id
+  `).all(now) as Array<{ id: number; platform: string; endpoint_scope: string }>;
 
   const servable = new Set<string>();
   const blocked = new Map<string, number[]>();
   for (const m of candidates) {
-    if (servable.has(m.platform)) continue;
+    const identity = endpointIdentity(m.platform, m.endpoint_scope);
+    if (servable.has(identity)) continue;
     if (hasUsableKeyForModel(m.id)) {
-      servable.add(m.platform);
-      blocked.delete(m.platform);
+      servable.add(identity);
+      blocked.delete(identity);
     } else {
-      const ids = blocked.get(m.platform);
-      if (ids) ids.push(m.id); else blocked.set(m.platform, [m.id]);
+      const ids = blocked.get(identity);
+      if (ids) ids.push(m.id); else blocked.set(identity, [m.id]);
     }
   }
 
   // A model no key may route to at all (scoped away, another custom
   // endpoint's model) is "needs a key", not "rate limited".
   const unservable = new Set<string>();
-  for (const [platform, ids] of blocked) {
-    if (ids.some(id => routableKeyIdsForModel(id).length > 0)) unservable.add(platform);
+  for (const [identity, ids] of blocked) {
+    if (ids.some(id => routableKeyIdsForModel(id).length > 0)) unservable.add(identity);
   }
   return unservable;
 }
 
 interface PlatformKeyRow {
   platform: string;
+  endpoint_scope: string;
   enabled_keys: number;
   healthy_keys: number;
   unknown_keys: number;
@@ -173,16 +188,18 @@ providersRouter.get('/providers', (req: Request, res: Response) => {
   const db = getDb();
 
   // Per-platform key-status rollup (only enabled keys count toward serviceability).
+  // Custom endpoints are split by normalized base_url (#355).
   const platformRows = db.prepare(`
     SELECT
       platform,
+      CASE WHEN platform = 'custom' THEN COALESCE(rtrim(trim(base_url), '/'), '') ELSE '' END AS endpoint_scope,
       SUM(CASE WHEN enabled = 1 THEN 1 ELSE 0 END) AS enabled_keys,
       SUM(CASE WHEN enabled = 1 AND status = 'healthy' THEN 1 ELSE 0 END) AS healthy_keys,
       SUM(CASE WHEN enabled = 1 AND status = 'unknown' THEN 1 ELSE 0 END) AS unknown_keys,
       SUM(CASE WHEN enabled = 1 AND status = 'invalid' THEN 1 ELSE 0 END) AS invalid_keys,
       SUM(CASE WHEN enabled = 1 AND status = 'error' THEN 1 ELSE 0 END) AS error_keys
     FROM api_keys
-    GROUP BY platform
+    GROUP BY platform, endpoint_scope
   `).all() as PlatformKeyRow[];
 
   // Active cooldowns (rate limiting) rolled up to the platform. A cooldown row
@@ -192,17 +209,22 @@ providersRouter.get('/providers', (req: Request, res: Response) => {
   // one of those cooling routes frees up.
   const now = Date.now();
   const cooldownRows = db.prepare(`
-    SELECT c.platform, MIN(c.expires_at_ms) AS resume_ms, COUNT(*) AS routes
+    SELECT c.platform,
+           CASE WHEN c.platform = 'custom' THEN COALESCE(rtrim(trim(k.base_url), '/'), '') ELSE '' END AS endpoint_scope,
+           MIN(c.expires_at_ms) AS resume_ms, COUNT(*) AS routes
     FROM rate_limit_cooldowns c
     JOIN api_keys k ON k.id = c.key_id AND k.enabled = 1 AND k.status IN ('healthy', 'unknown')
     WHERE c.expires_at_ms > ?
       AND EXISTS (
         SELECT 1 FROM models m
         WHERE m.platform = c.platform AND m.model_id = c.model_id AND m.enabled = 1
+          AND (c.platform <> 'custom' OR m.endpoint_scope = COALESCE(rtrim(trim(k.base_url), '/'), ''))
       )
-    GROUP BY c.platform
-  `).all(now) as Array<{ platform: string; resume_ms: number; routes: number }>;
-  const coolingByPlatform = new Map(cooldownRows.map(r => [r.platform, r]));
+    GROUP BY c.platform, endpoint_scope
+  `).all(now) as Array<{ platform: string; endpoint_scope: string; resume_ms: number; routes: number }>;
+  const coolingByPlatform = new Map(
+    cooldownRows.map(r => [endpointIdentity(r.platform, r.endpoint_scope), r]),
+  );
 
   // #2271: a provider is rate_limited only when it cannot serve now, i.e. no
   // enabled model of it has a usable key. "Usable" is the router's own test
@@ -227,21 +249,27 @@ providersRouter.get('/providers', (req: Request, res: Response) => {
   for (const row of errorRows) {
     // #1545: a never-probed provider's stored error is stale, not a failure.
     const visible = visibleHealthError(row.platform, row.base_url, row.last_health_error);
-    if (visible && !lastErrorByPlatform.has(row.platform)) {
-      lastErrorByPlatform.set(row.platform, visible);
+    const identity = endpointIdentity(row.platform, row.base_url);
+    if (visible && !lastErrorByPlatform.has(identity)) {
+      lastErrorByPlatform.set(identity, visible);
     }
   }
 
   // Best-effort request-quota headroom from observed quota state. Only surfaced
   // when a provider actually reported a `requests` limit; absent otherwise.
+  const keyIdentityById = new Map(
+    (db.prepare('SELECT id, platform, base_url FROM api_keys').all() as Array<{ id: number; platform: string; base_url: string | null }>)
+      .map(k => [k.id, endpointIdentity(k.platform, k.base_url)]),
+  );
   const requestsRemainingByPlatform = new Map<string, number>();
   for (const q of getQuotaStateForKeys()) {
     if (q.metric !== 'requests' || typeof q.limit !== 'number' || q.limit <= 0) continue;
     if (typeof q.remaining !== 'number') continue;
     const pct = Math.max(0, Math.min(100, Math.round((q.remaining / q.limit) * 100)));
-    const prev = requestsRemainingByPlatform.get(q.platform);
-    // Keep the tightest (lowest) headroom seen for the platform.
-    if (prev === undefined || pct < prev) requestsRemainingByPlatform.set(q.platform, pct);
+    const identity = keyIdentityById.get(q.keyId) ?? endpointIdentity(q.platform, null);
+    const prev = requestsRemainingByPlatform.get(identity);
+    // Keep the tightest (lowest) headroom seen for the provider/endpoint.
+    if (prev === undefined || pct < prev) requestsRemainingByPlatform.set(identity, pct);
   }
 
   const counts = { healthy: 0, rate_limited: 0, invalid: 0, unknown: 0 };
@@ -249,8 +277,9 @@ providersRouter.get('/providers', (req: Request, res: Response) => {
   const providers = platformRows
     .filter(p => p.enabled_keys > 0)
     .map(p => {
-      const onCooldown = unservable.has(p.platform);
-      const cooling = coolingByPlatform.get(p.platform);
+      const identity = endpointIdentity(p.platform, p.endpoint_scope);
+      const onCooldown = unservable.has(identity);
+      const cooling = coolingByPlatform.get(identity);
       let status: 'healthy' | 'rate_limited' | 'invalid' | 'unknown';
       if (p.healthy_keys > 0 && !onCooldown) {
         status = 'healthy';
@@ -268,10 +297,16 @@ providersRouter.get('/providers', (req: Request, res: Response) => {
       const provider = getProvider(p.platform as Platform);
       const entry: Record<string, unknown> = {
         platform: p.platform,
-        name: provider?.name ?? p.platform,
+        name: p.platform === 'custom'
+          ? providerDisplayName('custom', p.endpoint_scope || null)
+          : provider?.name ?? p.platform,
         status,
         keys: p.enabled_keys,
       };
+      if (p.platform === 'custom') {
+        entry.provider_id = identity;
+        entry.endpoint = p.endpoint_scope;
+      }
       if (status === 'rate_limited' && cooling) {
         entry.resume_at = new Date(cooling.resume_ms).toISOString();
       }
@@ -280,10 +315,10 @@ providersRouter.get('/providers', (req: Request, res: Response) => {
       // visible without a new status value.
       if (cooling && cooling.routes > 0) entry.cooling_routes = cooling.routes;
       if (status === 'invalid') {
-        const lastError = lastErrorByPlatform.get(p.platform);
+        const lastError = lastErrorByPlatform.get(identity);
         if (lastError) entry.last_error = lastError;
       }
-      const requestsRemaining = requestsRemainingByPlatform.get(p.platform);
+      const requestsRemaining = requestsRemainingByPlatform.get(identity);
       if (requestsRemaining != null) entry.requests_remaining_pct = requestsRemaining;
       return entry;
     });
