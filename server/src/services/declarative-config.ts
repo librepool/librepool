@@ -24,6 +24,7 @@ import {
 } from './model-state.js';
 import { customEndpointSecrets, NO_KEY } from './custom-endpoint.js';
 import { sanitizeNullableLabel } from '../lib/label.js';
+import { budgetInputSchema } from '../lib/budget-input.js';
 
 const modelEntrySchema = z.union([
   z.string().min(1),
@@ -33,7 +34,7 @@ const modelEntrySchema = z.union([
     intelligenceRank: z.number().int().min(1).max(1000).optional(),
     speedRank: z.number().int().min(1).max(1000).optional(),
     sizeLabel: z.string().min(1).max(40).optional(),
-    monthlyTokenBudget: z.string().max(80).optional(),
+    monthlyTokenBudget: budgetInputSchema.optional(),
     contextWindow: z.number().int().positive().nullable().optional(),
     supportsVision: z.boolean().optional(),
     supportsTools: z.boolean().optional(),
@@ -76,7 +77,7 @@ const modelSchema = z.object({
   rpdLimit: z.number().int().positive().nullable().optional(),
   tpmLimit: z.number().int().positive().nullable().optional(),
   tpdLimit: z.number().int().positive().nullable().optional(),
-  monthlyTokenBudget: z.string().max(80).optional(),
+  monthlyTokenBudget: budgetInputSchema.optional(),
   contextWindow: z.number().int().positive().nullable().optional(),
   enabled: z.boolean().optional(),
   supportsVision: z.boolean().optional(),
