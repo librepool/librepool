@@ -285,10 +285,10 @@ export class OpenAICompatProvider extends BaseProvider {
     this.forwardsPartial = opts.platform === 'custom' && isMoonshotEndpoint(opts.baseUrl);
     // #2315: 1min.ai rejects replay fields. Other custom hosts (including
     // OpenCode Zen and DeepSeek) can require them on a tool follow-up.
-    let host: string | undefined;
+    let host = '';
     try { host = new URL(opts.baseUrl).hostname; } catch { /* Invalid endpoints fail at dispatch. */ }
     this.strictCustomMessages = opts.platform === 'custom'
-      && (() => { try { return ['1min.ai', 'api.1min.ai'].includes(normalizeHostname(host)); } catch { return false; } })();
+      && ['1min.ai', 'api.1min.ai'].includes(normalizeHostname(host));
     this.quotaProbe = opts.quotaProbe;
     this.safetyIdentifierFromKey = opts.safetyIdentifierFromKey ?? false;
   }
