@@ -4,6 +4,7 @@ import { Link, useParams } from 'react-router-dom'
 import { ChevronDown, ChevronLeft, Merge, Save, Split, Trash2 } from 'lucide-react'
 import { useI18n } from '@/i18n'
 import { apiFetch } from '@/lib/api'
+import { invalidateCustomModelDeletedQueries } from '@/lib/keys'
 import { egressMode, proxyHost, type ModelEgress, type ModelEgressMode } from '@/lib/model-egress'
 import { addAlias, aliasesFor, removeAlias } from '@/lib/alias-merge'
 import { Button } from '@/components/ui/button'
@@ -142,6 +143,8 @@ export default function ModelDetailPage() {
   const modelDeleteMutation = useMutation({
     mutationFn: (modelDbId: number) => apiFetch(`/api/models/${modelDbId}`, { method: 'DELETE' }),
     onSuccess: () => {
+      // #610: deleting an endpoint's last model deletes its key row too.
+      invalidateCustomModelDeletedQueries(queryClient)
       queryClient.invalidateQueries({ queryKey: ['fallback'] })
       queryClient.invalidateQueries({ queryKey: ['fallback', 'routing'] })
       queryClient.invalidateQueries({ queryKey: ['models'] })
