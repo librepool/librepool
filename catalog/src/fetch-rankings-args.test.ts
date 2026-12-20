@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { UsageError, parseArgs } from '../scripts/fetch-rankings.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const catalogRoot = path.resolve(here, '..');
@@ -20,15 +21,34 @@ function run(args: string[]) {
 }
 
 test('--seed with no value is a usage error instead of writing the real seed', () => {
-  const res = run(['--apply', '--offline', '--seed']);
-  assert.equal(res.status, 2);
-  assert.match(res.stderr, /--seed needs a value/);
+  // Parse in-process: a regression throws before main can touch any seed file.
+  assert.throws(() => parseArgs(['--apply', '--offline', '--seed']), (err: unknown) => {
+    assert.ok(err instanceof UsageError);
+    assert.match(err.message, /--seed needs a value/);
+    return true;
+  });
 });
 
 test('--seed followed by another flag is a usage error', () => {
-  const res = run(['--apply', '--seed', '--dry-run']);
-  assert.equal(res.status, 2);
-  assert.match(res.stderr, /--seed needs a value/);
+  assert.throws(() => parseArgs(['--apply', '--seed', '--dry-run']), (err: unknown) => {
+    assert.ok(err instanceof UsageError);
+    assert.match(err.message, /--seed needs a value/);
+    return true;
+  });
+});
+
+test('--dry-run wins over --apply regardless of flag order', () => {
+  for (const argv of [['--dry-run', '--apply'], ['--apply', '--dry-run']]) {
+    const opts = parseArgs(argv);
+    assert.equal(opts.dryRun, true);
+    assert.equal(opts.apply, false);
+  }
+  const apply = parseArgs(['--apply']);
+  assert.equal(apply.apply, true);
+  assert.equal(apply.dryRun, false);
+  const none = parseArgs([]);
+  assert.equal(none.dryRun, true);
+  assert.equal(none.apply, false);
 });
 
 test('--seed=<path> is accepted (reaches seed loading instead of unknown-flag)', () => {

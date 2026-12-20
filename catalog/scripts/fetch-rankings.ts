@@ -81,12 +81,17 @@ interface Options {
   offline: boolean;
 }
 
+export class UsageError extends Error {}
+
 function usageError(message: string): never {
+  throw new UsageError(message);
+}
+
+function printUsageError(message: string): void {
   console.error(`error: ${message}`);
   console.error(
     'usage: node scripts/fetch-rankings.ts [--dry-run] [--apply] [--seed <path>] [--map <path>] [--budget <path>] [--sources aa,benchlm,llmstats] [--offline]',
   );
-  process.exit(2);
 }
 
 /** Mirror src/index.ts's tiny .env loader (no dependency): keys may live
@@ -97,8 +102,10 @@ function loadDotEnv(): void {
   applyEnvFiles([path.join(CATALOG_ROOT, '.env'), path.join(CATALOG_ROOT, '..', '.env')]);
 }
 
-function parseArgs(argv: string[]): Options {
+export function parseArgs(argv: string[]): Options {
   const defaults = defaultPaths();
+  let sawDryRun = false;
+  let sawApply = false;
   const opts: Options = {
     dryRun: true,
     apply: false,
@@ -136,8 +143,8 @@ function parseArgs(argv: string[]): Options {
   for (let i = 0; i < argv.length; i++) {
     const token = argv[i]!;
     if (token === '-h' || token === '--help' || token === '--h') showHelp();
-    if (token === '--dry-run') { opts.dryRun = true; opts.apply = false; continue; }
-    if (token === '--apply') { opts.apply = true; opts.dryRun = false; continue; }
+    if (token === '--dry-run') { sawDryRun = true; continue; }
+    if (token === '--apply') { sawApply = true; continue; }
     if (token === '--offline') { opts.offline = true; continue; }
     if (token.startsWith('--')) {
       const eq = token.indexOf('=');
@@ -157,6 +164,15 @@ function parseArgs(argv: string[]): Options {
     }
     if (token.startsWith('-')) usageError(`unknown flag ${token}`);
     usageError(`unexpected argument ${token}`);
+  }
+  // --dry-run wins regardless of order: a wrapper appending --apply to a base
+  // command carrying --dry-run must never turn it into a write.
+  if (sawDryRun) {
+    opts.dryRun = true;
+    opts.apply = false;
+  } else if (sawApply) {
+    opts.dryRun = false;
+    opts.apply = true;
   }
   return opts;
 }
@@ -181,7 +197,16 @@ function printSourceReport(result: SourceResult): void {
 
 async function main(): Promise<number> {
   loadDotEnv();
-  const opts = parseArgs(process.argv.slice(2));
+  let opts: Options;
+  try {
+    opts = parseArgs(process.argv.slice(2));
+  } catch (err) {
+    if (err instanceof UsageError) {
+      printUsageError(err.message);
+      return 2;
+    }
+    throw err;
+  }
   const paths = defaultPaths();
 
   let seed: SeedCatalog;
@@ -315,4 +340,6 @@ async function main(): Promise<number> {
   return failed ? 1 : 0;
 }
 
-process.exitCode = await main();
+if (path.resolve(process.argv[1] ?? '') === fileURLToPath(import.meta.url)) {
+  process.exitCode = await main();
+}
