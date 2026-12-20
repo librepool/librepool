@@ -366,6 +366,20 @@ describe('declarative config with two relays serving one model id', () => {
     expect(rowOn(RELAY_B).display_name).toBe('shared-model');
   });
 
+  it('skips a custom models entry that names no existing custom model (#331)', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const before = (getDb().prepare("SELECT COUNT(*) AS n FROM models WHERE platform = 'custom' AND model_id = 'orphan-custom-decl'").get() as { n: number }).n;
+    const result = applyDeclarativeConfig({
+      models: [{ platform: 'custom', modelId: 'orphan-custom-decl' }],
+    });
+    warn.mockRestore();
+    expect(before).toBe(0);
+    expect(result.models).toBe(0);
+    expect(result.warnings).toEqual([expect.stringMatching(/^models\[0\].*customProviders.*entry skipped$/)]);
+    const after = (getDb().prepare("SELECT COUNT(*) AS n FROM models WHERE platform = 'custom' AND model_id = 'orphan-custom-decl'").get() as { n: number }).n;
+    expect(after).toBe(0);
+  });
+
   it('applies a fallback entry to the named endpoint only', () => {
     const before = getDb().prepare('SELECT priority FROM fallback_config WHERE model_db_id = ?')
       .get(rowOn(RELAY_A).id) as { priority: number };
