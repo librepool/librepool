@@ -97,6 +97,48 @@ describe('media service', () => {
   });
 
   describe('image generation', () => {
+    it('retries a sibling key on the same native platform after a 429 and benches the failing key (#654)', async () => {
+      addMedia('nvidia', 'black-forest-labs/flux.1-schnell', 'image');
+      const encryptKey = (raw: string) => {
+        const { encrypted, iv, authTag } = encrypt(raw);
+        return Number(getDb().prepare(`INSERT INTO api_keys (platform, label, encrypted_key, iv, auth_tag, status, enabled)
+          VALUES ('nvidia', ?, ?, ?, ?, 'healthy', 1)`).run(raw, encrypted, iv, authTag).lastInsertRowid);
+      };
+      const idByRaw: Record<string, number> = {
+        'nv-image-key-1': encryptKey('nv-image-key-1'),
+        'nv-image-key-2': encryptKey('nv-image-key-2'),
+      };
+      const calls: string[] = [];
+      globalThis.fetch = vi.fn(async (_url: string, init?: RequestInit) => {
+        const auth = new Headers(init?.headers).get('Authorization') ?? '';
+        calls.push(auth);
+        if (calls.length === 1) return new Response('slow down', { status: 429 });
+        return jsonResponse({ artifacts: [{ base64: 'AAAA' }] });
+      }) as unknown as typeof fetch;
+
+      const result = await runImageGeneration('black-forest-labs/flux.1-schnell', { prompt: 'a cat' });
+      expect(result.platform).toBe('nvidia');
+      expect(calls).toHaveLength(2);
+      expect(calls[0]).not.toBe(calls[1]);
+      expect(new Set(calls)).toEqual(new Set(['Bearer nv-image-key-1', 'Bearer nv-image-key-2']));
+      const firstKeyId = idByRaw[calls[0].replace(/^Bearer /, '')];
+      expect(isOnCooldown('nvidia', 'black-forest-labs/flux.1-schnell', firstKeyId)).toBe(true);
+    });
+
+    it('does not loop forever on a keyless platform 429 (#654)', async () => {
+      addMedia('pollinations', 'turbo', 'image');
+      let calls = 0;
+      globalThis.fetch = vi.fn(async () => {
+        calls += 1;
+        if (calls === 1) return new Response('slow down', { status: 429 });
+        throw new Error('unexpected retry of a keyless row');
+      }) as unknown as typeof fetch;
+
+      const err = await runImageGeneration('turbo', { prompt: 'a cat' }).catch((e: Error) => e);
+      expect(err).toBeInstanceOf(Error);
+      expect(calls).toBe(1);
+    });
+
     it.each([[false, '0000000000'], [true, 'registered-horde-key']] as const)('uses the proper Horde image credential (registered=%s)', async (registered, expected) => {
       addMedia('aihorde', 'AIO Pixel Art', 'image');
       addKey('nvidia', 'unrelated-key');
