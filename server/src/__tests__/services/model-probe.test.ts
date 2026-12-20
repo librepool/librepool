@@ -357,6 +357,34 @@ describe('Phase B churn scoping and per-provider cap', () => {
     expect(selectProbeCandidates(db, 10)).toHaveLength(3);
   });
 
+  it('does not let a churn platform fill the prefetch window with fresh pairs and starve other platforms', () => {
+    const db = getDb();
+    for (let i = 0; i < 3; i++) addKey('openrouter');
+    const keyIds = (db.prepare("SELECT id FROM api_keys WHERE platform = 'openrouter' ORDER BY id").all() as { id: number }[])
+      .map(row => row.id);
+    const freshAt = new Date().toISOString();
+    for (let i = 1; i <= 9; i++) {
+      addChurnModel(i, 'openrouter', `or-fresh-${i}`, i);
+      for (const keyId of keyIds) {
+        db.prepare(`
+          INSERT INTO model_probe_status (platform, model_id, endpoint_scope, key_id, status, last_probed_at)
+          VALUES ('openrouter', ?, '', ?, 'working', ?)
+        `).run(`or-fresh-${i}`, keyId, freshAt);
+      }
+    }
+    addModel(100, 'plain-stale');
+    const staleAt = new Date(Date.now() - MODEL_PROBE_STALE_MS - 60_000).toISOString();
+    db.prepare(`
+      INSERT INTO model_probe_status (platform, model_id, endpoint_scope, key_id, status, last_probed_at)
+      VALUES ('probe-test', 'plain-stale', '', 1, 'working', ?)
+    `).run(staleAt);
+
+    // 9 models x 3 keys = 27 openrouter pairs (> the old limit * 8 = 24
+    // window), all fresh. The stale row on another platform must still be found.
+    const picked = selectProbeCandidates(db, 3);
+    expect(picked.map(p => p.modelId)).toEqual(['plain-stale']);
+  });
+
   it('kill switch reverts selection to stalest-first with no per-provider cap', () => {
     const db = getDb();
     addKey('openrouter');
