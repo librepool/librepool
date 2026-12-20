@@ -1535,6 +1535,7 @@ export function startCatalogSync(scheduler: Scheduler): void {
       // A scheduled tick must never reject into NodeScheduler's void fn():
       // installProcessSafetyNet treats an unhandled rejection as fatal (#265).
       console.warn(`[catalog-sync] sync pass failed: ${err instanceof Error ? err.message : err}`);
+      ok = false;
     }
     if (ok) {
       failures = 0;
