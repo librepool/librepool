@@ -327,7 +327,13 @@ function parseFunctionTagDialect(text: string, toolNames: Set<string>): { calls:
       : -1;
     let jsonStart = afterHead;
     while (jsonStart < text.length && /\s/.test(text[jsonStart]!)) jsonStart++;
-    const extracted = text[jsonStart] === '{' || text[jsonStart] === '['
+    if (
+      (candidateClose !== -1 && jsonStart >= candidateClose) ||
+      (nextHead !== -1 && jsonStart >= nextHead)
+    ) {
+      jsonStart = -1;
+    }
+    const extracted = jsonStart !== -1 && (text[jsonStart] === '{' || text[jsonStart] === '[')
       ? extractBalancedJson(text, jsonStart)
       : null;
     let ok = false;

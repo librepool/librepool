@@ -91,6 +91,24 @@ describe('inline tool-call dialect rescue', () => {
       expect(r.cleanText).toBe('before  after');
     });
 
+    it('does not cross the closing tag or next head while skipping whitespace (#286)', () => {
+      const TOOL_NAMES = new Set(['get_weather', 'search']);
+      const closed = rescueInlineToolCalls(
+        'Call <function=get_weather> </function> later JSON: {"city":"Tokyo"}',
+        TOOL_NAMES,
+      );
+      expect(closed.detected).toBe(true);
+      expect(closed.calls).toBeNull();
+      expect(closed.cleanText).toBe('Call  later JSON: {"city":"Tokyo"}');
+
+      const nextCall = rescueInlineToolCalls(
+        '<function=get_weather> \n <function=search>{"query":"x"}</function>',
+        TOOL_NAMES,
+      );
+      expect(nextCall.calls).toBeNull();
+      expect(nextCall.cleanText).toBe('');
+    });
+
     it('does not adopt unrelated later JSON as arguments (#286)', () => {
       const TOOL_NAMES = new Set(['get_weather', 'search']);
       const first = rescueInlineToolCalls(
