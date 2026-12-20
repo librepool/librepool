@@ -95,3 +95,7 @@ jobs:
       - name: Test desktop
         working-directory: desktop
         run: npm ci && npm test
+
+      - name: Typecheck desktop
+        working-directory: desktop
+        run: npm run typecheck

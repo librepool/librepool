@@ -350,6 +350,29 @@ describe('Fallback API', () => {
     expect(body.peakTimezone).toBe('UTC');
   });
 
+  it('PUT /api/fallback/routing validates decisionModel before persisting any field (#264)', async () => {
+    const before = (await request(app, 'GET', '/api/fallback/routing')).body;
+    const put = await request(app, 'PUT', '/api/fallback/routing', {
+      strategy: 'balanced',
+      exploreEnabled: before.exploreEnabled,
+      decisionModel: 'text-sentiment-analyzer',
+    });
+    expect(put.status).toBe(400);
+    expect(put.body.error.message).toContain('sentiment-only');
+    const after = (await request(app, 'GET', '/api/fallback/routing')).body;
+    expect(after.strategy).toBe(before.strategy);
+    expect(after.exploreEnabled).toBe(before.exploreEnabled);
+    expect(after.decision.model).toBe(before.decision.model);
+
+    const badPeak = await request(app, 'PUT', '/api/fallback/routing', {
+      exploreEnabled: !before.exploreEnabled,
+      peakStartHour: 24,
+    });
+    expect(badPeak.status).toBe(400);
+    const afterPeak = (await request(app, 'GET', '/api/fallback/routing')).body;
+    expect(afterPeak.exploreEnabled).toBe(before.exploreEnabled);
+  });
+
   it('PUT /api/fallback/routing rejects all-zero custom weights', async () => {
     const { status } = await request(app, 'PUT', '/api/fallback/routing', {
       strategy: 'custom',

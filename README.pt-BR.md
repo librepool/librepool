@@ -23,7 +23,7 @@ A disponibilidade dos modelos e seus limites dependem de cada provedor e das cha
 
 ## Instalação
 
-Uma instalação nova traz 108 modelos de 15 provedores e adaptadores para 129. Os demais modelos chegam por um catálogo assinado em api.librepool.com, que o roteador verifica com uma chave fixa e sincroniza duas vezes ao dia.
+Uma instalação nova traz 108 modelos de 15 provedores e adaptadores para 130. Os demais modelos chegam por um catálogo assinado em api.librepool.com, que o roteador verifica com uma chave fixa e sincroniza duas vezes ao dia.
 
 **Mac** ([Node.js](https://nodejs.org/) 22+):
 

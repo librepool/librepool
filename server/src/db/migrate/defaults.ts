@@ -65,6 +65,7 @@ import * as modelEgress from '../migrations/20261209_000002_model_egress.js';
 import * as playgroundAttachments from '../migrations/20261211_000001_playground_attachments.js';
 import * as rateLimitUsageKeyIndex from '../migrations/20261213_000001_rate_limit_usage_key_index.js';
 import * as modelMonthlyUsageSuccessOnly from '../migrations/20261219_000001_model_monthly_usage_success_only.js';
+import * as migrationChecksums from '../migrations/20261220_000001_migration_checksums.js';
 import * as profileNameUniqueness from '../migrations/20261220_000002_profile_name_uniqueness.js';
 
 export interface MigrationModule {
@@ -142,6 +143,7 @@ export const MODEL_EGRESS_FILENAME = '20261209_000002_model_egress.ts';
 export const PLAYGROUND_ATTACHMENTS_FILENAME = '20261211_000001_playground_attachments.ts';
 export const RATE_LIMIT_USAGE_KEY_INDEX_FILENAME = '20261213_000001_rate_limit_usage_key_index.ts';
 export const MODEL_MONTHLY_USAGE_SUCCESS_ONLY_FILENAME = '20261219_000001_model_monthly_usage_success_only.ts';
+export const MIGRATION_CHECKSUMS_FILENAME = '20261220_000001_migration_checksums.ts';
 export const PROFILE_NAME_UNIQUENESS_FILENAME = '20261220_000002_profile_name_uniqueness.ts';
 
 export const DEFAULT_MIGRATIONS: readonly DefaultMigration[] = [
@@ -211,5 +213,6 @@ export const DEFAULT_MIGRATIONS: readonly DefaultMigration[] = [
   { filename: PLAYGROUND_ATTACHMENTS_FILENAME, module: playgroundAttachments },
   { filename: RATE_LIMIT_USAGE_KEY_INDEX_FILENAME, module: rateLimitUsageKeyIndex },
   { filename: MODEL_MONTHLY_USAGE_SUCCESS_ONLY_FILENAME, module: modelMonthlyUsageSuccessOnly },
+  { filename: MIGRATION_CHECKSUMS_FILENAME, module: migrationChecksums },
   { filename: PROFILE_NAME_UNIQUENESS_FILENAME, module: profileNameUniqueness },
 ];

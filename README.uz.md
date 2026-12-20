@@ -4,7 +4,7 @@
 
 # LibrePool
 
-**AI modellarining bepul tariflari uchun OpenAI bilan mos bitta endpoint. 15 ta provayderdan 108 ta model darhol tayyor, 129 ta provayder qo‘llab-quvvatlanadi.**
+**AI modellarining bepul tariflari uchun OpenAI bilan mos bitta endpoint. 15 ta provayderdan 108 ta model darhol tayyor, 130 ta provayder qo‘llab-quvvatlanadi.**
 
 O'nlab provayderlarning bepul tariflarini, shuningdek, OpenAI bilan mos keladigan istalgan chat, embedding, rasm va audio endpointlaringizni bitta `/v1` API orqasida birlashtiring. Kalitlar shifrlangan holda saqlanadi. Router har bir so'rov uchun eng yaxshi mavjud modelni tanlaydi, provayder limitga yetganda keyingisiga o'tadi va har bir kalitning sarfini kuzatib boradi, shunda siz hech bir bepul tarif limitidan oshib ketmaysiz.
 
@@ -53,7 +53,7 @@ Bu tarjima ortda qolishi mumkin. Eng so'nggi ma'lumot uchun inglizcha README'ga 
 
 Ko‘plab AI provayderlari bepul tarif beradi. Alohida olganda har biri kichik, birgalikda esa foydali, ammo har birining o‘z SDK’si, cheklovlari va nosozliklari bor. LibrePool ularni kompyuteringizda ishlaydigan OpenAI bilan mos bitta endpoint ortiga jamlaydi.
 
-Yangi o‘rnatishda 15 ta provayderdan 108 ta model va 129 ta provayder uchun adapterlar bor. Qolgan modellar api.librepool.com manzilidagi imzolangan katalog orqali keladi; router uni qat’iy belgilangan ochiq kalit bilan tekshiradi va kuniga ikki marta sinxronlaydi.
+Yangi o‘rnatishda 15 ta provayderdan 108 ta model va 130 ta provayder uchun adapterlar bor. Qolgan modellar api.librepool.com manzilidagi imzolangan katalog orqali keladi; router uni qat’iy belgilangan ochiq kalit bilan tekshiradi va kuniga ikki marta sinxronlaydi.
 
 LibrePool — Tashfeen Ahmed yaratgan [FreeLLMAPI](https://github.com/tashfeenahmed/freellmapi) loyihasining forki.
 

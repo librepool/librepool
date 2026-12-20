@@ -10,5 +10,9 @@ export function parseKeywords(value: string | null | undefined): string[] {
 
 export function matchesKeywords(modelId: string, include: string[], exclude: string[]): boolean {
   const id = modelId.toLowerCase()
-  return include.some(word => id.includes(word)) && !exclude.some(word => id.includes(word))
+  // Mirrors the server: no rule matches nothing, an exclude-only rule matches
+  // every model except the excluded words (#267).
+  if (include.length === 0 && exclude.length === 0) return false
+  const included = include.length === 0 || include.some(word => id.includes(word))
+  return included && !exclude.some(word => id.includes(word))
 }

@@ -712,7 +712,11 @@ async function callImageProvider(
         // multipart deployments that accept them.
         if (p.inputImages?.length) {
           for (const [i, img] of p.inputImages.slice(0, 4).entries()) {
-            form.append(`input_image_${i}`, new Blob([img.bytes], { type: img.mime }));
+            // A Uint8Array view (backed by a plain ArrayBuffer) keeps this
+            // shared code typechecking under both the server's Node-only lib
+            // and the desktop tsconfig's DOM lib, where a Node Buffer is not
+            // assignable to BlobPart (#295).
+            form.append(`input_image_${i}`, new Blob([new Uint8Array(img.bytes)], { type: img.mime }));
           }
         }
         init = { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: form };

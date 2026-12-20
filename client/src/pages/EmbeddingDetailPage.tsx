@@ -5,6 +5,7 @@ import { useI18n } from '@/i18n'
 import { apiFetch } from '@/lib/api'
 import { CopyButton } from '@/components/copy-button'
 import { PageHeader } from '@/components/page-header'
+import { QueryError } from '@/components/query-error'
 import { ModelsTabs } from '@/components/models-tabs'
 import { apiBaseUrl, ApiUsageBlock } from '@/components/api-usage'
 
@@ -35,7 +36,7 @@ export default function EmbeddingDetailPage() {
   const { id } = useParams<{ id: string }>()
   const family = id ? decodeURIComponent(id) : ''
 
-  const { data, isLoading } = useQuery<EmbeddingsData>({
+  const { data, isLoading, isError, error, refetch, isFetching } = useQuery<EmbeddingsData>({
     queryKey: ['embeddings'],
     queryFn: () => apiFetch('/api/embeddings'),
   })
@@ -64,7 +65,9 @@ export default function EmbeddingDetailPage() {
           <ChevronLeft className="size-4" />{t('models.backToModels')}
         </Link>
 
-        {isLoading ? (
+        {isError ? (
+          <QueryError error={error} onRetry={() => refetch()} retrying={isFetching} />
+        ) : isLoading ? (
           <p className="text-sm text-muted-foreground">{t('common.loading')}</p>
         ) : !fam ? (
           <div className="rounded-3xl border border-dashed p-8 text-center">
