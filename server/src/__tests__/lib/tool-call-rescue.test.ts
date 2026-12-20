@@ -126,6 +126,14 @@ describe('inline tool-call dialect rescue', () => {
       expect(first.calls).toBeNull();
       expect(first.cleanText).toBe('Here is with no args block. Later unrelated JSON: {"city":"Tokyo"}');
 
+      const strayClose = rescueInlineToolCalls(
+        '<function=get_weather> oops </function> some text',
+        TOOL_NAMES,
+      );
+      expect(strayClose.detected).toBe(true);
+      expect(strayClose.calls).toBeNull();
+      expect(strayClose.cleanText).toBe('oops </function> some text');
+
       const second = rescueInlineToolCalls(
         '<function=get_weather> oops </function> some text {"city":"Tokyo"} <function=search>{"query":"x"}</function>',
         TOOL_NAMES,

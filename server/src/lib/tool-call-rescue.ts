@@ -345,7 +345,9 @@ function parseFunctionTagDialect(text: string, toolNames: Set<string>): { calls:
     if (!ok) parsedAll = false; // array-shaped or invalid args: not a callable shape
     // Only consume a closing tag when the call owns it: valid arguments
     // followed by their close, or an empty argument block (whitespace only)
-    // before the close. Otherwise the close tag belongs to unrelated prose.
+    // before the close. A close can only pair with the nearest preceding head
+    // (earlier heads cannot claim across a later head), so a close after prose
+    // is left untouched as prose rather than consumed.
     const emptyBlockClose = closeBeforeNext !== -1 &&
       extracted === null &&
       text.slice(afterHead, closeBeforeNext).trim() === ''
