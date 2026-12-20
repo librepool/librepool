@@ -8,6 +8,7 @@ import { Switch } from '@/components/ui/switch'
 import { Badge } from '@/components/ui/badge'
 import { SegmentedControl } from '@/components/ui/segmented-control'
 import { EmptyState } from '@/components/empty-state'
+import { QueryError } from '@/components/query-error'
 import { TableSkeleton } from '@/components/ui/skeleton'
 import { Tooltip } from '@/components/tooltip'
 import {
@@ -124,7 +125,7 @@ export function ProviderList({ onAddKey }: { onAddKey: (platform?: Platform) => 
   // the retired Providers page; everything else that page did already lived here.
   const [testTarget, setTestTarget] = useState<{ platform: string; keyId?: number; label: string; endpointScope?: string | null } | null>(null)
   const [addModelTarget, setAddModelTarget] = useState<{ platform: string; keyId?: number } | null>(null)
-  const { data: keys = [], isLoading } = useQuery<ApiKey[]>({
+  const { data: keys = [], isLoading, isError, error, refetch, isFetching } = useQuery<ApiKey[]>({
     queryKey: ['keys'],
     queryFn: () => apiFetch('/api/keys'),
   })
@@ -444,6 +445,10 @@ export function ProviderList({ onAddKey }: { onAddKey: (platform?: Platform) => 
   }
 
   if (isLoading) return <TableSkeleton rows={4} />
+
+  if (isError) {
+    return <QueryError error={error} onRetry={() => refetch()} retrying={isFetching} />
+  }
 
   if (keys.length === 0) {
     return (

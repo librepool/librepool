@@ -19,6 +19,7 @@ import { dragDots } from '@/components/model-table'
 import { Button } from '@/components/ui/button'
 import { ConfirmButton } from '@/components/confirm-button'
 import { EmptyState } from '@/components/empty-state'
+import { QueryError } from '@/components/query-error'
 import { CardSkeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import { PageHeader } from '@/components/page-header'
@@ -192,7 +193,7 @@ export default function EmbeddingsPage() {
   const [localFamilies, setLocalFamilies] = useState<Family[] | null>(null)
   const [localDefault, setLocalDefault] = useState<string | null>(null)
 
-  const { data, isLoading } = useQuery<EmbeddingsData>({
+  const { data, isLoading, isError, error, refetch, isFetching } = useQuery<EmbeddingsData>({
     queryKey: ['embeddings'],
     queryFn: () => apiFetch('/api/embeddings'),
   })
@@ -323,6 +324,8 @@ export default function EmbeddingsPage() {
             <CardSkeleton />
             <CardSkeleton />
           </>
+        ) : isError ? (
+          <QueryError error={error} onRetry={() => refetch()} retrying={isFetching} />
         ) : families.length === 0 ? (
           <EmptyState
             icon={Layers}
