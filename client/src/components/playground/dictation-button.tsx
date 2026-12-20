@@ -34,15 +34,28 @@ export interface DictationButtonProps {
 export function DictationButton({ onUnavailable, model, apiKey, disabled, onText, onPhaseChange, onStreamChange, className }: DictationButtonProps) {
   const { t } = useI18n()
   const [phase, setPhaseState] = useState<DictationPhase>('idle')
+  const [starting, setStarting] = useState(false)
   const recorderRef = useRef<MediaRecorder | null>(null)
+  const streamRef = useRef<MediaStream | null>(null)
+  const startingRef = useRef(false)
+  const mountedRef = useRef(true)
   const chunksRef = useRef<BlobPart[]>([])
   const setPhase = (next: DictationPhase) => { setPhaseState(next); onPhaseChange?.(next) }
 
-  // Never leave a microphone open behind an unmounted button.
-  useEffect(() => () => {
-    const rec = recorderRef.current
-    if (rec && rec.state !== 'inactive') rec.stop()
-    rec?.stream.getTracks().forEach(track => track.stop())
+  // Never leave a microphone open behind an unmounted button, including a
+  // stream acquired after unmount while permission was still pending.
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      startingRef.current = false
+      const rec = recorderRef.current
+      if (rec && rec.state !== 'inactive') rec.stop()
+      recorderRef.current = null
+      const stream = streamRef.current ?? rec?.stream ?? null
+      stream?.getTracks().forEach(track => track.stop())
+      streamRef.current = null
+    }
   }, [])
 
   async function start() {
@@ -50,30 +63,45 @@ export function DictationButton({ onUnavailable, model, apiKey, disabled, onText
       onUnavailable()
       return
     }
+    if (startingRef.current) return
     if (typeof MediaRecorder === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
       toast.error(t('playground.dictationFailed', { reason: 'MediaRecorder is not supported in this browser' }))
       return
     }
-    let stream: MediaStream
+    startingRef.current = true
+    setStarting(true)
+    let stream: MediaStream | null = null
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      const acquired = await navigator.mediaDevices.getUserMedia({ audio: true })
+      if (!mountedRef.current || !startingRef.current) {
+        acquired.getTracks().forEach(track => track.stop())
+        return
+      }
+      stream = acquired
+      streamRef.current = stream
+      const mimeType = pickRecordingMimeType(type => MediaRecorder.isTypeSupported(type))
+      const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined)
+      chunksRef.current = []
+      recorder.ondataavailable = e => { if (e.data.size > 0) chunksRef.current.push(e.data) }
+      recorder.onstop = () => {
+        onStreamChange?.(null)
+        stream?.getTracks().forEach(track => track.stop())
+        if (streamRef.current === stream) streamRef.current = null
+        void transcribe(new Blob(chunksRef.current, { type: recorder.mimeType || mimeType || 'audio/webm' }))
+      }
+      recorder.start()
+      recorderRef.current = recorder
+      onStreamChange?.(stream)
+      setPhase('recording')
     } catch (err: unknown) {
+      stream?.getTracks().forEach(track => track.stop())
+      if (streamRef.current === stream) streamRef.current = null
+      recorderRef.current = null
       toast.error(t('playground.dictationFailed', { reason: err instanceof Error ? err.message : String(err) }))
-      return
+    } finally {
+      startingRef.current = false
+      if (mountedRef.current) setStarting(false)
     }
-    const mimeType = pickRecordingMimeType(type => MediaRecorder.isTypeSupported(type))
-    const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined)
-    chunksRef.current = []
-    recorder.ondataavailable = e => { if (e.data.size > 0) chunksRef.current.push(e.data) }
-    recorder.onstop = () => {
-      onStreamChange?.(null)
-      stream.getTracks().forEach(track => track.stop())
-      void transcribe(new Blob(chunksRef.current, { type: recorder.mimeType || mimeType || 'audio/webm' }))
-    }
-    recorderRef.current = recorder
-    recorder.start()
-    onStreamChange?.(stream)
-    setPhase('recording')
   }
 
   function stop() {
@@ -120,7 +148,7 @@ export function DictationButton({ onUnavailable, model, apiKey, disabled, onText
       size="icon"
       className={`shrink-0 rounded-full ${phase === 'recording' ? 'text-foreground' : 'text-muted-foreground hover:text-foreground'} ${className ?? ''}`}
       onClick={() => (phase === 'recording' ? stop() : void start())}
-      disabled={disabled || phase === 'transcribing'}
+      disabled={disabled || starting || phase === 'transcribing'}
       aria-label={label}
       title={label}
       aria-pressed={phase === 'recording'}
