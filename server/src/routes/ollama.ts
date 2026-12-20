@@ -37,9 +37,9 @@ function finiteOption(value: unknown): value is number {
 }
 
 function ollamaMaxTokens(numPredict: unknown): number | undefined {
-  if (!finiteOption(numPredict) || numPredict <= 0) return undefined;
-  const floored = Math.floor(numPredict);
-  return floored > 0 ? floored : undefined;
+  // Ignore fractional values rather than silently flooring user intent
+  // (matches the /v1 surface's integer max_tokens validation).
+  return finiteOption(numPredict) && Number.isInteger(numPredict) && numPredict > 0 ? numPredict : undefined;
 }
 
 // Ollama forwards these sampling knobs to OpenAI-compatible/Gemini upstreams,

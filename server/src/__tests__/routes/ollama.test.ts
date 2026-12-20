@@ -343,7 +343,7 @@ describe('Ollama emulation', () => {
       options: { num_predict: 2.5, temperature: -5, top_p: 3, top_k: -1 },
     });
     expect(fractional.status).toBe(200);
-    expect(upstreams[0].max_tokens).toBe(2);
+    expect(upstreams[0].max_tokens).toBeGreaterThan(1024);
     expect(upstreams[0]).not.toHaveProperty('temperature');
     expect(upstreams[0]).not.toHaveProperty('top_p');
 
