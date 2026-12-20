@@ -791,15 +791,20 @@ export function getCustomWeights(): RoutingWeights {
   return { ...BANDIT_PRESETS.balanced };
 }
 
-export function setCustomWeights(weights: RoutingWeights): void {
+export function validateCustomWeights(weights: RoutingWeights): void {
   const { reliability, speed, intelligence } = weights;
   if (![reliability, speed, intelligence].every(v => Number.isFinite(v) && v >= 0)) {
     throw new Error('Custom weights must be non-negative numbers');
   }
-  const sum = reliability + speed + intelligence;
-  if (sum <= 0) {
+  if (reliability + speed + intelligence <= 0) {
     throw new Error('Custom weights must not all be zero');
   }
+}
+
+export function setCustomWeights(weights: RoutingWeights): void {
+  validateCustomWeights(weights);
+  const { reliability, speed, intelligence } = weights;
+  const sum = reliability + speed + intelligence;
   setSetting(CUSTOM_WEIGHTS_KEY, JSON.stringify({
     reliability: reliability / sum,
     speed: speed / sum,

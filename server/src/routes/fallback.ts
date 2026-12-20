@@ -8,7 +8,7 @@ import { Router } from 'express';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { getDb } from '../db/index.js';
-import { getAllPenalties, getRoutingScores, getRoutingStrategy, setRoutingStrategy, setCustomWeights, getExploreEnabled, setExploreEnabled, getPeakHoursConfig, setPeakHoursConfig, validatePeakHoursConfig, getActiveRoutingWeights, getKeySelectionStrategy, setKeySelectionStrategy } from '../services/router.js';
+import { getAllPenalties, getRoutingScores, getRoutingStrategy, setRoutingStrategy, setCustomWeights, validateCustomWeights, getExploreEnabled, setExploreEnabled, getPeakHoursConfig, setPeakHoursConfig, validatePeakHoursConfig, getActiveRoutingWeights, getKeySelectionStrategy, setKeySelectionStrategy } from '../services/router.js';
 import { BANDIT_PRESETS, isValidTimezone, type RoutingStrategy } from '../services/scoring.js';
 import { effectiveMonthlyBudget, monthlyBudgetScore, parseBudget } from '../lib/budget.js';
 import { getModelGroups } from '../services/model-groups.js';
@@ -112,9 +112,10 @@ fallbackRouter.put('/routing', (req: Request, res: Response) => {
   // field (decision model, peak hours, zero weights) cannot leave a partially
   // applied routing config behind.
   if (parsed.data.weights) {
-    const { reliability, speed, intelligence } = parsed.data.weights;
-    if (![reliability, speed, intelligence].every(v => Number.isFinite(v) && v >= 0) || reliability + speed + intelligence <= 0) {
-      res.status(400).json({ error: { message: 'Custom weights must be non-negative numbers and not all zero' } });
+    try {
+      validateCustomWeights(parsed.data.weights);
+    } catch (err: any) {
+      res.status(400).json({ error: { message: err?.message ?? 'Invalid custom weights' } });
       return;
     }
   }
