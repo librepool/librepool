@@ -128,7 +128,7 @@ function platformsThatCannotServe(db: ReturnType<typeof getDb>, now: number): Se
       AND EXISTS (
         SELECT 1 FROM api_keys k
         WHERE k.platform = m.platform AND k.enabled = 1 AND k.status IN ('healthy', 'unknown')
-          AND (m.platform <> 'custom' OR COALESCE(rtrim(trim(k.base_url), '/'), '') = m.endpoint_scope)
+          AND (m.platform <> 'custom' OR COALESCE(rtrim(trim(k.base_url), '/'), '') = COALESCE(m.endpoint_scope, ''))
       )
     ORDER BY m.platform,
              CASE WHEN m.platform = 'custom' THEN m.endpoint_scope ELSE '' END,
@@ -136,7 +136,7 @@ function platformsThatCannotServe(db: ReturnType<typeof getDb>, now: number): Se
                SELECT 1 FROM rate_limit_cooldowns c
                JOIN api_keys ck ON ck.id = c.key_id
                WHERE c.platform = m.platform AND c.model_id = m.model_id AND c.expires_at_ms > ?
-                 AND (m.platform <> 'custom' OR COALESCE(rtrim(trim(ck.base_url), '/'), '') = m.endpoint_scope)
+                 AND (m.platform <> 'custom' OR COALESCE(rtrim(trim(ck.base_url), '/'), '') = COALESCE(m.endpoint_scope, ''))
              ), m.id
   `).all(now) as Array<{ id: number; platform: string; endpoint_scope: string }>;
 
@@ -218,7 +218,7 @@ providersRouter.get('/providers', (req: Request, res: Response) => {
       AND EXISTS (
         SELECT 1 FROM models m
         WHERE m.platform = c.platform AND m.model_id = c.model_id AND m.enabled = 1
-          AND (c.platform <> 'custom' OR m.endpoint_scope = COALESCE(rtrim(trim(k.base_url), '/'), ''))
+          AND (c.platform <> 'custom' OR COALESCE(m.endpoint_scope, '') = COALESCE(rtrim(trim(k.base_url), '/'), ''))
       )
     GROUP BY c.platform, endpoint_scope
   `).all(now) as Array<{ platform: string; endpoint_scope: string; resume_ms: number; routes: number }>;
