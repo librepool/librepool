@@ -379,7 +379,7 @@ test('ScraperStateStore creates missing parent directories on save (#643)', () =
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test('writeSeedAtomic writes a complete loadable seed and keeps the old one if the write fails (#343)', () => {
+test('writeSeedAtomic writes a complete loadable seed and keeps the old one if the write fails (#343)', (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scraper-seed-atomic-'));
   const seedPath = path.join(dir, 'seed-catalog.json');
   const oldSeed = { version: '2026.11.08', models: [], quirks: [] } as unknown as SeedCatalog;
@@ -391,19 +391,20 @@ test('writeSeedAtomic writes a complete loadable seed and keeps the old one if t
     assert.deepEqual(JSON.parse(fs.readFileSync(seedPath, 'utf8')), newSeed);
     assert.deepEqual(fs.readdirSync(dir), ['seed-catalog.json']);
 
-    // A failed write must leave the previous complete JSON in place (no tear)
-    // and clean up its temp file.
+    // A failed rename must leave the previous complete JSON in place (no tear)
+    // and clean up its temp file. Deterministic so it works as root too.
     const before = fs.readFileSync(seedPath, 'utf8');
-    fs.chmodSync(dir, 0o500);
+    const rename = t.mock.method(fs, 'renameSync', () => {
+      throw new Error('injected rename failure');
+    });
     try {
-      assert.throws(() => writeSeedAtomic(seedPath, oldSeed));
+      assert.throws(() => writeSeedAtomic(seedPath, oldSeed), /injected rename failure/);
       assert.equal(fs.readFileSync(seedPath, 'utf8'), before);
       assert.deepEqual(fs.readdirSync(dir), ['seed-catalog.json']);
     } finally {
-      fs.chmodSync(dir, 0o700);
+      rename.mock.restore();
     }
   } finally {
-    fs.chmodSync(dir, 0o700);
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
