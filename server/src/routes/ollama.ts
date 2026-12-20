@@ -628,6 +628,11 @@ ollamaRouter.post('/api/embed', (req, res) => {
 // always falls through to that router; otherwise this exact path is Ollama's
 // legacy embeddings endpoint and is governed by the emulation auth mode.
 ollamaRouter.post('/api/embeddings', (req: Request, res: Response, next: NextFunction) => {
+  // A verified URL-token request injected the unified key itself (#625):
+  // letting handleEmbed's authorize() answer is always correct, never 401.
+  if ((req as Request & { urlTokenAuthenticated?: boolean }).urlTokenAuthenticated) {
+    return handleEmbed(req, res, true);
+  }
   const dashboardToken = req.headers.authorization?.replace(/^Bearer\s+/i, '')
     ?? (req.headers['x-dashboard-token'] as string | undefined);
   if (validateSession(dashboardToken)) {
