@@ -63,6 +63,25 @@ describe('Solaria live transcription', () => {
     expect(new Headers(init?.headers).has('Authorization')).toBe(false); expect(JSON.parse(String(init?.body))).toMatchObject({ model:'solaria-3', sample_rate:16000 });
     expect(socket.send.mock.calls[0][0]).toEqual(Buffer.alloc(320)); expect(socket.close).toHaveBeenCalled();
   });
+
+  it('rejects a session URL on a non-default port (#635)', async () => {
+    const url = 'wss://' + host + ':9999/session/test';
+    vi.spyOn(proxy, 'proxyFetch').mockResolvedValue(Response.json({ id:'id', url }));
+    const open = vi.spyOn(proxy, 'openProviderWebSocket');
+    await expect(solariaTranscription(params)).rejects.toThrow('invalid transcription session');
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it('accepts a session URL with a trailing-dot host (#635)', async () => {
+    const url = 'wss://' + host + './session/test';
+    vi.spyOn(proxy, 'proxyFetch').mockResolvedValue(Response.json({ id:'id', url }));
+    const socket = Object.assign(new EventTarget(), { bufferedAmount: 0, close: vi.fn(), send: vi.fn() });
+    const open = vi.spyOn(proxy, 'openProviderWebSocket').mockResolvedValue(socket as never);
+    socket.addEventListener('open', () => socket.dispatchEvent(Object.assign(new Event('close'), {code:1006})));
+    setTimeout(() => socket.dispatchEvent(new Event('open')), 0);
+    await expect(solariaTranscription(params)).rejects.toThrow('Incomplete');
+    expect(open).toHaveBeenCalledTimes(1);
+  });
   it('rejects unsupported input before opening a session', async () => {
     const f = vi.spyOn(proxy,'proxyFetch'); await expect(solariaTranscription({...params, responseFormat:'vtt'})).rejects.toMatchObject({status:400});
     await expect(solariaTranscription({...params, file:Buffer.from('ID3')})).rejects.toThrow('Solaria'); expect(f).not.toHaveBeenCalled();

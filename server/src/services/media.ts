@@ -19,7 +19,7 @@ import { reserveProviderCredential } from './provider-credential.js';
 import { speechFlowCredentials } from '../providers/speechflow.js';
 import { proxyFetch } from '../lib/proxy.js';
 import { bearerAuthHeader } from '../lib/credential.js';
-import { assessProviderUrl } from '../lib/url-guard.js';
+import { assessProviderUrl, normalizeHostname } from '../lib/url-guard.js';
 import { getActiveCooldownsForKeys, isOnCooldown, setCooldown } from './ratelimit.js';
 import { markKeyHealthyFromRequest } from './health.js';
 import { SPEECHIFY_BASE_URL, SPEECHIFY_VERSION } from '../providers/speechify.js';
@@ -960,7 +960,7 @@ async function callNovaiImage(row: MediaModelRow, key: string | null, p: ImagePa
   let url: URL;
   try { url = new URL(body.data[0].url); } catch { throw new MediaError('NovAI returned an invalid image URL', 502); }
   if (url.protocol !== 'https:' || url.username || url.password || url.port || url.hash
-      || !(url.hostname === 'aiapi-pro.com' || url.hostname.endsWith('.ufileos.com'))
+      || !(normalizeHostname(url.hostname) === 'aiapi-pro.com' || normalizeHostname(url.hostname).endsWith('.ufileos.com'))
       || !(await assessProviderUrl(url.href)).allowed) {
     throw new MediaError('NovAI returned an unsafe image URL', 502);
   }
@@ -1124,7 +1124,7 @@ async function callNovaiVideo(row: MediaModelRow, key: string | null, p: VideoPa
   // The tested CDN is UFile. Strict host allowlisting supplements DNS/address
   // checks; credentials never leave the fixed API origin, including redirects.
   if (url.protocol !== 'https:' || url.username || url.password || url.port || url.hash
-      || !(url.hostname === 'aiapi-pro.com' || url.hostname.endsWith('.ufileos.com'))) {
+      || !(normalizeHostname(url.hostname) === 'aiapi-pro.com' || normalizeHostname(url.hostname).endsWith('.ufileos.com'))) {
     throw new MediaError('NovAI returned an unsafe video URL', 502);
   }
   if (!(await assessProviderUrl(url.href)).allowed) throw new MediaError('NovAI returned an unsafe video URL', 502);

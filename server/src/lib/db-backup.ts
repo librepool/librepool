@@ -6,6 +6,7 @@ import type { Db } from '../db/types.js';
 import type { Scheduler } from './scheduler.js';
 import { getDefaultDbPath } from '../db/index.js';
 import { restrictToOwner } from './file-permissions.js';
+import { normalizeHostname } from './url-guard.js';
 
 const MAGIC = Buffer.from('FAPIBK1\0');
 const DEFAULT_INTERVAL_MS = 5 * 60 * 1000;
@@ -93,7 +94,7 @@ export function parseHuggingFaceTarget(target: string): { commitUrl: string; fil
   } catch {
     return null;
   }
-  if (url.hostname !== 'huggingface.co') return null;
+  if (normalizeHostname(url.hostname) !== 'huggingface.co') return null;
 
   const segments = url.pathname.split('/').filter(Boolean);
   const prefixed = segments[0] === 'datasets' || segments[0] === 'spaces';
