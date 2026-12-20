@@ -906,8 +906,10 @@ async function queuedImage(platform:'aihorde'|'xkiro',model:string,key:string|nu
       bytes=Buffer.from(g.img,'base64');
     }else{
       if(['pending','processing','queued'].includes(info.status??''))continue;
-      if(info.status!=='succeeded'||info.model!==model||!info.data?.[0]?.url)throw new MediaError('xKiro image job did not produce the requested model',502);
-      const url=new URL(info.data[0].url);
+      const rawUrl=info.data?.[0]?.url;
+      if(info.status!=='succeeded'||info.model!==model||typeof rawUrl!=='string'||!rawUrl)throw new MediaError('xKiro image job did not produce the requested model',502);
+      let url:URL;
+      try{url=new URL(rawUrl);}catch{throw new MediaError('xKiro returned an invalid image URL',502);}
       if(url.origin!=='https://cdn.xkiro.com'||url.username||url.password||!(await assessProviderUrl(url.href)).allowed)throw new MediaError('Invalid image download origin',502);
       const r=await mediaFetch(url.href,platform,'image',{redirect:'error'},remaining());
       if(!r.body)throw new MediaError('Missing image body',502);
