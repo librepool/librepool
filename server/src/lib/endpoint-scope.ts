@@ -109,29 +109,50 @@ export function qualifiedModelMemberId(
 }
 
 /**
+ * How strongly `requested` names this row's endpoint after the separator.
+ *
+ * 'exact' covers refs that cannot collide between distinct endpoints: a URL
+ * with a scheme (case-insensitive normalized equality) or the scope's current
+ * hash-qualified handle. 'legacy' covers the pre-#323 forms — a scheme-less
+ * host/path or the old readable slug — which drop the scheme and collapse
+ * punctuation, so one legacy ref can name several rows. Callers must only
+ * accept a legacy match when it is unique across the rows being resolved.
+ */
+export function endpointRefMatchStrength(
+  requested: string,
+  endpointScope: string,
+): 'exact' | 'legacy' | null {
+  const ref = requested.trim();
+  if (!ref || !endpointScope) return null;
+  const scope = normalizeBaseUrl(endpointScope);
+  // Compare the exact normalized URL (case-insensitively, as the old slug
+  // comparison did), but only for refs that actually look like URLs (contain a
+  // scheme): group labels are also compared against endpoint references, and a
+  // label that happens to equal the scope string must not win over the
+  // documented endpoint-handle precedence. Then compare against the scope's
+  // handle directly — no syntactic "looks like a handle" shortcut, so a raw
+  // URL that happens to resemble one can never be mistaken for a produced
+  // handle.
+  if (ref.includes('://')) {
+    return normalizeBaseUrl(ref).toLowerCase() === scope.toLowerCase() ? 'exact' : null;
+  }
+  if (ref.toLowerCase() === endpointHandle(endpointScope).toLowerCase()) return 'exact';
+  // Scheme-less host/path references (relay-a.example.com/v1) and old readable
+  // slugs (relay-a.example.com-v1) still resolve, but only uniquely.
+  const bareScope = scope.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '');
+  const normalizedRef = normalizeBaseUrl(ref);
+  if (normalizedRef.toLowerCase() === bareScope.toLowerCase()) return 'legacy';
+  if (normalizedRef.toLowerCase() === slugifyReadable(endpointScope).toLowerCase()) return 'legacy';
+  return null;
+}
+
+/**
  * Whether `requested` names this row's endpoint after the separator. Accepts
  * the handle or the raw base_url (with or without scheme / trailing slash), so
  * a user who pastes the endpoint URL they typed into the dashboard is right.
  */
 export function endpointRefMatches(requested: string, endpointScope: string): boolean {
-  const ref = requested.trim();
-  if (!ref || !endpointScope) return false;
-  // Compare the exact normalized URL first, but only for refs that actually
-  // look like URLs (contain a scheme): group labels are also compared against
-  // endpoint references, and a label that happens to equal the scope string
-  // must not win over the documented endpoint-handle precedence. Then compare
-  // against the scope's handle directly — no syntactic "looks like a handle"
-  // shortcut, so a raw URL that happens to resemble one can never be mistaken
-  // for a produced handle.
-  if (ref.includes('://')) return normalizeBaseUrl(ref) === normalizeBaseUrl(endpointScope);
-  if (ref === endpointHandle(endpointScope)) return true;
-  // Scheme-less host/path references (relay-a.example.com/v1) and old readable
-  // slugs (relay-a.example.com-v1) still resolve by their exact readable form,
-  // without collapsing punctuation differences into one another.
-  const bareScope = normalizeBaseUrl(endpointScope).replace(/^[a-z][a-z0-9+.-]*:\/\//i, '');
-  const normalizedRef = normalizeBaseUrl(ref);
-  if (normalizedRef.toLowerCase() === bareScope.toLowerCase()) return true;
-  return normalizedRef.toLowerCase() === slugifyReadable(endpointScope).toLowerCase();
+  return endpointRefMatchStrength(requested, endpointScope) !== null;
 }
 
 /**

@@ -58,6 +58,9 @@ describe('endpoint scope (#651)', () => {
     const handle = endpointHandle(scope);
     expect(endpointRefMatches(handle, scope)).toBe(true);
     expect(endpointRefMatches(scope, scope)).toBe(true);
+    // URL-form and handle-form refs stay case-insensitive (#323).
+    expect(endpointRefMatches('HTTPS://Relay-A.Example.com/v1', scope)).toBe(true);
+    expect(endpointRefMatches(handle.toUpperCase(), scope)).toBe(true);
     expect(endpointRefMatches('relay-a.example.com-v1', scope)).toBe(true);
     expect(endpointRefMatches('relay-a.example.com/v1', scope)).toBe(true);
     expect(endpointRefMatches('relay-b.example.com/v1', scope)).toBe(false);

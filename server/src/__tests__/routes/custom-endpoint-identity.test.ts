@@ -275,6 +275,12 @@ describe('per-endpoint identity for custom relay models (#651)', () => {
       // The endpoint URL itself works too, for anyone pasting what they typed
       // into the dashboard.
       expect(resolveRequestedIdToMembers(`custom:${SHARED_MODEL}#${RELAY_B}`, groups)).toEqual([b.id]);
+      // A unique legacy readable slug still resolves.
+      expect(resolveRequestedIdToMembers(`custom:${SHARED_MODEL}#127.0.0.1-18091-v1`, groups)).toEqual([a.id]);
+      // Case-variant URL/handle refs resolve too (#323).
+      expect(resolveRequestedIdToMembers(`custom:${SHARED_MODEL}#${RELAY_B.toUpperCase()}`, groups)).toEqual([b.id]);
+      expect(resolveRequestedIdToMembers(`custom:${SHARED_MODEL}#${endpointHandle(RELAY_B).toUpperCase()}`, groups))
+        .toEqual([b.id]);
       // An endpoint that doesn't serve it is not a match.
       expect(resolveRequestedIdToMembers(`custom:${SHARED_MODEL}#nope.example.com`, groups)).toBeNull();
     });
@@ -301,6 +307,15 @@ describe('per-endpoint identity for custom relay models (#651)', () => {
       expect(resolveRequestedIdToMembers(`custom:scheme-model#${HTTP}`, groups)).toEqual([rowOn(HTTP, 'scheme-model').id]);
       expect(resolveRequestedIdToMembers(`custom:scheme-model#${HTTP}`, groups))
         .not.toEqual([rowOn(HTTPS, 'scheme-model').id]);
+
+      // A legacy readable slug that collides between scheme variants names no
+      // single row, so it resolves to nothing instead of pinning the wrong one.
+      expect(resolveRequestedIdToMembers('custom:scheme-model#127.0.0.1-18095-v1', groups)).toBeNull();
+      // The same is true for punctuation-collapsing legacy slugs.
+      expect(resolveRequestedIdToMembers('custom:scheme-model#127.0.0.1-18096-a-b-v1', groups)).toBeNull();
+      // A scheme-less host/path naming only one punctuation variant still wins.
+      expect(resolveRequestedIdToMembers('custom:scheme-model#127.0.0.1:18096/a-b/v1', groups))
+        .toEqual([rowOn(SINGLE, 'scheme-model').id]);
     });
 
     it('keeps a bare model id reaching BOTH relays after one is renamed', async () => {

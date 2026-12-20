@@ -15,7 +15,7 @@ import {
   syncCatalog,
   validateLicenseKey,
 } from './catalog-sync.js';
-import { endpointRefMatches, endpointScopeForBaseUrl } from '../lib/endpoint-scope.js';
+import { endpointRefMatchStrength, endpointScopeForBaseUrl } from '../lib/endpoint-scope.js';
 import {
   clearCatalogModelTombstone,
   isCatalogManagedModel,
@@ -432,7 +432,16 @@ function resolveDeclaredModel(
   ).all(platform, modelId) as DeclaredModelRow[];
 
   if (endpoint) {
-    const named = rows.filter(r => r.endpoint_scope && endpointRefMatches(endpoint, r.endpoint_scope));
+    // Exact URL/handle matches win. A legacy readable-slug ref is applied only
+    // when it names a single row; if it matches several colliding variants it
+    // resolves to nothing rather than picking one or reporting ambiguity (#323).
+    const exact = rows.filter(r =>
+      r.endpoint_scope && endpointRefMatchStrength(endpoint, r.endpoint_scope) === 'exact');
+    const legacy = exact.length === 0
+      ? rows.filter(r =>
+          r.endpoint_scope && endpointRefMatchStrength(endpoint, r.endpoint_scope) === 'legacy')
+      : [];
+    const named = exact.length > 0 ? exact : legacy.length === 1 ? legacy : [];
     if (named.length === 1) return named[0];
     if (named.length === 0) {
       throw new DeclarativeEntryError(
