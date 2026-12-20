@@ -201,12 +201,22 @@ test('mergeLicenseIntoConfig merges around user config without clobbering it', (
   });
 });
 
+test('mergeLicenseIntoConfig reaches the router when only LIBREPOOL_CONFIG_JSON is set', () => {
+  const env = { LIBREPOOL_CONFIG_JSON: JSON.stringify({ admin: { email: 'a@b.c' } }) };
+  const result = mergeLicenseIntoConfig(env, 'lp_dev');
+  assert.equal(result.liveTier, true);
+  // Mirror the router's LIBREPOOL-first resolution in readConfigFromEnv().
+  const resolved = { ...env, ...result.envAdditions };
+  const effective = JSON.parse(resolved.LIBREPOOL_CONFIG_JSON?.trim() || resolved.FREEAPI_CONFIG_JSON?.trim());
+  assert.deepEqual(effective, { admin: { email: 'a@b.c' }, license: 'lp_dev' });
+});
+
 test('mergeLicenseIntoConfig lets a user license win', () => {
   const env = { LIBREPOOL_CONFIG_JSON: JSON.stringify({ license: 'lp_user' }) };
   const result = mergeLicenseIntoConfig(env, 'lp_dev');
   assert.equal(result.liveTier, false);
-  // Surfaced under the name the router actually reads.
-  assert.deepEqual(JSON.parse(result.envAdditions.FREEAPI_CONFIG_JSON), { license: 'lp_user' });
+  // Surfaced under the name that wins the router's LIBREPOOL-first lookup.
+  assert.deepEqual(JSON.parse(result.envAdditions.LIBREPOOL_CONFIG_JSON), { license: 'lp_user' });
   assert.match(result.warnings[0], /already has a license/);
 });
 
