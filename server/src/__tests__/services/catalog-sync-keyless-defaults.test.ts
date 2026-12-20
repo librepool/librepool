@@ -2,7 +2,7 @@
 // catalog it rejects as older than MIN_CATALOG_VERSION.
 import crypto from 'node:crypto';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { getDb, getSetting, initDb } from '../../db/index.js';
+import { getDb, getSetting, initDb, setSetting } from '../../db/index.js';
 import { MIN_CATALOG_VERSION, syncCatalog } from '../../services/catalog-sync.js';
 
 const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
@@ -88,5 +88,37 @@ describe('syncCatalog keyless defaults gating (#309)', () => {
     expect(applied).toMatchObject({ ok: true, action: 'applied', version: '2099.01.01' });
     expect(getSetting('keyless_defaults')).toBe('done');
     expect(sentinelPlatforms()).toEqual(['aihorde']);
+  });
+
+  it('consumes pending defaults on up_to_date when the fetched catalog is already applied', async () => {
+    getDb().prepare('DELETE FROM api_keys').run();
+    setSetting('keyless_defaults', 'pending');
+    setSetting('catalog_applied_version', '2099.01.02');
+    setSetting('catalog_applied_tier', 'monthly');
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      if (!String(input).includes('/v1/latest')) return new Response('{}', { status: 404 });
+      return signed(catalog('2099.01.02', ['aihorde']));
+    }));
+    const result = await syncCatalog(true);
+    expect(result).toMatchObject({ ok: true, action: 'up_to_date', version: '2099.01.02' });
+    expect(getSetting('keyless_defaults')).toBe('done');
+    expect(sentinelPlatforms()).toEqual(['aihorde']);
+  });
+
+  it('leaves pending defaults alone when the fetched catalog is older than the applied one', async () => {
+    getDb().prepare('DELETE FROM api_keys').run();
+    setSetting('keyless_defaults', 'pending');
+    setSetting('catalog_applied_version', '2099.01.03');
+    setSetting('catalog_applied_tier', 'monthly');
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      if (!String(input).includes('/v1/latest')) return new Response('{}', { status: 404 });
+      return signed(catalog('2099.01.02', ['aihorde']));
+    }));
+    const result = await syncCatalog(true);
+    expect(result).toMatchObject({ ok: true, action: 'skipped_older', version: '2099.01.02' });
+    expect(getSetting('keyless_defaults')).toBe('pending');
+    expect(sentinelPlatforms()).toEqual([]);
   });
 });
