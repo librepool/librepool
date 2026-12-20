@@ -192,7 +192,9 @@ embeddingsRouter.post('/custom', async (req: Request, res: Response) => {
       probeError = undefined;
       break;
     } catch (err) {
-      probeError = err;
+      // Keep the highest-priority candidate's failure so the operator debugs
+      // the preferred credential, not a lower-priority sibling's last error.
+      probeError ??= err;
     }
   }
   if (dimensions === null) {

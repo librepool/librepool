@@ -245,6 +245,91 @@ describe('custom provider modalities', () => {
     expect(seenAuth).toEqual(['Bearer working-key']);
   });
 
+  it('falls back to the next sibling credential when the highest-priority probe fails (#272)', async () => {
+    const db = getDb();
+    const baseUrl = 'http://127.0.0.1:8482/v1';
+    const first = encrypt('first-bad-key');
+    const firstId = Number(db.prepare(`
+      INSERT INTO api_keys (platform, label, encrypted_key, iv, auth_tag, status, enabled, base_url)
+      VALUES ('custom', 'First sibling', ?, ?, ?, 'healthy', 1, ?)
+    `).run(first.encrypted, first.iv, first.authTag, baseUrl).lastInsertRowid);
+    const second = encrypt('second-good-key');
+    const secondId = Number(db.prepare(`
+      INSERT INTO api_keys (platform, label, encrypted_key, iv, auth_tag, status, enabled, base_url)
+      VALUES ('custom', 'Second sibling', ?, ?, ?, 'healthy', 1, ?)
+    `).run(second.encrypted, second.iv, second.authTag, baseUrl).lastInsertRowid);
+
+    const seenAuth: string[] = [];
+    const fetchMock = vi.fn(async (_url: any, init: any) => {
+      const auth = init.headers.Authorization ?? init.headers.authorization;
+      seenAuth.push(auth);
+      if (auth === 'Bearer first-bad-key') {
+        return new Response(JSON.stringify({ error: { message: 'first key unauthorized' } }), {
+          status: 401,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return embeddingResponse(6);
+    });
+    globalThis.fetch = fetchMock as any;
+
+    const { status, body } = await post(app, '/api/embeddings/custom', {
+      baseUrl,
+      model: 'fallback-embed',
+      family: 'fallback-family',
+    });
+
+    expect(status).toBe(201);
+    expect(body.dimensions).toBe(6);
+    expect(body.keyId).toBe(secondId);
+    expect(body.keyId).not.toBe(firstId);
+    expect(seenAuth).toEqual(['Bearer first-bad-key', 'Bearer second-good-key']);
+    expect((db.prepare('SELECT key_id FROM embedding_models WHERE id = ?').get(body.modelDbId) as any).key_id).toBe(secondId);
+  });
+
+  it('reports the highest-priority candidate error when every sibling probe fails (#272)', async () => {
+    const db = getDb();
+    const baseUrl = 'http://127.0.0.1:8483/v1';
+    const first = encrypt('first-key');
+    db.prepare(`
+      INSERT INTO api_keys (platform, label, encrypted_key, iv, auth_tag, status, enabled, base_url)
+      VALUES ('custom', 'Preferred sibling', ?, ?, ?, 'healthy', 1, ?)
+    `).run(first.encrypted, first.iv, first.authTag, baseUrl);
+    const second = encrypt('second-key');
+    db.prepare(`
+      INSERT INTO api_keys (platform, label, encrypted_key, iv, auth_tag, status, enabled, base_url)
+      VALUES ('custom', 'Disabled sibling', ?, ?, ?, 'error', 0, ?)
+    `).run(second.encrypted, second.iv, second.authTag, baseUrl);
+
+    const seenAuth: string[] = [];
+    const fetchMock = vi.fn(async (_url: any, init: any) => {
+      const auth = init.headers.Authorization ?? init.headers.authorization;
+      seenAuth.push(auth);
+      if (auth === 'Bearer first-key') {
+        return new Response(JSON.stringify({ error: { message: 'preferred key rate limited' } }), {
+          status: 429,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({ error: { message: 'disabled key rejected' } }), {
+        status: 401,
+        headers: { 'content-type': 'application/json' },
+      });
+    });
+    globalThis.fetch = fetchMock as any;
+
+    const { status, body } = await post(app, '/api/embeddings/custom', {
+      baseUrl,
+      model: 'all-fail-embed',
+      family: 'all-fail-family',
+    });
+
+    expect(status).toBe(429);
+    expect(seenAuth).toEqual(['Bearer first-key', 'Bearer second-key']);
+    expect(body.error.message).toContain('preferred key rate limited');
+    expect(body.error.message).not.toContain('disabled key rejected');
+  });
+
   it('rejects a custom embedding provider with mismatched family dimensions', async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(embeddingResponse(3))
