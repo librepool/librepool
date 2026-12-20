@@ -1293,7 +1293,7 @@ export async function handleResponses(req: Request, res: Response): Promise<void
   // model picks which preset (Smartest / Fastest / Balanced / Most reliable)
   // this turn routes with. Skipped when the client pinned a model or the
   // conversation is sticky to one. Any doubt routes as Balanced.
-  const routingPick = await applyDecisionRouting(messages, { pinned: !isAutoModel(routedModel) || preferredModel != null, preset: resolvedChain?.strategyOverride, signal: clientAbort.signal });
+  const routingPick = await applyDecisionRouting(messages, { pinned: !isAutoModel(routedModel) || preferredModel != null, preset: resolvedChain?.strategyOverride, chain: resolvedChain?.chain, signal: clientAbort.signal });
   if (routingPick && !res.headersSent) res.setHeader('X-LibrePool-Routing-Strategy', routingStrategyHeader(routingPick));
 
   await runFallbackLoop({
