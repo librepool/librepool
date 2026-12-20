@@ -955,7 +955,9 @@ export function searchAnalytics(range: SearchAnalyticsRange): SearchAnalytics {
   const fallbackName = new Map(rows.map(r => [r.model_id, r.display_name]));
   const byEngine = (db.prepare(`
     SELECT r.platform, r.engine_id,
-           COALESCE(rtrim(trim(k.base_url), '/'), '') AS endpoint_scope,
+           CASE WHEN r.platform = 'custom'
+             THEN COALESCE(rtrim(trim(k.base_url), '/'), '')
+             ELSE '' END AS endpoint_scope,
            COUNT(*) AS n
       FROM search_requests r
       LEFT JOIN api_keys k ON k.id = r.key_id
@@ -971,7 +973,9 @@ export function searchAnalytics(range: SearchAnalyticsRange): SearchAnalytics {
     }));
   const series = (db.prepare(`
     SELECT date(r.created_at) AS day, r.platform, r.engine_id,
-           COALESCE(rtrim(trim(k.base_url), '/'), '') AS endpoint_scope,
+           CASE WHEN r.platform = 'custom'
+             THEN COALESCE(rtrim(trim(k.base_url), '/'), '')
+             ELSE '' END AS endpoint_scope,
            COUNT(*) AS n
       FROM search_requests r
       LEFT JOIN api_keys k ON k.id = r.key_id

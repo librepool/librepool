@@ -342,6 +342,18 @@ describe('decision service', () => {
     ]);
   });
 
+  it('keeps built-in decision monthly usage keyed by model even when the key has a base URL (#326)', () => {
+    const keyId = addKey('cloudflare', 'acct:tok');
+    const db = getDb();
+    db.prepare('UPDATE api_keys SET base_url = ? WHERE id = ?').run('https://relay.example/v1', keyId);
+    db.prepare(`
+      INSERT INTO decision_requests (model_id, platform, key_id, status)
+      VALUES ('@cf/cloudflare/clef-flash', 'cloudflare', ?, 'ok')
+    `).run(keyId);
+    const cf = listDecisionModels().find(m => m.platform === 'cloudflare');
+    expect(cf).toMatchObject({ decisionsThisMonth: 1, endpointScope: '' });
+  });
+
   it('keeps decision models off the image/audio media list', () => {
     expect(listAllMediaModels().some(m => m.modality === 'decision')).toBe(false);
   });

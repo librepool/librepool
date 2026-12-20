@@ -764,6 +764,29 @@ describe('search service', () => {
       ['shared-search', 'https://relay-b.example/v1', 1],
     ]);
   });
+
+  it('keeps built-in engine analytics in one row across keys with different base URLs (#326)', () => {
+    const db = getDb();
+    const k1 = addKey('exa');
+    const { encrypted, iv, authTag } = encrypt('exa-key-2');
+    const k2 = Number(db.prepare(`
+      INSERT INTO api_keys (platform, label, encrypted_key, iv, auth_tag, status, enabled, base_url)
+      VALUES ('exa', 'second', ?, ?, ?, 'healthy', 1, 'https://relay.example/v1')
+    `).run(encrypted, iv, authTag).lastInsertRowid);
+    const insert = db.prepare(`
+      INSERT INTO search_requests (engine_id, platform, key_id, status, latency_ms, result_count)
+      VALUES ('exa-search', 'exa', ?, 'ok', 100, 1)
+    `);
+    insert.run(k1);
+    insert.run(k2);
+
+    const analytics = searchAnalytics('7d');
+    expect(analytics.byEngine).toEqual([
+      { engineId: 'exa-search', displayName: 'Exa Search', endpointScope: '', count: 2 },
+    ]);
+    expect(analytics.series).toHaveLength(1);
+    expect(analytics.series[0]).toMatchObject({ engineId: 'exa-search', endpointScope: '', count: 2 });
+  });
 });
 
 describe('decodeEntities', () => {

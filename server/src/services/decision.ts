@@ -1185,7 +1185,9 @@ export function listDecisionModels(): DecisionModelView[] {
   const monthCounts = new Map(
     (db.prepare(`
       SELECT r.platform, r.model_id,
-             COALESCE(rtrim(trim(k.base_url), '/'), '') AS endpoint_scope,
+             CASE WHEN r.platform = 'custom'
+               THEN COALESCE(rtrim(trim(k.base_url), '/'), '')
+               ELSE '' END AS endpoint_scope,
              COUNT(*) AS n
         FROM decision_requests r
         LEFT JOIN api_keys k ON k.id = r.key_id
