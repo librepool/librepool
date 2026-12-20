@@ -363,7 +363,7 @@ register(new OpenAICompatProvider({
 // ("temporarily overloaded") under load; the router's normal 429 cooldown
 // handles it. Keys can be restricted per model in the PowerTokens dashboard,
 // which surfaces as 403 token_model_forbidden. RPM/RPD/TPD unpublished, so the
-// row lives only in the hosted catalog (premium now, free after 30 days), the
+// row lives only in the hosted catalog (premium now, free after 15 days), the
 // same pattern as anyapi/bai. Default 60s timeout is enough.
 register(new OpenAICompatProvider({
   platform: 'powertokens',
