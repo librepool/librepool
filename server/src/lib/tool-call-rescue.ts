@@ -282,7 +282,9 @@ function parseTokenDialect(text: string, toolNames: Set<string>): { calls: Rescu
     // object must close before <|tool_call_end|>. Never adopt a later JSON
     // object from surrounding prose as this call's arguments (#286).
     const endTag = clean.indexOf('<|tool_call_end|>', argStart);
-    const jsonStart = clean[argStart] === '{' ? argStart : -1;
+    let jsonStart = argStart;
+    while (jsonStart < clean.length && /\s/.test(clean[jsonStart]!)) jsonStart++;
+    if (clean[jsonStart] !== '{' || (endTag !== -1 && jsonStart >= endTag)) jsonStart = -1;
     let extracted = jsonStart === -1 ? null : extractBalancedJson(clean, jsonStart);
     if (extracted && (endTag === -1 || extracted.end > endTag)) extracted = null;
     // Function name rides in the id token as `functions.NAME:IDX`. Some
@@ -314,14 +316,18 @@ function parseFunctionTagDialect(text: string, toolNames: Set<string>): { calls:
     const name = m[1];
     const afterHead = m.index + m[0].length;
     // Arguments must start immediately after the head (only whitespace is
-    // consumed by headRe) and be an object; a `{` later in the message — past
-    // the closing tag or the next head — belongs to prose, not this call (#286).
+    // consumed by headRe) and be an object or array; a `{` later in the
+    // message — past the closing tag or the next head — belongs to prose, not
+    // this call (#286). Arrays are still consumed as the call's span but are
+    // rejected as unparseable arguments below.
     const nextHead = text.indexOf('<function=', afterHead);
     const candidateClose = text.indexOf('</function>', afterHead);
     const closeBeforeNext = candidateClose !== -1 && (nextHead === -1 || candidateClose < nextHead)
       ? candidateClose
       : -1;
-    const extracted = text[afterHead] === '{' ? extractBalancedJson(text, afterHead) : null;
+    const extracted = text[afterHead] === '{' || text[afterHead] === '['
+      ? extractBalancedJson(text, afterHead)
+      : null;
     let ok = false;
     if (extracted && isKnownTool(name, toolNames) && extracted.json.startsWith('{')) {
       try { JSON.parse(extracted.json); ok = true; } catch { /* fall through */ }

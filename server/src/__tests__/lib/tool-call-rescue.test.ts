@@ -53,6 +53,14 @@ describe('inline tool-call dialect rescue', () => {
       expect(r.calls).toBeNull();
       expect(r.cleanText).toBe('Before  after {"path":"/tmp/x"}');
     });
+
+    it('accepts whitespace between the argument begin tag and its JSON object (#286)', () => {
+      const text = '<|tool_call_begin|>functions.Read:0<|tool_call_argument_begin|>\n  {"file_path":"/tmp/x"}<|tool_call_end|>';
+      const r = rescueInlineToolCalls(text, TOOLS);
+      expect(r.detected).toBe(true);
+      expect(r.calls).toEqual([{ name: 'Read', arguments: '{"file_path":"/tmp/x"}' }]);
+      expect(r.cleanText).toBe('');
+    });
   });
 
   describe('llama/groq <function=> dialect', () => {
@@ -74,6 +82,13 @@ describe('inline tool-call dialect rescue', () => {
       const r = rescueInlineToolCalls(text, TOOLS);
       expect(r.detected).toBe(true);
       expect(r.calls).toBeNull();
+    });
+
+    it('consumes an array-shaped call span as unparseable arguments (#286)', () => {
+      const r = rescueInlineToolCalls('before <function=search>["a","b"]</function> after', TOOLS);
+      expect(r.detected).toBe(true);
+      expect(r.calls).toBeNull();
+      expect(r.cleanText).toBe('before  after');
     });
 
     it('does not adopt unrelated later JSON as arguments (#286)', () => {
