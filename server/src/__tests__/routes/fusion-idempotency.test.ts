@@ -134,7 +134,6 @@ describe('fusion Idempotency-Key (#669)', () => {
     expect(noKey.status).toBe(200);
     expect(calls.length).toBeGreaterThan(firstCalls);
   });
-});
 
   it('deduplicates concurrent identical fusion requests sharing an Idempotency-Key', async () => {
     // Review fix: lookup/store race allowed two concurrent identical fusion
