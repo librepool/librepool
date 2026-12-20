@@ -22,13 +22,13 @@ function addKey(platform: string, raw = `${platform}-test-key`): void {
   `).run(platform, encrypted, iv, authTag);
 }
 
-function addModel(modelId: string, sizeLabel: string, speedRank: number): void {
+function addModel(modelId: string, sizeLabel: string, speedRank: number, intelligenceRank = 1): void {
   const db = getDb();
   const id = Number(db.prepare(`
     INSERT INTO models (platform, model_id, display_name, intelligence_rank, speed_rank, size_label,
                         monthly_token_budget, context_window, enabled, supports_vision, supports_tools)
-    VALUES ('groq', ?, ?, 1, ?, ?, '~1M', 128000, 1, 0, 1)
-  `).run(modelId, modelId, speedRank, sizeLabel).lastInsertRowid);
+    VALUES ('groq', ?, ?, ?, ?, ?, '~1M', 128000, 1, 0, 1)
+  `).run(modelId, modelId, intelligenceRank, speedRank, sizeLabel).lastInsertRowid);
   db.prepare('INSERT INTO fallback_config (model_db_id, priority, enabled) VALUES (?, ?, 1)').run(id, id);
   const profile = db.prepare("SELECT value FROM settings WHERE key = 'active_profile_id'").get() as { value: string } | undefined;
   if (profile) {
@@ -86,6 +86,32 @@ describe('fusion panel chain under decision routing (#1354)', () => {
     // back to Balanced and the two orders would be identical.
     expect(firstModelId('smartest')).toBe('big-slow');
     expect(firstModelId('fastest')).toBe('small-fast');
+  });
+
+  it('orders the panel by the active chain preset before the global strategy (#322)', () => {
+    const db = getDb();
+    db.prepare('UPDATE models SET enabled = 0').run();
+    const chain = db.prepare(
+      "INSERT INTO profiles (name, type, routing_strategy, sort_order) VALUES ('smart-panel', 'custom', 'smartest', 1) RETURNING id",
+    ).get() as { id: number };
+    db.prepare(
+      "INSERT INTO settings (key, value) VALUES ('active_profile_id', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+    ).run(String(chain.id));
+    addModel('panel-fast-dull', 'Small', 1, 90);
+    addModel('panel-smart-slow', 'Frontier', 11, 1);
+    seedHistory('panel-fast-dull', 400, 100);
+    seedHistory('panel-smart-slow', 15_000, 4_000);
+    // Make the smart model noticeably less reliable so Balanced picks the fast
+    // one while Smartest still picks the smart one.
+    const insertError = db.prepare(`
+      INSERT INTO requests (platform, model_id, status, input_tokens, output_tokens, latency_ms, ttfb_ms)
+      VALUES ('groq', 'panel-smart-slow', 'error', 0, 0, 15000, 4000)
+    `);
+    for (let i = 0; i < 20; i++) insertError.run();
+    refreshStatsCache(db, true);
+    setRoutingStrategy('balanced');
+
+    expect(getOrderedFusionChain(1000)[0]?.modelId).toBe('panel-smart-slow');
   });
 
   it('outside any request scope, decision scores as Balanced (the documented fallback)', () => {

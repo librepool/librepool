@@ -609,6 +609,7 @@ describe('OpenAICompatProvider', () => {
 
   it.each([
     ['https://api.1min.ai/v1', false], ['https://1min.ai/v1', false],
+    ['https://api.1min.ai./v1', false],
     ['https://opencode.ai/zen/v1', true], ['https://api.deepseek.com/v1', true],
     ['https://api.1min.ai.example/v1', true],
   ])('preserves the correct follow-up wire format on %s (#2315)', async (url, replay) => {

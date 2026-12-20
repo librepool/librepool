@@ -1,4 +1,5 @@
 import { specialistKeyError } from '../providers/cloudinary-nyckel.js';
+import { parseRouteId } from '../lib/route-params.js';
 import { speechFlowCredentials } from '../providers/speechflow.js';
 import { jamaiHeaders } from '../providers/jamai.js';
 import { Router } from 'express';
@@ -21,11 +22,12 @@ import {
   isSessionRecentlyReauthenticated,
   type SessionUser,
 } from '../services/auth.js';
-import { getActiveCooldownsForKeys, clearCooldownsForKey, clearApinexCheckinCooldownsForKey } from '../services/ratelimit.js';
+import { getActiveCooldownsForKeys, clearCooldownsForKey, clearApinexCheckinCooldownsForKey, recordRequest, recordTokens } from '../services/ratelimit.js';
+import { logRequest } from '../lib/request-log.js';
 import { markKeyHealthyFromRequest } from '../services/health.js';
 import { getMonthlyBudgetCaps, getMonthlyUsage, nextMonthResetAt } from '../services/key-budget.js';
 import { visibleHealthError, clearKeyHealthFailures } from '../services/health.js';
-import { resolveCustomEndpointKey, customEndpointKeyIds, siblingEndpointKeyId, endpointHasCredential, normalizeGroupLabel, setCustomEndpointGroup } from '../services/custom-endpoint.js';
+import { resolveCustomEndpointKey, customEndpointKeyIds, customEndpointSecrets, siblingEndpointKeyId, endpointHasCredential, normalizeGroupLabel, setCustomEndpointGroup } from '../services/custom-endpoint.js';
 import { registerCustomModels, registerCustomChatModels } from '../services/custom-model-register.js';
 import { registerCustomMediaModel } from '../services/custom-media-register.js';
 import { isSearchPlatform } from '../lib/search-platforms.js';
@@ -33,6 +35,7 @@ import { discoverEndpointModels, probeEndpointModel, classifyModelId, ModelDisco
 import { probeEmbeddingDimensions, registerCustomEmbeddingModel, repairDefaultEmbeddingFamily } from '../services/embeddings.js';
 import { endpointScopeForBaseUrl, normalizeBaseUrl } from '../lib/endpoint-scope.js';
 import { recordCustomModelTombstone } from '../services/custom-model-tombstone.js';
+import { pruneUnavailableSavedFusionConfig } from '../services/fusion.js';
 import {
   builtinDiscoveryEligibility,
   builtinDiscoveryMode,
@@ -623,8 +626,8 @@ keysRouter.get('/', (_req: Request, res: Response) => {
 // for up to 24h from a single bad window; once the operator has fixed the cause
 // there is otherwise no way back short of restarting and waiting it out.
 keysRouter.delete('/:id/cooldowns', (req: Request, res: Response) => {
-  const id = Number(req.params.id);
-  if (!Number.isInteger(id)) {
+  const id = parseRouteId(req.params.id);
+  if (id === null) {
     res.status(400).json({ error: 'Invalid key id' });
     return;
   }
@@ -643,8 +646,8 @@ keysRouter.delete('/:id/cooldowns', (req: Request, res: Response) => {
 // Resume APINex after a manual website check-in without clearing unrelated
 // credit, tier, or rate-limit cooldowns on the same key.
 keysRouter.delete('/:id/cooldowns/checkin', (req: Request, res: Response) => {
-  const id = Number(req.params.id);
-  if (!Number.isInteger(id)) {
+  const id = parseRouteId(req.params.id);
+  if (id === null) {
     res.status(400).json({ error: 'Invalid key id' });
     return;
   }
@@ -1402,6 +1405,15 @@ keysRouter.post('/custom/probe', async (req: Request, res: Response) => {
 
   const apiKey = parsed.data.apiKey?.trim() || endpoint.storedKey || 'no-key';
 
+  // #621: the row a successful probe may stamp/log against is the row whose
+  // secret was actually probed. A submitted draft credential that matches no
+  // stored pool secret must not mark the stored row healthy or clear its
+  // cooldowns; one that matches a sibling pool row stamps that sibling.
+  const submittedKey = parsed.data.apiKey?.trim() || undefined;
+  const probedKeyId = submittedKey
+    ? customEndpointSecrets(getDb(), endpoint.baseUrl).find(s => s.secret === submittedKey)?.id ?? null
+    : endpoint.keyId;
+
   // Probe a model actually REGISTERED on this endpoint when there is one — the
   // sample must feed the stats of a model the router can pick, not whatever id
   // happens to lead the upstream /models list. Any key of the pool counts
@@ -1425,18 +1437,22 @@ keysRouter.post('/custom/probe', async (req: Request, res: Response) => {
   try {
     const probe = await probeEndpointModel(endpoint.baseUrl, apiKey, registeredModelId);
 
-    // Only a successful probe records a sample. The row mirrors what the proxy
-    // writes on a real request so the decay-weighted stats cache picks it up.
-    if (endpoint.keyId != null) {
-      getDb().prepare(`
-        INSERT INTO requests (platform, model_id, key_id, status, input_tokens, output_tokens, latency_ms, ttfb_ms, request_type)
-        VALUES ('custom', ?, ?, 'success', ?, ?, ?, ?, 'chat')
-      `).run(probe.modelId, endpoint.keyId, probe.inputTokens, probe.outputTokens, probe.latencyMs, probe.latencyMs);
+    // Only a successful probe records a sample. #620: use the same
+    // bookkeeping as a real request / the model-test route — rate-limit
+    // windows (`recordRequest`/`recordTokens`), the durable hourly +
+    // lifetime aggregates and monthly ledger (`logRequest`, which also
+    // notes budget alerts) — instead of a raw INSERT that only the stats
+    // cache could see.
+    if (probedKeyId != null) {
+      recordRequest('custom', probe.modelId, probedKeyId);
+      recordTokens('custom', probe.modelId, probedKeyId, probe.inputTokens + probe.outputTokens);
+      logRequest('custom', probe.modelId, probedKeyId, 'success', probe.inputTokens, probe.outputTokens,
+        probe.latencyMs, null, probe.latencyMs, probe.modelId, null, 'custom-probe');
 
       // A real completion just succeeded, which is stronger evidence than any
       // health ping — lift whatever cooldown was still holding the key back.
-      clearCooldownsForKey(endpoint.keyId);
-      markKeyHealthyFromRequest(endpoint.keyId);
+      clearCooldownsForKey(probedKeyId);
+      markKeyHealthyFromRequest(probedKeyId);
     }
 
     // Phase 1 (#874): a successful tool-call probe is positive evidence the
@@ -1985,6 +2001,9 @@ keysRouter.delete('/:id', (req: Request, res: Response) => {
     repairDefaultEmbeddingFamily();
   });
   remove();
+  // Model rows are gone: a saved explicit Fusion panel/judge must not keep
+  // naming deleted models (#638). Same prune DELETE /api/models/:id runs.
+  pruneUnavailableSavedFusionConfig();
 
   res.json({ success: true });
 });

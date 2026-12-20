@@ -422,6 +422,52 @@ describe('Anthropic-compatible /v1/messages', () => {
     expect(msgDelta!.data.usage).toEqual({ input_tokens: 40, output_tokens: 3 });
   });
 
+  it('counts reasoning_content in the non-streaming output-token estimate when usage is omitted (#287)', async () => {
+    const args = '{"city":"Tokyo"}';
+    const reasoning = 'thinking '.repeat(50);
+    mockJson({
+      id: 'chatcmpl-r', object: 'chat.completion', created: 1, model: 'openai/gpt-oss-120b',
+      choices: [{
+        index: 0,
+        message: {
+          role: 'assistant',
+          content: 'ok',
+          reasoning_content: reasoning,
+          tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'get_weather', arguments: args } }],
+        },
+        finish_reason: 'tool_calls',
+      }],
+    });
+    const { status, body } = await request(app, '/v1/messages', {
+      model: 'claude-sonnet-4-5', max_tokens: 128,
+      messages: [{ role: 'user', content: 'weather in tokyo?' }],
+      tools: [WEATHER_TOOL],
+    }, anthropicHeaders());
+    expect(status).toBe(200);
+    const expected = Math.ceil(('ok'.length + args.length + reasoning.length) / 4);
+    expect(body.usage.output_tokens).toBe(expected);
+    const row = getDb().prepare('SELECT output_tokens FROM requests ORDER BY id DESC LIMIT 1').get() as { output_tokens: number };
+    expect(row.output_tokens).toBe(expected);
+  });
+
+  it('uses explicit non-streaming usage verbatim even when reasoning_content is present (#287)', async () => {
+    mockJson({
+      id: 'chatcmpl-r2', object: 'chat.completion', created: 1, model: 'openai/gpt-oss-120b',
+      choices: [{
+        index: 0,
+        message: { role: 'assistant', content: 'ok', reasoning_content: 'long reasoning '.repeat(100) },
+        finish_reason: 'stop',
+      }],
+      usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+    });
+    const { status, body } = await request(app, '/v1/messages', {
+      model: 'claude-sonnet-4-5', max_tokens: 128,
+      messages: [{ role: 'user', content: 'hi' }],
+    }, anthropicHeaders());
+    expect(status).toBe(200);
+    expect(body.usage).toEqual({ input_tokens: 10, output_tokens: 5 });
+  });
+
   it('keeps the estimated usage when the upstream stream reports none', async () => {
     const chunk = (delta: any, finish: string | null = null) => ({ id: 'c1', object: 'chat.completion.chunk', created: 1, model: 'm', choices: [{ index: 0, delta, finish_reason: finish }] });
     mockStream(sse(chunk({ role: 'assistant' }), chunk({ content: 'Hello world' }, 'stop'), '[DONE]'));
@@ -539,6 +585,33 @@ describe('Anthropic-compatible /v1/messages', () => {
     }, anthropicHeaders());
     expect(response.status).toBe(200);
     expect(captured.body).toBeTruthy();
+  });
+
+  it('hides Claude family aliases that collide with a listed model id (#641)', async () => {
+    const db = getDb();
+    try {
+      // A real catalog row whose unified id (display-name slug) equals a
+      // Claude family alias id.
+      db.prepare(`
+        INSERT INTO models (platform, model_id, display_name, intelligence_rank, speed_rank, size_label, enabled, source)
+        VALUES ('groq', 'real-sonnet-row', 'Claude Sonnet 4 5', 50, 50, 'Medium', 1, 'user')
+      `).run();
+
+      const anth = await send(app, 'GET', '/v1/models', undefined, anthropicHeaders());
+      const sonnet = anth.body.data.filter((m: any) => m.id === 'claude-sonnet-4-5');
+      expect(sonnet).toHaveLength(1);
+      expect(sonnet[0].display_name).toBe('Claude Sonnet 4 5');
+      // Non-colliding family aliases are still listed.
+      expect(anth.body.data.some((m: any) => m.id === 'claude-opus-4-5')).toBe(true);
+      // No duplicate ids at all in the Anthropic listing.
+      const ids = anth.body.data.map((m: any) => m.id);
+      expect(new Set(ids).size).toBe(ids.length);
+
+      const openai = await send(app, 'GET', '/v1/models', undefined, { Authorization: `Bearer ${getUnifiedApiKey()}` });
+      expect(openai.body.data.filter((m: any) => m.id === 'claude-sonnet-4-5')).toHaveLength(1);
+    } finally {
+      db.prepare("DELETE FROM models WHERE platform = 'groq' AND model_id = 'real-sonnet-row'").run();
+    }
   });
 
   it('gates Claude Code discovery aliases and routes a selected alias', async () => {

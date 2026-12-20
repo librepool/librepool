@@ -38,6 +38,21 @@ export function errorHandler(err: Error, req: Request, res: Response, next: Next
     return;
   }
 
+  // body-parser's malformed-JSON error ('SyntaxError', type
+  // 'entity.parse.failed') is the sibling of entity.too.large: normalize it to
+  // the OpenAI error contract instead of leaking V8's raw parser message and
+  // internal SyntaxError name (#237).
+  if ((err as any).type === 'entity.parse.failed') {
+    res.status(400).json({
+      error: {
+        message: 'Request body is not valid JSON',
+        type: 'invalid_request_error',
+        code: 'invalid_json',
+      },
+    });
+    return;
+  }
+
   const message = isProduction && status >= 500
     ? 'Internal server error'
     : err.message;

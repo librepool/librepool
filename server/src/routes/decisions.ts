@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { parseRouteId } from '../lib/route-params.js';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { listDecisionModels, runDecision, setDecisionModelEnabled, DecisionError } from '../services/decision.js';
@@ -15,8 +16,8 @@ decisionsRouter.get('/models', (_req: Request, res: Response) => {
 const patchSchema = z.object({ enabled: z.boolean() });
 
 decisionsRouter.patch('/models/:id', (req: Request, res: Response) => {
-  const id = Number(req.params.id);
-  if (!Number.isInteger(id) || id <= 0) {
+  const id = parseRouteId(req.params.id);
+  if (id === null || id <= 0) {
     res.status(400).json({ error: { message: 'Invalid model id' } });
     return;
   }
@@ -49,8 +50,8 @@ const TEST_DECISION = {
 };
 
 decisionsRouter.post('/models/:id/test', async (req: Request, res: Response) => {
-  const id = Number(req.params.id);
-  if (!Number.isInteger(id) || id <= 0) {
+  const id = parseRouteId(req.params.id);
+  if (id === null || id <= 0) {
     res.status(400).json({ error: { message: 'Invalid model id' } });
     return;
   }

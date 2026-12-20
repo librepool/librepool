@@ -12,6 +12,7 @@ import {
   StubScraper,
   todayStamp,
   todayVersion,
+  writeSeedAtomic,
 } from './scraper.ts';
 import type { CatalogScraper, ScrapeReport, VerificationResult } from './scraper.ts';
 import { checkRobotsTxt, isPathAllowed, parseRobotsTxt, RobotsDisallowedError } from './scrapers/robots.ts';
@@ -363,6 +364,49 @@ test('ScraperStateStore: round-trips per-platform state; missing/corrupt file st
 
   fs.writeFileSync(file, '{not json', 'utf8');
   assert.equal(new ScraperStateStore(file).get('nous'), null); // corrupt → empty, no throw
+});
+
+test('ScraperStateStore creates missing parent directories on save (#643)', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scraper-state-nested-'));
+  const file = path.join(dir, 'not-yet', 'deep', 'state.json');
+  const store = new ScraperStateStore(file);
+  store.set('nous', { lastHash: 'h', lastCheckedAt: '2026-11-08T00:00:00.000Z', lastModelIds: ['x:free'] });
+  store.save();
+  assert.equal(fs.existsSync(file), true);
+  assert.deepEqual(new ScraperStateStore(file).get('nous'), {
+    lastHash: 'h', lastCheckedAt: '2026-11-08T00:00:00.000Z', lastModelIds: ['x:free'],
+  });
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('writeSeedAtomic writes a complete loadable seed and keeps the old one if the write fails (#343)', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scraper-seed-atomic-'));
+  const seedPath = path.join(dir, 'seed-catalog.json');
+  const oldSeed = { version: '2026.11.08', models: [], quirks: [] } as unknown as SeedCatalog;
+  const newSeed = { version: '2026.11.09', models: [], quirks: [] } as unknown as SeedCatalog;
+  try {
+    writeSeedAtomic(seedPath, oldSeed);
+    assert.deepEqual(JSON.parse(fs.readFileSync(seedPath, 'utf8')), oldSeed);
+    writeSeedAtomic(seedPath, newSeed);
+    assert.deepEqual(JSON.parse(fs.readFileSync(seedPath, 'utf8')), newSeed);
+    assert.deepEqual(fs.readdirSync(dir), ['seed-catalog.json']);
+
+    // A failed rename must leave the previous complete JSON in place (no tear)
+    // and clean up its temp file. Deterministic so it works as root too.
+    const before = fs.readFileSync(seedPath, 'utf8');
+    const rename = t.mock.method(fs, 'renameSync', () => {
+      throw new Error('injected rename failure');
+    });
+    try {
+      assert.throws(() => writeSeedAtomic(seedPath, oldSeed), /injected rename failure/);
+      assert.equal(fs.readFileSync(seedPath, 'utf8'), before);
+      assert.deepEqual(fs.readdirSync(dir), ['seed-catalog.json']);
+    } finally {
+      rename.mock.restore();
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 // ---------- runScraper ----------

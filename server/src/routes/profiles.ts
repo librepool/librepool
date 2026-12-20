@@ -63,7 +63,7 @@ const updateSchema = z.object({
   auto_include_new_models: z.boolean().optional(),
   // Per-chain routing preset (#1696). NULL/omitted inherits the global
   // routing_strategy, so untouched chains behave exactly as before.
-  routing_strategy: z.enum(['priority', 'balanced', 'smartest', 'fastest', 'reliable']).nullable().optional(),
+  routing_strategy: z.enum(['priority', 'balanced', 'smartest', 'fastest', 'reliable', 'decision']).nullable().optional(),
   // Keyword rules (#1868): comma-separated words, NULL or '' clears the rule.
   include_keywords: keywordsSchema,
   exclude_keywords: keywordsSchema,

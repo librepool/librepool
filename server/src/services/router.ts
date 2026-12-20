@@ -655,6 +655,27 @@ export const EXPLORE_CHANCE = 0.1;
 export const EXPLORE_MIN_SAMPLES = 5;
 const VALID_STRATEGIES: RoutingStrategy[] = ['priority', 'balanced', 'smartest', 'fastest', 'reliable', 'custom', 'decision'];
 
+function validChainRoutingPreset(raw: string | null | undefined): RoutingStrategy | null {
+  return raw && VALID_STRATEGIES.includes(raw as RoutingStrategy) ? raw as RoutingStrategy : null;
+}
+
+/** The routing preset carried by a resolved chain (profiles.routing_strategy),
+ *  or null when the chain inherits the global strategy. Shared by routeRequest,
+ *  fusion panel ordering and decision routing so all three agree on precedence. */
+export function chainRoutingPreset(chain: readonly ChainRow[]): RoutingStrategy | null {
+  return validChainRoutingPreset(chain.find(e => e.profile_strategy)?.profile_strategy);
+}
+
+/** The active profile's routing preset, read from the profile row itself so
+ *  decision routing can skip before any chain-building query. */
+export function getActiveChainPreset(): RoutingStrategy | null {
+  const db = getDb();
+  const profileId = getActiveProfileId(db);
+  if (profileId == null) return null;
+  const row = db.prepare('SELECT routing_strategy FROM profiles WHERE id = ?').get(profileId) as { routing_strategy: string | null } | undefined;
+  return validChainRoutingPreset(row?.routing_strategy);
+}
+
 export function getRoutingStrategy(): RoutingStrategy {
   const raw = getSetting(STRATEGY_KEY);
   return (raw && VALID_STRATEGIES.includes(raw as RoutingStrategy))
@@ -1030,6 +1051,15 @@ export function effectiveRoutingStrategy(): RoutingStrategy {
   const strategy = getRoutingStrategy();
   if (strategy !== 'decision') return strategy;
   return getClientContext().routingStrategy ?? 'balanced';
+}
+
+/** Resolve the ranking preset for a request: a non-null chain preset outranks
+ *  the global strategy (and a chain preset of 'decision' uses the request's
+ *  picked preset, falling back to Balanced just like global decision). */
+function resolveChainAwareStrategy(chainPreset: RoutingStrategy | null): RoutingStrategy {
+  if (!chainPreset) return effectiveRoutingStrategy();
+  if (chainPreset === 'decision') return getClientContext().routingStrategy ?? 'balanced';
+  return chainPreset;
 }
 
 function weightsFor(strategy: RoutingStrategy): RoutingWeights | null {
@@ -2442,9 +2472,10 @@ export function getOrderedFusionChain(estimatedTokens: number, exactOutputReserv
   // raw setting value scores every decision-strategy request as plain Balanced,
   // so a request the decision model routed 'smartest' got its chat answer from
   // the big model and its panel slots auto-picked from the Balanced order.
-  const strategy = effectiveRoutingStrategy();
+  const rawChain = getActiveChain(db);
+  const strategy = resolveChainAwareStrategy(chainRoutingPreset(rawChain));
   if (strategy !== 'priority') refreshStatsCache(db);
-  const chain = getActiveChain(db).filter(e => e.enabled);
+  const chain = rawChain.filter(e => e.enabled);
 
   // Only consider models that can ACTUALLY be served RIGHT NOW — applying the
   // same gate selectKeyForModel uses when the router walks the chain: the model
@@ -2628,11 +2659,8 @@ export function routeRequest(estimatedTokens = 1000, skipKeys?: Set<string>, pre
   // operator's setting, or the preset the 'decision' model picked, #1354).
   // Ranking still goes through orderChain, so the reliability floor and the
   // rate-limit/failure penalties keep applying; only the base preset changes.
-  const chainPreset = rawChain.find(e => e.profile_strategy)?.profile_strategy;
-  const strategy = strategyOverride
-    ?? ((chainPreset && VALID_STRATEGIES.includes(chainPreset as RoutingStrategy))
-      ? (chainPreset as RoutingStrategy)
-      : effectiveRoutingStrategy());
+  const chainPreset = chainRoutingPreset(rawChain);
+  const strategy = strategyOverride ?? resolveChainAwareStrategy(chainPreset);
   if (strategy !== 'priority') refreshStatsCache(db);
 
   const chain = rawChain.filter(e => e.enabled);

@@ -37,7 +37,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { applyScrapeToSeed, runScraper, ScraperStateStore } from '../src/scraper.ts';
+import { applyScrapeToSeed, runScraper, ScraperStateStore, writeSeedAtomic } from '../src/scraper.ts';
 import type { ScrapeReport } from '../src/scraper.ts';
 import { loadSeed } from '../src/catalog-store.ts';
 import { REGISTRY, registeredPlatforms, seedPlatforms } from '../src/scrapers/index.ts';
@@ -153,7 +153,6 @@ async function main(): Promise<void> {
     }
   }
 
-  store.save();
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
   fs.writeFileSync(outPath, JSON.stringify({ generatedAt: nowIso, reports }, null, 2) + '\n', 'utf8');
 
@@ -194,19 +193,24 @@ async function main(): Promise<void> {
       if (result.removedReported.length > 0) {
         console.log(`--apply: ${result.removedReported.length} removal(s) reported for operator review, none deleted.`);
       }
-      return;
-    }
-    const backupPath = `${seedPath}.bak`;
-    fs.copyFileSync(seedPath, backupPath);
-    fs.writeFileSync(seedPath, JSON.stringify(result.seed, null, 2) + '\n', 'utf8');
-    console.log(`--apply: backup ${backupPath}`);
-    console.log(`--apply: added ${result.added.length} model(s), version → ${result.seed.version}:`);
-    for (const a of result.added) console.log(`          + ${a.platform}:${a.modelId} (premiumSince ${new Date(nowMs).toISOString().slice(0, 10)})`);
-    for (const s of result.skipped) console.log(`          skipped ${s.platform}:${s.modelId} — ${s.reason}`);
-    if (result.removedReported.length > 0) {
-      console.log(`--apply: ${result.removedReported.length} removal(s) reported for operator review, none deleted.`);
+    } else {
+      const backupPath = `${seedPath}.bak`;
+      fs.copyFileSync(seedPath, backupPath);
+      writeSeedAtomic(seedPath, result.seed);
+      console.log(`--apply: backup ${backupPath}`);
+      console.log(`--apply: added ${result.added.length} model(s), version → ${result.seed.version}:`);
+      for (const a of result.added) console.log(`          + ${a.platform}:${a.modelId} (premiumSince ${new Date(nowMs).toISOString().slice(0, 10)})`);
+      for (const s of result.skipped) console.log(`          skipped ${s.platform}:${s.modelId} — ${s.reason}`);
+      if (result.removedReported.length > 0) {
+        console.log(`--apply: ${result.removedReported.length} removal(s) reported for operator review, none deleted.`);
+      }
     }
   }
+
+  // Persist scraper state only after the seed write (if any) succeeded: a
+  // crash or failed seed write leaves state unadvanced, so the next run sees
+  // the same diff and re-applies the pending additions instead of losing them.
+  store.save();
 }
 
 main().catch((err) => {

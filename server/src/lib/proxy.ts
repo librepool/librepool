@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { getSetting } from '../db/index.js';
 import { decrypt, encrypt } from './crypto.js';
-import { assertProviderUrlAllowed, isLoopbackOrPrivateHostname } from './url-guard.js';
+import { assertProviderUrlAllowed, isLoopbackOrPrivateHostname, normalizeHostname } from './url-guard.js';
 import type { ProxyMode } from '@librepool/shared/types.js';
 
 // #590 (per-key proxy): the SAME provider may be reached through different
@@ -105,7 +105,7 @@ const LOOPBACK_RELAY_HOSTNAMES = new Set(['localhost', '127.0.0.1', '::1', '[::1
 /** True for a hostname that cannot leave the local machine. `new URL()` keeps
  *  the brackets on an IPv6 literal, hence both spellings of ::1. */
 export function isLoopbackRelayHostname(hostname: string): boolean {
-  const host = hostname.toLowerCase();
+  const host = normalizeHostname(hostname);
   return LOOPBACK_RELAY_HOSTNAMES.has(host) || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host);
 }
 

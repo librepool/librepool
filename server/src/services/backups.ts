@@ -6,6 +6,11 @@ import type { Db } from '../db/types.js';
 import { encryptionKeyFingerprint } from '../lib/crypto.js';
 import { restrictDirToOwner, restrictToOwner } from '../lib/file-permissions.js';
 import type { Scheduler } from '../lib/scheduler.js';
+import { restoreProxySettings, flushProxyCache } from '../lib/proxy.js';
+import { clearCache, loadCacheFromDb } from './cache.js';
+import { invalidateModelEgressCache } from './model-egress.js';
+import { clearAllKeyHealthState } from './health.js';
+import { resetCooldownMemory } from './ratelimit.js';
 
 const SCHEDULE_SETTING = 'backup_schedule';
 const LAST_RUN_SETTING = 'backup_last_run_day';
@@ -21,11 +26,17 @@ const LAST_RUN_SETTING = 'backup_last_run_day';
 const DEFAULT_AUTO_DUMP_RETENTION = 10;
 export const AUTO_DUMP_SOURCES: ReadonlySet<string> = new Set(['scheduled', 'pre-update']);
 
+// #340: upper bound so a typo'd value cannot keep auto dumps forever. 0 still
+// disables the prune.
+const MAX_AUTO_DUMP_RETENTION = 10_000;
+
 export function getAutoDumpRetention(): number {
   const raw = process.env.AUTO_BACKUP_DUMP_RETENTION;
   if (raw === undefined || raw.trim() === '') return DEFAULT_AUTO_DUMP_RETENTION;
   const parsed = Number(raw);
-  if (!Number.isInteger(parsed) || parsed < 0) return DEFAULT_AUTO_DUMP_RETENTION;
+  if (!Number.isInteger(parsed) || parsed < 0 || parsed > MAX_AUTO_DUMP_RETENTION) {
+    return DEFAULT_AUTO_DUMP_RETENTION;
+  }
   return parsed;
 }
 
@@ -116,6 +127,15 @@ function dataDir(db: Db): string {
   return path.resolve(path.dirname(path.resolve(getDefaultDbPath())));
 }
 
+function fsExists(target: string): boolean {
+  try {
+    fs.lstatSync(target);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function isInside(root: string, target: string): boolean {
   if (target === root) return true;
   return target.startsWith(root.endsWith(path.sep) ? root : root + path.sep);
@@ -136,19 +156,73 @@ export function resolveBackupDir(db: Db, override?: string): string {
     throw httpError(`backupPath must stay inside the database directory (${root})`, 400);
   }
 
-  fs.mkdirSync(dir, { recursive: true });
-  restrictDirToOwner(dir);
-
-  try {
-    const realRoot = fs.realpathSync(root);
-    const realDir = fs.realpathSync(dir);
-    if (!isInside(realRoot, realDir)) {
-      throw httpError(`backupPath resolves outside the database directory (${realRoot})`, 400);
+  // Walk the existing prefix of `dir` before creating or chmodding anything:
+  // a symlink planted inside the data directory must be rejected while it has
+  // had no side effects, rather than after mkdir/chmod already hit its target.
+  // Always resolve a real boundary: if the database directory exists, use its
+  // real path (a dangling symlink there is refused); if it does not exist yet,
+  // use its lexical path so the walk still runs and the root can be created.
+  let realRootBefore: string;
+  if (fsExists(root)) {
+    if (fs.lstatSync(root).isSymbolicLink()) {
+      // Never create/chmod through a symlinked data directory itself.
+      throw httpError(`backupPath resolves outside the database directory (${root})`, 400);
     }
-  } catch (err) {
-    if ((err as { status?: number }).status === 400) throw err;
-    // realpath is best-effort hardening; the lexical check above already ran.
+    try {
+      realRootBefore = fs.realpathSync(root);
+    } catch {
+      throw httpError(`backupPath resolves outside the database directory (${root})`, 400);
+    }
+  } else {
+    realRootBefore = path.resolve(root);
   }
+  const rel = path.relative(root, dir);
+  let current = root;
+  for (const part of rel ? rel.split(path.sep) : []) {
+    current = path.join(current, part);
+    let stat: fs.Stats;
+    try {
+      stat = fs.lstatSync(current);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') break;
+      throw err;
+    }
+    let resolved: string;
+    if (stat.isSymbolicLink()) {
+      try {
+        resolved = fs.realpathSync(current);
+      } catch {
+        // Dangling symlink: refuse rather than create through it.
+        throw httpError(`backupPath resolves outside the database directory (${realRootBefore})`, 400);
+      }
+    } else {
+      resolved = fs.realpathSync(current);
+    }
+    if (!isInside(realRootBefore, resolved)) {
+      throw httpError(`backupPath resolves outside the database directory (${realRootBefore})`, 400);
+    }
+  }
+
+  fs.mkdirSync(dir, { recursive: true });
+
+  // Enforce the resolved-path containment check before chmod: if the root was
+  // absent during the pre-check and a symlink was planted in the meantime,
+  // realpathSync now resolves it and this rejects before restrictDirToOwner
+  // can touch the target. mkdirSync succeeded, so a failure here is an error
+  // condition (permissions, loop, dangling root), not something to ignore.
+  let realRoot: string;
+  let realDir: string;
+  try {
+    realRoot = fs.realpathSync(root);
+    realDir = fs.realpathSync(dir);
+  } catch {
+    throw httpError(`backupPath could not be resolved inside the database directory (${root})`, 400);
+  }
+  if (!isInside(realRoot, realDir)) {
+    throw httpError(`backupPath resolves outside the database directory (${realRoot})`, 400);
+  }
+
+  restrictDirToOwner(dir);
 
   return dir;
 }
@@ -590,7 +664,40 @@ export function restoreBackup(db: Db, id: number): RestoreResult {
     }
   }
 
+  // better-sqlite3 commits the transaction synchronously when the wrapper
+  // returns, and a failed commit throws into the catch above. So this line is
+  // only reached after a successful commit; a rolled-back restore never
+  // re-applies in-memory state.
+  reapplyRestoredServerState();
+
   return { backup: toMeta(row), snapshot };
+}
+
+/**
+ * Re-apply the in-memory state the restored dump replaced (#628). Boot
+ * hydrates the proxy config, the response-cache LRU and the per-model egress
+ * map once, and health/cooldown books are keyed by api_keys.id — a restore
+ * rewrites all of those tables without touching the process state, so the
+ * running server kept serving its pre-restore values until a restart.
+ */
+function reapplyRestoredServerState(): void {
+  // Proxy settings: the dump's settings.proxy_* rows win over whatever the
+  // process had hydrated at boot; flushProxyCache swaps the dispatcher pool.
+  restoreProxySettings();
+  flushProxyCache();
+  // Response cache: the restored table is authoritative. Drop the LRU the
+  // process accumulated since the backup, then hydrate from the restored rows.
+  clearCache();
+  loadCacheFromDb();
+  // Per-model egress routes come from model_egress, memoized per DB handle.
+  invalidateModelEgressCache(getDb());
+  // Health/cooldown books are keyed by api_keys.id; a restore can keep the ids
+  // while replacing the rows, so stale streaks would auto-disable a fresh key
+  // after fewer than 3 post-restore failures. Cooldown memory must go too: a
+  // persisted read wins only while the DB row exists, and a row the restore
+  // deleted left an in-memory expiry blocking the route.
+  clearAllKeyHealthState();
+  resetCooldownMemory();
 }
 
 function readForeignKeysPragma(db: Db): boolean {

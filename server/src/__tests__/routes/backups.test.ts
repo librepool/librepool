@@ -7,6 +7,10 @@ import { createApp } from '../../app.js';
 import { initDb, getDb } from '../../db/index.js';
 import { mintDashboardToken, isGatedApiPath } from '../helpers/auth.js';
 import { createBackup, restoreBackup } from '../../services/backups.js';
+import { applyProxyUrl, getProxyUrl } from '../../lib/proxy.js';
+import { clearCache, getCachedResponse, storeCachedResponse } from '../../services/cache.js';
+import { clearAllCooldowns, isOnCooldown, setCooldown } from '../../services/ratelimit.js';
+import { setSetting } from '../../db/index.js';
 
 let dashToken = '';
 let dataDir = '';
@@ -276,6 +280,63 @@ describe('Backups API', () => {
     expect(usage()).toEqual({ tokens: 15 });
   });
 
+  // #628: boot hydrates the proxy config, the response-cache LRU, the
+  // per-model egress map and the health/cooldown books once; a restore
+  // rewrites those tables and must re-apply the process state, not leave the
+  // running server serving its pre-restore values until a restart.
+  it('re-applies proxy settings and reloads the response cache after a restore', () => {
+    const db = getDb();
+    const savedProxy = getProxyUrl();
+    try {
+      // The backup carries the proxy the operator had configured…
+      setSetting('proxy_url', 'http://backup-proxy:3128');
+      applyProxyUrl('http://backup-proxy:3128');
+      const created = createBackup(db);
+
+      // …then the operator changes it AFTER the backup (DB + process state).
+      setSetting('proxy_url', 'http://post-backup-proxy:3128');
+      applyProxyUrl('http://post-backup-proxy:3128');
+
+      // A response cached after the backup lives in memory but not in the dump.
+      clearCache();
+      storeCachedResponse('restore-test-key', {
+        body: { id: 'post-backup', choices: [] },
+        platform: 'groq', modelId: 'm', keyId: null, promptTokens: 1, completionTokens: 1,
+      });
+
+      restoreBackup(db, created.id);
+
+      // The restored proxy URL wins in the process, not the post-backup one.
+      expect(getProxyUrl()).toBe('http://backup-proxy:3128');
+      // The post-backup cache entry is gone (the restored table has no row).
+      expect(getCachedResponse('restore-test-key')).toBeNull();
+    } finally {
+      applyProxyUrl(savedProxy);
+      setSetting('proxy_url', savedProxy);
+      clearCache();
+    }
+  });
+
+  it('drops stale in-memory cooldowns that the restore removed (#628)', () => {
+    const db = getDb();
+    db.prepare(`INSERT INTO api_keys (platform, label, encrypted_key, iv, auth_tag, status, enabled)
+      VALUES ('groq', 'restore-cooldown', 'x', 'x', 'x', 'healthy', 1)`).run();
+    const keyId = Number(db.prepare("SELECT id FROM api_keys WHERE label = 'restore-cooldown'").get() as { id: number }).id;
+    try {
+      // The backup is taken while the route is healthy (no cooldown row).
+      const created = createBackup(db);
+      // A 429 after the backup benches the key in memory AND in the DB.
+      setCooldown('groq', 'restore-cool-model', keyId, 60_000);
+      expect(isOnCooldown('groq', 'restore-cool-model', keyId)).toBe(true);
+      // Restoring rewrites rate_limit_cooldowns from the dump (no row), but
+      // without a memory reset the stale in-memory expiry kept blocking.
+      restoreBackup(db, created.id);
+      expect(isOnCooldown('groq', 'restore-cool-model', keyId)).toBe(false);
+    } finally {
+      clearAllCooldowns();
+    }
+  });
+
   it('rejects a backup path outside the database directory', async () => {
     for (const backupPath of ['../escape', '/tmp/librepool-escape', '../../etc']) {
       const put = await request(app, 'PUT', '/api/backups/schedule', {
@@ -298,6 +359,116 @@ describe('Backups API', () => {
     });
     expect(ok.status).toBe(200);
     expect(fs.existsSync(path.join(dataDir, 'nightly'))).toBe(true);
+  });
+
+  it('rejects a backup path that traverses a symlink out of the data directory before mutating it (#262)', async () => {
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'librepool-backups-outside-'));
+    const victim = path.join(outside, 'victim');
+    fs.mkdirSync(victim, { mode: 0o755 });
+    fs.chmodSync(victim, 0o755);
+    const modeBefore = fs.statSync(victim).mode & 0o777;
+    const link = path.join(dataDir, 'escape-link');
+    fs.symlinkSync(victim, link);
+    const dangling = path.join(dataDir, 'dangling-link');
+    fs.symlinkSync(path.join(outside, 'not-created'), dangling);
+    try {
+      // Existing outside directory targeted directly: must not be chmodded.
+      const direct = await request(app, 'PUT', '/api/backups/schedule', {
+        enabled: false,
+        time: '03:00',
+        intervalDays: 1,
+        backupPath: 'escape-link',
+      });
+      expect(direct.status).toBe(400);
+      expect(fs.statSync(victim).mode & 0o777).toBe(modeBefore);
+
+      // Nested path through the symlink: must not create directories outside.
+      const nested = await request(app, 'PUT', '/api/backups/schedule', {
+        enabled: false,
+        time: '03:00',
+        intervalDays: 1,
+        backupPath: 'escape-link/nested',
+      });
+      expect(nested.status).toBe(400);
+      expect(nested.body.error.message).toMatch(/database directory/);
+      expect(fs.existsSync(path.join(victim, 'nested'))).toBe(false);
+      expect(fs.statSync(victim).mode & 0o777).toBe(modeBefore);
+
+      // createBackup itself must take the same path.
+      expect(() => createBackup(getDb(), { tables: ['models'], backupPath: 'escape-link/nested' }))
+        .toThrow(/database directory/);
+      expect(fs.existsSync(path.join(victim, 'nested'))).toBe(false);
+      expect(fs.statSync(victim).mode & 0o777).toBe(modeBefore);
+
+      // A dangling symlink pointing outside must not have its target created.
+      const danglingPut = await request(app, 'PUT', '/api/backups/schedule', {
+        enabled: false,
+        time: '03:00',
+        intervalDays: 1,
+        backupPath: 'dangling-link',
+      });
+      expect(danglingPut.status).toBe(400);
+      expect(fs.existsSync(path.join(outside, 'not-created'))).toBe(false);
+    } finally {
+      fs.unlinkSync(link);
+      fs.unlinkSync(dangling);
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  it('validates a dangling data-directory symlink before creating through it (#262)', async () => {
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'librepool-backups-root-'));
+    const missingRoot = path.join(outside, 'data-link');
+    const victim = path.join(outside, 'victim');
+    fs.symlinkSync(victim, missingRoot);
+    const prevDbPath = process.env.LIBREPOOL_DB_PATH;
+    process.env.LIBREPOOL_DB_PATH = path.join(missingRoot, 'librepool.db');
+    try {
+      const put = await request(app, 'PUT', '/api/backups/schedule', {
+        enabled: false,
+        time: '03:00',
+        intervalDays: 1,
+        backupPath: 'nested',
+      });
+      expect(put.status).toBe(400);
+      expect(fs.existsSync(victim)).toBe(false);
+    } finally {
+      if (prevDbPath === undefined) delete process.env.LIBREPOOL_DB_PATH;
+      else process.env.LIBREPOOL_DB_PATH = prevDbPath;
+      fs.unlinkSync(missingRoot);
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects a symlinked data directory resolving to an existing outside dir (#262)', async () => {
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'librepool-backups-root2-'));
+    const victim = path.join(outside, 'victim');
+    fs.mkdirSync(victim, { mode: 0o755 });
+    fs.chmodSync(victim, 0o755);
+    const modeBefore = fs.statSync(victim).mode & 0o777;
+    const linkRoot = path.join(outside, 'data-link');
+    fs.symlinkSync(victim, linkRoot);
+    const prevDbPath = process.env.LIBREPOOL_DB_PATH;
+    process.env.LIBREPOOL_DB_PATH = path.join(linkRoot, 'librepool.db');
+    try {
+      for (const backupPath of ['nested', '.']) {
+        const put = await request(app, 'PUT', '/api/backups/schedule', {
+          enabled: false,
+          time: '03:00',
+          intervalDays: 1,
+          backupPath,
+        });
+        expect(put.status).toBe(400);
+        expect(put.body.error.message).toMatch(/database directory/);
+      }
+      expect(fs.existsSync(path.join(victim, 'nested'))).toBe(false);
+      expect(fs.statSync(victim).mode & 0o777).toBe(modeBefore);
+    } finally {
+      if (prevDbPath === undefined) delete process.env.LIBREPOOL_DB_PATH;
+      else process.env.LIBREPOOL_DB_PATH = prevDbPath;
+      fs.unlinkSync(linkRoot);
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
   });
 
   it('takes only an integer id on the download route', async () => {

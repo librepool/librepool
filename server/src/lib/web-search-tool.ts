@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import type { Request, Response } from 'express';
 import { runSearch, SearchError, searchAvailable } from '../services/search.js';
 import { truncateUnits } from './truncate.js';
+import { normalizeHostname } from './url-guard.js';
 
 // Shared plumbing for answering an agent's built-in web search from the
 // gateway's own search pool (#1174): Codex's Responses `web_search` tool and
@@ -76,7 +77,7 @@ function normalizeDomainRule(rule: string): { host: string; path: string } | nul
 }
 
 function urlMatchesRule(url: URL, rule: { host: string; path: string }): boolean {
-  const host = url.hostname.toLowerCase().replace(/^www\./, '');
+  const host = normalizeHostname(url.hostname).replace(/^www\./, '');
   if (host !== rule.host && !host.endsWith(`.${rule.host}`)) return false;
   return rule.path === '' || url.pathname.toLowerCase().startsWith(rule.path);
 }
