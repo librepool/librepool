@@ -215,17 +215,21 @@ export class CatalogStore {
 
   /** Cached live payload: serialized bytes and Ed25519 signature (#693). */
   signedLivePayload(privateKey: crypto.KeyObject, nowMs: number = Date.now()): SignedCatalogPayload {
-    const doc = this.liveDocument(nowMs);
-    const entry = this.liveCache && this.liveCache.doc === doc ? this.liveCache : { doc };
+    this.liveDocument(nowMs);
+    const entry = this.liveCache;
+    if (!entry || entry.version !== this.seed.version) {
+      throw new Error('liveDocument must populate the current live cache entry');
+    }
     return this.signedPayload(entry, privateKey);
   }
 
   /** Cached monthly payload: serialized bytes and Ed25519 signature (#693). */
   signedMonthlyPayload(privateKey: crypto.KeyObject, nowMs: number = Date.now()): SignedCatalogPayload {
-    const doc = this.monthlyDocument(nowMs);
-    const entry = this.monthlyCache && this.monthlyCache.doc === doc
-      ? this.monthlyCache
-      : { builtAtMs: nowMs, version: doc.version, doc };
+    this.monthlyDocument(nowMs);
+    const entry = this.monthlyCache;
+    if (!entry || entry.version !== this.seed.version) {
+      throw new Error('monthlyDocument must populate the current monthly cache entry');
+    }
     return this.signedPayload(entry, privateKey);
   }
 }
