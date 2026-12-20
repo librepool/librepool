@@ -1634,6 +1634,29 @@ async function applyImageResponseFormat(
   return shaped;
 }
 
+/** Cooldowns for media credential failures.
+ *  401/403 (bad key), 402/432/433 (credits spent), and 429 (rate limit).
+ *  Mirrors the search/decision/embeddings writers so a rejected media key is
+ *  benched instead of retried first on every subsequent request (#276). */
+const RATE_LIMIT_COOLDOWN_MS = 60_000;
+const BAD_KEY_COOLDOWN_MS = 60 * 60_000;
+const NO_CREDIT_COOLDOWN_MS = 12 * 60 * 60_000;
+
+export function cooldownForMediaError(
+  platform: string,
+  modelId: string,
+  keyId: number,
+  e: Pick<MediaError, 'status' | 'retryAfterMs'>,
+): void {
+  if (e.status === 401 || e.status === 403) {
+    setCooldown(platform, modelId, keyId, BAD_KEY_COOLDOWN_MS);
+  } else if (e.status === 402 || e.status === 432 || e.status === 433) {
+    setCooldown(platform, modelId, keyId, NO_CREDIT_COOLDOWN_MS, 'credit');
+  } else if (e.status === 429) {
+    setCooldown(platform, modelId, keyId, e.retryAfterMs ?? RATE_LIMIT_COOLDOWN_MS);
+  }
+}
+
 /** Generate image(s), failing over across providers serving the modality.
  *  `responseFormat` is the client's `response_format`; see applyImageResponseFormat. */
 export async function runImageGeneration(
@@ -1703,9 +1726,7 @@ export async function runImageGeneration(
         throwIfClientGone(clientSignal);
         const e = err instanceof MediaError ? err : new MediaError(String(err?.message ?? err), 502);
         logMedia(row, credential.id, 'error', Date.now() - started, e.message.slice(0, 300));
-        if (e.status === 429 && credential.id != null) {
-          setCooldown(row.platform, row.model_id, credential.id, e.retryAfterMs);
-        }
+        if (credential.id != null) cooldownForMediaError(row.platform, row.model_id, credential.id, e);
         // A spent Workers AI daily neuron pool is per ACCOUNT, and image
         // generation draws on it: bench the account's chat / embedding routes
         // with this one (#456).
@@ -1774,7 +1795,7 @@ export async function runVideoGeneration(
       } catch (err: any) {
         const e = err instanceof MediaError ? err : new MediaError(String(err?.message ?? err), 502);
         logMedia(row, credential.id, 'error', Date.now() - started, e.message.slice(0, 300));
-        if (e.status === 429 && credential.id != null) setCooldown(row.platform, row.model_id, credential.id, e.retryAfterMs);
+        if (credential.id != null) cooldownForMediaError(row.platform, row.model_id, credential.id, e);
         if (row.platform === 'cloudflare') benchCloudflareAccountForDailyQuota(credential.key, e);
         lastError = e;
         hints.record(e.status, e.retryAfterMs);
@@ -2266,9 +2287,7 @@ export async function runTranscription(model: string | undefined, p: Transcripti
       } catch (err: any) {
         const e = err instanceof MediaError ? err : new MediaError(String(err?.message ?? err), 502);
         logMedia(logRow, credential.id, 'error', Date.now() - started, e.message.slice(0, 300));
-        if (e.status === 429 && credential.id != null) {
-          setCooldown(m.platform, m.modelId, credential.id, e.retryAfterMs);
-        }
+        if (credential.id != null) cooldownForMediaError(m.platform, m.modelId, credential.id, e);
         lastError = e;
         hints.record(e.status, e.retryAfterMs);
         if (![401, 402, 403, 429].includes(e.status)) break;
@@ -2332,12 +2351,8 @@ export async function runSpeech(model: string | undefined, params: SpeechParams)
       } catch (err: any) {
         const e = err instanceof MediaError ? err : new MediaError(String(err?.message ?? err), 502);
         logMedia(row, credential.id, 'error', Date.now() - started, e.message.slice(0, 300));
-        // Every keyed speech platform benches a 429 like the other media
-        // chains do (#636) — the old four-platform allowlist left groq, rime,
-        // speechify, cloudflare and friends re-picking a rate-limited key.
-        if (e.status === 429 && credential.id != null) {
-          setCooldown(row.platform, row.model_id, credential.id, e.retryAfterMs);
-        }
+        // Every keyed media platform benches 401/402/403/429 alike (#276).
+        if (credential.id != null) cooldownForMediaError(row.platform, row.model_id, credential.id, e);
         if (row.platform === 'cloudflare') benchCloudflareAccountForDailyQuota(credential.key, e);
         lastError = e;
         hints.record(e.status, e.retryAfterMs);
