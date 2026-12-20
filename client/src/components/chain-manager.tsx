@@ -187,22 +187,7 @@ export function ChainManager() {
     onError: (error: ApiError) => setRenameError(error.message || t('chains.renameFailed')),
   })
 
-  if (chainsError && chains.length === 0) {
-    return (
-      <section className="rounded-lg border bg-card p-4">
-        <div className="mb-3 flex items-center gap-2">
-          <Layers className="size-4 text-muted-foreground" />
-          <div>
-            <h2 className="text-sm font-medium">{t('chains.title')}</h2>
-            <p className="text-xs text-muted-foreground">{t('chains.description')}</p>
-          </div>
-        </div>
-        <QueryError compact error={chainsErrorDetail} onRetry={() => refetchChains()} retrying={chainsFetching} />
-      </section>
-    )
-  }
-
-  if (chains.length === 0) return null
+  if (chains.length === 0 && !chainsError) return null
 
   const activeId = active?.activeProfileId ?? null
 
@@ -231,15 +216,21 @@ export function ChainManager() {
           </div>
         </div>
         <div className="flex items-center gap-2">
-          <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground tabular-nums">
-            {t('chains.count', { count: chains.length })}
-          </span>
+          {chains.length > 0 && (
+            <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground tabular-nums">
+              {t('chains.count', { count: chains.length })}
+            </span>
+          )}
           <ChevronDown className={`size-4 text-muted-foreground transition-transform ${collapsed ? '-rotate-90' : ''}`} />
         </div>
       </button>
 
       {!collapsed && (
         <div className="p-4">
+          {chainsError && chains.length === 0 ? (
+            <QueryError compact error={chainsErrorDetail} onRetry={() => refetchChains()} retrying={chainsFetching} />
+          ) : (
+          <>
           <div className="space-y-2">
             {chains.map(chain => {
               const isActive = chain.id === activeId
@@ -523,6 +514,8 @@ export function ChainManager() {
           {createError
             ? <p className="mt-1.5 text-xs text-rose-600 dark:text-rose-400">{createError}</p>
             : <p className="mt-1.5 text-xs text-muted-foreground">{t('chains.nameRules')}</p>}
+          </>
+          )}
         </div>
       )}
     </section>

@@ -218,6 +218,26 @@ describe('ChainManager query error (#319)', () => {
     expect(container.querySelector('[role="alert"]')).toBeNull()
     expect(container.textContent).toContain('custom')
   })
+
+  it('keeps the collapse toggle and collapsed state when profiles fail to load', async () => {
+    localStorage.setItem('librepool.chainManager.collapsed', '0')
+    apiFetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/profiles') throw new Error('profiles down')
+      if (url === '/api/profiles/active') return { activeProfileId: 2 }
+      return {}
+    })
+    await mount(<ChainManager />)
+
+    const toggle = container.querySelector('button[aria-expanded]')
+    expect(toggle).not.toBeNull()
+    expect(toggle!.getAttribute('aria-expanded')).toBe('true')
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('profiles down')
+
+    await act(async () => { (toggle as HTMLButtonElement).click() })
+    await flush()
+    expect(container.querySelector('button[aria-expanded]')!.getAttribute('aria-expanded')).toBe('false')
+    expect(container.querySelector('[role="alert"]')).toBeNull()
+  })
 })
 
 describe('BackupsSection tables query error (#319)', () => {
@@ -254,8 +274,12 @@ describe('BackupsSection tables query error (#319)', () => {
   })
 
   it('disables the table-scoped submit while the tables read is loading', async () => {
+    let hang = false
     apiFetchMock.mockImplementation(async (url: string) => {
-      if (url === '/api/backups/tables') return new Promise(() => {})
+      if (url === '/api/backups/tables') {
+        if (hang) return new Promise(() => {})
+        return { tables: ['models', 'keys'] }
+      }
       if (url === '/api/backups/schedule') {
         return { schedule: { enabled: false, time: '03:00', intervalDays: 1, backupPath: '' } }
       }
@@ -266,10 +290,27 @@ describe('BackupsSection tables query error (#319)', () => {
     act(() => { container.querySelector('button[aria-expanded]')!.click() })
     await flush()
 
+    // Select a table first so selected.size > 0; only the tablesPending guard
+    // can then be what disables the button when the read goes pending again.
+    const chip = [...container.querySelectorAll('button')]
+      .find(b => b.textContent?.trim() === 'models') as HTMLButtonElement
+    expect(chip).toBeDefined()
+    await act(async () => { chip.click() })
+    await flush()
     const selectedButton = [...container.querySelectorAll('button')]
       .find(b => b.textContent?.includes('Back up selected')) as HTMLButtonElement
-    expect(selectedButton).toBeDefined()
-    expect(selectedButton.disabled).toBe(true)
+    expect(selectedButton.disabled).toBe(false)
+
+    hang = true
+    await act(async () => {
+      void queryClient.resetQueries({ queryKey: ['backup-tables'] })
+    })
+    await flush()
+
+    const pendingButton = [...container.querySelectorAll('button')]
+      .find(b => b.textContent?.includes('Back up selected')) as HTMLButtonElement
+    expect(pendingButton).toBeDefined()
+    expect(pendingButton.disabled).toBe(true)
   })
 })
 
