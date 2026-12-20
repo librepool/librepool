@@ -849,3 +849,55 @@ describe('median seeding for custom models (#488)', () => {
     expect(count).toBe(1);
   });
 });
+
+
+describe('discovery metadata forwarded on custom registration (#273)', () => {
+  let app: Express;
+
+  beforeEach(() => {
+    process.env.ENCRYPTION_KEY = '0'.repeat(64);
+    initDb(':memory:');
+    getDb().prepare("DELETE FROM settings WHERE key = 'active_profile_id'").run();
+    app = createApp();
+    dashToken = mintDashboardToken();
+  });
+
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+    vi.restoreAllMocks();
+  });
+
+  it('registers discovered contextWindow and vision and preserves later operator edits', async () => {
+    stubRelay({
+      data: [{
+        id: 'qwen-vl',
+        context_length: 32768,
+        modalities: ['text', 'image'],
+      }],
+    });
+    const discovered = await post(app, DISCOVER, { baseUrl: ENDPOINT, apiKey: 'discover-secret' });
+    expect(discovered.status).toBe(200);
+    const model = discovered.body.models[0];
+    expect(model).toMatchObject({ id: 'qwen-vl', contextWindow: 32768, vision: true });
+
+    const reg = await post(app, '/api/keys/custom', {
+      baseUrl: ENDPOINT,
+      apiKey: 'discover-secret',
+      models: [{ model: model.id, contextWindow: model.contextWindow, supportsVision: model.vision }],
+    });
+    expect(reg.status).toBe(201);
+    const read = () => getDb().prepare(
+      "SELECT context_window, supports_vision FROM models WHERE platform = 'custom' AND model_id = 'qwen-vl'",
+    ).get() as { context_window: number | null; supports_vision: number };
+    expect(read()).toEqual({ context_window: 32768, supports_vision: 1 });
+
+    // Operator edits the capability later; a plain id-only re-registration
+    // must keep both values instead of resetting them to NULL/0.
+    getDb().prepare(
+      "UPDATE models SET context_window = 65536, supports_vision = 0 WHERE platform = 'custom' AND model_id = 'qwen-vl'",
+    ).run();
+    const again = await post(app, '/api/keys/custom', { baseUrl: ENDPOINT, models: ['qwen-vl'] });
+    expect(again.status).toBe(201);
+    expect(read()).toEqual({ context_window: 65536, supports_vision: 0 });
+  });
+});
