@@ -330,6 +330,46 @@ export function responsesInputHasFileIdImage(req: ResponsesRequest): boolean {
   });
 }
 
+// Message content parts partsToChatContent can translate. Anything else
+// (notably Responses `input_file` / `input_audio` attachments) would be
+// silently dropped, so the route rejects it up front instead of answering
+// blind to content the client believes was sent (#288).
+const SUPPORTED_MESSAGE_PART_TYPES = new Set([
+  'text', 'input_text', 'output_text', 'summary_text', 'refusal',
+  'input_image', 'computer_screenshot', 'image_url', 'image',
+]);
+
+// Output parts partsToString can carry. A function_call_output array with
+// images/files/audio currently collapses to text only, so reject those
+// non-text parts up front too (#288). Returns the offending part type, or
+// null when every part is translatable.
+export function responsesInputUnsupportedPartType(req: ResponsesRequest): string | null {
+  if (typeof req.input === 'string' || req.input == null) return null;
+  for (const item of req.input) {
+    const type = (item as { type?: unknown }).type;
+    if (type === 'function_call_output') {
+      const output = (item as { output?: unknown }).output;
+      if (!Array.isArray(output)) continue;
+      for (const p of output) {
+        const part = p as { type?: unknown; text?: unknown };
+        if (part.type === undefined && typeof part.text === 'string') continue;
+        if (part.type === 'text' || part.type === 'input_text' || part.type === 'output_text') continue;
+        return typeof part.type === 'string' ? part.type : 'unknown';
+      }
+      continue;
+    }
+    const content = (item as { content?: unknown }).content;
+    if (!Array.isArray(content)) continue;
+    for (const p of content) {
+      const part = p as { type?: unknown; text?: unknown };
+      if (part.type === undefined && typeof part.text === 'string') continue;
+      if (typeof part.type !== 'string') return 'unknown';
+      if (!SUPPORTED_MESSAGE_PART_TYPES.has(part.type)) return part.type;
+    }
+  }
+  return null;
+}
+
 // Computer use (the Responses `computer` / `computer_use_preview` tool + its
 // computer_call/computer_call_output items) has no chat-completions equivalent:
 // the harness loop needs the model's computer_actions and screenshot context,
@@ -720,6 +760,21 @@ export async function handleResponses(req: Request, res: Response): Promise<void
         message: 'Computer use is not yet supported on /v1/responses (the computer / computer_use_preview tool and computer_call items have no chat-completions equivalent).',
         type: 'invalid_request_error',
         code: 'no_computer_use_model',
+      },
+    });
+    return;
+  }
+
+  // Attachment/content parts we cannot translate (input_file, input_audio,
+  // images inside function_call_output, …) would otherwise be silently
+  // dropped; reject them up front (#288).
+  const unsupportedPartType = responsesInputUnsupportedPartType(reqData);
+  if (unsupportedPartType) {
+    res.status(422).json({
+      error: {
+        message: `Unsupported input content part type "${unsupportedPartType}" on /v1/responses: it cannot be translated for chat-completions providers. Send the content as text instead, or remove the part.`,
+        type: 'invalid_request_error',
+        code: 'unsupported_input_content',
       },
     });
     return;
