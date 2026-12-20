@@ -1745,7 +1745,7 @@ export async function runVideoGeneration(
       }
       if (cooldownBlocked) {
         lastError ??= new MediaError('Provider keys are cooling down', 429);
-        hints.record(429, cooldownRetryAfterMs);
+        if (cooldownRetryAfterMs) hints.record(429, cooldownRetryAfterMs);
       }
       continue;
     }
