@@ -307,6 +307,25 @@ describe('custom decision endpoints: System One format (#2148)', () => {
     expect(row.last_health_error).toMatch(/did not answer in the \/decide format/);
   });
 
+  // #622: the chat model may be bound to a SIBLING key of the same endpoint
+  // (credential pool, #619) while the decision row is bound to the probed
+  // key — the endpoint is still not decision-only.
+  it('health: a sibling-key chat model still counts as serving chat (#622)', async () => {
+    const lm = await start(({ path }) => path === '/v1/models' ? MODELS_OK : lmStudioUnknownRoute(path));
+    const created = await register(app, lm.url, 'laya', 'decide');
+    const keyId = created.body.keyId as number;
+    const url = (getDb().prepare('SELECT base_url FROM api_keys WHERE id = ?').get(keyId) as { base_url: string }).base_url;
+    const sibling = getDb().prepare(`INSERT INTO api_keys (platform, label, encrypted_key, iv, auth_tag, status, enabled, base_url)
+                                      VALUES ('custom', 'sibling', 'e', 'i', 't', 'healthy', 1, ?)`).run(url);
+    getDb().prepare(`INSERT INTO models (platform, model_id, display_name, intelligence_rank, speed_rank, enabled, key_id, source)
+                     VALUES ('custom', 'qwen3-sibling', 'Qwen3 sibling', 50, 50, 1, ?, 'user')`).run(sibling.lastInsertRowid);
+
+    expect(await checkKeyHealth(keyId)).toBe('healthy');
+    const row = keyRow(keyId);
+    expect(row.status).toBe('healthy');
+    expect(row.last_health_error).toMatch(/did not answer in the \/decide format/);
+  });
+
   it('health: any JSON 200 that is not a decision fails, not only error bodies', async () => {
     // Every route answers a model list: valid JSON, HTTP 200, not a decision.
     const lm = await start(() => MODELS_OK);
