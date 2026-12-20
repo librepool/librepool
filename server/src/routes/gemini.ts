@@ -27,12 +27,43 @@ const contentSchema = z.object({
   role: z.enum(['user', 'model']).optional(),
   parts: z.array(partSchema).optional(),
 }).passthrough();
+// Validate the fields we actually translate (#648). These used to be bare
+// passthrough objects, so wrong-typed knobs reached upstream verbatim and
+// malformed tool entries crashed with raw TypeErrors instead of a 400.
+const functionDeclarationSchema = z.object({
+  name: z.string().optional(),
+  description: z.string().optional(),
+  parameters: z.record(z.string(), z.unknown()).optional(),
+  parametersJsonSchema: z.record(z.string(), z.unknown()).optional(),
+}).passthrough();
+const toolSchema = z.object({
+  functionDeclarations: z.array(functionDeclarationSchema).optional(),
+}).passthrough();
+const toolConfigSchema = z.object({
+  functionCallingConfig: z.object({
+    mode: z.string().optional(),
+    allowedFunctionNames: z.array(z.string()).optional(),
+  }).passthrough().optional(),
+}).passthrough();
+const generationConfigSchema = z.object({
+  temperature: z.number().finite().optional(),
+  topP: z.number().finite().optional(),
+  topK: z.number().finite().optional(),
+  maxOutputTokens: z.number().finite().optional(),
+  stopSequences: z.array(z.string()).optional(),
+  responseMimeType: z.string().optional(),
+  responseSchema: z.record(z.string(), z.unknown()).optional(),
+  responseJsonSchema: z.record(z.string(), z.unknown()).optional(),
+  thinkingConfig: z.object({
+    thinkingBudget: z.number().finite().optional(),
+  }).passthrough().optional(),
+}).passthrough();
 const generateSchema = z.object({
   contents: z.array(contentSchema).min(1),
   systemInstruction: z.object({ parts: z.array(partSchema).optional() }).passthrough().optional(),
-  tools: z.array(z.object({}).passthrough()).optional(),
-  toolConfig: z.object({}).passthrough().optional(),
-  generationConfig: z.object({}).passthrough().optional(),
+  tools: z.array(toolSchema).optional(),
+  toolConfig: toolConfigSchema.optional(),
+  generationConfig: generationConfigSchema.optional(),
 }).passthrough();
 
 function sendError(res: Response, status: number, message: string, code = 'INVALID_ARGUMENT'): void {
@@ -249,6 +280,13 @@ async function handleGenerate(req: Request, res: Response, stream: boolean): Pro
   const rawSession = req.headers['x-goog-request-id'] ?? req.headers['x-session-id'];
   const sessionId = Array.isArray(rawSession) ? rawSession[0] : rawSession;
   const tools = geminiToolsToChatTools(body.tools);
+  // maxOutputTokens <= 0 means "no explicit cap", not a 1-token limit (#648):
+  // zero must fall back to the 8192 default instead of being clamped to 1.
+  const requestedMaxTokens = typeof generation?.maxOutputTokens === 'number'
+    && Number.isFinite(generation.maxOutputTokens)
+    && generation.maxOutputTokens > 0
+    ? Math.floor(generation.maxOutputTokens)
+    : undefined;
   await runInboundChat(req, res, {
     model: resolveGeminiModel(model),
     // Opt-in system date (#1931) + server-enforced system prompt (#411):
@@ -260,11 +298,13 @@ async function handleGenerate(req: Request, res: Response, stream: boolean): Pro
     stream,
     // Gemini CLI never sends maxOutputTokens; the shared 1024-token default
     // would truncate every response, so match Gemini's own model default.
-    maxTokens: generation?.maxOutputTokens ?? 8192,
-    temperature: generation?.temperature,
-    topP: generation?.topP,
-    topK: generation?.topK,
-    stop: generation?.stopSequences,
+    maxTokens: requestedMaxTokens && requestedMaxTokens > 0 ? requestedMaxTokens : 8192,
+    temperature: typeof generation?.temperature === 'number' ? generation.temperature : undefined,
+    topP: typeof generation?.topP === 'number' ? generation.topP : undefined,
+    topK: typeof generation?.topK === 'number' ? generation.topK : undefined,
+    stop: Array.isArray(generation?.stopSequences)
+      ? generation.stopSequences.filter((value): value is string => typeof value === 'string')
+      : undefined,
     tools,
     // tool_choice without tools 400s on strict OpenAI-compatible upstreams.
     toolChoice: tools ? geminiToolChoice(body.toolConfig) : undefined,

@@ -236,4 +236,89 @@ describe('native Gemini /v1beta surface', () => {
     expect(count.status).toBe(200);
     expect(count.body.totalTokens).toBeGreaterThan(0);
   });
+
+  it('treats maxOutputTokens 0 or negative as the 8192 default, not a 1-token cap (#648)', async () => {
+    const originalFetch = global.fetch;
+    const upstreamBodies: any[] = [];
+    vi.spyOn(global, 'fetch').mockImplementation(async (url, init) => {
+      if (String(url).includes('api.groq.com/openai/v1/chat/completions')) {
+        upstreamBodies.push(JSON.parse(String(init?.body)));
+        return { ok: true, headers: new Headers(), json: async () => completion } as any;
+      }
+      return originalFetch(url, init);
+    });
+    for (const maxOutputTokens of [0, -1]) {
+      const res = await request(
+        app,
+        'POST',
+        '/v1beta/models/gemini-2.5-flash:generateContent',
+        { contents: [{ role: 'user', parts: [{ text: 'hi' }] }], generationConfig: { maxOutputTokens } },
+        { 'x-goog-api-key': getUnifiedApiKey() },
+      );
+      expect(res.status, String(maxOutputTokens)).toBe(200);
+    }
+    expect(upstreamBodies).toHaveLength(2);
+    for (const body of upstreamBodies) expect(body.max_tokens).toBe(8192);
+  });
+
+  it('rejects wrong-typed Gemini generationConfig fields with 400 naming the field (#648)', async () => {
+    const originalFetch = global.fetch;
+    let upstreamCalls = 0;
+    vi.spyOn(global, 'fetch').mockImplementation(async (url, init) => {
+      if (String(url).includes('api.groq.com')) upstreamCalls++;
+      return originalFetch(url, init);
+    });
+    const res = await request(
+      app,
+      'POST',
+      '/v1beta/models/gemini-2.5-flash:generateContent',
+      {
+        contents: [{ role: 'user', parts: [{ text: 'hi' }] }],
+        generationConfig: { temperature: 'hot', topP: '0.9', topK: '40' },
+      },
+      { 'x-goog-api-key': getUnifiedApiKey() },
+    );
+    expect(res.status).toBe(400);
+    expect(res.body.error.status).toBe('INVALID_ARGUMENT');
+    expect(res.body.error.message).toContain('generationConfig.temperature');
+    expect(upstreamCalls).toBe(0);
+  });
+
+  it('rejects malformed tools and numeric toolConfig mode with 400 instead of 500 (#648)', async () => {
+    const originalFetch = global.fetch;
+    let upstreamCalls = 0;
+    vi.spyOn(global, 'fetch').mockImplementation(async (url, init) => {
+      if (String(url).includes('api.groq.com')) upstreamCalls++;
+      return originalFetch(url, init);
+    });
+    const nullDecl = await request(
+      app,
+      'POST',
+      '/v1beta/models/gemini-2.5-flash:generateContent',
+      {
+        contents: [{ role: 'user', parts: [{ text: 'hi' }] }],
+        tools: [{ functionDeclarations: [null] }],
+      },
+      { 'x-goog-api-key': getUnifiedApiKey() },
+    );
+    expect(nullDecl.status).toBe(400);
+    expect(nullDecl.body.error.status).toBe('INVALID_ARGUMENT');
+    expect(nullDecl.body.error.message).toContain('tools');
+
+    const numericMode = await request(
+      app,
+      'POST',
+      '/v1beta/models/gemini-2.5-flash:generateContent',
+      {
+        contents: [{ role: 'user', parts: [{ text: 'hi' }] }],
+        tools: [{ functionDeclarations: [{ name: 'f' }] }],
+        toolConfig: { functionCallingConfig: { mode: 1 } },
+      },
+      { 'x-goog-api-key': getUnifiedApiKey() },
+    );
+    expect(numericMode.status).toBe(400);
+    expect(numericMode.body.error.status).toBe('INVALID_ARGUMENT');
+    expect(numericMode.body.error.message).toContain('toolConfig.functionCallingConfig.mode');
+    expect(upstreamCalls).toBe(0);
+  });
 });
