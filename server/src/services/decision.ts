@@ -10,6 +10,7 @@ import { SILVR_BASE_URL } from '../providers/silvr.js';
 import { tanodLabels, tanodStatus } from '../providers/tanod.js';
 import { parseRetryAfterMs, parseStatedRetryMs } from '../providers/base.js';
 import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
+import { readCappedText } from '../lib/capped-body.js';
 import { RetryHintTracker } from '../lib/retry-hint.js';
 import { getClientContext } from '../lib/client-context.js';
 import { proxyFetch } from '../lib/proxy.js';
@@ -45,6 +46,7 @@ import { markKeyHealthyFromRequest } from './health.js';
 export const DECISION_MODALITY = 'decision';
 
 const FETCH_TIMEOUT_MS = 30_000;
+const MAX_DECISION_RESPONSE_BYTES = 2 * 1024 * 1024;
 const RATE_LIMIT_COOLDOWN_MS = 60_000;
 const BAD_KEY_COOLDOWN_MS = 60 * 60_000;
 const NO_CREDIT_COOLDOWN_MS = 12 * 60 * 60_000;
@@ -262,7 +264,12 @@ async function upstream(url: string, platform: string, init: RequestInit, signal
       parseRetryAfterMs(res.headers?.get('retry-after') ?? null) ?? statedBodyRetryMs(text),
     );
   }
-  return res.json();
+  const text = await readCappedText(
+    res,
+    MAX_DECISION_RESPONSE_BYTES,
+    () => new DecisionError('decision response body too large', 502),
+  );
+  return JSON.parse(text);
 }
 
 function capAsDecisionError(e: CloudflareNeuronCapError): DecisionError {

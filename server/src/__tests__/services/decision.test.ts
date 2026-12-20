@@ -142,6 +142,21 @@ describe('decision service', () => {
     await expect(runDecision(REQUEST, { model: 'jev-latest' })).rejects.toMatchObject({ status: 502 });
   });
 
+  it('caps an oversized decision success body before parsing it (#338)', async () => {
+    seed('halx', 'THX-01'); addKey('halx', 'no-key');
+    let pulls = 0;
+    let cancelled = false;
+    const chunk = new Uint8Array(512 * 1024).fill(97);
+    const stream = new ReadableStream<Uint8Array>({
+      pull(c) { pulls++; c.enqueue(chunk); if (pulls >= 12) c.close(); },
+      cancel() { cancelled = true; },
+    });
+    mockFetch(() => new Response(stream));
+    await expect(runDecision(REQUEST, { model: 'THX-01' })).rejects.toMatchObject({ status: 502 });
+    expect(pulls).toBeLessThan(12);
+    expect(cancelled).toBe(true);
+  });
+
   it('rejects substituted and missing keyless decision answers', async () => {
     seed('halx', 'THX-01'); addKey('halx', 'no-key');
     for (const response of [{ model: 'other', answers: ANSWERS }, { model: 'THX-01', answers: {} }, { model: 'THX-01', answers: { tier: { type: 'choice', choice: 'wrong' } } }]) {
