@@ -20,7 +20,7 @@ import { speechFlowCredentials } from '../providers/speechflow.js';
 import { proxyFetch } from '../lib/proxy.js';
 import { bearerAuthHeader } from '../lib/credential.js';
 import { assessProviderUrl } from '../lib/url-guard.js';
-import { setCooldown } from './ratelimit.js';
+import { isOnCooldown, setCooldown } from './ratelimit.js';
 import { markKeyHealthyFromRequest } from './health.js';
 import { SPEECHIFY_BASE_URL, SPEECHIFY_VERSION } from '../providers/speechify.js';
 import { TYPHOON_BASE_URL } from '../providers/typhoon.js';
@@ -1664,8 +1664,11 @@ export async function runImageGeneration(
       // Use a configured AI Horde key for its normal queue priority. Always
       // query by platform (never by a foreign bound key); keep the existing
       // anonymous path when no eligible key is available.
+      // Keep the anonymous fallback usable when every AI Horde key is
+      // cooling: skip cooled keys here so the helper does not report
+      // cooldownBlocked for this platform and the anonymous branch runs.
       const horde = row.platform === 'aihorde' && !hordeAnonymousRetry
-        ? reserveProviderCredential({ ...row, key_id: null }, 0)
+        ? reserveProviderCredential({ ...row, key_id: null }, 0, id => isOnCooldown('aihorde', row.model_id, id))
         : null;
       const { credential, budgetBlocked, cooldownBlocked, cooldownRetryAfterMs } = horde?.credential ? horde : KEYLESS_CAPABLE.has(row.platform)
         ? { credential: { id: null, key: null, baseUrl: null, release: () => {} }, budgetBlocked: false, cooldownBlocked: false, cooldownRetryAfterMs: undefined }
