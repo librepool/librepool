@@ -276,7 +276,7 @@ export function CommandPalette() {
               />
             </div>
           )}
-          {filtered.length === 0 && (
+          {!entriesError && filtered.length === 0 && (
             <p className="px-3 py-8 text-center text-sm text-muted-foreground">{t('palette.empty')}</p>
           )}
           {groups.map(g => {

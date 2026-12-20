@@ -276,6 +276,16 @@ describe('CommandPalette query error (#335)', () => {
     expect(dialog.querySelector('[role="alert"]')?.textContent).toContain('fallback down')
     expect(dialog.textContent).not.toContain('Recovered Model')
 
+    const input = dialog.querySelector('input')!
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!
+      setter.call(input, 'zzzz-no-match')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await flush()
+    expect(dialog.textContent).toContain('fallback down')
+    expect(dialog.textContent).not.toContain('No results')
+
     const copyKey = [...dialog.querySelectorAll('button[role="option"]')]
       .find(b => b.textContent?.includes('Copy API key')) as HTMLButtonElement
     expect(copyKey).toBeDefined()
