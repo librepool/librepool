@@ -9,11 +9,18 @@ function parseUnionPlatforms(): string[] {
   const start = lines.findIndex(line => line.startsWith('export type Platform ='));
   expect(start).toBeGreaterThanOrEqual(0);
   const values: string[] = [];
+  let terminated = false;
   for (const line of lines.slice(start + 1)) {
-    if (line.startsWith(';') || line.startsWith('export ')) break;
+    if (line.startsWith(';')) {
+      terminated = true;
+      break;
+    }
+    if (line.startsWith('export ')) break;
     const match = /^\s*\|\s*'([^']+)';?\s*$/.exec(line);
     if (match) values.push(match[1]!);
   }
+  expect(terminated, 'Platform union must end with a semicolon').toBe(true);
+  if (!terminated) throw new Error('Platform union closing semicolon not found');
   return values;
 }
 
