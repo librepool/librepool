@@ -12,7 +12,7 @@ import { CatalogStore, loadSeed } from './catalog-store.ts';
 import { LicenseStore } from './license-store.ts';
 import { startFeedService } from './server.ts';
 import { loadPrivateKey, publicKeyPem } from './signing.ts';
-import { loadStripeConfig, stripeIsConfigured } from './stripe.ts';
+import { loadStripeConfig, stripeCheckoutConfigured, stripeIsConfigured, stripePortalConfigured, stripeWebhookConfigured } from './stripe.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CATALOG_ROOT = path.resolve(__dirname, '..');
