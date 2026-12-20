@@ -37,7 +37,7 @@ export function formatBytes(bytes: number): string {
 
 // The dump is a file download, not JSON, so it goes through fetch directly
 // rather than apiFetch — with the same bearer token the rest of /api uses.
-async function downloadBackupFile(id: number, filename: string): Promise<void> {
+export async function downloadBackupFile(id: number, filename: string): Promise<void> {
   const token = getToken()
   const base = import.meta.env.BASE_URL.replace(/\/$/, '')
   const res = await fetch(`${base}/api/backups/${id}/download`, {
@@ -55,7 +55,8 @@ async function downloadBackupFile(id: number, filename: string): Promise<void> {
   document.body.appendChild(a)
   a.click()
   a.remove()
-  URL.revokeObjectURL(url)
+  // Defer revocation so lazily-resolving browsers don't cancel the download.
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
 /**
