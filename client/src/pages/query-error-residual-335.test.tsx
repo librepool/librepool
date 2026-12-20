@@ -129,6 +129,20 @@ describe('AnthropicSection query error (#335)', () => {
     expect(container.querySelector('[role="alert"]')).toBeNull()
     expect(container.querySelectorAll('[role="combobox"]').length).toBe(4)
   })
+
+  it('waits for the models read before rendering the form', async () => {
+    apiFetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/settings/anthropic-map') {
+        return { map: { default: 'auto', opus: 'auto', sonnet: 'auto', haiku: 'auto' } }
+      }
+      if (url === '/api/fallback') return new Promise(() => {})
+      return {}
+    })
+    await mount(<AnthropicSection />)
+
+    expect(container.querySelectorAll('[role="combobox"]').length).toBe(0)
+    expect(container.textContent).toContain('Loading')
+  })
 })
 
 describe('AgentCompatibilitySection query error (#335)', () => {

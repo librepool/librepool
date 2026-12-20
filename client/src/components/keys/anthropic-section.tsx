@@ -88,7 +88,7 @@ export function AnthropicSection() {
           onRetry={() => Promise.all([refetchMap(), refetchModels()])}
           retrying={mapFetching || modelsFetching}
         />
-      ) : !mapData ? (
+      ) : !mapData || !modelsData ? (
         <p className="text-xs text-muted-foreground">{t('common.loading')}</p>
       ) : (
         <div className="space-y-2">
