@@ -160,6 +160,67 @@ describe('inbound image normalization', () => {
     }
   });
 
+  it('applies EXIF orientation before re-encoding (#307)', async () => {
+    // Landscape 400x200 pixel grid tagged EXIF Orientation 6 (displayed as
+    // portrait 200x400). Large enough to re-encode to smaller JPEG.
+    const W = 400;
+    const H = 200;
+    const raw = Buffer.alloc(W * H * 3);
+    const quadrants = [[220, 30, 30], [30, 220, 30], [30, 30, 220], [230, 230, 230]];
+    let seed = 1;
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const q = (x < W / 2 ? 0 : 1) + (y < H / 2 ? 0 : 2);
+        const c = quadrants[q]!;
+        seed = (seed * 1103515245 + 12345) >>> 0;
+        const n = ((seed >>> 16) % 51) - 25;
+        const i = (y * W + x) * 3;
+        raw[i] = Math.max(0, Math.min(255, c[0]! + n));
+        raw[i + 1] = Math.max(0, Math.min(255, c[1]! + n));
+        raw[i + 2] = Math.max(0, Math.min(255, c[2]! + n));
+      }
+    }
+    const sourceBuf = await sharp(raw, { raw: { width: W, height: H, channels: 3 } })
+      .jpeg({ quality: 100 })
+      .withMetadata({ orientation: 6 })
+      .toBuffer();
+    expect((await sharp(sourceBuf).metadata()).orientation).toBe(6);
+    const url = `data:image/jpeg;base64,${sourceBuf.toString('base64')}`;
+    const messages: ChatMessage[] = [{
+      role: 'user',
+      content: [{ type: 'image_url', image_url: { url } }],
+    } as any];
+
+    const summary = await normalizeMessageImages(messages, FORCE);
+    expect(summary.normalized).toBe(1);
+    const nextUrl = (messages[0].content as any[])[0].image_url.url;
+    const outBuf = Buffer.from(nextUrl.split(',')[1]!, 'base64');
+    const meta = await sharp(outBuf).metadata();
+    // Oriented output is portrait; stale orientation would leave it landscape
+    // or require a tag that re-encoding dropped.
+    expect({ width: meta.width, height: meta.height }).toEqual({ width: 200, height: 400 });
+    expect(meta.orientation ?? 1).toBe(1);
+
+    // Corners are physically rotated to match EXIF display order.
+    const expected = await sharp(sourceBuf).autoOrient().raw().toBuffer();
+    const actual = await sharp(outBuf).raw().toBuffer();
+    const avg = (pixels: Buffer, width: number, x: number, y: number) => {
+      let r = 0; let g = 0; let b = 0; let n = 0;
+      for (let dy = -5; dy <= 5; dy++) {
+        for (let dx = -5; dx <= 5; dx++) {
+          const i = ((y + dy) * width + (x + dx)) * 3;
+          r += pixels[i]!; g += pixels[i + 1]!; b += pixels[i + 2]!; n++;
+        }
+      }
+      return [r / n, g / n, b / n];
+    };
+    for (const [x, y] of [[20, 20], [180, 20], [20, 380], [180, 380]]) {
+      const e = avg(expected, 200, x!, y!);
+      const a = avg(actual, 200, x!, y!);
+      for (let ch = 0; ch < 3; ch++) expect(Math.abs(a[ch]! - e[ch]!)).toBeLessThan(30);
+    }
+  });
+
   it('clamps an out-of-range quality instead of failing', async () => {
     const url = await solidPng(1920, 1080, 1.0);
     const messages: ChatMessage[] = [{
