@@ -2316,6 +2316,7 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
           tools,
           tool_choice,
           generationOptions: {
+            stream,
             stop,
             parallel_tool_calls,
             ...samplingParams,
@@ -2356,7 +2357,20 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
         }
         // Identical request already running: wait for it to settle, then
         // re-check the stored result (or become the runner if it failed).
-        await pending.settled;
+        // Stop waiting if this caller disconnects: the waiter owns no claim,
+        // so returning here leaves nothing to release.
+        if (clientAbort.signal.aborted) return;
+        let onAbort: (() => void) | undefined;
+        const disconnected = new Promise<'disconnected'>(resolve => {
+          onAbort = () => resolve('disconnected');
+          clientAbort.signal.addEventListener('abort', onAbort, { once: true });
+        });
+        try {
+          const outcome = await Promise.race([pending.settled.then(() => 'settled' as const), disconnected]);
+          if (outcome === 'disconnected') return;
+        } finally {
+          if (onAbort) clientAbort.signal.removeEventListener('abort', onAbort);
+        }
       }
       let release!: () => void;
       const settled = new Promise<void>((resolve) => { release = resolve; });
