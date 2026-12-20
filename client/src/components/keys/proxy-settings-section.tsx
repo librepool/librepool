@@ -89,14 +89,23 @@ export function ProxySettingsSection() {
 
   const saveProxy = useMutation({
     meta: { silenceToast: true },
-    mutationFn: (body: { proxyUrl?: string; proxyMode?: ProxyMode; fetchRelayToken?: string; enabled?: boolean; bypassPlatforms?: string[] }) =>
-      apiFetch<ProxySettings>('/api/settings/proxy', { method: 'PUT', body: JSON.stringify(body) }),
-    onSuccess: (result: ProxySettings) => {
+    mutationFn: (variables: { proxyUrl?: string; proxyMode?: ProxyMode; fetchRelayToken?: string; enabled?: boolean; bypassPlatforms?: string[]; resetDraft?: boolean }) => {
+      const body: Record<string, unknown> = { ...variables }
+      delete body.resetDraft
+      return apiFetch<ProxySettings>('/api/settings/proxy', { method: 'PUT', body: JSON.stringify(body) })
+    },
+    onSuccess: (result: ProxySettings, variables) => {
       queryClient.invalidateQueries({ queryKey: ['proxy-url'] })
-      setProxyUrl(storedUrl(result))
-      setProxyMode(result.proxyMode)
-      setFetchRelayToken('')
-      setFetchRelayTokenChanged(false)
+      // Toggle writes (enabled/bypass) send only the toggled field; resetting
+      // every draft from their response would wipe unsaved URL/mode/token edits.
+      if (variables.resetDraft) {
+        setProxyUrl(storedUrl(result))
+        setProxyMode(result.proxyMode)
+      }
+      if ('fetchRelayToken' in variables) {
+        setFetchRelayToken('')
+        setFetchRelayTokenChanged(false)
+      }
     },
   })
 
@@ -118,6 +127,7 @@ export function ProxySettingsSection() {
       ...(proxyUrl.trim() !== storedUrl(data) ? { proxyUrl } : {}),
       ...(proxyMode !== data.proxyMode ? { proxyMode } : {}),
       ...(fetchRelayTokenChanged ? { fetchRelayToken } : {}),
+      resetDraft: true,
     })
   }
 
