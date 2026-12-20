@@ -900,7 +900,11 @@ export async function runEmbeddings(model: string | undefined, inputs: string[],
       const leaseId = acquireLease(row.platform, ledgerModelId, credential.id, estimatedTokens);
       try {
         const out = await callProvider(row, credential, inputs, dimensions, inputType);
-        if (out.vectors.length === 0 || out.vectors.length !== inputs.length || out.vectors.some(v => !Array.isArray(v) || v.length === 0)) {
+        const expectedWidth = dimensions ?? row.dimensions;
+        if (out.vectors.length === 0 || out.vectors.length !== inputs.length || out.vectors.some(v =>
+          !Array.isArray(v) || v.length !== expectedWidth ||
+          v.some(value => typeof value !== 'number' || !Number.isFinite(value))
+        )) {
           throw new EmbeddingsError('upstream returned malformed embeddings', 502);
         }
         const tokens = out.inputTokens ?? estimatedTokens;
