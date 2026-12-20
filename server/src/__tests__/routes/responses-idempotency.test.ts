@@ -149,6 +149,18 @@ describe('/v1/responses Idempotency-Key (#299)', () => {
     expect(state.calls).toBe(1);
   });
 
+  it('returns 409 when the same key is reused with a different requested alias', async () => {
+    const state = installProvider();
+    const h = { ...authHeaders(), 'Idempotency-Key': 'resp-idem-alias-conflict' };
+
+    const first = await post('/v1/responses', { model: 'claude-sonnet-4-5', input: 'hello' }, h);
+    expect(first.status).toBe(200);
+    const conflict = await post('/v1/responses', { model: 'claude-opus-4-5', input: 'hello' }, h);
+    expect(conflict.status).toBe(409);
+    expect(conflict.body.error.message).toBe('idempotency_key_conflict');
+    expect(state.calls).toBe(1);
+  });
+
   it('does not deduplicate requests without an Idempotency-Key', async () => {
     const state = installProvider();
     const body = { model: 'auto', input: 'hello' };

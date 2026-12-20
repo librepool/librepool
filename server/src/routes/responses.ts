@@ -937,7 +937,7 @@ export async function handleResponses(req: Request, res: Response): Promise<void
   const idemCallerScope = auth.kind === 'profile' ? `profile:${auth.profileId}` : 'unified';
   const idemFingerprint = idemKey
     ? computeCanonicalIdempotencyFingerprint({
-        model: routedModel,
+        model: requestedModelLabel,
         messages,
         temperature: completionOpts.temperature ?? null,
         top_p: completionOpts.top_p ?? null,

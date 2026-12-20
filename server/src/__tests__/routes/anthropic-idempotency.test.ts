@@ -167,6 +167,26 @@ describe('/v1/messages Idempotency-Key (#299)', () => {
     expect(mockRunFusion).toHaveBeenCalledTimes(1);
   });
 
+  it('returns 409 when fusion options change for the same key', async () => {
+    mockRunFusion.mockResolvedValue(fusionResult('fused anthropic answer'));
+    const h = { ...headers(), 'Idempotency-Key': 'anth-idem-fusion-conflict' };
+    const firstBody = {
+      model: 'fusion',
+      max_tokens: 100,
+      messages: [{ role: 'user', content: 'compare answers' }],
+      fusion: { strategy: 'best_of', expose_panel: true },
+    };
+
+    expect((await post('/v1/messages', firstBody, h)).status).toBe(200);
+    const conflict = await post('/v1/messages', {
+      ...firstBody,
+      fusion: { strategy: 'synthesize', expose_panel: false },
+    }, h);
+    expect(conflict.status).toBe(409);
+    expect(conflict.body.error.message).toBe('idempotency_key_conflict');
+    expect(mockRunFusion).toHaveBeenCalledTimes(1);
+  });
+
   it('does not store a truncated fusion response as an idempotent replay', async () => {
     mockRunFusion.mockResolvedValue(fusionResult('partial answer', 'length'));
     const body = {

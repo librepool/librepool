@@ -820,7 +820,7 @@ export async function handleMessages(req: Request, res: Response): Promise<void>
   const idemCallerScope = auth.kind === 'profile' ? `profile:${auth.profileId}` : 'unified';
   const idemFingerprint = idemKey
     ? computeCanonicalIdempotencyFingerprint({
-        model: routedModel,
+        model: requestedModel,
         messages,
         temperature: temperature ?? null,
         top_p: top_p ?? null,
@@ -834,6 +834,7 @@ export async function handleMessages(req: Request, res: Response): Promise<void>
           reasoning_effort: completionOptions.reasoning_effort ?? null,
           thinking: body.thinking ?? null,
           anthropicCompat,
+          fusion: body.fusion ?? null,
         },
       })
     : null;
