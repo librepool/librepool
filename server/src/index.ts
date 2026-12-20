@@ -80,11 +80,15 @@ async function main() {
   const app = createApp(config);
   // Handles returned by schedulers that don't expose a module-level stop().
   const jobStops: Array<() => void> = [];
+  let shuttingDown = false;
 
   // Express 5 calls this when listening fails too, with the error. The 'error'
   // handler below deals with that, so nothing here may run.
   const onReady = (host: string) => (error?: Error) => {
     if (error) return;
+    // A signal received before the listen callback must not let this callback
+    // arm background timers after shutdown has already stopped them.
+    if (shuttingDown) return;
     const display = host.includes(':') ? `[${host}]` : host;
     console.log(`Server running on http://${display}:${PORT}`);
     console.log(`Proxy endpoint: http://${display}:${PORT}/v1/chat/completions`);
@@ -142,6 +146,8 @@ async function main() {
   installGracefulShutdown({
     servers: () => servers.filter(s => s.listening),
     beforeCloseDb: () => {
+      shuttingDown = true;
+      scheduler.stop();
       stopHealthChecker();
       stopCatalogSync();
       stopCooldownProbe();

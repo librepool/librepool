@@ -94,6 +94,35 @@ describe('installGracefulShutdown', () => {
     expect(exit).toHaveBeenCalledWith(1);
   });
 
+  it('stops scheduler-level jobs and ignores scheduling after stop (#316)', () => {
+    vi.useFakeTimers();
+    const scheduler = new NodeScheduler();
+    const pass = vi.fn();
+    scheduler.every(100, pass);
+    scheduler.after(100, pass);
+    const stuck = { close: vi.fn(), closeIdleConnections: vi.fn() } as unknown as http.Server;
+    const { proc, emitter, exit } = fakeProcess();
+    installGracefulShutdown({
+      servers: () => [stuck],
+      beforeCloseDb: () => { scheduler.stop(); },
+      closeDb: vi.fn(),
+      proc,
+      graceMs: 1_000,
+      logger: { log: vi.fn(), error: vi.fn() },
+    });
+
+    emitter.emit('SIGTERM');
+    // A listen callback racing the signal may still try to arm a job.
+    const late = vi.fn();
+    scheduler.every(100, late);
+    scheduler.after(100, late);
+    vi.advanceTimersByTime(500);
+    expect(pass).not.toHaveBeenCalled();
+    expect(late).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(500);
+    expect(exit).toHaveBeenCalledWith(1);
+  });
+
   it('still closes the database when the stop step throws (#316)', async () => {
     const { proc, emitter, exit } = fakeProcess();
     const closeDb = vi.fn();
