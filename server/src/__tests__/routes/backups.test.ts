@@ -300,6 +300,61 @@ describe('Backups API', () => {
     expect(fs.existsSync(path.join(dataDir, 'nightly'))).toBe(true);
   });
 
+  it('rejects a backup path that traverses a symlink out of the data directory before mutating it (#262)', async () => {
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'librepool-backups-outside-'));
+    const victim = path.join(outside, 'victim');
+    fs.mkdirSync(victim, { mode: 0o755 });
+    fs.chmodSync(victim, 0o755);
+    const modeBefore = fs.statSync(victim).mode & 0o777;
+    const link = path.join(dataDir, 'escape-link');
+    fs.symlinkSync(victim, link);
+    const dangling = path.join(dataDir, 'dangling-link');
+    fs.symlinkSync(path.join(outside, 'not-created'), dangling);
+    try {
+      // Existing outside directory targeted directly: must not be chmodded.
+      const direct = await request(app, 'PUT', '/api/backups/schedule', {
+        enabled: false,
+        time: '03:00',
+        intervalDays: 1,
+        backupPath: 'escape-link',
+      });
+      expect(direct.status).toBe(400);
+      expect(fs.statSync(victim).mode & 0o777).toBe(modeBefore);
+
+      // Nested path through the symlink: must not create directories outside.
+      const nested = await request(app, 'PUT', '/api/backups/schedule', {
+        enabled: false,
+        time: '03:00',
+        intervalDays: 1,
+        backupPath: 'escape-link/nested',
+      });
+      expect(nested.status).toBe(400);
+      expect(nested.body.error.message).toMatch(/database directory/);
+      expect(fs.existsSync(path.join(victim, 'nested'))).toBe(false);
+      expect(fs.statSync(victim).mode & 0o777).toBe(modeBefore);
+
+      // createBackup itself must take the same path.
+      expect(() => createBackup(getDb(), { tables: ['models'], backupPath: 'escape-link/nested' }))
+        .toThrow(/database directory/);
+      expect(fs.existsSync(path.join(victim, 'nested'))).toBe(false);
+      expect(fs.statSync(victim).mode & 0o777).toBe(modeBefore);
+
+      // A dangling symlink pointing outside must not have its target created.
+      const danglingPut = await request(app, 'PUT', '/api/backups/schedule', {
+        enabled: false,
+        time: '03:00',
+        intervalDays: 1,
+        backupPath: 'dangling-link',
+      });
+      expect(danglingPut.status).toBe(400);
+      expect(fs.existsSync(path.join(outside, 'not-created'))).toBe(false);
+    } finally {
+      fs.unlinkSync(link);
+      fs.unlinkSync(dangling);
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
   it('takes only an integer id on the download route', async () => {
     const bad = await request(app, 'GET', '/api/backups/12abc/download');
     expect(bad.status).toBe(400);
