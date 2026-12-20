@@ -8,7 +8,9 @@ import {
   canUseProviderMinute,
   canUseProviderTokens,
   canUseTokens,
+  getProviderDailyTokenCap,
   isOnCooldown,
+  providerDailyTokenCount,
 } from './ratelimit.js';
 
 /**
@@ -194,15 +196,17 @@ export function computeHealthSnapshot(): HealthSnapshot {
       continue;
     }
     // Key-level eligibility that does not depend on the model row (provider
-    // request/minute caps, monthly budget): evaluate it once per key outside
-    // the models loop so an outage over many models x keys doesn't multiply
-    // persisted-counter queries. Model-specific scope/cooldown/limits and the
-    // provider daily token window (its billed-token multiplier is per model)
-    // stay in the inner loop.
+    // request/minute/token caps, monthly budget): evaluate it once per key
+    // outside the models loop so an outage over many models x keys doesn't
+    // multiply persisted-counter queries. The exact provider token check stays
+    // in the inner loop because its billed-token multiplier is per model; the
+    // conservative used >= cap prefilter here drops exhausted keys up front.
     const eligibleKeys: Array<{ id: number; platform: string; scope: ReturnType<typeof parseModelScope> }> = [];
     for (const key of group.healthyKeys) {
       if (!canUseProvider(key.platform, key.id, now)) continue;
       if (!canUseProviderMinute(key.platform, key.id, now)) continue;
+      const providerTokenCap = getProviderDailyTokenCap(key.platform);
+      if (providerTokenCap !== null && providerDailyTokenCount(key.platform, key.id, now) >= providerTokenCap) continue;
       if (!checkMonthlyBudget(key.id, 1, now).allowed) continue;
       eligibleKeys.push({ id: key.id, platform: key.platform, scope: parseModelScope(key.model_scope_json) });
     }

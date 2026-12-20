@@ -262,6 +262,27 @@ describe('degraded-mode state machine', () => {
     expect(snap).toEqual({ healthyProviders: 1, totalProviders: 2, ratio: 0.5 });
   });
 
+  it('filters out a key that exhausted its provider daily token cap before scanning models (#666 review)', () => {
+    const key = seedKey('groq', { status: 'healthy' });
+    getDb().prepare(`
+      INSERT INTO models (platform, model_id, display_name, intelligence_rank, speed_rank, size_label,
+                          enabled, source)
+      VALUES ('groq', 'llama-test', 'Llama Test', 50, 50, 'Small', 1, 'catalog')
+    `).run();
+    const now = Date.now();
+    getDb().prepare(`
+      INSERT INTO rate_limit_usage (platform, model_id, key_id, kind, tokens, created_at_ms)
+      VALUES ('groq', 'llama-test', ?, 'tokens', 100, ?)
+    `).run(key, now);
+    process.env.PROVIDER_DAILY_TOKEN_CAP_GROQ = '100';
+    try {
+      const snap = computeHealthSnapshot();
+      expect(snap).toEqual({ healthyProviders: 0, totalProviders: 1, ratio: 0 });
+    } finally {
+      delete process.env.PROVIDER_DAILY_TOKEN_CAP_GROQ;
+    }
+  });
+
   it('falls back to key status when a provider has no model rows yet (#666)', () => {
     seedKey('freshplatform', { status: 'healthy' });
     seedKey('groq', { status: 'healthy' });
