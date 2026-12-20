@@ -358,7 +358,7 @@ describe('provider-quota: parse from response headers (shared parseRetryAfterMs)
       'voidai', 'freeinference', 'freemodel', 'apinex', 'onomeo', 'iteracompute',
       'plugsky', 'inferbase', 'simplellm', 'electronhub', 'experiential', 'router9',
       'septor', 'clod', 'speechify', 'roboflow', 'blaze', 'lucidity', 'airforce',
-      'dreamprompting', 'waterfall', 'logfare', 'bai', 'radeon', 'sambanova',
+      'dreamprompting', 'waterfall', 'logfare', 'bai', 'radeon',
       'nvidia', 'mistral', 'cohere', 'cloudflare', 'zhipu', 'ollama', 'kilo',
       'pollinations', 'llm7', 'aihorde', 'huggingface', 'opencode', 'routeway',
       'bazaarlink', 'ainative', 'aion', 'requesty', 'navy', 'nara', 'sealion',
