@@ -47,8 +47,32 @@ export function hashIdempotencyKey(key: string): string {
   return crypto.createHash('sha256').update(key).digest('hex');
 }
 
-/** Canonical fingerprint of the request content that produced a response. */
-export function computeIdempotencyFingerprint(input: {
+/**
+ * Hash an authenticated caller's Idempotency-Key scoped to a route surface.
+ * The route tag keeps one key value from replaying a response of another wire
+ * format, and the caller scope keeps one principal from replaying or wedging
+ * another principal's key (#209, #299). The version prefix keeps the legacy
+ * unscoped chat-completions key space separate.
+ */
+export function hashScopedIdempotencyKey(surface: string, callerScope: string, key: string): string {
+  return crypto.createHash('sha256')
+    .update(JSON.stringify(['idempotency-v2', surface, callerScope, key]))
+    .digest('hex');
+}
+
+/** Order-independent JSON serialization (object keys sorted, undefined dropped). */
+function stableStringify(value: unknown): string {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'null';
+  if (Array.isArray(value)) return `[${value.map(stableStringify).join(',')}]`;
+  const obj = value as Record<string, unknown>;
+  const entries = Object.keys(obj)
+    .sort()
+    .filter((k) => obj[k] !== undefined)
+    .map((k) => `${JSON.stringify(k)}:${stableStringify(obj[k])}`);
+  return `{${entries.join(',')}}`;
+}
+
+export interface IdempotencyFingerprintInput {
   model?: string;
   messages: ChatMessage[];
   temperature?: number | null;
@@ -57,8 +81,10 @@ export function computeIdempotencyFingerprint(input: {
   tools?: unknown;
   tool_choice?: unknown;
   generationOptions?: Record<string, unknown>;
-}): string {
-  const stable = JSON.stringify({
+}
+
+function fingerprintPayload(input: IdempotencyFingerprintInput): Record<string, unknown> {
+  return {
     model: input.model ?? null,
     messages: input.messages,
     temperature: input.temperature ?? null,
@@ -67,7 +93,22 @@ export function computeIdempotencyFingerprint(input: {
     tools: input.tools ?? null,
     tool_choice: input.tool_choice ?? null,
     generationOptions: input.generationOptions,
-  });
+  };
+}
+
+/** Canonical fingerprint of the request content that produced a response. */
+export function computeIdempotencyFingerprint(input: IdempotencyFingerprintInput): string {
+  const stable = JSON.stringify(fingerprintPayload(input));
+  return crypto.createHash('sha256').update(stable).digest('hex');
+}
+
+/**
+ * Canonical fingerprint that ignores object property order (#231) for the
+ * routes added in #299. Existing chat-completions fingerprints stay on the
+ * legacy serializer until #231 migrates that surface too.
+ */
+export function computeCanonicalIdempotencyFingerprint(input: IdempotencyFingerprintInput): string {
+  const stable = stableStringify(fingerprintPayload(input));
   return crypto.createHash('sha256').update(stable).digest('hex');
 }
 

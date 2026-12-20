@@ -2,9 +2,9 @@
 
 # Idempotency-Key — Safe Retries for Non-Streaming Chat Completions
 
-> **Sources:** `server/src/services/idempotency.ts`, `server/src/routes/proxy.ts:2488-2533` (entry) + `3461-3477` (persist), `server/src/db/migrations/20260901_000001_idempotency_claims.ts`, commit `36b877d` (feature), `95bc46f` (in-flight clarification), env `IDEMPOTENCY_TTL_MS` documented in [`docs/en/env/01-variables.md#idempotency`](../env/01-variables.md#idempotency).
+> **Sources:** `server/src/services/idempotency.ts`, `server/src/routes/proxy.ts` (chat entry/persist), `server/src/routes/responses.ts` (`/v1/responses`), `server/src/routes/anthropic.ts` (`/v1/messages`), `server/src/db/migrations/20260901_000001_idempotency_claims.ts`, commit `36b877d` (feature), `95bc46f` (in-flight clarification), env `IDEMPOTENCY_TTL_MS` documented in [`docs/en/env/01-variables.md#idempotency`](../env/01-variables.md#idempotency).
 
-Non-streaming `POST /v1/chat/completions` supports an opt-in `Idempotency-Key` header so a client that times out and retries does not burn a second free-tier slot for an answer it already received. When the same key + same request content is seen again inside the replay window the gateway replays the stored response at **zero provider cost**; the same key with different content is a `409` rather than a silent wrong answer.
+Non-streaming `POST /v1/chat/completions`, `POST /v1/responses`, and `POST /v1/messages` (Anthropic) support an opt-in `Idempotency-Key` header so a client that times out and retries does not burn a second free-tier slot for an answer it already received. When the same key + same request content is seen again inside the replay window the gateway replays the stored response at **zero provider cost**; the same key with different content is a `409` rather than a silent wrong answer.
 
 ---
 
@@ -46,7 +46,8 @@ DB failures degrade to `miss` — idempotency is best-effort and never fails the
 
 ## 3. Non-streaming only
 
-- Applies **only** to `POST /v1/chat/completions` with `stream` falsy. Streaming, `/v1/responses`, `/v1/messages` (Anthropic), `/v1/completions`, `/v1/embeddings`, and media endpoints are not covered.
+- Applies **only** to non-streaming requests (`stream` falsy) on `POST /v1/chat/completions`, `POST /v1/responses`, and `POST /v1/messages` (Anthropic). Streaming always bypasses idempotency on every surface (the key is ignored, not buffered). `/v1/completions`, `/v1/embeddings`, and media endpoints are not covered.
+- The Responses and Anthropic routes scope the stored key hash to the authenticated caller and the surface, so the same key value from another principal or another endpoint is a separate claim. Their request fingerprint is order-independent across object property order (`computeCanonicalIdempotencyFingerprint`).
 - A truncated turn (`finish_reason === 'length'`) is **not stored** and not replayed — replaying a cut-off answer would be worse than regenerating. This matches the response-cache policy (`proxy.ts:3466-3469` guards `result.choices?.[0]?.finish_reason !== 'length'`).
 
 ---
@@ -176,7 +177,7 @@ Tips:
 | Table | `idempotency_claims` (`id`, `key_hash UNIQUE`, `request_fingerprint`, `response_status`, `response_body TEXT`, `execution_id`, `created_at_ms`, `expires_at_ms`) — migration `20260901_000001_idempotency_claims.ts` |
 | Index | `idx_idempotency_claims_expires ON expires_at_ms` |
 | Cost | Replay = **zero provider keys/quota**, no `requests`/`request_attempts` rows, same as cache `HIT` |
-| Scoping | Per-caller key (caller controls the key), unlike the response cache which is global exact-match on request content |
+| Scoping | Responses and Anthropic claims are keyed by `hashScopedIdempotencyKey(surface, caller, key)` (per authenticated caller + route); chat-completions keeps its existing per-key hash. Unlike the response cache, which is global exact-match on request content. |
 | Semantics | One row per `key_hash`; a new successful completion **replaces** the old one (fingerprint + body overwritten) |
 
 ---
