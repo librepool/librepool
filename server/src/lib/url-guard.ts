@@ -35,7 +35,7 @@ import net from 'node:net';
 // above are also re-checked at request time (proxyFetch) which narrows the
 // window to deliberate rebinding rather than casual misuse.
 
-export type AddressClass = 'metadata' | 'link-local' | 'loopback' | 'private' | 'public';
+export type AddressClass = 'metadata' | 'link-local' | 'reserved' | 'loopback' | 'private' | 'public';
 
 const METADATA_HOSTNAMES = new Set([
   'metadata.google.internal',
@@ -65,6 +65,14 @@ function classifyIpv4(ip: string): AddressClass {
   // user-facing LLM endpoint is published.
   if (a === 100 && b >= 64 && b <= 127) return 'private';
   if (a === 0) return 'loopback'; // 0.0.0.0 → "this host"
+  // IANA special-purpose ranges that are never legitimate public LLM
+  // endpoints: benchmarking 198.18.0.0/15, TEST-NET-1/2/3, multicast
+  // 224.0.0.0/4 and reserved 240.0.0.0/4 (including 255.255.255.255) (#278).
+  if (a === 198 && (b === 18 || b === 19)) return 'reserved';
+  if ((a === 192 && b === 0 && octets[2] === 2)
+    || (a === 198 && b === 51 && octets[2] === 100)
+    || (a === 203 && b === 0 && octets[2] === 113)) return 'reserved';
+  if (a >= 224) return 'reserved';
   return 'public';
 }
 
@@ -113,6 +121,19 @@ function classifyIpv6(ip: string): AddressClass {
     // string match never fires on URL-sourced hostnames.
     if (h5 === 0xffff || h5 === 0) return classifyIpv4(embedded);
   }
+  // ::ffff:0:0/96 (IPv4-translated, RFC 2765): the translated form also
+  // carries the embedded IPv4 in the last 32 bits (#278).
+  if (h0 === 0 && h1 === 0 && h2 === 0 && h3 === 0 && h4 === 0xffff && h5 === 0) {
+    return classifyIpv4(embedded);
+  }
+  // 6to4 (2002::/16): the relay IPv4 sits in hextets 1-2 (#278).
+  if (h0 === 0x2002) {
+    const relay = `${h1 >> 8}.${h1 & 0xff}.${h2 >> 8}.${h2 & 0xff}`;
+    return classifyIpv4(relay);
+  }
+  // Teredo (2001::/32): no legitimate LLM endpoint is a Teredo address and
+  // its embedded IPv4s are XOR-obfuscated in the tail (#278).
+  if (h0 === 0x2001 && h1 === 0) return 'reserved';
   // NAT64 well-known prefix (64:ff9b::/96) — a NAT64 gateway would route
   // this straight to the embedded IPv4.
   if (h0 === 0x64 && h1 === 0xff9b && h2 === 0 && h3 === 0 && h4 === 0 && h5 === 0) {
@@ -126,6 +147,7 @@ function classifyIpv6(ip: string): AddressClass {
   }
   if (AWS_IMDS_V6.every((h, i) => h === hextets[i])) return 'metadata';
   if ((h0 & 0xffc0) === 0xfe80) return 'link-local'; // fe80::/10
+  if ((h0 & 0xffc0) === 0xfec0) return 'private'; // fec0::/10 deprecated site-local
   if ((h0 & 0xfe00) === 0xfc00) return 'private'; // fc00::/7 (ULA)
   return 'public';
 }
@@ -275,6 +297,9 @@ export async function assessProviderUrl(rawUrl: string, opts: AssessOptions = {}
     }
     if (cls === 'link-local') {
       return { allowed: false, reason: `resolves to a link-local address (${address})` };
+    }
+    if (cls === 'reserved') {
+      return { allowed: false, reason: `resolves to a reserved or special-purpose address (${address})` };
     }
     if (blockPrivate && (cls === 'loopback' || cls === 'private')) {
       return {
