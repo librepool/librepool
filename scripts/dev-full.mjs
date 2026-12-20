@@ -147,15 +147,18 @@ export function ensureDevLicense({ licenseFile, openStore }) {
  * Decide how the dev license reaches the router without clobbering user
  * config. Pure: takes the env map + license key, returns the env additions
  * for the router child, whether live tier should result, and warnings.
- * The router reads FREEAPI_CONFIG_JSON (server/src/services/
- * declarative-config.ts); LIBREPOOL_CONFIG_JSON is the documented new name
- * but is not read yet, so a merged config is always written to the name
- * that works.
+ * The router reads LIBREPOOL_CONFIG_JSON first, then the legacy
+ * FREEAPI_CONFIG_JSON alias (server/src/services/declarative-config.ts), so
+ * merged JSON must be written under the name that wins: LIBREPOOL when the
+ * operator set it, otherwise FREEAPI.
  */
 export function mergeLicenseIntoConfig(env, licenseKey) {
   const warnings = [];
   const inline = env.FREEAPI_CONFIG_JSON?.trim() || env.LIBREPOOL_CONFIG_JSON?.trim();
   if (inline) {
+    const configEnvName = env.LIBREPOOL_CONFIG_JSON?.trim()
+      ? 'LIBREPOOL_CONFIG_JSON'
+      : 'FREEAPI_CONFIG_JSON';
     let parsed;
     try {
       parsed = JSON.parse(inline);
@@ -179,15 +182,15 @@ export function mergeLicenseIntoConfig(env, licenseKey) {
         'Your declarative config already has a license; it wins over the local dev ' +
         'license, so live tier depends on that key validating against the local feed.',
       );
-      // Still surface it under the name the router reads if the user used
-      // the new name only.
-      const envAdditions = env.FREEAPI_CONFIG_JSON?.trim()
-        ? {}
-        : { FREEAPI_CONFIG_JSON: inline };
+      // Surface it under the same name so the effective config stays the
+      // user's; LIBREPOOL_CONFIG_JSON would otherwise shadow a FREEAPI copy.
+      const envAdditions = env[configEnvName]?.trim()
+        ? { [configEnvName]: inline }
+        : {};
       return { envAdditions, liveTier: false, warnings };
     }
     return {
-      envAdditions: { FREEAPI_CONFIG_JSON: JSON.stringify({ ...parsed, license: licenseKey }) },
+      envAdditions: { [configEnvName]: JSON.stringify({ ...parsed, license: licenseKey }) },
       liveTier: true,
       warnings,
     };
