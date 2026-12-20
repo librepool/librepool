@@ -178,6 +178,17 @@ export function clearTransportFailureState(): void {
   lastTransportErrorLog.clear();
 }
 
+/** Drop every per-key health book (failure streaks, transport parking,
+ *  validation-429 pacing) after a restore rewrote api_keys (#628): the ids
+ *  may survive while the rows are replaced, and a stale streak would
+ *  auto-disable a fresh key on its next failed probe. */
+export function clearAllKeyHealthState(): void {
+  failureCount.clear();
+  transportFailures.clear();
+  lastTransportErrorLog.clear();
+  validationRateLimitedAt.clear();
+}
+
 /** Reset health failure streaks when an operator re-enables a key or replaces
  *  its credential, so the next auto-disable needs a full fresh streak. */
 export function clearKeyHealthFailures(keyId: number): void {

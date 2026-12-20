@@ -1562,6 +1562,20 @@ export function clearAllCooldowns(now = Date.now()): number {
   return Math.max(cleared, memoryCleared);
 }
 
+/**
+ * Drop ONLY the in-memory cooldown maps (benches, escalation hits, per-model
+ * window-miss counters) without touching the persisted rows (#628). A restore
+ * rewrites `rate_limit_cooldowns`: a row the dump deleted must stop blocking
+ * (the persisted read wins only while the row exists), and a row the dump
+ * restored must not be wiped by a DB write — so unlike clearAllCooldowns,
+ * which deletes persisted rows, a restore just drops the memory half.
+ */
+export function resetCooldownMemory(): void {
+  cooldowns.clear();
+  cooldownHits.clear();
+  nullLimitHits.clear();
+}
+
 // ── Cooldown-probe surface (services/cooldown-probe.ts) ───────────────────────
 
 export interface ProbeableCooldown {
