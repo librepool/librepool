@@ -12,6 +12,8 @@ export interface Db {
   // zero-arg transactions and the parameterised form used in routes/embeddings.
   transaction<F extends (...args: any[]) => unknown>(fn: F): F;
   pragma(source: string): unknown;
+  /** SQLite online backup to a destination file, when the driver supports it. */
+  backup?(destination: string): Promise<unknown> | unknown;
   // Optional file metadata, populated when the backing store is better-sqlite3
   // (the default factory passes the raw handle through). Consumers that need a
   // filesystem location (e.g. the dev encryption-key file) must treat absence
