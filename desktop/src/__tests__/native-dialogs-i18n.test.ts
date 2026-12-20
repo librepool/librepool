@@ -26,6 +26,7 @@ describe('native dialogs follow the desktop locale (#347)', () => {
       expect(english, key).not.toBe(key);
       for (const locale of NATIVE_LOCALES.filter(l => l !== 'en')) {
         expect(dt(locale, key), `${locale} ${key} is untranslated`).not.toBe(english);
+        expect(dt(locale, key), `${locale} ${key} is empty`).not.toBe('');
       }
     }
   });
