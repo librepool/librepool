@@ -528,6 +528,10 @@ export default function PlaygroundPage() {
   // Titles per conversation id, so a save bound to an older conversation
   // never reads the title of whatever conversation is open when it lands.
   const titlesByIdRef = useRef(new Map<number, string>())
+  // In-flight rename PUTs by conversation id: transcript saves wait for the
+  // rename to settle before choosing a title, so an optimistic rename can
+  // never be sent to the server while the rename itself is failing (#303).
+  const renamePromisesRef = useRef(new Map<number, Promise<void>>())
   const adoptConversation = (id: number, title: string) => {
     titlesByIdRef.current.set(id, title)
     conversationIdRef.current = id
@@ -587,6 +591,10 @@ export default function PlaygroundPage() {
   const persistConversation = async (msgs: ChatMessage[], target?: Promise<number | null>, titleSnapshot?: string) => {
     const id = await (target ?? conversationIdFor(msgs))
     if (id === null) return
+    // Don't read the optimistic title entry until its rename PUT settles.
+    for (let pending = renamePromisesRef.current.get(id); pending; pending = renamePromisesRef.current.get(id)) {
+      await pending
+    }
     try {
       // Prefer this conversation's tracked title (updates on rename), then the
       // snapshot captured before an async boundary, then the current titleRef.
@@ -677,20 +685,26 @@ export default function PlaygroundPage() {
     // away, which is exactly what re-sending messages here would risk.
     const previousTitle = titlesByIdRef.current.get(id)
     titlesByIdRef.current.set(id, title)
-    updateConversation(id, { title })
+    const renamePromise: Promise<void> = updateConversation(id, { title })
       .then(saved => {
         titlesByIdRef.current.set(id, saved.title)
         if (conversationIdRef.current === id) titleRef.current = saved.title
         refreshConversations()
       })
       .catch(err => {
-        // Roll back the optimistic map entry so a later transcript save does
-        // not persist a rename the server rejected (#303).
+        // Roll back the optimistic map entry so a transcript save does not
+        // persist a rename the server rejected (#303).
         if (previousTitle === undefined) titlesByIdRef.current.delete(id)
         else titlesByIdRef.current.set(id, previousTitle)
         console.error('[playground] could not rename the conversation', err)
         toast.error(t('playgroundSessions.renameFailed'))
       })
+      .finally(() => {
+        if (renamePromisesRef.current.get(id) === renamePromise) {
+          renamePromisesRef.current.delete(id)
+        }
+      })
+    renamePromisesRef.current.set(id, renamePromise)
   }
 
   const handleDeleteConversation = (id: number) => {

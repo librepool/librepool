@@ -59,6 +59,7 @@ async function mountWithRenamedConversation(
   puts: Array<Record<string, any>>,
   extraFetch?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>,
   rejectTitle?: string,
+  holdRejectedRename?: Promise<void>,
 ) {
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
@@ -66,6 +67,7 @@ async function mountWithRenamedConversation(
       const body = JSON.parse(String(init.body))
       puts.push(body)
       if (rejectTitle !== undefined && body.title === rejectTitle) {
+        if (holdRejectedRename) await holdRejectedRename
         return Response.json({ error: { message: 'rename rejected' } }, { status: 500 })
       }
       return Response.json({ ...conversation, title: body.title, messages: body.messages ?? conversation.messages })
@@ -162,4 +164,40 @@ it('does not persist a failed rename on a later save', async () => {
   })
   const flushPut = puts.find(body => body.messages)
   expect(flushPut?.title).toBe('Renamed title')
+})
+
+it('does not send an optimistic rename on a save that starts while rename is in flight', async () => {
+  const puts: Array<Record<string, any>> = []
+  const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+  let releaseRename!: () => void
+  const renameGate = new Promise<void>(resolve => { releaseRename = resolve })
+  const newChat = await mountWithRenamedConversation(puts, undefined, 'Rejected title', renameGate)
+
+  const conversationButton = Array.from(container.querySelectorAll('button'))
+    .find(button => button.textContent?.trim() === 'Renamed title')!
+  await act(async () => {
+    conversationButton.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+  })
+  const renameInput = container.querySelector<HTMLInputElement>(
+    `input[aria-label="${en.playgroundSessions.renamePlaceholder}"]`,
+  )!
+  const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+  await act(async () => {
+    setValue.call(renameInput, 'Rejected title')
+    renameInput.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await act(async () => {
+    renameInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+  })
+  await vi.waitFor(() => expect(puts.some(body => body.title === 'Rejected title')).toBe(true))
+
+  // Start a transcript save while the rename PUT is still pending.
+  await act(async () => newChat.click())
+  await act(async () => new Promise(resolve => setTimeout(resolve, 25)))
+  expect(puts.some(body => body.messages)).toBe(false)
+
+  releaseRename()
+  await vi.waitFor(() => expect(puts.some(body => body.messages)).toBe(true))
+  await vi.waitFor(() => expect(errorSpy).toHaveBeenCalled())
+  expect(puts.find(body => body.messages)?.title).toBe('Renamed title')
 })
