@@ -36,6 +36,7 @@ import { checkMonthlyBudget, reserveMonthlyBudget } from './key-budget.js';
 import { cloudflareNeuronsAvailable } from './cloudflare-neurons.js';
 import { applyModelWeightOverride, getModelWeightOverrides } from './model-weight-overrides.js';
 import { modelsWithOverriddenField, retiredUpstreamSwitchedOffSql } from './model-state.js';
+import { usableKeyCountsByPlatform } from './key-counts.js';
 import { parseBudget } from '../lib/budget.js';
 import { platformDropsResponseFormat } from '../lib/sampling-params.js';
 import { passesContextWindowFloor } from '../lib/min-context-window.js';
@@ -1383,28 +1384,11 @@ interface ScoredEntry {
 }
 
 // Enabled + healthy/unknown key count per platform, for pooled-budget scaling.
-// This is the SAME filter both /api/fallback endpoints use (issue #456): the
-// monthly budget is a PER-KEY free-tier allowance, so N usable keys pool N× the
-// capacity. `monthlyUsedTokens` is already summed across all keys, so budget
+// The monthly budget is a PER-KEY free-tier allowance, so N usable keys pool N×
+// the capacity. `monthlyUsedTokens` is already summed across all keys, so budget
 // must scale to match or the headroom guardrail damps a multi-key model to the
-// floor after just one account's worth of tokens.
-function usableKeyCountsByPlatform(db: Db): Map<string, number> {
-  // Per-request GROUP BY on api_keys; only changes on key writes. Real-time
-  // correctness is backed by selectKeyForModel's live per-key checks — a stale
-  // count can at worst walk one extra candidate, never route to a dead key.
-  // ponytail: 5s TTL instead of write-point invalidation; per-write hooks if that ever matters.
-  if (cachesEnabled() && keyCountsCache && keyCountsCache.db === db && Date.now() - keyCountsCache.at < KEY_COUNTS_TTL_MS) {
-    return keyCountsCache.map;
-  }
-  const rows = db.prepare(
-    "SELECT platform, COUNT(*) AS count FROM api_keys WHERE enabled = 1 AND status IN ('healthy', 'unknown') GROUP BY platform"
-  ).all() as { platform: string; count: number }[];
-  const map = new Map(rows.map(r => [r.platform, r.count]));
-  keyCountsCache = { db, at: Date.now(), map };
-  return map;
-}
-const KEY_COUNTS_TTL_MS = 5_000;
-let keyCountsCache: { db: Db; at: number; map: Map<string, number> } | null = null;
+// floor after just one account's worth of tokens (#456). The shared helper in
+// services/key-counts.ts defines the usable-key filter for every surface (#88).
 
 function scoreChainEntry(
   entry: ChainRow,

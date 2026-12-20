@@ -3,6 +3,7 @@ import type { Request, Response } from 'express';
 import { getDb } from '../db/index.js';
 import { parseBudget } from '../lib/budget.js';
 import { getActiveProfileId } from '../services/profile-models.js';
+import { usableKeyCountsByPlatform } from '../services/key-counts.js';
 import { inferQuotaPoolKey, getQuotaStateForKeys } from '../services/provider-quota.js';
 import type { Platform, QuotaMetric } from '@librepool/shared/types.js';
 
@@ -114,10 +115,7 @@ freeTierRouter.get('/', (_req: Request, res: Response) => {
   );
   // Usable keys per platform: a documented budget is per account, so two usable
   // accounts really are twice the pool (fallback.ts uses the same filter).
-  const keyCountMap = new Map(
-    (db.prepare("SELECT platform, COUNT(*) as count FROM api_keys WHERE enabled = 1 AND status IN ('healthy', 'unknown') GROUP BY platform").all() as { platform: string; count: number }[])
-      .map(k => [k.platform, k.count]),
-  );
+  const keyCountMap = usableKeyCountsByPlatform(db);
 
   // Chain membership mirrors /token-usage: the active profile's chain when one
   // is active, the default fallback chain otherwise. `chain_enabled` is only a
