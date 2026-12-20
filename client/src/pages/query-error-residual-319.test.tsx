@@ -186,6 +186,7 @@ describe('DecisionRoutingPopover query error (#319)', () => {
     await retry(document.body)
     expect(document.body.textContent).not.toContain('decision models down')
     const select = document.body.querySelector('select')!
+    expect(select.getAttribute('aria-label')).toBe('Decision model')
     expect([...select.options].map(o => o.textContent)).toContain('Clef Flash')
   })
 })

@@ -82,6 +82,7 @@ export function DecisionRoutingPopover({ status, onSave, saving }: {
               <QueryError compact error={modelsErrorDetail} onRetry={() => refetchModels()} retrying={modelsFetching} />
             ) : (
               <select
+                aria-label={t('strategies.decisionModel')}
                 value={model}
                 onChange={e => { setModel(e.target.value); setDirty(true) }}
                 className="w-full rounded-md border bg-background px-2 py-1.5 text-xs"
