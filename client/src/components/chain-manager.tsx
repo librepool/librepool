@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
 import { Tooltip } from '@/components/tooltip'
+import { QueryError } from '@/components/query-error'
 import { matchesKeywords, parseKeywords } from '@/lib/chain-keywords'
 
 // Named fallback chains (#960/#895). The backend /api/profiles CRUD is
@@ -78,7 +79,13 @@ export function ChainManager() {
   const [excludeDraft, setExcludeDraft] = useState('')
   const [rulesError, setRulesError] = useState('')
 
-  const { data: chains = [] } = useQuery<Chain[]>({
+  const {
+    data: chains = [],
+    isError: chainsError,
+    error: chainsErrorDetail,
+    refetch: refetchChains,
+    isFetching: chainsFetching,
+  } = useQuery<Chain[]>({
     queryKey: ['profiles'],
     queryFn: () => apiFetch('/api/profiles'),
   })
@@ -179,6 +186,21 @@ export function ChainManager() {
     // which one fired instead of leaving the row stuck in edit mode.
     onError: (error: ApiError) => setRenameError(error.message || t('chains.renameFailed')),
   })
+
+  if (chainsError && chains.length === 0) {
+    return (
+      <section className="rounded-lg border bg-card p-4">
+        <div className="mb-3 flex items-center gap-2">
+          <Layers className="size-4 text-muted-foreground" />
+          <div>
+            <h2 className="text-sm font-medium">{t('chains.title')}</h2>
+            <p className="text-xs text-muted-foreground">{t('chains.description')}</p>
+          </div>
+        </div>
+        <QueryError compact error={chainsErrorDetail} onRetry={() => refetchChains()} retrying={chainsFetching} />
+      </section>
+    )
+  }
 
   if (chains.length === 0) return null
 

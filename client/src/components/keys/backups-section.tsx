@@ -8,6 +8,7 @@ import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { Badge } from '@/components/ui/badge'
 import { ConfirmButton } from '@/components/confirm-button'
+import { QueryError } from '@/components/query-error'
 import { Archive, ChevronDown, Download, Trash2 } from 'lucide-react'
 import { useI18n } from '@/i18n'
 
@@ -100,7 +101,14 @@ function BackupsPanel() {
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const pageSize = 10
 
-  const { data: tables = [] } = useQuery<string[]>({
+  const {
+    data: tables = [],
+    isPending: tablesPending,
+    isError: tablesError,
+    error: tablesErrorDetail,
+    refetch: refetchTables,
+    isFetching: tablesFetching,
+  } = useQuery<string[]>({
     queryKey: ['backup-tables'],
     queryFn: () => apiFetch<{ tables: string[] }>('/api/backups/tables').then(r => r.tables),
   })
@@ -177,39 +185,47 @@ function BackupsPanel() {
       </p>
 
       <div className="space-y-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <p className="text-xs text-muted-foreground flex-1 min-w-40">{t('backups.selectHint')}</p>
-          <Button variant="ghost" size="xs" onClick={() => setSelected(new Set(tables))} disabled={tables.length === 0}>
-            {t('backups.selectAll')}
-          </Button>
-          <Button variant="ghost" size="xs" onClick={() => setSelected(new Set())} disabled={selected.size === 0}>
-            {t('backups.deselectAll')}
-          </Button>
-        </div>
+        {tablesError ? (
+          <QueryError compact error={tablesErrorDetail} onRetry={() => refetchTables()} retrying={tablesFetching} />
+        ) : tablesPending ? (
+          <p className="text-xs text-muted-foreground">{t('common.loading')}</p>
+        ) : (
+          <>
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-xs text-muted-foreground flex-1 min-w-40">{t('backups.selectHint')}</p>
+              <Button variant="ghost" size="xs" onClick={() => setSelected(new Set(tables))} disabled={tables.length === 0}>
+                {t('backups.selectAll')}
+              </Button>
+              <Button variant="ghost" size="xs" onClick={() => setSelected(new Set())} disabled={selected.size === 0}>
+                {t('backups.deselectAll')}
+              </Button>
+            </div>
 
-        <div className="flex flex-wrap gap-1.5">
-          {tables.map(table => {
-            const isOn = selected.has(table)
-            return (
-              <button
-                key={table}
-                type="button"
-                aria-pressed={isOn}
-                onClick={() => {
-                  const next = new Set(selected)
-                  if (isOn) next.delete(table)
-                  else next.add(table)
-                  setSelected(next)
-                }}
-                className={`inline-flex h-6 items-center rounded-4xl border px-2 font-mono text-[11px] transition-colors ${
-                  isOn ? 'border-ring bg-muted' : 'border-border hover:bg-muted/50'
-                }`}
-              >
-                {table}
-              </button>
-            )
-          })}
-        </div>
+            <div className="flex flex-wrap gap-1.5">
+              {tables.map(table => {
+                const isOn = selected.has(table)
+                return (
+                  <button
+                    key={table}
+                    type="button"
+                    aria-pressed={isOn}
+                    onClick={() => {
+                      const next = new Set(selected)
+                      if (isOn) next.delete(table)
+                      else next.add(table)
+                      setSelected(next)
+                    }}
+                    className={`inline-flex h-6 items-center rounded-4xl border px-2 font-mono text-[11px] transition-colors ${
+                      isOn ? 'border-ring bg-muted' : 'border-border hover:bg-muted/50'
+                    }`}
+                  >
+                    {table}
+                  </button>
+                )
+              })}
+            </div>
+          </>
+        )}
 
         <div className="flex flex-wrap items-center gap-2">
           <Button size="sm" onClick={() => create.mutate([])} disabled={create.isPending}>
@@ -219,7 +235,7 @@ function BackupsPanel() {
             variant="outline"
             size="sm"
             onClick={() => create.mutate([...selected])}
-            disabled={create.isPending || selected.size === 0}
+            disabled={create.isPending || tablesPending || tablesError || selected.size === 0}
           >
             {t('backups.backupSelected', { count: selected.size })}
           </Button>

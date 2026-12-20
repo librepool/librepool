@@ -336,7 +336,13 @@ export default function PlaygroundPage() {
   // fast first answer and a quick second question) cannot mint two rows.
   const createRef = useRef<Promise<number | null> | null>(null)
 
-  const { data: conversations = [] } = useQuery<ConversationSummary[]>({
+  const {
+    data: conversations = [],
+    isError: conversationsError,
+    error: conversationsErrorDetail,
+    refetch: refetchConversations,
+    isFetching: conversationsFetching,
+  } = useQuery<ConversationSummary[]>({
     queryKey: ['playground-conversations'],
     queryFn: listConversations,
   })
@@ -1179,6 +1185,9 @@ export default function PlaygroundPage() {
         conversations={conversations}
         activeId={conversationId}
         open={sidebarOpen}
+        error={conversationsError ? conversationsErrorDetail : null}
+        onRetry={() => refetchConversations()}
+        retrying={conversationsFetching}
         onToggle={toggleSidebar}
         onNew={handleNewConversation}
         onSelect={handleSelectConversation}

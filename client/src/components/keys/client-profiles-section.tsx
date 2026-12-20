@@ -8,6 +8,7 @@ import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { Switch } from '@/components/ui/switch'
 import { ConfirmButton } from '@/components/confirm-button'
+import { QueryError } from '@/components/query-error'
 import { ChevronRight, RotateCw, Trash2 } from 'lucide-react'
 import { useI18n } from '@/i18n'
 
@@ -34,7 +35,14 @@ export function ClientProfilesSection() {
   const [newKey, setNewKey] = useState<{ id: number; key: string } | null>(null)
   const [copied, setCopied] = useState(false)
 
-  const { data: profiles = [] } = useQuery<ClientProfile[]>({
+  const {
+    data: profiles = [],
+    isLoading,
+    isError,
+    error,
+    refetch,
+    isFetching,
+  } = useQuery<ClientProfile[]>({
     queryKey: ['client-profiles'],
     queryFn: () => apiFetch('/api/client-profiles'),
     enabled: open,
@@ -119,7 +127,11 @@ export function ClientProfilesSection() {
             </div>
           )}
 
-          {profiles.length === 0 ? (
+          {isLoading ? (
+            <p className="text-xs text-muted-foreground">{t('common.loading')}</p>
+          ) : isError ? (
+            <QueryError compact error={error} onRetry={() => refetch()} retrying={isFetching} />
+          ) : profiles.length === 0 ? (
             <p className="text-xs text-muted-foreground">{t('keys.cpEmpty')}</p>
           ) : (
             <ul className="divide-y">

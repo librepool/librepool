@@ -8,6 +8,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import type { ConversationSummary } from '@/lib/playground-conversations'
+import { QueryError } from '@/components/query-error'
 import { useI18n } from '@/i18n'
 
 // The Playground's saved-conversation rail. Collapses to a narrow strip (the
@@ -34,6 +35,9 @@ export function ConversationSidebar({
   conversations,
   activeId,
   open,
+  error,
+  onRetry,
+  retrying,
   onToggle,
   onNew,
   onSelect,
@@ -43,6 +47,9 @@ export function ConversationSidebar({
   conversations: ConversationSummary[]
   activeId: number | null
   open: boolean
+  error: unknown
+  onRetry: () => void | Promise<unknown>
+  retrying: boolean
   onToggle: () => void
   onNew: () => void
   onSelect: (id: number) => void
@@ -143,7 +150,9 @@ export function ConversationSidebar({
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
-          {conversations.length === 0 ? (
+          {error ? (
+            <QueryError compact error={error} onRetry={onRetry} retrying={retrying} />
+          ) : conversations.length === 0 ? (
             <p className="px-2 py-3 text-xs text-muted-foreground">
               {t('playgroundSessions.empty')}
             </p>

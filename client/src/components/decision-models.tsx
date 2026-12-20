@@ -9,6 +9,7 @@ import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { EmptyState } from '@/components/empty-state'
+import { QueryError } from '@/components/query-error'
 import { CardSkeleton } from '@/components/ui/skeleton'
 import { PageHeader } from '@/components/page-header'
 import { ModelsTabs } from '@/components/models-tabs'
@@ -215,7 +216,14 @@ export function DecisionModelsView() {
   const { t } = useI18n()
   const queryClient = useQueryClient()
 
-  const { data: models = [], isLoading } = useQuery<DecisionModel[]>({
+  const {
+    data: models = [],
+    isLoading,
+    isError,
+    error,
+    refetch,
+    isFetching,
+  } = useQuery<DecisionModel[]>({
     queryKey: ['decision-models'],
     queryFn: () => apiFetch('/api/decisions/models'),
     refetchInterval: 30_000,
@@ -245,6 +253,8 @@ export function DecisionModelsView() {
             <CardSkeleton />
             <CardSkeleton />
           </>
+        ) : isError ? (
+          <QueryError error={error} onRetry={() => refetch()} retrying={isFetching} />
         ) : ordered.length === 0 ? (
           <EmptyState icon={Scale} title={t('decision.empty')} />
         ) : (
