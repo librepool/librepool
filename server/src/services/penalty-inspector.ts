@@ -165,9 +165,13 @@ export function getPenaltyInspector(): PenaltyInspectorSnapshot {
            fc.enabled AS fallback_enabled, fc.priority,
            ak.label AS key_label, ak.status AS key_status
       FROM rate_limit_cooldowns c
-      LEFT JOIN models m ON m.platform = c.platform AND m.model_id = c.model_id
-      LEFT JOIN fallback_config fc ON fc.model_db_id = m.id
       LEFT JOIN api_keys ak ON ak.id = c.key_id
+      LEFT JOIN models m ON m.platform = c.platform AND m.model_id = c.model_id
+        AND m.endpoint_scope = CASE
+          WHEN c.platform = 'custom' THEN rtrim(trim(COALESCE(ak.base_url, '')), '/')
+          ELSE ''
+        END
+      LEFT JOIN fallback_config fc ON fc.model_db_id = m.id
      WHERE c.expires_at_ms > ?
      ORDER BY c.expires_at_ms ASC
   `).all(now) as Array<{
@@ -210,9 +214,23 @@ export function getPenaltyInspector(): PenaltyInspectorSnapshot {
            fc.enabled AS fallback_enabled, fc.priority,
            ak.label AS key_label
       FROM requests r
-      LEFT JOIN models m ON m.platform = r.platform AND m.model_id = r.model_id
-      LEFT JOIN fallback_config fc ON fc.model_db_id = m.id
       LEFT JOIN api_keys ak ON ak.id = r.key_id
+      LEFT JOIN models m ON m.platform = r.platform AND m.model_id = r.model_id
+        AND (
+          (r.model_db_id IS NOT NULL AND m.id = r.model_db_id)
+          OR (
+            r.model_db_id IS NULL
+            AND m.endpoint_scope = CASE
+              WHEN r.platform = 'custom' THEN
+                CASE WHEN r.key_id IS NOT NULL
+                  THEN rtrim(trim(COALESCE(ak.base_url, '')), '/')
+                  ELSE NULL
+                END
+              ELSE ''
+            END
+          )
+        )
+      LEFT JOIN fallback_config fc ON fc.model_db_id = m.id
      WHERE r.status = 'error'
        AND r.created_at >= ?
      ORDER BY r.created_at DESC, r.id DESC
