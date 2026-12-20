@@ -108,6 +108,24 @@ describe('readSseFrames data: prefix (issue #1087)', () => {
     expect(chunks.map(c => c.choices?.[0]?.delta?.content ?? '')).not.toContain('hello');
   });
 
+  it('does not emit valid lines or [DONE] from an event with a malformed trailing line (#706)', async () => {
+    const body = `data: [DONE]\ndata: not-json\n\n`;
+    const provider = makeProvider();
+    vi.spyOn(global, 'fetch').mockResolvedValue(sseResponse(body));
+
+    const chunks = await collect(provider.streamChatCompletion('k', MESSAGES, 'm'));
+    expect(chunks).toHaveLength(0);
+  });
+
+  it('does not emit a valid first line when a later line in the same event fails to parse (#706)', async () => {
+    const body = `data: ${CONTENT_CHUNK}\ndata: {"broken":\n\ndata: [DONE]\n\n`;
+    const provider = makeProvider();
+    vi.spyOn(global, 'fetch').mockResolvedValue(sseResponse(body));
+
+    const chunks = await collect(provider.streamChatCompletion('k', MESSAGES, 'm'));
+    expect(chunks.map(c => c.choices?.[0]?.delta?.content ?? '')).not.toContain('hello');
+  });
+
   it('does not mark the stream complete from a line rejected by multi-line fallback (#706)', async () => {
     const body = `data: ${FINISH_CHUNK}\ndata: not-json\n\n`;
     const provider = makeProvider();

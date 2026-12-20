@@ -632,7 +632,6 @@ export abstract class BaseProvider {
         const parsed = parseData(data, false);
         if (parsed === null) return [];
         out.push(parsed);
-        if (parsed === 'done') break;
       }
       // Commit finish_reason only after every line validated: a rejected
       // malformed event must not mark the stream complete.
