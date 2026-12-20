@@ -8,7 +8,7 @@ import { Router } from 'express';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { getDb } from '../db/index.js';
-import { getAllPenalties, getRoutingScores, getRoutingStrategy, setRoutingStrategy, setCustomWeights, getExploreEnabled, setExploreEnabled, getPeakHoursConfig, setPeakHoursConfig, getActiveRoutingWeights, getKeySelectionStrategy, setKeySelectionStrategy } from '../services/router.js';
+import { getAllPenalties, getRoutingScores, getRoutingStrategy, setRoutingStrategy, setCustomWeights, getExploreEnabled, setExploreEnabled, getPeakHoursConfig, setPeakHoursConfig, validatePeakHoursConfig, getActiveRoutingWeights, getKeySelectionStrategy, setKeySelectionStrategy } from '../services/router.js';
 import { BANDIT_PRESETS, isValidTimezone, type RoutingStrategy } from '../services/scoring.js';
 import { effectiveMonthlyBudget, monthlyBudgetScore, parseBudget } from '../lib/budget.js';
 import { getModelGroups } from '../services/model-groups.js';
@@ -19,7 +19,7 @@ import { endpointScopeForBaseUrl, qualifiedModelMemberId } from '../lib/endpoint
 import { overriddenFieldNames } from '../services/model-state.js';
 import { parseModelScope, scopeAllows } from '../lib/model-scope.js';
 import { getQuotaOutlook } from '../services/quota-outlook.js';
-import { getDecisionRoutingStatus, setDecisionRoutingSettings } from '../services/routing-decision.js';
+import { getDecisionRoutingStatus, setDecisionRoutingSettings, validateDecisionRoutingSettings } from '../services/routing-decision.js';
 import { reasoningControlFor } from '../lib/reasoning-control.js';
 
 export const fallbackRouter = Router();
@@ -118,39 +118,41 @@ fallbackRouter.put('/routing', (req: Request, res: Response) => {
       return;
     }
   }
-  if (parsed.data.decisionModel !== undefined) {
+  if (parsed.data.decisionModel !== undefined || parsed.data.decisionMinProbability !== undefined) {
     try {
-      // Preflight the decision settings before any other routing field is
-      // persisted; setDecisionRoutingSettings validates before writing.
-      setDecisionRoutingSettings({ model: parsed.data.decisionModel, minProbability: parsed.data.decisionMinProbability });
-    } catch (err: any) {
-      res.status(400).json({ error: { message: err?.message ?? 'Invalid decision routing settings' } });
-      return;
-    }
-  } else if (parsed.data.decisionMinProbability !== undefined) {
-    try {
-      setDecisionRoutingSettings({ minProbability: parsed.data.decisionMinProbability });
+      validateDecisionRoutingSettings({
+        model: parsed.data.decisionModel,
+        minProbability: parsed.data.decisionMinProbability,
+      });
     } catch (err: any) {
       res.status(400).json({ error: { message: err?.message ?? 'Invalid decision routing settings' } });
       return;
     }
   }
   try {
-    if (parsed.data.peakHoursAdjust !== undefined || parsed.data.peakStartHour !== undefined
-      || parsed.data.peakEndHour !== undefined || parsed.data.peakTimezone !== undefined) {
-      setPeakHoursConfig({
-        enabled: parsed.data.peakHoursAdjust,
-        startHour: parsed.data.peakStartHour,
-        endHour: parsed.data.peakEndHour,
-        timezone: parsed.data.peakTimezone,
-      });
-    }
+    validatePeakHoursConfig({
+      enabled: parsed.data.peakHoursAdjust,
+      startHour: parsed.data.peakStartHour,
+      endHour: parsed.data.peakEndHour,
+      timezone: parsed.data.peakTimezone,
+    });
   } catch (err: any) {
     res.status(400).json({ error: { message: err?.message ?? 'Invalid peak-hours settings' } });
     return;
   }
+  // Every field passed validation above; now persist the whole update.
+  setDecisionRoutingSettings({
+    model: parsed.data.decisionModel,
+    minProbability: parsed.data.decisionMinProbability,
+  });
+  setPeakHoursConfig({
+    enabled: parsed.data.peakHoursAdjust,
+    startHour: parsed.data.peakStartHour,
+    endHour: parsed.data.peakEndHour,
+    timezone: parsed.data.peakTimezone,
+  });
   // Persist the weights before flipping the strategy so the new mode reads the
-  // intended vector immediately. All values were validated above.
+  // intended vector immediately.
   if (parsed.data.weights) {
     setCustomWeights(parsed.data.weights);
   }

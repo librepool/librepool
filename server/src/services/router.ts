@@ -722,7 +722,7 @@ export function getPeakHoursConfig(): PeakHoursConfig {
 /** Persist any subset of the peak-hours settings. Throws on an out-of-range
  *  hour or an unknown IANA timezone so a bad PUT is rejected at the API rather
  *  than silently stored and then ignored on read. */
-export function setPeakHoursConfig(patch: Partial<PeakHoursConfig>): void {
+export function validatePeakHoursConfig(patch: Partial<PeakHoursConfig>): void {
   if (patch.startHour !== undefined && !isValidPeakHour(patch.startHour)) {
     throw new Error('peakStartHour must be an integer between 0 and 23');
   }
@@ -732,6 +732,10 @@ export function setPeakHoursConfig(patch: Partial<PeakHoursConfig>): void {
   if (patch.timezone !== undefined && !isValidTimezone(patch.timezone)) {
     throw new Error('peakTimezone must be a valid IANA timezone name');
   }
+}
+
+export function setPeakHoursConfig(patch: Partial<PeakHoursConfig>): void {
+  validatePeakHoursConfig(patch);
   if (patch.enabled !== undefined) setSetting(PEAK_ADJUST_KEY, patch.enabled ? '1' : '0');
   if (patch.startHour !== undefined) setSetting(PEAK_START_KEY, String(patch.startHour));
   if (patch.endHour !== undefined) setSetting(PEAK_END_KEY, String(patch.endHour));

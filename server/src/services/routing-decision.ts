@@ -62,9 +62,9 @@ export function getDecisionRoutingSettings(): DecisionRoutingSettings {
   return { model, minProbability: Number.isFinite(n) && n >= 0 && n <= 1 ? n : DEFAULT_MIN_PROBABILITY };
 }
 
-export function setDecisionRoutingSettings(patch: Partial<DecisionRoutingSettings>): void {
-  // Validate every supplied field before writing so a rejected field cannot
-  // leave the other half of the patch persisted.
+/** Validate a decision-settings patch without persisting anything. Throws on
+ *  any rejected field; callers preflight the whole PUT before writing. */
+export function validateDecisionRoutingSettings(patch: Partial<DecisionRoutingSettings>): void {
   const model = patch.model !== undefined ? patch.model.trim() : undefined;
   if (model !== undefined) {
     if (!model) throw new Error('decision model must be a model id or "auto"');
@@ -75,6 +75,13 @@ export function setDecisionRoutingSettings(patch: Partial<DecisionRoutingSetting
       throw new Error('minProbability must be between 0 and 1');
     }
   }
+}
+
+export function setDecisionRoutingSettings(patch: Partial<DecisionRoutingSettings>): void {
+  // Validate every supplied field before writing so a rejected field cannot
+  // leave the other half of the patch persisted.
+  validateDecisionRoutingSettings(patch);
+  const model = patch.model !== undefined ? patch.model.trim() : undefined;
   if (model !== undefined) setSetting(DECISION_MODEL_KEY, model);
   if (patch.minProbability !== undefined) setSetting(MIN_PROBABILITY_KEY, String(patch.minProbability));
 }
