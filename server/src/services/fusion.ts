@@ -351,10 +351,13 @@ const ZERO_USAGE: TokenUsage = { prompt_tokens: 0, completion_tokens: 0, total_t
 
 function addUsage(a: TokenUsage, b: TokenUsage | undefined): TokenUsage {
   if (!b) return a;
+  const prompt = (a.prompt_tokens ?? 0) + (b.prompt_tokens ?? 0);
+  const completion = (a.completion_tokens ?? 0) + (b.completion_tokens ?? 0);
   return {
-    prompt_tokens: a.prompt_tokens + (b.prompt_tokens ?? 0),
-    completion_tokens: a.completion_tokens + (b.completion_tokens ?? 0),
-    total_tokens: a.total_tokens + (b.total_tokens ?? 0),
+    prompt_tokens: prompt,
+    completion_tokens: completion,
+    total_tokens: (a.total_tokens ?? 0)
+      + (b.total_tokens ?? ((b.prompt_tokens ?? 0) + (b.completion_tokens ?? 0))),
   };
 }
 
@@ -447,11 +450,33 @@ export async function runModelCall(
         continue;
       }
 
-      const usage = result.usage ?? ZERO_USAGE;
+      // Normalize usage like the proxy does (#289): free/custom providers
+      // often omit usage or its total_tokens. Estimate the same chars/4
+      // fallback (text + reasoning trace + tool-call arguments) so panel and
+      // judge traffic is never booked as zero tokens or as undefined/NaN.
+      const message = choice?.message as any;
+      const reasoning = typeof message?.reasoning_content === 'string'
+        ? message.reasoning_content
+        : typeof message?.reasoning === 'string'
+          ? message.reasoning
+          : '';
+      const toolArgChars = (toolCalls ?? []).reduce(
+        (n, tc: any) => n + (tc?.function?.arguments?.length ?? 0), 0,
+      );
+      const promptTokens = result.usage?.prompt_tokens ?? estimatedTokens;
+      const completionTokens = result.usage?.completion_tokens
+        ?? Math.ceil((text.length + reasoning.length + toolArgChars) / 4);
+      const totalTokens = result.usage?.total_tokens ?? (promptTokens + completionTokens);
+      const usage: TokenUsage = {
+        ...(result.usage ?? {}),
+        prompt_tokens: promptTokens,
+        completion_tokens: completionTokens,
+        total_tokens: totalTokens,
+      };
       recordRequest(route.platform, route.modelId, route.keyId);
-      recordTokens(route.platform, route.modelId, route.keyId, usage.total_tokens);
+      recordTokens(route.platform, route.modelId, route.keyId, totalTokens);
       recordSuccess(route.modelDbId);
-      logRequest(route.platform, route.modelId, route.keyId, 'success', usage.prompt_tokens ?? 0, usage.completion_tokens ?? 0, Date.now() - startedAt, null, null, FUSION_TAG, null, 'http');
+      logRequest(route.platform, route.modelId, route.keyId, 'success', promptTokens, completionTokens, Date.now() - startedAt, null, null, FUSION_TAG, null, 'http');
       return {
         ok: true,
         route,
