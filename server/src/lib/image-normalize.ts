@@ -236,7 +236,10 @@ async function normalizeDataUrl(sharp: Sharp, candidate: Candidate, opts: Resolv
     // the target quality below (the never-grow guard keeps the original when
     // that can't win), so there is no early return for it.
 
-    let pipeline = image;
+    // Apply EXIF orientation before any resize/encode; metadata().width/height
+    // ignore orientation and output drops the tag, so without this a phone
+    // photo tagged Orientation 6/8 is rewritten sideways/mirrored (#307).
+    let pipeline = sharp(buffer, input).autoOrient();
     if (needsResize) {
       pipeline = pipeline.resize({
         width: opts.maxDimension,
