@@ -7,6 +7,7 @@ import {
   geminiResponseFormat,
   geminiToolChoice,
   geminiToolsToChatTools,
+  geminiUnsupportedInlineMimeType,
   sanitizeForGemini,
 } from '../../lib/gemini-wire.js';
 
@@ -170,6 +171,33 @@ describe('Gemini wire translation', () => {
     expect(messages.map(m => m.role)).toEqual(['assistant', 'tool', 'tool', 'user']);
   });
 
+  it('does not turn non-image inlineData into image_url blocks (#304)', () => {
+    for (const mimeType of ['application/pdf', 'audio/wav', 'video/mp4']) {
+      const body = {
+        contents: [{
+          role: 'user' as const,
+          parts: [
+            { text: 'Read this attachment' },
+            { inlineData: { mimeType, data: 'aGVsbG8=' } },
+          ],
+        }],
+      };
+      const messages = geminiContentsToMessages(body);
+      expect(JSON.stringify(messages)).not.toContain('image_url');
+      expect(messages[0]).toMatchObject({
+        role: 'user',
+        content: [{ type: 'text', text: 'Read this attachment' }],
+      });
+      expect(geminiUnsupportedInlineMimeType(body)).toBe(mimeType);
+    }
+    expect(geminiUnsupportedInlineMimeType({
+      contents: [{ role: 'user', parts: [{ inlineData: { mimeType: 'IMAGE/PNG', data: 'aGVsbG8=' } }] }],
+    })).toBeUndefined();
+    expect(geminiUnsupportedInlineMimeType({
+      contents: [{ role: 'user', parts: [{ inline_data: { mime_type: 'audio/mpeg', data: 'aGVsbG8=' } }] }],
+    })).toBe('audio/mpeg');
+  });
+
   it('skips replayed thought parts and prices images per-image in estimates', () => {
     const messages = geminiContentsToMessages({
       contents: [{ role: 'model', parts: [{ text: 'internal reasoning', thought: true }, { text: 'visible' }] }],
@@ -181,5 +209,10 @@ describe('Gemini wire translation', () => {
       contents: [{ role: 'user', parts: [{ text: 'hi' }, { inlineData: { mimeType: 'image/png', data: big } }] }],
     });
     expect(tokens).toBeLessThan(1000);
+
+    const nonImageTokens = estimateGeminiTokens({
+      contents: [{ role: 'user', parts: [{ text: 'hi' }, { inlineData: { mimeType: 'application/pdf', data: big } }] }],
+    });
+    expect(nonImageTokens).toBe(1);
   });
 });
