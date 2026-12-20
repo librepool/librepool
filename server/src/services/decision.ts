@@ -1175,16 +1175,24 @@ export function listDecisionModels(): DecisionModelView[] {
   const db = getDb();
   const platforms = [...DECISION_PLATFORMS];
   const keyRows = db.prepare(`
-    SELECT id, platform, enabled, status FROM api_keys
+    SELECT id, platform, enabled, status, base_url FROM api_keys
      WHERE platform IN (${platforms.map(() => '?').join(', ')})
-  `).all(...platforms) as { id: number; platform: string; enabled: number; status: string }[];
+  `).all(...platforms) as { id: number; platform: string; enabled: number; status: string; base_url: string | null }[];
   const healthy = (k: { enabled: number; status: string }) => k.enabled === 1 && (k.status === 'healthy' || k.status === 'unknown');
+  const keyBaseUrl = new Map(keyRows.map(k => [k.id, (k.base_url ?? '').trim().replace(/\/+$/, '')]));
+  // Custom decision endpoints sharing a model id are distinct rows; group usage
+  // by the serving key's normalized base_url so each card shows its own count (#326).
   const monthCounts = new Map(
     (db.prepare(`
-      SELECT platform, model_id, COUNT(*) AS n FROM decision_requests
-       WHERE status = 'ok' AND created_at >= datetime('now', 'start of month')
-       GROUP BY platform, model_id
-    `).all() as { platform: string; model_id: string; n: number }[]).map(r => [`${r.platform}:${r.model_id}`, r.n]),
+      SELECT r.platform, r.model_id,
+             COALESCE(rtrim(trim(k.base_url), '/'), '') AS endpoint_scope,
+             COUNT(*) AS n
+        FROM decision_requests r
+        LEFT JOIN api_keys k ON k.id = r.key_id
+       WHERE r.status = 'ok' AND r.created_at >= datetime('now', 'start of month')
+       GROUP BY r.platform, r.model_id, endpoint_scope
+    `).all() as { platform: string; model_id: string; endpoint_scope: string; n: number }[])
+      .map(r => [`${r.platform}:${r.model_id}\u0000${r.endpoint_scope}`, r.n]),
   );
   return allDecisionRows().map(row => {
     const meta = parseMeta(row.meta_json);
@@ -1205,7 +1213,7 @@ export function listDecisionModels(): DecisionModelView[] {
       contextWindow: typeof meta.contextWindow === 'number' ? meta.contextWindow : null,
       keyCount: keys.length,
       healthyKeyCount: keys.filter(healthy).length,
-      decisionsThisMonth: monthCounts.get(`${row.platform}:${row.model_id}`) ?? 0,
+      decisionsThisMonth: monthCounts.get(`${row.platform}:${row.model_id}\u0000${row.platform === 'custom' ? (row.endpoint_scope || keyBaseUrl.get(row.key_id ?? -1) || '') : ''}`) ?? 0,
       decisionFormat: row.platform === 'custom' ? customDecisionFormatOf(row.decision_format) : null,
       endpointScope: row.platform === 'custom' ? row.endpoint_scope : '',
     };

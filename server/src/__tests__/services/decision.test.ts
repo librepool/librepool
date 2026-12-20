@@ -315,6 +315,33 @@ describe('decision service', () => {
     expect(rows.find(m => m.platform === 'cloudflare')).toMatchObject({ keyCount: 1, healthyKeyCount: 1 });
   });
 
+  it('keeps monthly usage separate for custom decision endpoints sharing a model id (#326)', () => {
+    const first = addKey('custom', 'first-test-key');
+    const second = addKey('custom', 'second-test-key');
+    const db = getDb();
+    db.prepare('UPDATE api_keys SET base_url = ? WHERE id = ?').run('https://first.invalid/v1', first);
+    db.prepare('UPDATE api_keys SET base_url = ? WHERE id = ?').run('https://second.invalid/v1', second);
+    const insertModel = db.prepare(`
+      INSERT INTO media_models (platform, model_id, display_name, modality, priority, enabled, quota_label, key_id, endpoint_scope)
+      VALUES ('custom', 'shared-model', ?, 'decision', 20, 1, '', ?, ?)
+    `);
+    insertModel.run('First', first, 'https://first.invalid/v1');
+    insertModel.run('Second', second, 'https://second.invalid/v1');
+    const insertRequest = db.prepare(`
+      INSERT INTO decision_requests (model_id, platform, key_id, status)
+      VALUES ('shared-model', 'custom', ?, 'ok')
+    `);
+    insertRequest.run(first);
+    insertRequest.run(second);
+
+    const rows = listDecisionModels().filter(m => m.modelId === 'shared-model');
+    expect(rows).toHaveLength(2);
+    expect(rows.map(m => [m.endpointScope, m.decisionsThisMonth]).sort()).toEqual([
+      ['https://first.invalid/v1', 1],
+      ['https://second.invalid/v1', 1],
+    ]);
+  });
+
   it('keeps decision models off the image/audio media list', () => {
     expect(listAllMediaModels().some(m => m.modality === 'decision')).toBe(false);
   });

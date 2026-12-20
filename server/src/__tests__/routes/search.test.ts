@@ -175,7 +175,7 @@ describe('search routes', () => {
     const { status, body } = await call(app, 'GET', '/api/analytics/search?range=30d');
     expect(status).toBe(200);
     expect(body).toMatchObject({ total: 1, successRate: 100, avgLatencyMs: 300 });
-    expect(body.byEngine).toEqual([{ engineId: 'exa-search', displayName: 'Exa Search', count: 1 }]);
+    expect(body.byEngine).toEqual([{ engineId: 'exa-search', displayName: 'Exa Search', endpointScope: '', count: 1 }]);
   });
 
   it('marks search platforms on the provider checklist and keeps engines off the media list', async () => {
