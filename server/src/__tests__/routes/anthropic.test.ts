@@ -672,6 +672,27 @@ describe('Anthropic-compatible /v1/messages', () => {
     ]);
   });
 
+  it('keeps images on a stray tool_result even when it is the only content (#665)', async () => {
+    const captured = mockJson(textCompletion('ok'));
+    const { status } = await request(app, '/v1/messages', {
+      model: 'claude-sonnet-4-5', max_tokens: 32,
+      messages: [{
+        role: 'user',
+        content: [
+          { type: 'tool_result', tool_use_id: 'toolu_orphan', content: [
+            { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'iVBORw0KGgo=' } },
+          ] },
+        ],
+      }],
+    }, anthropicHeaders());
+
+    expect(status).toBe(200);
+    const userMsg = captured.body.messages.find((m: any) => m.role === 'user');
+    expect(userMsg.content).toEqual([
+      { type: 'image_url', image_url: { url: 'data:image/png;base64,iVBORw0KGgo=' } },
+    ]);
+  });
+
   it('skips stray tool_result blocks with no preceding assistant tool_calls (#665)', async () => {
     const captured = mockJson(textCompletion('ok'));
     const { status } = await request(app, '/v1/messages', {
