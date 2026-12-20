@@ -53,6 +53,38 @@ test('default root startup repairs configured storage and drops privileges befor
   assert.ok(calls.endsWith('setpriv --reuid=node --regid=node --init-groups --\n'));
 });
 
+test('root startup refuses to recursively chown filesystem root or the current workdir', (t) => {
+  const { log, stub, run } = fixture(t, 0);
+  stub('mkdir', 'exit 0');
+  stub('stat', 'echo 0');
+  stub('chown', 'printf "chown %s\\n" "$*" >> "$TEST_LOG"');
+  stub('setpriv', 'printf "setpriv %s %s %s %s\\n" "$1" "$2" "$3" "$4" >> "$TEST_LOG"\nshift 4\nexec "$@"');
+  const result = run([process.execPath, '-e', 'console.log("started")'], {
+    LIBREPOOL_DB_PATH: '/x.db',
+    LIBREPOOL_DB_BACKUP_PATH: 'data.db',
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, 'started\n');
+  assert.match(result.stderr, /refusing to chown/);
+  const calls = readFileSync(log, 'utf8');
+  assert.doesNotMatch(calls, /^chown /m);
+  assert.match(calls, /^setpriv /m);
+});
+
+test('root startup refuses to chown a single-component directory', (t) => {
+  const { log, stub, run } = fixture(t, 0);
+  stub('mkdir', 'exit 0');
+  stub('stat', 'echo 0');
+  stub('chown', 'printf "chown %s\\n" "$*" >> "$TEST_LOG"');
+  stub('setpriv', 'printf "setpriv\\n" >> "$TEST_LOG"\nshift 4\nexec "$@"');
+  const result = run([process.execPath, '-e', 'process.exit(0)'], {
+    LIBREPOOL_DB_PATH: '/srv.db',
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stderr, /refusing to chown/);
+  assert.doesNotMatch(readFileSync(log, 'utf8'), /^chown /m);
+});
+
 test('root startup still drops privileges when storage ownership cannot be repaired', (t) => {
   const { dir, log, stub, run } = fixture(t, 0);
   stub('mkdir', 'exit 0');
