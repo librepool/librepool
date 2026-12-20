@@ -45,6 +45,14 @@ describe('inline tool-call dialect rescue', () => {
       expect(r.detected).toBe(true);
       expect(r.calls).toBeNull();
     });
+
+    it('does not adopt unrelated JSON after the argument begin tag (#286)', () => {
+      const text = 'Before <|tool_call_begin|>functions.Read:0<|tool_call_argument_begin|> no args here <|tool_call_end|> after {"path":"/tmp/x"}';
+      const r = rescueInlineToolCalls(text, TOOLS);
+      expect(r.detected).toBe(true);
+      expect(r.calls).toBeNull();
+      expect(r.cleanText).toBe('Before  after {"path":"/tmp/x"}');
+    });
   });
 
   describe('llama/groq <function=> dialect', () => {
@@ -66,6 +74,25 @@ describe('inline tool-call dialect rescue', () => {
       const r = rescueInlineToolCalls(text, TOOLS);
       expect(r.detected).toBe(true);
       expect(r.calls).toBeNull();
+    });
+
+    it('does not adopt unrelated later JSON as arguments (#286)', () => {
+      const TOOL_NAMES = new Set(['get_weather', 'search']);
+      const first = rescueInlineToolCalls(
+        'Here is <function=get_weather> with no args block. Later unrelated JSON: {"city":"Tokyo"}',
+        TOOL_NAMES,
+      );
+      expect(first.detected).toBe(true);
+      expect(first.calls).toBeNull();
+      expect(first.cleanText).toBe('Here is with no args block. Later unrelated JSON: {"city":"Tokyo"}');
+
+      const second = rescueInlineToolCalls(
+        '<function=get_weather> oops </function> some text {"city":"Tokyo"} <function=search>{"query":"x"}</function>',
+        TOOL_NAMES,
+      );
+      expect(second.detected).toBe(true);
+      expect(second.calls).toBeNull();
+      expect(second.cleanText).toBe('some text {"city":"Tokyo"}');
     });
   });
 

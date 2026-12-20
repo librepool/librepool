@@ -277,8 +277,14 @@ function parseTokenDialect(text: string, toolNames: Set<string>): { calls: Rescu
   while ((m = callRe.exec(clean)) !== null) {
     const idToken = m[1].trim();
     const argStart = m.index + m[0].length;
-    const jsonStart = clean.indexOf('{', argStart);
-    const extracted = jsonStart === -1 ? null : extractBalancedJson(clean, jsonStart);
+    // The call's arguments are the JSON object in its own block: only
+    // whitespace may sit between the argument-begin token and '{', and the
+    // object must close before <|tool_call_end|>. Never adopt a later JSON
+    // object from surrounding prose as this call's arguments (#286).
+    const endTag = clean.indexOf('<|tool_call_end|>', argStart);
+    const jsonStart = clean[argStart] === '{' ? argStart : -1;
+    let extracted = jsonStart === -1 ? null : extractBalancedJson(clean, jsonStart);
+    if (extracted && (endTag === -1 || extracted.end > endTag)) extracted = null;
     // Function name rides in the id token as `functions.NAME:IDX`. Some
     // models degrade it to an opaque id (observed: `chatcmpl-tool-<hex>`),
     // which leaves no way to know WHICH tool was meant — unparseable.
@@ -290,7 +296,6 @@ function parseTokenDialect(text: string, toolNames: Set<string>): { calls: Rescu
       if (argsOk) calls.push({ name, arguments: extracted.json });
     }
     if (!argsOk) parsedAll = false;
-    const endTag = clean.indexOf('<|tool_call_end|>', extracted?.end ?? argStart);
     spans.push({ from: m.index, to: endTag === -1 ? (extracted?.end ?? argStart) : endTag + '<|tool_call_end|>'.length });
   }
   for (const s of [...spans].reverse()) clean = clean.slice(0, s.from) + clean.slice(s.to);
@@ -308,18 +313,28 @@ function parseFunctionTagDialect(text: string, toolNames: Set<string>): { calls:
   while ((m = headRe.exec(text)) !== null) {
     const name = m[1];
     const afterHead = m.index + m[0].length;
-    const jsonStart = text[afterHead] === '{' || text[afterHead] === '['
-      ? afterHead
-      : text.indexOf('{', afterHead);
-    const extracted = jsonStart === -1 ? null : extractBalancedJson(text, jsonStart);
+    // Arguments must start immediately after the head (only whitespace is
+    // consumed by headRe) and be an object; a `{` later in the message — past
+    // the closing tag or the next head — belongs to prose, not this call (#286).
+    const nextHead = text.indexOf('<function=', afterHead);
+    const candidateClose = text.indexOf('</function>', afterHead);
+    const closeBeforeNext = candidateClose !== -1 && (nextHead === -1 || candidateClose < nextHead)
+      ? candidateClose
+      : -1;
+    const extracted = text[afterHead] === '{' ? extractBalancedJson(text, afterHead) : null;
     let ok = false;
     if (extracted && isKnownTool(name, toolNames) && extracted.json.startsWith('{')) {
       try { JSON.parse(extracted.json); ok = true; } catch { /* fall through */ }
       if (ok) calls.push({ name, arguments: extracted.json });
     }
     if (!ok) parsedAll = false; // array-shaped or invalid args: not a callable shape
-    const closeTag = text.indexOf('</function>', extracted?.end ?? m.index + m[0].length);
-    spans.push({ from: m.index, to: closeTag === -1 ? (extracted?.end ?? m.index + m[0].length) : closeTag + '</function>'.length });
+    const closeTag = extracted
+      ? text.indexOf('</function>', extracted.end)
+      : closeBeforeNext;
+    const spanEnd = closeTag !== -1
+      ? closeTag + '</function>'.length
+      : (extracted?.end ?? m.index + m[0].length);
+    spans.push({ from: m.index, to: spanEnd });
   }
   for (const s of [...spans].reverse()) clean = clean.slice(0, s.from) + clean.slice(s.to);
   return { calls: parsedAll && calls.length > 0 ? calls : null, cleanText: clean.trim() };
