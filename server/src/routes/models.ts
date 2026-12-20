@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { parseRouteId } from '../lib/route-params.js';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import type { Platform } from '@librepool/shared/types.js';
@@ -255,8 +256,8 @@ modelsRouter.post('/', (req: Request, res: Response) => {
 });
 
 modelsRouter.delete('/custom/:id', (req: Request, res: Response) => {
-  const id = Number(req.params.id);
-  if (!Number.isInteger(id)) {
+  const id = parseRouteId(req.params.id);
+  if (id === null) {
     res.status(400).json({ error: { message: 'Invalid id' } });
     return;
   }
@@ -283,8 +284,8 @@ modelsRouter.delete('/custom/:id', (req: Request, res: Response) => {
 });
 
 modelsRouter.patch('/:id', (req: Request, res: Response) => {
-  const id = Number(req.params.id);
-  if (!Number.isInteger(id)) {
+  const id = parseRouteId(req.params.id);
+  if (id === null) {
     res.status(400).json({ error: { message: 'Invalid id' } });
     return;
   }
@@ -397,8 +398,8 @@ modelsRouter.patch('/:id', (req: Request, res: Response) => {
 });
 
 modelsRouter.delete('/:id', (req: Request, res: Response) => {
-  const id = Number(req.params.id);
-  if (!Number.isInteger(id)) {
+  const id = parseRouteId(req.params.id);
+  if (id === null) {
     res.status(400).json({ error: { message: 'Invalid id' } });
     return;
   }
@@ -451,8 +452,8 @@ function egressTestTarget(db: ReturnType<typeof getDb>, row: ModelRow): string |
 }
 
 modelsRouter.post('/:id/egress/test', async (req: Request, res: Response) => {
-  const id = Number(req.params.id);
-  if (!Number.isInteger(id)) {
+  const id = parseRouteId(req.params.id);
+  if (id === null) {
     res.status(400).json({ error: { message: 'Invalid id' } });
     return;
   }
@@ -501,8 +502,8 @@ modelsRouter.post('/:id/egress/test', async (req: Request, res: Response) => {
 });
 
 modelsRouter.post('/:id/test', async (req: Request, res: Response) => {
-  const id = Number(req.params.id);
-  if (!Number.isInteger(id)) {
+  const id = parseRouteId(req.params.id);
+  if (id === null) {
     res.status(400).json({ error: { message: 'Invalid id' } });
     return;
   }
