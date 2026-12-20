@@ -46,7 +46,9 @@ test('numbers on the page match the README and the provider registry', () => {
   // Source of truth for the provider count: every registered adapter in the
   // server registry. Adding a provider without updating the docs fails here.
   const registry = readFileSync(new URL('../server/src/providers/index.ts', import.meta.url), 'utf8');
-  const providerCount = [...registry.matchAll(/\bregister\(new\b/g)].length;
+  // Count top-level provider construction calls only: the registry file
+  // registers adapters as `register(new <ClassName>(...));` at column 0.
+  const providerCount = [...registry.matchAll(/^register\(new [A-Z][A-Za-z0-9_]*\(/gm)].length;
   assert.ok(providerCount > 0, 'found registered providers');
   const claims = ['108 models', '15 providers', `${providerCount} providers`];
   for (const claim of claims) {
