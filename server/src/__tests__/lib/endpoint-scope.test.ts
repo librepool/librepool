@@ -58,7 +58,9 @@ describe('endpoint scope (#651)', () => {
     const handle = endpointHandle(scope);
     expect(endpointRefMatches(handle, scope)).toBe(true);
     expect(endpointRefMatches(scope, scope)).toBe(true);
-    expect(endpointRefMatches('relay-a.example.com-v1', scope)).toBe(false);
+    expect(endpointRefMatches('relay-a.example.com-v1', scope)).toBe(true);
+    expect(endpointRefMatches('relay-a.example.com/v1', scope)).toBe(true);
+    expect(endpointRefMatches('relay-b.example.com/v1', scope)).toBe(false);
     expect(endpointRefMatches('https://relay-b.example.com/v1', scope)).toBe(false);
     expect(endpointRefMatches('http://relay-a.example.com/v1', scope)).toBe(false);
     expect(endpointRefMatches('', scope)).toBe(false);
@@ -66,5 +68,9 @@ describe('endpoint scope (#651)', () => {
     // A ref that only looks like a handle (not the endpoint's actual handle)
     // does not resolve.
     expect(endpointRefMatches('relay-a.example.com-v1-0123456789', scope)).toBe(false);
+    // Punctuation differences stay distinct even for scheme-less references.
+    const dashed = 'https://a-b.example/v1';
+    expect(endpointRefMatches('a-b.example/v1', dashed)).toBe(true);
+    expect(endpointRefMatches('a--b.example/v1', dashed)).toBe(false);
   });
 });

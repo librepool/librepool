@@ -123,8 +123,15 @@ export function endpointRefMatches(requested: string, endpointScope: string): bo
   // against the scope's handle directly — no syntactic "looks like a handle"
   // shortcut, so a raw URL that happens to resemble one can never be mistaken
   // for a produced handle.
-  if (ref.includes('://') && normalizeBaseUrl(ref) === normalizeBaseUrl(endpointScope)) return true;
-  return ref === endpointHandle(endpointScope);
+  if (ref.includes('://')) return normalizeBaseUrl(ref) === normalizeBaseUrl(endpointScope);
+  if (ref === endpointHandle(endpointScope)) return true;
+  // Scheme-less host/path references (relay-a.example.com/v1) and old readable
+  // slugs (relay-a.example.com-v1) still resolve by their exact readable form,
+  // without collapsing punctuation differences into one another.
+  const bareScope = normalizeBaseUrl(endpointScope).replace(/^[a-z][a-z0-9+.-]*:\/\//i, '');
+  const normalizedRef = normalizeBaseUrl(ref);
+  if (normalizedRef.toLowerCase() === bareScope.toLowerCase()) return true;
+  return normalizedRef.toLowerCase() === slugifyReadable(endpointScope).toLowerCase();
 }
 
 /**
