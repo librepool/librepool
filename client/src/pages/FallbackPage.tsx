@@ -39,6 +39,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { CustomWeightsPopover } from '@/components/custom-weights-popover'
 import { EmptyState } from '@/components/empty-state'
+import { QueryError } from '@/components/query-error'
 import { GettingStarted } from '@/components/getting-started'
 import { GroupHeaderCells, ModelTableHead, SortableGroupRow } from '@/components/model-table'
 import { useModelOnSort } from '@/lib/model-sort'
@@ -125,7 +126,14 @@ export default function FallbackPage() {
   })
   const activeProfileId = active?.activeProfileId ?? null
 
-  const { data: entries = [], isLoading: entriesLoading } = useQuery<FallbackEntry[]>({
+  const {
+    data: entries = [],
+    isLoading: entriesLoading,
+    isError: entriesError,
+    error: entriesErrorDetail,
+    refetch: refetchEntries,
+    isFetching: entriesFetching,
+  } = useQuery<FallbackEntry[]>({
     queryKey: ['fallback', 'chain', activeProfileId],
     // The chain id rides in the request itself (#1047): keyed-but-unpinned, a
     // refetch racing an activation fetched "whichever chain is active by now"
@@ -616,6 +624,8 @@ export default function FallbackPage() {
         {/* Unified routing / fallback table */}
         {isLoading ? (
           <TableSkeleton rows={8} />
+        ) : entriesError ? (
+          <QueryError error={entriesErrorDetail} onRetry={() => refetchEntries()} retrying={entriesFetching} />
         ) : orderedGroups.length === 0 ? (
           <EmptyState
             icon={Boxes}

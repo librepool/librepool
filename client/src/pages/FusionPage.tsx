@@ -10,6 +10,7 @@ import { Switch } from '@/components/ui/switch'
 import { Badge } from '@/components/ui/badge'
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '@/components/ui/select'
 import { PageHeader } from '@/components/page-header'
+import { QueryError } from '@/components/query-error'
 import { FloatingBar } from '@/components/floating-bar'
 import { ModelsTabs } from '@/components/models-tabs'
 import { useI18n } from '@/i18n'
@@ -48,7 +49,7 @@ export default function FusionPage() {
   const { t } = useI18n()
   const queryClient = useQueryClient()
 
-  const { data, isLoading } = useQuery<FusionConfigResponse>({
+  const { data, isLoading, isError, error, refetch, isFetching } = useQuery<FusionConfigResponse>({
     queryKey: ['fusion-config'],
     queryFn: () => apiFetch('/api/settings/fusion'),
   })
@@ -152,6 +153,8 @@ export default function FusionPage() {
 
       {isLoading ? (
         <p className="text-sm text-muted-foreground">{t('common.loading')}</p>
+      ) : isError ? (
+        <QueryError error={error} onRetry={() => refetch()} retrying={isFetching} />
       ) : (
         <div className="space-y-8">
           {/* Panel mode */}
