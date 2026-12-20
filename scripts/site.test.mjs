@@ -57,6 +57,20 @@ test('numbers on the page match the README and the provider registry', () => {
   }
   assert.ok(readme.includes(`adapters for ${providerCount}`), `README adapters: ${providerCount}`);
   assert.ok(rawPage.includes(`data-count="${providerCount}"`), `page data-count: ${providerCount}`);
+
+  // Translated READMEs must pin the same counts as the source of truth (#297).
+  const translations = readdirSync(new URL('../', import.meta.url))
+    .filter(name => /^README\..+\.md$/.test(name))
+    .sort();
+  assert.ok(translations.length >= 11, `found translated READMEs (${translations.length})`);
+  for (const file of translations) {
+    const text = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
+    for (const claim of ['108', '15', `${providerCount}`]) {
+      assert.ok(text.includes(claim), `${file}: ${claim}`);
+    }
+    // No translated README may keep the stale pre-#283 provider count.
+    assert.doesNotMatch(text, /\b129\b/, `${file}: stale provider count 129`);
+  }
 });
 
 test('every local image exists and stays under 400 KB', () => {
