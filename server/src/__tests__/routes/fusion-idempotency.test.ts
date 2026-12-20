@@ -186,7 +186,8 @@ describe('fusion Idempotency-Key (#669)', () => {
     expect(calls.length).toBe(1);
     expect(second.headers.get('x-routed-via')).toBe('idempotency');
     expect(second.body.choices[0].message.content).toBe(first.body.choices[0].message.content);
-  
+  });
+
   it('conflicts when a saved dashboard fusion default changes between requests (#669 review)', async () => {
     const addKey = await request('POST', '/api/keys', { platform: 'groq', key: 'gsk_fusion_idem_saved', label: 'fusion-saved' });
     expect(addKey.status).toBe(201);
