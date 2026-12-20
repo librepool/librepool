@@ -226,8 +226,11 @@ describe('declarative config: entries that cannot apply are skipped at boot (#22
     expect((getDb().prepare("SELECT COUNT(*) AS n FROM api_keys WHERE label = 'zero-weights'").get() as { n: number }).n).toBe(0);
   });
 
-  it('malformed JSON still stops the apply loudly', () => {
+  it('malformed JSON warns naming its source and skips the config (#249)', () => {
     process.env.LIBREPOOL_CONFIG_JSON = '{ not json';
-    expect(() => applyDeclarativeConfigFromEnv()).toThrow();
+    const result = applyDeclarativeConfigFromEnv();
+    expect(result.applied).toBe(false);
+    expect(result.warnings[0]).toContain('LIBREPOOL_CONFIG_JSON');
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('LIBREPOOL_CONFIG_JSON'));
   });
 });
