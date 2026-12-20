@@ -20,7 +20,7 @@ import { speechFlowCredentials } from '../providers/speechflow.js';
 import { proxyFetch } from '../lib/proxy.js';
 import { bearerAuthHeader } from '../lib/credential.js';
 import { assessProviderUrl } from '../lib/url-guard.js';
-import { isOnCooldown, setCooldown } from './ratelimit.js';
+import { setCooldown } from './ratelimit.js';
 import { markKeyHealthyFromRequest } from './health.js';
 import { SPEECHIFY_BASE_URL, SPEECHIFY_VERSION } from '../providers/speechify.js';
 import { TYPHOON_BASE_URL } from '../providers/typhoon.js';
@@ -1665,13 +1665,13 @@ export async function runImageGeneration(
       // query by platform (never by a foreign bound key); keep the existing
       // anonymous path when no eligible key is available.
       const horde = row.platform === 'aihorde' && !hordeAnonymousRetry
-        ? reserveProviderCredential({ ...row, key_id: null }, 0, id => isOnCooldown('aihorde', row.model_id, id))
+        ? reserveProviderCredential({ ...row, key_id: null }, 0)
         : null;
       const { credential, budgetBlocked, cooldownBlocked, cooldownRetryAfterMs } = horde?.credential ? horde : KEYLESS_CAPABLE.has(row.platform)
         ? { credential: { id: null, key: null, baseUrl: null, release: () => {} }, budgetBlocked: false, cooldownBlocked: false, cooldownRetryAfterMs: undefined }
-        // Custom rows check cooldowns inside reserveProviderCredential; every
-        // other platform is checked here, matching the video/transcription chains.
-        : reserveProviderCredential(row, 0, keyId => tried.has(keyId) || (row.platform !== 'custom' && isOnCooldown(row.platform, row.model_id, keyId)));
+        // Cooldowns are checked inside reserveProviderCredential (#634) so a
+        // fully-cooled chain reports 429 + the soonest Retry-After.
+        : reserveProviderCredential(row, 0, keyId => tried.has(keyId));
       if (!credential) {
         if (budgetBlocked) {
           lastError = new MediaError('Monthly key budget exhausted', 429, 'quota_exceeded');
@@ -1737,12 +1737,15 @@ export async function runVideoGeneration(
   const hints = new RetryHintTracker();
   for (const row of chain) {
     throwIfClientGone(clientSignal);
-    const { credential, budgetBlocked } = reserveProviderCredential(row, 0,
-      keyId => isOnCooldown(row.platform, row.model_id, keyId));
+    const { credential, budgetBlocked, cooldownBlocked, cooldownRetryAfterMs } = reserveProviderCredential(row, 0);
     if (!credential) {
       if (budgetBlocked) {
         lastError = new MediaError('Monthly key budget exhausted', 429, 'quota_exceeded');
         hints.record(429, secondsUntilNextMonth() * 1000);
+      }
+      if (cooldownBlocked) {
+        lastError ??= new MediaError('Provider keys are cooling down', 429);
+        hints.record(429, cooldownRetryAfterMs);
       }
       continue;
     }
@@ -2216,7 +2219,7 @@ export async function runTranscription(model: string | undefined, p: Transcripti
       const { credential, budgetBlocked, cooldownBlocked, cooldownRetryAfterMs } = m.platform === 'ovh'
         ? { credential: { id: null, key: null, baseUrl: null, release: () => {} }, budgetBlocked: false, cooldownBlocked: false, cooldownRetryAfterMs: undefined }
         : reserveProviderCredential({ platform: m.platform, key_id: m.keyId, model_id: m.modelId }, 0,
-        keyId => tried.has(keyId) || (m.platform !== 'custom' && isOnCooldown(m.platform, m.modelId, keyId)));
+        keyId => tried.has(keyId));
       if (!credential) {
         if (budgetBlocked) {
           lastError = new MediaError('Monthly key budget exhausted', 429, 'quota_exceeded');

@@ -147,8 +147,12 @@ describe('media service', () => {
         expect(cooldown.expires_at_ms - Date.now()).toBeGreaterThan(599_000);
         expect(fetchMock).toHaveBeenCalledTimes(1);
 
-        await expect(runImageGeneration('black-forest-labs/flux.1-schnell', { prompt: 'a cat' }))
-          .rejects.toMatchObject({ status: 502 });
+        // #634: a fully cooled non-custom chain is rate limited end to end —
+        // 429 with the soonest Retry-After, not a bare 502 "no usable keys".
+        const second = await runImageGeneration('black-forest-labs/flux.1-schnell', { prompt: 'a cat' }).catch(e => e);
+        expect(second.status).toBe(429);
+        expect(second.retryAfterMs).toBeGreaterThan(599_000);
+        expect(second.retryAfterMs).toBeLessThanOrEqual(600_000);
         expect(fetchMock).toHaveBeenCalledTimes(1);
       } finally {
         clearAllCooldowns();
@@ -601,6 +605,14 @@ describe('media service', () => {
         const cooldown = getDb().prepare(`SELECT expires_at_ms FROM rate_limit_cooldowns
           WHERE platform = 'pollinations' AND model_id = 'nova-reel' AND key_id = ?`).get(keyId) as { expires_at_ms: number };
         expect(cooldown.expires_at_ms - Date.now()).toBeGreaterThan(599_000);
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+
+        // #634: the next request finds the only key cooling — 429 + the
+        // soonest Retry-After, no second upstream call.
+        const second = await runVideoGeneration('nova-reel', { prompt: 'x' }).catch(e => e);
+        expect(second.status).toBe(429);
+        expect(second.retryAfterMs).toBeGreaterThan(599_000);
+        expect(second.retryAfterMs).toBeLessThanOrEqual(600_000);
         expect(fetchMock).toHaveBeenCalledTimes(1);
       } finally {
         clearAllCooldowns();

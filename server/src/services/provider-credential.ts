@@ -74,13 +74,16 @@ export function reserveProviderCredential(
   let cooldownBlocked = false;
   let providerMinuteBlocked = false;
   const cooldownHints = new RetryHintTracker();
-  const cooldowns = customEndpoint && row.model_id
+  // #634: any row carrying a model id is cooldown-checkable here, not only
+  // bound custom endpoints — otherwise a caller hiding cooled keys in its
+  // `skip` predicate made a fully-cooled chain look like it had no keys.
+  const cooldowns = row.model_id
     ? getActiveCooldownsForKeys(keys.map(key => key.id))
     : null;
   for (const keyRow of keys) {
     if (skip(keyRow.id)) continue;
     if (customEndpoint && row.model_id && !scopeAllows(parseModelScope(keyRow.model_scope_json), row.model_id)) continue;
-    if (customEndpoint && row.model_id && isOnCooldown(row.platform, row.model_id, keyRow.id)) {
+    if (row.model_id && isOnCooldown(row.platform, row.model_id, keyRow.id)) {
       cooldownBlocked = true;
       const cooldown = cooldowns?.get(keyRow.id)?.find(c => c.platform === row.platform && c.modelId === row.model_id);
       cooldownHints.record(429, cooldown?.remainingMs);
