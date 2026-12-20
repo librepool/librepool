@@ -225,6 +225,80 @@ describe('migration runner', () => {
       db.close();
     }
   });
+
+  it('records a SHA-256 checksum and allows unedited re-runs', async () => {
+    const migrationsDir = createMigrationsDir();
+    const filename = '20260608_000001_create_widgets.ts';
+    writeWidgetsMigration(migrationsDir, filename);
+
+    const db = new Database(':memory:');
+    try {
+      createChecksummedMigrationsTable(db);
+      await runMigrations(db, 'up', { migrationsDir });
+      await expect(runMigrations(db, 'up', { migrationsDir })).resolves.toBeUndefined();
+
+      const row = db.prepare('SELECT checksum FROM migrations WHERE filename = ?').get(filename) as {
+        checksum: string;
+      };
+      expect(row.checksum).toMatch(/^[0-9a-f]{64}$/);
+      const applied = db.prepare('SELECT COUNT(*) AS count FROM migrations').get() as { count: number };
+      expect(applied.count).toBe(1);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('fails loudly when an applied migration file was edited', async () => {
+    const migrationsDir = createMigrationsDir();
+    const filename = '20260608_000001_create_widgets.ts';
+    writeWidgetsMigration(migrationsDir, filename);
+
+    const db = new Database(':memory:');
+    try {
+      createChecksummedMigrationsTable(db);
+      await runMigrations(db, 'up', { migrationsDir });
+
+      writeWidgetsMigration(migrationsDir, filename, '-- edited\n');
+      await expect(runMigrations(db, 'up', { migrationsDir })).rejects.toThrow(
+        `migration ${filename} was edited after being applied to this database`,
+      );
+    } finally {
+      db.close();
+    }
+  });
+
+  it('treats pre-existing NULL-checksum rows as unverified and re-runs cleanly', async () => {
+    const migrationsDir = createMigrationsDir();
+    const filename = '20260608_000001_create_widgets.ts';
+    writeWidgetsMigration(migrationsDir, filename);
+
+    const db = new Database(':memory:');
+    try {
+      createChecksummedMigrationsTable(db);
+      db.exec('CREATE TABLE widgets (id INTEGER PRIMARY KEY)');
+      db.prepare('INSERT INTO migrations (filename, checksum) VALUES (?, NULL)').run(filename);
+
+      await expect(runMigrations(db, 'up', { migrationsDir })).resolves.toBeUndefined();
+      const applied = db.prepare('SELECT COUNT(*) AS count FROM migrations').get() as { count: number };
+      expect(applied.count).toBe(1);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('skips checksum verification when the migration file cannot be read', async () => {
+    const migrationsDir = createMigrationsDir();
+    const db = new Database(':memory:');
+    try {
+      createChecksummedMigrationsTable(db);
+      db.prepare('INSERT INTO migrations (filename, checksum) VALUES (?, ?)')
+        .run('20260608_000001_bundled_only.ts', 'deadbeef');
+
+      await expect(runMigrations(db, 'up', { migrationsDir })).resolves.toBeUndefined();
+    } finally {
+      db.close();
+    }
+  });
 });
 
 function createMigrationsDir(): string {
@@ -235,6 +309,31 @@ function createMigrationsDir(): string {
 
 function writeMigration(migrationsDir: string, filename: string, source: string): void {
   fs.writeFileSync(path.join(migrationsDir, filename), source.trimStart());
+}
+
+function writeWidgetsMigration(migrationsDir: string, filename: string, comment = ''): void {
+  writeMigration(migrationsDir, filename, `
+    ${comment}import type Database from 'better-sqlite3';
+
+    export function up(db: Database.Database): void {
+      db.exec('CREATE TABLE IF NOT EXISTS widgets (id INTEGER PRIMARY KEY)');
+    }
+
+    export function down(db: Database.Database): void {
+      db.exec('DROP TABLE IF EXISTS widgets');
+    }
+  `);
+}
+
+function createChecksummedMigrationsTable(db: Database.Database): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS migrations (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      filename TEXT NOT NULL UNIQUE,
+      applied_at TEXT NOT NULL DEFAULT (datetime('now')),
+      checksum TEXT
+    )
+  `);
 }
 
 function hasTable(db: Database.Database, tableName: string): boolean {
