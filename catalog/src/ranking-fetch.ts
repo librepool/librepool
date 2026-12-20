@@ -126,6 +126,9 @@ export const AA_MODELS_FREE_PATH = '/api/v2/language/models/free';
 export const AA_EXPECTED_INTELLIGENCE_INDEX_MAJOR = 5;
 export const AA_DAILY_LIMIT = 100;
 export const AA_WINDOW_MS = 24 * 60 * 60 * 1000;
+/** Absolute page ceiling for one AA /free refresh (T46 / #84): a broken or
+ *  hostile upstream that always reports has_more stops here as partial. */
+export const AA_MAX_PAGES = 50;
 
 export const BENCHLM_BASE_URL = 'https://data.benchlm.ai';
 export const BENCHLM_RANKINGS_PATH = '/v1/rankings/current';
@@ -1084,6 +1087,9 @@ export async function fetchAa(
     // has_more still true: every other exit records the result partial.
     if (!pg?.has_more) break;
     if (typeof pg.total_pages === 'number' && Number.isFinite(pg.total_pages) && page >= pg.total_pages) break;
+    // #84: absolute ceiling on pages per refresh so an upstream stuck on
+    // has_more: true cannot loop forever even with budget disabled.
+    if (page >= AA_MAX_PAGES) { partial = true; break; }
   }
   const payload = {
     intelligence_index_version: version,
