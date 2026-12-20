@@ -28,7 +28,7 @@ import { markKeyHealthyFromRequest } from './health.js';
 // Search engines are media_models rows with modality = 'search' (model_id is
 // the engine id, e.g. 'tavily-search'). The catalog's `searchEngines` registry
 // maintains them (see catalog-sync); nothing is bundled, so engines reach
-// Premium first and Free 30 days later like any catalog row. A user can also
+// Premium first and Free 15 days later like any catalog row. A user can also
 // register a custom endpoint that speaks Tavily's wire shape at POST {base_url}/search (POST /api/media/custom with
 // modality 'search'), which binds the row to that endpoint's key.
 //
@@ -139,8 +139,22 @@ export function parseSearchMeta(raw: string | null): SearchEngineMeta {
 
 // ── Engine order ─────────────────────────────────────────────────────────────
 
+/** Usage/analytics key: `search_requests` only records platform + engine id,
+ *  so same-id custom engines share a count here (#326) — unchanged. */
 function engineKey(row: Pick<SearchEngineRow, 'platform' | 'model_id'>): string {
   return `${row.platform}:${row.model_id}`;
+}
+
+/** Priority-override key (#623): custom rows are distinct engines per
+ *  endpoint, so their override identity includes the endpoint scope (then
+ *  the bound key, then the row id for scopeless legacy rows). Catalog rows
+ *  keep the plain `platform:model_id` key. */
+function priorityKey(row: Pick<SearchEngineRow, 'platform' | 'model_id' | 'endpoint_scope' | 'key_id' | 'id'>): string {
+  if (row.platform !== 'custom') return engineKey(row);
+  const scope = row.endpoint_scope?.trim();
+  if (scope) return `custom:${row.model_id}#${scope}`;
+  if (row.key_id != null) return `custom:${row.model_id}#key:${row.key_id}`;
+  return `custom:${row.model_id}#id:${row.id}`;
 }
 
 function readPriorityOverrides(): Record<string, number> {
@@ -170,7 +184,9 @@ function allEngineRows(): SearchEngineRow[] {
 function orderedEngines(): Array<SearchEngineRow & { effectivePriority: number }> {
   const overrides = readPriorityOverrides();
   return allEngineRows()
-    .map(row => ({ ...row, effectivePriority: overrides[engineKey(row)] ?? row.priority }))
+    // Legacy maps keyed custom engines by `custom:<model_id>` (#623): fall
+    // back to that shared entry until the next reorder rewrites scoped keys.
+    .map(row => ({ ...row, effectivePriority: overrides[priorityKey(row)] ?? overrides[engineKey(row)] ?? row.priority }))
     .sort((a, b) => a.effectivePriority - b.effectivePriority || a.id - b.id);
 }
 
@@ -897,7 +913,7 @@ export function updateSearchEngine(id: number, patch: { enabled?: boolean; prior
     const index = Math.max(0, Math.min(Math.floor(patch.priority), rest.length));
     rest.splice(index, 0, target);
     const overrides: Record<string, number> = {};
-    rest.forEach((r, i) => { overrides[engineKey(r)] = i; });
+    rest.forEach((r, i) => { overrides[priorityKey(r)] = i; });
     setSetting(PRIORITY_OVERRIDES_SETTING, JSON.stringify(overrides));
   }
   return true;

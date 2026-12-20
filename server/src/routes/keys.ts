@@ -26,7 +26,7 @@ import { logRequest } from '../lib/request-log.js';
 import { markKeyHealthyFromRequest } from '../services/health.js';
 import { getMonthlyBudgetCaps, getMonthlyUsage, nextMonthResetAt } from '../services/key-budget.js';
 import { visibleHealthError, clearKeyHealthFailures } from '../services/health.js';
-import { resolveCustomEndpointKey, customEndpointKeyIds, siblingEndpointKeyId, endpointHasCredential, normalizeGroupLabel, setCustomEndpointGroup } from '../services/custom-endpoint.js';
+import { resolveCustomEndpointKey, customEndpointKeyIds, customEndpointSecrets, siblingEndpointKeyId, endpointHasCredential, normalizeGroupLabel, setCustomEndpointGroup } from '../services/custom-endpoint.js';
 import { registerCustomModels, registerCustomChatModels } from '../services/custom-model-register.js';
 import { registerCustomMediaModel } from '../services/custom-media-register.js';
 import { isSearchPlatform } from '../lib/search-platforms.js';
@@ -34,6 +34,7 @@ import { discoverEndpointModels, probeEndpointModel, classifyModelId, ModelDisco
 import { probeEmbeddingDimensions, registerCustomEmbeddingModel, repairDefaultEmbeddingFamily } from '../services/embeddings.js';
 import { endpointScopeForBaseUrl, normalizeBaseUrl } from '../lib/endpoint-scope.js';
 import { recordCustomModelTombstone } from '../services/custom-model-tombstone.js';
+import { pruneUnavailableSavedFusionConfig } from '../services/fusion.js';
 import {
   builtinDiscoveryEligibility,
   builtinDiscoveryMode,
@@ -1403,6 +1404,15 @@ keysRouter.post('/custom/probe', async (req: Request, res: Response) => {
 
   const apiKey = parsed.data.apiKey?.trim() || endpoint.storedKey || 'no-key';
 
+  // #621: the row a successful probe may stamp/log against is the row whose
+  // secret was actually probed. A submitted draft credential that matches no
+  // stored pool secret must not mark the stored row healthy or clear its
+  // cooldowns; one that matches a sibling pool row stamps that sibling.
+  const submittedKey = parsed.data.apiKey?.trim() || undefined;
+  const probedKeyId = submittedKey
+    ? customEndpointSecrets(getDb(), endpoint.baseUrl).find(s => s.secret === submittedKey)?.id ?? null
+    : endpoint.keyId;
+
   // Probe a model actually REGISTERED on this endpoint when there is one — the
   // sample must feed the stats of a model the router can pick, not whatever id
   // happens to lead the upstream /models list. Any key of the pool counts
@@ -1432,16 +1442,16 @@ keysRouter.post('/custom/probe', async (req: Request, res: Response) => {
     // lifetime aggregates and monthly ledger (`logRequest`, which also
     // notes budget alerts) — instead of a raw INSERT that only the stats
     // cache could see.
-    if (endpoint.keyId != null) {
-      recordRequest('custom', probe.modelId, endpoint.keyId);
-      recordTokens('custom', probe.modelId, endpoint.keyId, probe.inputTokens + probe.outputTokens);
-      logRequest('custom', probe.modelId, endpoint.keyId, 'success', probe.inputTokens, probe.outputTokens,
+    if (probedKeyId != null) {
+      recordRequest('custom', probe.modelId, probedKeyId);
+      recordTokens('custom', probe.modelId, probedKeyId, probe.inputTokens + probe.outputTokens);
+      logRequest('custom', probe.modelId, probedKeyId, 'success', probe.inputTokens, probe.outputTokens,
         probe.latencyMs, null, probe.latencyMs, probe.modelId, null, 'custom-probe');
 
       // A real completion just succeeded, which is stronger evidence than any
       // health ping — lift whatever cooldown was still holding the key back.
-      clearCooldownsForKey(endpoint.keyId);
-      markKeyHealthyFromRequest(endpoint.keyId);
+      clearCooldownsForKey(probedKeyId);
+      markKeyHealthyFromRequest(probedKeyId);
     }
 
     // Phase 1 (#874): a successful tool-call probe is positive evidence the
@@ -1990,6 +2000,9 @@ keysRouter.delete('/:id', (req: Request, res: Response) => {
     repairDefaultEmbeddingFamily();
   });
   remove();
+  // Model rows are gone: a saved explicit Fusion panel/judge must not keep
+  // naming deleted models (#638). Same prune DELETE /api/models/:id runs.
+  pruneUnavailableSavedFusionConfig();
 
   res.json({ success: true });
 });

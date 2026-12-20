@@ -72,6 +72,7 @@ import {
   isKeyScopedFailure,
 } from './error-classify.js';
 import { sanitizeProviderErrorMessage, summarizeAttemptError } from './error-redaction.js';
+import { truncateUnits } from './truncate.js';
 import { benchForTools, clearToolRejections, noteToolRejection, toolCapabilityKey } from './tool-capability.js';
 import { parseProviderReportedSize } from './provider-size-parser.js';
 import { checkKeyHealth, markKeyHealthyFromRequest } from '../services/health.js';
@@ -1007,7 +1008,7 @@ export function formatAttemptDetail(records: AttemptTraceRecord[]): string {
       `t=${r.startOffsetMs}+${r.durationMs}ms`,
     ];
     if (r.errorSummary) {
-      parts.push(`msg=${r.errorSummary.slice(0, DETAIL_SUMMARY_MAX_LENGTH).replace(/;/g, ',')}`);
+      parts.push(`msg=${truncateUnits(r.errorSummary, DETAIL_SUMMARY_MAX_LENGTH).replace(/;/g, ',')}`);
     }
     return parts.join(' ');
   });

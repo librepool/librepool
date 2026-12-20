@@ -24,6 +24,7 @@ import { normalizeMessageImages } from '../lib/image-normalize.js';
 import { repairToolArguments, toolSchemaMap } from '../lib/tool-args.js';
 import { invalidToolArgumentsError, invalidToolCallReasons, isToolArgumentValidationEnabled } from '../lib/tool-validate.js';
 import { InlineToolCallStream, rescueInlineToolCalls } from '../lib/tool-call-rescue.js';
+import { newRescuedToolCallId } from '../lib/rescue-tool-call-ids.js';
 import {
   extractApiToken,
   getRequestGroupId,
@@ -1679,8 +1680,8 @@ export async function handleResponses(req: Request, res: Response): Promise<void
             throw new Error(`unparseable inline tool-call dialect from ${route.displayName}: ${text.slice(0, 120)}`);
           }
           console.log(`[Responses] Rescued ${rescue.calls.length} inline tool call(s) from ${route.displayName}`);
-          toolCalls = rescue.calls.map((c, i) => ({
-            id: `call_rescued_${i + 1}`,
+          toolCalls = rescue.calls.map((c) => ({
+            id: newRescuedToolCallId(),
             type: 'function' as const,
             function: { name: c.name, arguments: repairToolArguments(c.arguments, toolSchemas.get(c.name)) },
           }));

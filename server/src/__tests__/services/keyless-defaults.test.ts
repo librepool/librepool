@@ -12,7 +12,7 @@ import {
 } from '../../services/keyless-defaults.js';
 
 // What the free (monthly) catalog lists today: the decision-only HAL-X / AI
-// SENSE rows and Keenable are still inside their 30-day Premium window.
+// SENSE rows and Keenable are still inside their 15-day Premium window.
 const FREE_CATALOG = {
   models: [
     { platform: 'kilo', enabled: true },

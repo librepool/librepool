@@ -5,7 +5,7 @@ import { extractApiToken, timingSafeStringEqual } from './proxy.js';
 import { runSearch, searchStatus } from '../services/search.js';
 import { buildModelListing } from '../services/model-listing.js';
 import { supportedParametersForPlatforms } from '../lib/sampling-params.js';
-import { getRoutingScores, getRoutingStrategy, setRoutingStrategy } from '../services/router.js';
+import { getRoutingScores, getRoutingStrategy, hasUsableKeyForModel, setRoutingStrategy } from '../services/router.js';
 import type { RoutingStrategy } from '../services/scoring.js';
 import { getCacheStats, clearCache } from '../services/cache.js';
 import { getCompressionStats } from '../services/compression/stats.js';
@@ -109,16 +109,16 @@ function providerHealth(): unknown {
     FROM rate_limit_cooldowns WHERE expires_at_ms > ?
     GROUP BY platform
   `).all(now) as Array<{ platform: string; n: number }>;
-  const availableModels = db.prepare(`
-    SELECT m.platform, COUNT(*) AS n
-    FROM models m
-    WHERE m.enabled = 1 AND EXISTS (
-      SELECT 1 FROM api_keys k
-      WHERE k.platform = m.platform AND k.enabled = 1
-        AND (m.key_id IS NULL OR k.id = m.key_id)
-    )
-    GROUP BY m.platform
-  `).all() as Array<{ platform: string; n: number }>;
+  // Use the router's own availability predicate (hasUsableKeyForModel: enabled
+  // key which is healthy/unknown, in model scope, on the model's custom
+  // endpoint, not cooling, inside limits/budget) so provider_health agrees with
+  // list_models and actual routing instead of counting any enabled key.
+  const enabledModels = db.prepare('SELECT id, platform FROM models WHERE enabled = 1')
+    .all() as Array<{ id: number; platform: string }>;
+  const counts = new Map<string, number>();
+  for (const m of enabledModels) {
+    if (hasUsableKeyForModel(m.id)) counts.set(m.platform, (counts.get(m.platform) ?? 0) + 1);
+  }
 
   const byPlatform = new Map<string, { keys: Record<string, number>; active_cooldowns: number; available_models: number }>();
   const entry = (p: string) => {
@@ -128,7 +128,7 @@ function providerHealth(): unknown {
   };
   for (const k of keys) entry(k.platform).keys[k.status] = k.n;
   for (const c of cooldowns) entry(c.platform).active_cooldowns = c.n;
-  for (const m of availableModels) entry(m.platform).available_models = m.n;
+  for (const [platform, n] of counts) entry(platform).available_models = n;
   // #557: report active cooldowns as rate_limited and keep status buckets disjoint.
   for (const c of getActiveCooldownKeyCounts(now)) {
     const e = entry(c.platform);
@@ -199,6 +199,10 @@ function usageSummary(args: Record<string, unknown>): unknown {
   // routes/analytics.ts.
   const since = new Date(Date.now() - USAGE_RANGES[range] * 3600_000)
     .toISOString().slice(0, 19).replace('T', ' ');
+  // request_hourly is hour-bucketed, so floor the cutoff to the hour and use
+  // the same floored instant for top_models; otherwise the two halves cover
+  // different windows and disagree except exactly on the hour (#346).
+  const flooredSince = since.slice(0, 13) + ':00:00';
   const totals = db.prepare(`
     SELECT COALESCE(SUM(total_requests), 0) AS requests,
            COALESCE(SUM(success_count), 0) AS successes,
@@ -206,13 +210,13 @@ function usageSummary(args: Record<string, unknown>): unknown {
            COALESCE(SUM(input_tokens), 0) AS input_tokens,
            COALESCE(SUM(output_tokens), 0) AS output_tokens
     FROM request_hourly WHERE hour >= ?
-  `).get(since.slice(0, 13) + ':00:00') as { requests: number; successes: number; errors: number; input_tokens: number; output_tokens: number };
+  `).get(flooredSince) as { requests: number; successes: number; errors: number; input_tokens: number; output_tokens: number };
   const topModels = db.prepare(`
     SELECT platform, model_id, COUNT(*) AS requests,
            SUM(CASE WHEN status = 'success' THEN 1 ELSE 0 END) AS successes
     FROM requests WHERE created_at >= ?
     GROUP BY platform, model_id ORDER BY requests DESC LIMIT 5
-  `).all(since) as Array<{ platform: string; model_id: string; requests: number; successes: number }>;
+  `).all(flooredSince) as Array<{ platform: string; model_id: string; requests: number; successes: number }>;
   return {
     range,
     requests: totals.requests,

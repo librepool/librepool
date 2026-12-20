@@ -4,6 +4,8 @@ import { applyDeclarativeConfig, applyDeclarativeConfigFromEnv, activateConfigur
 import { getRoutingStrategy } from '../../services/router.js';
 import { userCount, verifyCredentials } from '../../services/auth.js';
 import { SETTING_LICENSE_KEY, refreshLicenseStatus } from '../../services/catalog-sync.js';
+import { encrypt } from '../../lib/crypto.js';
+import { setCooldown, isOnCooldown, clearAllCooldowns } from '../../services/ratelimit.js';
 
 const ORIGINAL_CONFIG_JSON = process.env.FREEAPI_CONFIG_JSON;
 const ORIGINAL_CONFIG_PATH = process.env.FREEAPI_CONFIG_PATH;
@@ -227,8 +229,17 @@ describe('declarative config import', () => {
       .toThrow(/invalid declarative config/);
     // An unknown platform is no longer fatal (#2271): a provider can leave the
     // catalog in a later release, so it is skipped with a warning instead.
-    process.env.FREEAPI_CONFIG_JSON = '{ not json';
-    expect(() => applyDeclarativeConfigFromEnv()).toThrow();
+    // Malformed JSON is likewise skipped with a warning naming its source
+    // (#249) rather than bricking boot.
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      process.env.FREEAPI_CONFIG_JSON = '{ not json';
+      const result = applyDeclarativeConfigFromEnv();
+      expect(result.applied).toBe(false);
+      expect(result.warnings[0]).toContain('FREEAPI_CONFIG_JSON');
+    } finally {
+      warn.mockRestore();
+    }
   });
 });
 
@@ -237,6 +248,63 @@ describe('declarative config import', () => {
 // ambiguous for platform 'custom'. Patching whichever row SQLite returned first
 // would silently edit the wrong relay, so the entry has to say which endpoint
 // it means.
+// #624: rotating a credential through declarative config must clear the old
+// credential's verification trail and cooldowns; re-applying the same secret
+// must keep them.
+describe('declarative config credential rotation (#624)', () => {
+  beforeAll(() => {
+    process.env.ENCRYPTION_KEY = '0'.repeat(64);
+    initDb(':memory:');
+  });
+
+  beforeEach(() => {
+    getDb().prepare('DELETE FROM api_keys').run();
+    clearAllCooldowns();
+  });
+
+  function seedKey(platform: string, label: string, secret: string, baseUrl: string | null = null): number {
+    const { encrypted, iv, authTag } = encrypt(secret);
+    const id = Number(getDb().prepare(`
+      INSERT INTO api_keys (platform, label, encrypted_key, iv, auth_tag, status, enabled, base_url,
+        last_checked_at, last_health_error, last_healthy_at, verification_basis)
+      VALUES (?, ?, ?, ?, ?, 'healthy', 1, ?, '2026-01-01 00:00:00', 'old error', '2026-01-01 00:00:00', 'inference_verified')
+    `).run(platform, label, encrypted, iv, authTag, baseUrl).lastInsertRowid);
+    setCooldown(platform, 'some-model', id, 60_000);
+    return id;
+  }
+
+  const trail = (id: number) => getDb().prepare(`
+    SELECT last_checked_at, last_health_error, last_healthy_at, verification_basis
+    FROM api_keys WHERE id = ?
+  `).get(id) as Record<string, unknown>;
+  const cooldownRows = (id: number) =>
+    (getDb().prepare('SELECT COUNT(*) AS n FROM rate_limit_cooldowns WHERE key_id = ?').get(id) as { n: number }).n;
+
+  it('clears the trail and cooldowns when a groq key rotates', () => {
+    const id = seedKey('groq', 'env', 'old-secret');
+    applyDeclarativeConfig({ keys: [{ platform: 'groq', label: 'env', key: 'new-secret' }] });
+    expect(trail(id)).toEqual({ last_checked_at: null, last_health_error: null, last_healthy_at: null, verification_basis: null });
+    expect(cooldownRows(id)).toBe(0);
+    expect(isOnCooldown('groq', 'some-model', id)).toBe(false);
+  });
+
+  it('preserves the trail and cooldowns when the same secret is re-applied', () => {
+    const id = seedKey('groq', 'env', 'same-secret');
+    applyDeclarativeConfig({ keys: [{ platform: 'groq', label: 'env', key: 'same-secret' }] });
+    expect(trail(id).last_healthy_at).toBe('2026-01-01 00:00:00');
+    expect(trail(id).verification_basis).toBe('inference_verified');
+    expect(cooldownRows(id)).toBe(1);
+  });
+
+  it('clears the trail when a custom endpoint credential rotates', () => {
+    const id = seedKey('custom', 'Local', 'old-custom', 'http://127.0.0.1:9123/v1');
+    applyDeclarativeConfig({ keys: [{ platform: 'custom', label: 'Local', baseUrl: 'http://127.0.0.1:9123/v1', key: 'new-custom' }] });
+    expect(trail(id)).toEqual({ last_checked_at: null, last_health_error: null, last_healthy_at: null, verification_basis: null });
+    expect(cooldownRows(id)).toBe(0);
+    expect(isOnCooldown('custom', 'some-model', id)).toBe(false);
+  });
+});
+
 describe('declarative config with two relays serving one model id', () => {
   const RELAY_A = 'http://127.0.0.1:9301/v1';
   const RELAY_B = 'http://127.0.0.1:9302/v1';
@@ -305,6 +373,20 @@ describe('declarative config with two relays serving one model id', () => {
     expect(result.warnings).toEqual([expect.stringMatching(/no custom endpoint/i)]);
     expect(rowOn(RELAY_A).display_name).toBe('shared-model');
     expect(rowOn(RELAY_B).display_name).toBe('shared-model');
+  });
+
+  it('skips a custom models entry that names no existing custom model (#331)', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const before = (getDb().prepare("SELECT COUNT(*) AS n FROM models WHERE platform = 'custom' AND model_id = 'orphan-custom-decl'").get() as { n: number }).n;
+    const result = applyDeclarativeConfig({
+      models: [{ platform: 'custom', modelId: 'orphan-custom-decl' }],
+    });
+    warn.mockRestore();
+    expect(before).toBe(0);
+    expect(result.models).toBe(0);
+    expect(result.warnings).toEqual([expect.stringMatching(/^models\[0\].*customProviders.*entry skipped$/)]);
+    const after = (getDb().prepare("SELECT COUNT(*) AS n FROM models WHERE platform = 'custom' AND model_id = 'orphan-custom-decl'").get() as { n: number }).n;
+    expect(after).toBe(0);
   });
 
   it('applies a fallback entry to the named endpoint only', () => {

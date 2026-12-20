@@ -57,7 +57,7 @@ const modelUpdateSchema = z.object({
   rpdLimit: z.number().int().positive().nullable().optional(),
   tpmLimit: z.number().int().positive().nullable().optional(),
   tpdLimit: z.number().int().positive().nullable().optional(),
-  monthlyTokenBudget: z.string().max(80).optional(),
+  monthlyTokenBudget: budgetInputSchema.optional(),
   contextWindow: z.number().int().positive().nullable().optional(),
   enabled: z.boolean().optional(),
   supportsVision: z.boolean().optional(),

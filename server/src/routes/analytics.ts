@@ -410,7 +410,7 @@ analyticsRouter.get('/by-platform', (req: Request, res: Response) => {
       AVG(r.latency_ms) as avg_latency_ms,
       AVG(r.ttfb_ms) as avg_ttfb_ms,
       SUM(CASE WHEN r.status = 'error' THEN 1 ELSE 0 END) as error_count,
-      AVG(CASE WHEN r.output_tokens > 0 AND r.latency_ms > 0
+      AVG(CASE WHEN r.status = 'success' AND r.output_tokens > 0 AND r.latency_ms > 0
         THEN r.output_tokens / (r.latency_ms / 1000.0) ELSE NULL END) as avg_tokens_per_second,
       SUM(r.input_tokens) as total_input_tokens,
       SUM(r.output_tokens) as total_output_tokens
@@ -562,6 +562,10 @@ analyticsRouter.get('/timeline', (req: Request, res: Response) => {
   // Read from request_hourly (hour-bucketed) for both 'hour' and 'day'
   // intervals. Day buckets are rolled up via strftime on the hour column,
   // which keeps the timeline accurate past the raw-row prune window.
+  // Hour keys are truncated to the hour, so floor the cutoff like
+  // readAggregateSince does; otherwise the bucket containing `since` sorts
+  // before the unfloored cutoff and is dropped even though /summary counts it.
+  const aggregateSince = since.slice(0, 13) + ':00:00';
   const rows = db.prepare(`
     SELECT
       strftime(?, hour, ?) as timestamp,
@@ -574,7 +578,7 @@ analyticsRouter.get('/timeline', (req: Request, res: Response) => {
     WHERE hour >= ?
     GROUP BY timestamp
     ORDER BY timestamp ASC
-  `).all(dateFormat, tzModifier, since) as any[];
+  `).all(dateFormat, tzModifier, aggregateSince) as any[];
 
   res.json(rows.map(r => ({
     timestamp: r.timestamp,

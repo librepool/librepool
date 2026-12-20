@@ -2,7 +2,7 @@
 
 # LibrePool
 
-**One OpenAI-compatible endpoint for free AI model tiers. 108 models from 15 providers ready out of the box, with support for 129 providers.**
+**One OpenAI-compatible endpoint for free AI model tiers. 108 models from 15 providers ready out of the box, with support for 130 providers.**
 
 Aggregate free tiers from dozens of providers, plus custom OpenAI-compatible chat, embedding, image, and audio endpoints, behind a single `/v1` API. Keys are stored encrypted. A router picks the best available model for each request, falls over to the next provider when one is rate-limited, and tracks per-key usage so you stay under every free-tier cap.
 
@@ -49,7 +49,7 @@ Aggregate free tiers from dozens of providers, plus custom OpenAI-compatible cha
 
 Many AI providers offer a free tier. Each one is small on its own; together they are useful, but every provider has its own SDK, limits and failures. LibrePool puts them behind one OpenAI-compatible endpoint that runs on your machine.
 
-A fresh install includes 108 models from 15 providers and has adapters for 129. More models arrive through a signed catalog feed at api.librepool.com, which the router verifies against a pinned key and syncs twice a day.
+A fresh install includes 108 models from 15 providers and has adapters for 130. More models arrive through a signed catalog feed at api.librepool.com, which the router verifies against a pinned key and syncs twice a day.
 
 LibrePool is a fork of [FreeLLMAPI](https://github.com/tashfeenahmed/freellmapi) by Tashfeen Ahmed.
 

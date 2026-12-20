@@ -6,6 +6,11 @@ import type { Db } from '../db/types.js';
 import { encryptionKeyFingerprint } from '../lib/crypto.js';
 import { restrictDirToOwner, restrictToOwner } from '../lib/file-permissions.js';
 import type { Scheduler } from '../lib/scheduler.js';
+import { restoreProxySettings, flushProxyCache } from '../lib/proxy.js';
+import { clearCache, loadCacheFromDb } from './cache.js';
+import { invalidateModelEgressCache } from './model-egress.js';
+import { clearAllKeyHealthState } from './health.js';
+import { resetCooldownMemory } from './ratelimit.js';
 
 const SCHEDULE_SETTING = 'backup_schedule';
 const LAST_RUN_SETTING = 'backup_last_run_day';
@@ -21,11 +26,17 @@ const LAST_RUN_SETTING = 'backup_last_run_day';
 const DEFAULT_AUTO_DUMP_RETENTION = 10;
 export const AUTO_DUMP_SOURCES: ReadonlySet<string> = new Set(['scheduled', 'pre-update']);
 
+// #340: upper bound so a typo'd value cannot keep auto dumps forever. 0 still
+// disables the prune.
+const MAX_AUTO_DUMP_RETENTION = 10_000;
+
 export function getAutoDumpRetention(): number {
   const raw = process.env.AUTO_BACKUP_DUMP_RETENTION;
   if (raw === undefined || raw.trim() === '') return DEFAULT_AUTO_DUMP_RETENTION;
   const parsed = Number(raw);
-  if (!Number.isInteger(parsed) || parsed < 0) return DEFAULT_AUTO_DUMP_RETENTION;
+  if (!Number.isInteger(parsed) || parsed < 0 || parsed > MAX_AUTO_DUMP_RETENTION) {
+    return DEFAULT_AUTO_DUMP_RETENTION;
+  }
   return parsed;
 }
 
@@ -590,7 +601,40 @@ export function restoreBackup(db: Db, id: number): RestoreResult {
     }
   }
 
+  // better-sqlite3 commits the transaction synchronously when the wrapper
+  // returns, and a failed commit throws into the catch above. So this line is
+  // only reached after a successful commit; a rolled-back restore never
+  // re-applies in-memory state.
+  reapplyRestoredServerState();
+
   return { backup: toMeta(row), snapshot };
+}
+
+/**
+ * Re-apply the in-memory state the restored dump replaced (#628). Boot
+ * hydrates the proxy config, the response-cache LRU and the per-model egress
+ * map once, and health/cooldown books are keyed by api_keys.id — a restore
+ * rewrites all of those tables without touching the process state, so the
+ * running server kept serving its pre-restore values until a restart.
+ */
+function reapplyRestoredServerState(): void {
+  // Proxy settings: the dump's settings.proxy_* rows win over whatever the
+  // process had hydrated at boot; flushProxyCache swaps the dispatcher pool.
+  restoreProxySettings();
+  flushProxyCache();
+  // Response cache: the restored table is authoritative. Drop the LRU the
+  // process accumulated since the backup, then hydrate from the restored rows.
+  clearCache();
+  loadCacheFromDb();
+  // Per-model egress routes come from model_egress, memoized per DB handle.
+  invalidateModelEgressCache(getDb());
+  // Health/cooldown books are keyed by api_keys.id; a restore can keep the ids
+  // while replacing the rows, so stale streaks would auto-disable a fresh key
+  // after fewer than 3 post-restore failures. Cooldown memory must go too: a
+  // persisted read wins only while the DB row exists, and a row the restore
+  // deleted left an in-memory expiry blocking the route.
+  clearAllKeyHealthState();
+  resetCooldownMemory();
 }
 
 function readForeignKeysPragma(db: Db): boolean {

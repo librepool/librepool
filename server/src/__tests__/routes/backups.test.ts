@@ -7,6 +7,10 @@ import { createApp } from '../../app.js';
 import { initDb, getDb } from '../../db/index.js';
 import { mintDashboardToken, isGatedApiPath } from '../helpers/auth.js';
 import { createBackup, restoreBackup } from '../../services/backups.js';
+import { applyProxyUrl, getProxyUrl } from '../../lib/proxy.js';
+import { clearCache, getCachedResponse, storeCachedResponse } from '../../services/cache.js';
+import { clearAllCooldowns, isOnCooldown, setCooldown } from '../../services/ratelimit.js';
+import { setSetting } from '../../db/index.js';
 
 let dashToken = '';
 let dataDir = '';
@@ -274,6 +278,63 @@ describe('Backups API', () => {
     expect(usage()).toEqual({ tokens: 15 });
     restoreBackup(db, createBackup(db, { tables: ['requests'] }).id);
     expect(usage()).toEqual({ tokens: 15 });
+  });
+
+  // #628: boot hydrates the proxy config, the response-cache LRU, the
+  // per-model egress map and the health/cooldown books once; a restore
+  // rewrites those tables and must re-apply the process state, not leave the
+  // running server serving its pre-restore values until a restart.
+  it('re-applies proxy settings and reloads the response cache after a restore', () => {
+    const db = getDb();
+    const savedProxy = getProxyUrl();
+    try {
+      // The backup carries the proxy the operator had configured…
+      setSetting('proxy_url', 'http://backup-proxy:3128');
+      applyProxyUrl('http://backup-proxy:3128');
+      const created = createBackup(db);
+
+      // …then the operator changes it AFTER the backup (DB + process state).
+      setSetting('proxy_url', 'http://post-backup-proxy:3128');
+      applyProxyUrl('http://post-backup-proxy:3128');
+
+      // A response cached after the backup lives in memory but not in the dump.
+      clearCache();
+      storeCachedResponse('restore-test-key', {
+        body: { id: 'post-backup', choices: [] },
+        platform: 'groq', modelId: 'm', keyId: null, promptTokens: 1, completionTokens: 1,
+      });
+
+      restoreBackup(db, created.id);
+
+      // The restored proxy URL wins in the process, not the post-backup one.
+      expect(getProxyUrl()).toBe('http://backup-proxy:3128');
+      // The post-backup cache entry is gone (the restored table has no row).
+      expect(getCachedResponse('restore-test-key')).toBeNull();
+    } finally {
+      applyProxyUrl(savedProxy);
+      setSetting('proxy_url', savedProxy);
+      clearCache();
+    }
+  });
+
+  it('drops stale in-memory cooldowns that the restore removed (#628)', () => {
+    const db = getDb();
+    db.prepare(`INSERT INTO api_keys (platform, label, encrypted_key, iv, auth_tag, status, enabled)
+      VALUES ('groq', 'restore-cooldown', 'x', 'x', 'x', 'healthy', 1)`).run();
+    const keyId = Number(db.prepare("SELECT id FROM api_keys WHERE label = 'restore-cooldown'").get() as { id: number }).id;
+    try {
+      // The backup is taken while the route is healthy (no cooldown row).
+      const created = createBackup(db);
+      // A 429 after the backup benches the key in memory AND in the DB.
+      setCooldown('groq', 'restore-cool-model', keyId, 60_000);
+      expect(isOnCooldown('groq', 'restore-cool-model', keyId)).toBe(true);
+      // Restoring rewrites rate_limit_cooldowns from the dump (no row), but
+      // without a memory reset the stale in-memory expiry kept blocking.
+      restoreBackup(db, created.id);
+      expect(isOnCooldown('groq', 'restore-cool-model', keyId)).toBe(false);
+    } finally {
+      clearAllCooldowns();
+    }
   });
 
   it('rejects a backup path outside the database directory', async () => {

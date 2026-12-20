@@ -8,6 +8,8 @@ import {
   loadStripeConfig,
   mapSubscriptionStatus,
   PORTAL_NO_CUSTOMER,
+  stripeIsConfigured,
+  stripeWebhookConfigured,
   type StripeClient,
   type StripeConfig,
   type StripeEventLike,
@@ -591,8 +593,34 @@ test('handleStripeWebhook customer.subscription.updated: a legacy top-level curr
   assert.equal(store.findByStripeSubscriptionId('sub_test_1')!.expiresAt, '2031-01-01T00:00:00.000Z');
 });
 
-test('handleStripeWebhook with the REAL Stripe client verifies a genuinely signed payload (no network)', async () => {
-  // The fake client above proves the handler logic; this proves the real
+// #577: the webhook needs only the secret key and signing secret — a
+// webhook-only deployment (PRICE_ID unset, checkout hosted elsewhere) must
+// process events instead of 501 stripe_not_configured.
+test('handleStripeWebhook processes events without STRIPE_PRICE_ID (#577)', async () => {
+  const store = new FakeStore();
+  store.issue({ stripeCustomerId: 'cus_test_1', stripeSubscriptionId: 'sub_test_1' });
+  const fake = makeFakeStripe({
+    event: subscriptionEvent('customer.subscription.deleted', {
+      id: 'sub_test_1', customer: 'cus_test_1', status: 'canceled',
+      cancel_at_period_end: false, items: { data: [{ current_period_end: 1893456000 }] },
+    }),
+  });
+  const webhookOnly: StripeConfig = { ...testConfig(), priceId: null };
+  assert.equal(stripeIsConfigured(webhookOnly), false, 'checkout config stays unconfigured');
+  assert.equal(stripeWebhookConfigured(webhookOnly), true);
+  const result = await handleStripeWebhook(Buffer.from('{}'), 'sig_valid', store.asLicenseStore(), webhookOnly, { client: fake.client });
+  assert.equal(result.status, 200);
+  assert.equal(result.body.updated, true);
+  assert.equal(store.findByStripeSubscriptionId('sub_test_1')?.status, 'canceled');
+
+  // Missing either webhook requirement still 501s.
+  const noKey: StripeConfig = { ...testConfig(), secretKey: null };
+  const missing = await handleStripeWebhook(Buffer.from('{}'), 'sig_valid', store.asLicenseStore(), noKey, { client: fake.client });
+  assert.equal(missing.status, 501);
+  assert.equal(missing.body.error, 'stripe_not_configured');
+});
+
+test('handleStripeWebhook with the REAL Stripe client verifies a genuinely signed payload (no network)', async () => {  // The fake client above proves the handler logic; this proves the real
   // SDK wiring: generateTestHeaderString signs the payload exactly the
   // way Stripe does, and constructEvent verifies it. The event type is
   // invoice.payment_failed, which needs no further Stripe API calls, so

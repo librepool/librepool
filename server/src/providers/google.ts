@@ -9,6 +9,7 @@ import type {
 } from '@librepool/shared/types.js';
 import { BaseProvider, providerHttpError, type CompletionOptions, type KeyValidationResult } from './base.js';
 import { contentToString } from '../lib/content.js';
+import { truncateUnits } from '../lib/truncate.js';
 import { proxyFetch } from '../lib/proxy.js';
 import { assessProviderUrl } from '../lib/url-guard.js';
 import { recordQuotaObservationsFromResponse, type QuotaObservationContext } from '../services/provider-quota.js';
@@ -19,6 +20,7 @@ import { fitGeminiThinkingBudget } from '../lib/gemini-thinking.js';
 
 export { sanitizeForGemini } from '../lib/gemini-wire.js';
 
+const MAX_SSE_LINE_CHARS = 2_000_000;
 const API_BASE = 'https://generativelanguage.googleapis.com/v1beta';
 
 /**
@@ -821,8 +823,12 @@ export class GoogleProvider extends BaseProvider {
         buffer += decoder.decode(value, { stream: true });
         const lines = buffer.split('\n');
         buffer = lines.pop() ?? '';
+        // Cap retained tail and each line so a newline-less stream cannot grow
+        // the heap unboundedly (same 2M-char contract as the Puter adapter).
+        if (buffer.length > MAX_SSE_LINE_CHARS) throw new Error('Oversized Google stream frame');
 
         for (const line of lines) {
+          if (line.length > MAX_SSE_LINE_CHARS) throw new Error('Oversized Google stream frame');
           const trimmed = line.trim();
           // `data:` with or without the space, same as BaseProvider (#1087).
           if (!trimmed || !trimmed.startsWith('data:')) continue;
@@ -990,7 +996,7 @@ export class GoogleProvider extends BaseProvider {
     }
 
     console.warn(
-      `[Google] validateKey: inconclusive HTTP ${res.status} (${gStatus ?? 'UNKNOWN'}${reason ? `/${reason}` : ''}): ${message.slice(0, 200)} ` +
+      `[Google] validateKey: inconclusive HTTP ${res.status} (${gStatus ?? 'UNKNOWN'}${reason ? `/${reason}` : ''}): ${truncateUnits(message, 200)} ` +
       `— treating as 'error', not auto-disabling (the key may be valid but blocked by region/permission/restriction on this host).`,
     );
     throw new Error(

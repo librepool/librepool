@@ -1,4 +1,10 @@
 import { getDb } from './server.mjs';
+import {
+  todayStatsFromDb,
+  lastModelFromDb,
+  hourlyRequestsFromDb,
+  successRateTodayFromDb,
+} from './stats-query.js';
 
 export interface TodayStats {
   requests: number;
@@ -7,22 +13,14 @@ export interface TodayStats {
 }
 
 // Direct SQL on the server bundle's own connection — no HTTP, no auth, no
-// second better-sqlite3 handle (avoids WAL writer contention). `created_at`
-// is stored as UTC text; compare in localtime so "today" matches the menu
-// bar's wall clock.
+// second better-sqlite3 handle (avoids WAL writer contention). The query
+// functions live in stats-query.ts so they can be tested in isolation (#318).
+// todayStats deliberately keeps counting every row (including canceled) in its
+// headline count, matching the server analytics totalRequests definition.
 export function todayStats(): TodayStats {
   try {
     const db = getDb();
-    const row = db.prepare(`
-      SELECT COUNT(*) AS requests,
-             COALESCE(SUM(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)), 0) AS tokens
-      FROM requests
-      WHERE datetime(created_at, 'localtime') >= datetime('now', 'localtime', 'start of day')
-    `).get() as { requests: number; tokens: number };
-    const last = db.prepare(
-      'SELECT model_id FROM requests ORDER BY id DESC LIMIT 1',
-    ).get() as { model_id?: string } | undefined;
-    return { requests: row.requests, tokens: row.tokens, lastModel: last?.model_id ?? '—' };
+    return { ...todayStatsFromDb(db), lastModel: lastModelFromDb(db) };
   } catch {
     return { requests: 0, tokens: 0, lastModel: '—' };
   }
@@ -33,34 +31,17 @@ export { formatTokens } from './stats-format.js';
 // 24 hourly buckets, oldest → newest, for the popover chart. created_at is
 // UTC "YYYY-MM-DD HH:MM:SS" text — parse with an explicit Z.
 export function hourlyRequests(): number[] {
-  const buckets = new Array<number>(24).fill(0);
   try {
-    const rows = getDb().prepare(
-      "SELECT created_at FROM requests WHERE created_at >= datetime('now', '-24 hours')",
-    ).all() as { created_at: string }[];
-    const now = Date.now();
-    for (const r of rows) {
-      const t = Date.parse(r.created_at.replace(' ', 'T') + 'Z');
-      if (Number.isNaN(t)) continue;
-      const hoursAgo = Math.floor((now - t) / 3_600_000);
-      if (hoursAgo >= 0 && hoursAgo < 24) buckets[23 - hoursAgo]++;
-    }
+    return hourlyRequestsFromDb(getDb());
   } catch {
     // fresh DB / no requests table content — all zeros is fine
+    return new Array<number>(24).fill(0);
   }
-  return buckets;
 }
 
 export function successRateToday(): number | null {
   try {
-    const row = getDb().prepare(`
-      SELECT COUNT(*) AS total,
-             SUM(CASE WHEN status = 'success' THEN 1 ELSE 0 END) AS ok
-      FROM requests
-      WHERE datetime(created_at, 'localtime') >= datetime('now', 'localtime', 'start of day')
-    `).get() as { total: number; ok: number };
-    if (!row.total) return null;
-    return Math.round((row.ok / row.total) * 100);
+    return successRateTodayFromDb(getDb());
   } catch {
     return null;
   }

@@ -34,10 +34,11 @@ export const MAX_TEXT_BYTES = 512_000
 export const MAX_ATTACHMENTS = 5
 
 export const IMAGE_MIME_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif']
+export const IMAGE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp', 'gif']
 export const TEXT_EXTENSIONS = ['txt', 'md', 'markdown', 'csv', 'tsv', 'json', 'log']
 
 /** `accept` for the file input — mirrors what classifyFile() lets through. */
-export const ACCEPT_ATTRIBUTE = [...IMAGE_MIME_TYPES, ...TEXT_EXTENSIONS.map(e => `.${e}`)].join(',')
+export const ACCEPT_ATTRIBUTE = [...IMAGE_MIME_TYPES, ...IMAGE_EXTENSIONS.map(e => `.${e}`), ...TEXT_EXTENSIONS.map(e => `.${e}`)].join(',')
 
 export type AttachmentKind = 'image' | 'text'
 
@@ -63,12 +64,14 @@ export function fileExtension(name: string): string {
 
 // Type sniffing is extension-first because browsers report inconsistent MIME
 // types for text-like files (empty string for .md, application/vnd.ms-excel for
-// .csv on Windows). Anything we don't recognize is rejected loudly rather than
-// guessed at.
+// .csv on Windows) — and for images too (empty or application/octet-stream for
+// drag/drop from some Linux/Windows sources and clipboard paths). Anything we
+// don't recognize is rejected loudly rather than guessed at.
 export function classifyFile(file: { name: string; type?: string }): AttachmentKind | null {
   const type = (file.type ?? '').toLowerCase()
   if (IMAGE_MIME_TYPES.includes(type)) return 'image'
   const ext = fileExtension(file.name)
+  if (IMAGE_EXTENSIONS.includes(ext)) return 'image'
   if (TEXT_EXTENSIONS.includes(ext)) return 'text'
   if (!type && ext === '') return null
   if (type.startsWith('text/')) return 'text'

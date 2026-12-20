@@ -87,7 +87,11 @@ export function normalizeUrl(url: string): string {
   // produce nonsense. An empty host is the tell.
   if (!parsed.host) return lexical();
   const prefix = parsed.pathname.replace(/\/+$/, '').replace(/\/v1$/i, '');
-  return `${parsed.protocol.toLowerCase()}//${parsed.host.toLowerCase()}${prefix}`;
+  const protocol = parsed.protocol.toLowerCase();
+  const defaultPort = (protocol === 'http:' && parsed.port === '80')
+    || (protocol === 'https:' && parsed.port === '443');
+  const port = parsed.port && !defaultPort ? `:${parsed.port}` : '';
+  return `${protocol}//${parsed.hostname.toLowerCase()}${port}${prefix}`;
 }
 
 export function sameGateway(a: string | undefined, b: string | undefined): boolean {

@@ -351,9 +351,10 @@ describe('embeddings service', () => {
 
     it('splits cloudflare account_id:token keys', async () => {
       addKey('cloudflare', 'acct-123:cf-token-xyz');
-      const fetchMock = mockFetch(async () => okEmbeddingResponse(1024));
+      const fetchMock = mockFetch(async () => okEmbeddingResponse(768));
 
       const result = await runEmbeddings('embeddinggemma-300m', ['hello']);
+      expect(result.dimensions).toBe(768);
       expect(result.platform).toBe('cloudflare');
       expect(String(fetchMock.mock.calls[0][0])).toContain('/accounts/acct-123/ai/v1/embeddings');
       const headers = (fetchMock.mock.calls[0][1] as RequestInit).headers as Record<string, string>;
@@ -378,11 +379,11 @@ describe('embeddings service', () => {
     it('normalizes hugging face feature-extraction output', async () => {
       // bge-m3: cloudflare first (no key) → falls through to huggingface
       addKey('huggingface');
-      const fetchMock = mockFetch(async () => new Response(JSON.stringify([[0.1, 0.2, 0.3]]), { status: 200 }));
+      const fetchMock = mockFetch(async () => new Response(JSON.stringify([Array(1024).fill(0.1)]), { status: 200 }));
 
       const result = await runEmbeddings('bge-m3', ['hello']);
       expect(result.platform).toBe('huggingface');
-      expect(result.dimensions).toBe(3);
+      expect(result.dimensions).toBe(1024);
       expect(String(fetchMock.mock.calls[0][0])).toContain('feature-extraction');
     });
 
@@ -459,6 +460,45 @@ describe('embeddings service', () => {
       expect(body.model).toBe('local-embed-v1');
       const log = getDb().prepare("SELECT key_id FROM requests WHERE request_type = 'embedding' ORDER BY id DESC LIMIT 1").get() as { key_id: number };
       expect(log.key_id).toBe(keyId);
+    });
+
+    it('rejects a custom endpoint vector with the wrong width and logs no success (#328)', async () => {
+      const keyId = addCustomKey('http://127.0.0.1:8183/v1', 'custom-embed-key');
+      getDb().prepare(`
+        INSERT INTO embedding_models
+          (family, platform, model_id, display_name, dimensions, max_input_tokens, priority, enabled, quota_label, key_id)
+        VALUES ('width-embed', 'custom', 'width-embed-v1', 'Width Embed', 3, NULL, 1, 1, '', ?)
+      `).run(keyId);
+      mockFetch(async () => okEmbeddingResponse(2));
+
+      const error = await runEmbeddings('width-embed', ['hello']).catch(e => e);
+      expect(error).toMatchObject({ status: 502 });
+      expect(error.message).toContain('upstream returned malformed embeddings');
+      const successes = getDb().prepare(
+        "SELECT COUNT(*) AS n FROM requests WHERE request_type = 'embedding' AND status = 'success'",
+      ).get() as { n: number };
+      expect(successes.n).toBe(0);
+    });
+
+    it('rejects a custom endpoint vector containing non-numeric values and logs no success (#328)', async () => {
+      const keyId = addCustomKey('http://127.0.0.1:8184/v1', 'custom-embed-key');
+      getDb().prepare(`
+        INSERT INTO embedding_models
+          (family, platform, model_id, display_name, dimensions, max_input_tokens, priority, enabled, quota_label, key_id)
+        VALUES ('nan-embed', 'custom', 'nan-embed-v1', 'NaN Embed', 3, NULL, 1, 1, '', ?)
+      `).run(keyId);
+      mockFetch(async () => new Response(JSON.stringify({
+        data: [{ index: 0, embedding: [0.1, 'not-a-number', 0.2] }],
+        usage: { prompt_tokens: 3 },
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+
+      const error = await runEmbeddings('nan-embed', ['hello']).catch(e => e);
+      expect(error).toMatchObject({ status: 502 });
+      expect(error.message).toContain('upstream returned malformed embeddings');
+      const successes = getDb().prepare(
+        "SELECT COUNT(*) AS n FROM requests WHERE request_type = 'embedding' AND status = 'success'",
+      ).get() as { n: number };
+      expect(successes.n).toBe(0);
     });
 
     it('sends no Authorization header to a custom endpoint holding the no-key sentinel (#1331)', async () => {

@@ -33,7 +33,7 @@ const BASE = import.meta.env.BASE_URL.replace(/\/$/, '');
 const isDesktopApp = typeof window !== 'undefined'
   && (window as Window & { __LIBREPOOL_DESKTOP__?: boolean }).__LIBREPOOL_DESKTOP__ === true
 
-async function downloadExport(format: ExportFormat, healthyOnly: boolean, password: string) {
+export async function downloadExport(format: ExportFormat, healthyOnly: boolean, password: string) {
   const token = getToken()
   const params = new URLSearchParams({ format })
   if (healthyOnly) params.set('healthy', 'true')
@@ -55,7 +55,8 @@ async function downloadExport(format: ExportFormat, healthyOnly: boolean, passwo
   a.href = url
   a.download = `librepool-keys.${ext}`
   a.click()
-  URL.revokeObjectURL(url)
+  // Defer revocation so lazily-resolving browsers don't cancel the download.
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
 export function ExportKeysDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {

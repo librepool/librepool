@@ -80,6 +80,17 @@ describe('Ollama emulation', () => {
     expect(shown.body.modified_at).toBeTruthy();
   });
 
+  // #631: #583 moved JSON parsing into per-router mounts and dropped the
+  // catch-all parser, leaving /api/show without one — every probe answered
+  // 400 "model is required", including the advertised `auto` model.
+  it('answers POST /api/show for auto:latest with model details', async () => {
+    setSetting('ollama_emulation', 'open-loopback');
+    const shown = await request(app, 'POST', '/api/show', { model: 'auto:latest' });
+    expect(shown.status).toBe(200);
+    expect(shown.body.modified_at).toBeTruthy();
+    expect(shown.body.parameters).toMatch(/^num_ctx \d+$/);
+  });
+
   it('answers load/unload probes without calling any provider', async () => {
     setSetting('ollama_emulation', 'open-loopback');
     const fetchSpy = vi.spyOn(global, 'fetch');
