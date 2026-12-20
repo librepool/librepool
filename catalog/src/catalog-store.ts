@@ -91,7 +91,7 @@ export interface SignedCatalogPayload {
 
 export class CatalogStore {
   private seed: SeedCatalog;
-  private liveCache: CachedCatalogEntry | null = null;
+  private liveCache: (CachedCatalogEntry & { version: string }) | null = null;
   private monthlyCache: (CachedCatalogEntry & { builtAtMs: number; version: string }) | null = null;
   private readonly seedPath: string | null;
   private seedFingerprint: string | null = null;
@@ -179,9 +179,10 @@ export class CatalogStore {
    *  the cached document, which is safe because routers key on version. */
   liveDocument(nowMs: number = Date.now()): Catalog {
     this.maybeReloadSeed();
-    if (!this.liveCache) {
+    const version = this.seed.version;
+    if (!this.liveCache || this.liveCache.version !== version) {
       const internal = this.buildInternalLive(nowMs);
-      this.liveCache = { doc: buildLiveDocument(internal, internal.models, nowMs) };
+      this.liveCache = { version, doc: buildLiveDocument(internal, internal.models, nowMs) };
     }
     return this.liveCache.doc;
   }
@@ -215,16 +216,16 @@ export class CatalogStore {
   /** Cached live payload: serialized bytes and Ed25519 signature (#693). */
   signedLivePayload(privateKey: crypto.KeyObject, nowMs: number = Date.now()): SignedCatalogPayload {
     const doc = this.liveDocument(nowMs);
-    if (!this.liveCache || this.liveCache.doc !== doc) this.liveCache = { doc };
-    return this.signedPayload(this.liveCache, privateKey);
+    const entry = this.liveCache && this.liveCache.doc === doc ? this.liveCache : { doc };
+    return this.signedPayload(entry, privateKey);
   }
 
   /** Cached monthly payload: serialized bytes and Ed25519 signature (#693). */
   signedMonthlyPayload(privateKey: crypto.KeyObject, nowMs: number = Date.now()): SignedCatalogPayload {
     const doc = this.monthlyDocument(nowMs);
-    if (!this.monthlyCache || this.monthlyCache.doc !== doc) {
-      this.monthlyCache = { builtAtMs: nowMs, version: doc.version, doc };
-    }
-    return this.signedPayload(this.monthlyCache, privateKey);
+    const entry = this.monthlyCache && this.monthlyCache.doc === doc
+      ? this.monthlyCache
+      : { builtAtMs: nowMs, version: doc.version, doc };
+    return this.signedPayload(entry, privateKey);
   }
 }

@@ -181,3 +181,14 @@ test('?since fast path observes a seed-file reload and answers 200 with the new 
   assert.equal(nowCurrent.status, 304);
 });
 
+
+test('CatalogStore rebuilds the live cache when the seed version changes in place (#693)', () => {
+  const seed = seedOf('2026.11.06', 'before');
+  const store = new CatalogStore(seed);
+  const first = store.liveDocument(NOW);
+  assert.equal(store.liveDocument(NOW), first);
+  seed.version = '2026.11.07';
+  const rebuilt = store.liveDocument(NOW);
+  assert.notEqual(rebuilt, first, 'a version change invalidates the cached live document');
+  assert.equal(rebuilt.version, '2026.11.07');
+});
