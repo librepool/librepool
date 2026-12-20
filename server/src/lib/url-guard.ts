@@ -138,6 +138,16 @@ export function classifyIp(ip: string): AddressClass {
 }
 
 /**
+ * Canonical hostname comparison form: lowercase, trailing FQDN dot stripped
+ * (`api.moonshot.ai.` resolves to the same host as `api.moonshot.ai` and
+ * `URL.hostname` preserves it), IPv6 brackets stripped. Host gates compare
+ * against this instead of the raw `url.hostname` (#635).
+ */
+export function normalizeHostname(hostname: string): string {
+  return hostname.replace(/^\[|\]$/g, '').replace(/\.$/, '').toLowerCase();
+}
+
+/**
  * Hostname half of {@link isLoopbackOrPrivateUrl}: true when a bare hostname
  * names THIS machine or the LAN. Callers that already parsed the URL (the
  * proxy router, which needs the hostname for NO_PROXY anyway) use this
@@ -148,7 +158,7 @@ export function classifyIp(ip: string): AddressClass {
  * — a real, resolvable spelling that must not slip past as a public name).
  */
 export function isLoopbackOrPrivateHostname(hostname: string): boolean {
-  const host = hostname.replace(/^\[|\]$/g, '').replace(/\.$/, '').toLowerCase();
+  const host = normalizeHostname(hostname);
   if (host === 'localhost' || host.endsWith('.localhost')) return true;
   if (net.isIP(host)) {
     const cls = classifyIp(host);

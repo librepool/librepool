@@ -18,6 +18,7 @@ import { providerTimeoutMs } from '../lib/provider-timeout.js';
 import { isAbortLikeError } from '../lib/error-classify.js';
 import { contentToString } from '../lib/content.js';
 import { bearerAuthHeader, isAnonymousCredential } from '../lib/credential.js';
+import { normalizeHostname } from '../lib/url-guard.js';
 import { createHash } from 'node:crypto';
 
 // Shared with the media/embeddings custom-endpoint paths; re-exported so
@@ -39,7 +40,7 @@ const MOONSHOT_HOST_SUFFIXES = ['moonshot.ai', 'moonshot.cn', 'kimi.com'];
 export function isMoonshotEndpoint(baseUrl: string): boolean {
   let host: string;
   try {
-    host = new URL(baseUrl).hostname.toLowerCase();
+    host = normalizeHostname(new URL(baseUrl).hostname);
   } catch {
     return false;
   }
@@ -60,7 +61,7 @@ const OPENCODE_HOST_SUFFIXES = ['opencode.ai'];
 export function isOpencodeEndpoint(baseUrl: string): boolean {
   let host: string;
   try {
-    host = new URL(baseUrl).hostname.toLowerCase();
+    host = normalizeHostname(new URL(baseUrl).hostname);
   } catch {
     return false;
   }
@@ -89,7 +90,7 @@ export const ANTHROPIC_MODELS_PAGE_LIMIT = 1000;
 export function isAnthropicEndpoint(baseUrl: string): boolean {
   let host: string;
   try {
-    host = new URL(baseUrl).hostname.toLowerCase();
+    host = normalizeHostname(new URL(baseUrl).hostname);
   } catch {
     return false;
   }
@@ -286,7 +287,8 @@ export class OpenAICompatProvider extends BaseProvider {
     // OpenCode Zen and DeepSeek) can require them on a tool follow-up.
     let host: string | undefined;
     try { host = new URL(opts.baseUrl).hostname; } catch { /* Invalid endpoints fail at dispatch. */ }
-    this.strictCustomMessages = opts.platform === 'custom' && (host === '1min.ai' || host === 'api.1min.ai');
+    this.strictCustomMessages = opts.platform === 'custom'
+      && (() => { try { return ['1min.ai', 'api.1min.ai'].includes(normalizeHostname(host)); } catch { return false; } })();
     this.quotaProbe = opts.quotaProbe;
     this.safetyIdentifierFromKey = opts.safetyIdentifierFromKey ?? false;
   }
