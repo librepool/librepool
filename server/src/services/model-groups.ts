@@ -395,10 +395,13 @@ export function getModelGroups(): ModelGroup[] {
     ORDER BY m.id
   `).all() as GroupableRow[];
   const overrides = getUnifyOverrides();
-  let fingerprint = JSON.stringify(overrides);
-  for (const r of rows) {
-    fingerprint += ` ${r.model_db_id}${r.platform}${r.model_id}${r.display_name}${r.intelligence_rank}${r.endpoint_scope ?? ''}${r.endpoint_group ?? ''}`;
-  }
+  const fingerprint = JSON.stringify({
+    overrides,
+    rows: rows.map(r => [
+      r.model_db_id, r.platform, r.model_id, r.display_name,
+      r.intelligence_rank, r.endpoint_scope ?? null, r.endpoint_group ?? null,
+    ]),
+  });
   if (groupsCache?.fingerprint === fingerprint) return groupsCache.groups;
   const groups = groupRows(rows, overrides);
   groupsCache = { fingerprint, groups };
