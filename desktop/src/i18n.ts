@@ -11,8 +11,8 @@ export type NativeLocale = (typeof NATIVE_LOCALES)[number];
 export const DEFAULT_NATIVE_LOCALE: NativeLocale = 'en';
 
 // `navigator.language`-style value → closest supported locale (primary subtag).
-export function normalizeLocale(raw: string | undefined | null): NativeLocale {
-  const l = (raw ?? '').toLowerCase();
+export function normalizeLocale(raw: unknown): NativeLocale {
+  const l = (typeof raw === 'string' ? raw : '').toLowerCase();
   if (l.startsWith('zh')) return 'zh-CN';
   if (l.startsWith('pt')) return 'pt-BR';
   if (l.startsWith('fr')) return 'fr';
