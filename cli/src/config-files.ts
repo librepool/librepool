@@ -551,19 +551,31 @@ export function applyGeneratedFiles(files: GeneratedFile[], dryRun: boolean): Ap
     }
     return plans.map(({ file: _file, exists: _exists, ...result }) => result);
   } catch (error) {
+    const rollbackFailures: string[] = [];
     for (const { plan, destination, temporary, mode, backup } of committed.reverse()) {
-      // Leave a concurrent external edit intact, along with the recovery backup.
-      if (fs.readFileSync(destination, 'utf8') !== plan.rendered) continue;
-      if (backup) {
-        fs.copyFileSync(backup, temporary);
-        // copyFileSync creates a fresh temporary with default umask perms; the
-        // backup was staged at the destination's mode (0600 for sensitive
-        // files), and a restore must not loosen it (#664).
-        fs.chmodSync(temporary, mode);
-        fs.renameSync(temporary, destination);
-      } else {
-        fs.unlinkSync(destination);
+      try {
+        // Leave a concurrent external edit intact, along with the recovery backup.
+        if (fs.readFileSync(destination, 'utf8') !== plan.rendered) continue;
+        if (backup) {
+          fs.copyFileSync(backup, temporary);
+          // copyFileSync creates a fresh temporary with default umask perms; the
+          // backup was staged at the destination's mode (0600 for sensitive
+          // files), and a restore must not loosen it (#664).
+          fs.chmodSync(temporary, mode);
+          fs.renameSync(temporary, destination);
+        } else {
+          fs.unlinkSync(destination);
+        }
+      } catch (rollbackError) {
+        // A destination that vanished, is locked or unreadable must not mask
+        // the original failure or abandon the rest of the rollback (#277).
+        // Keep its recovery backup (if any) and report the path below.
+        const reason = rollbackError instanceof Error ? rollbackError.message : String(rollbackError);
+        rollbackFailures.push(`${plan.path}${backup ? ` (backup kept at ${backup})` : ''}: ${reason}`);
       }
+    }
+    if (rollbackFailures.length && error instanceof Error) {
+      error.message += `; rollback failed for ${rollbackFailures.join('; ')}`;
     }
     throw error;
   } finally {
