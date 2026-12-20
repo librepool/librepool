@@ -2,6 +2,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, StrictMode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
+import { renderToString } from 'react-dom/server'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { I18nProvider } from '@/i18n'
 import { clearToken, getToken } from '@/lib/api'
@@ -167,6 +168,20 @@ describe('AuthGate OIDC sign-in (#2008)', () => {
       expect(container.querySelector('[data-testid="app"]')?.textContent).toBe('Dashboard')
     })
     expect(exchanges).toEqual([{ code: 'strict-mode-code' }])
+  })
+
+  it('does not mutate the OIDC fragment during render (#306)', () => {
+    window.history.replaceState(null, '', '/#oidc_code=render-only-code')
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    renderToString(
+      <QueryClientProvider client={client}>
+        <I18nProvider initialLocale="en">
+          <AuthGate><div data-testid="app">Dashboard</div></AuthGate>
+        </I18nProvider>
+      </QueryClientProvider>,
+    )
+    // The fragment is cleared by the mount effect, not by a render initializer.
+    expect(window.location.hash).toBe('#oidc_code=render-only-code')
   })
 
   it('displays a localized error when #oidc_error arrives', async () => {
