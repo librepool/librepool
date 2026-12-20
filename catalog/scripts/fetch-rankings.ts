@@ -81,12 +81,17 @@ interface Options {
   offline: boolean;
 }
 
+export class UsageError extends Error {}
+
 function usageError(message: string): never {
+  throw new UsageError(message);
+}
+
+function printUsageError(message: string): void {
   console.error(`error: ${message}`);
   console.error(
     'usage: node scripts/fetch-rankings.ts [--dry-run] [--apply] [--seed <path>] [--map <path>] [--budget <path>] [--sources aa,benchlm,llmstats] [--offline]',
   );
-  process.exit(2);
 }
 
 /** Mirror src/index.ts's tiny .env loader (no dependency): keys may live
@@ -97,8 +102,10 @@ function loadDotEnv(): void {
   applyEnvFiles([path.join(CATALOG_ROOT, '.env'), path.join(CATALOG_ROOT, '..', '.env')]);
 }
 
-function parseArgs(argv: string[]): Options {
+export function parseArgs(argv: string[]): Options {
   const defaults = defaultPaths();
+  let sawDryRun = false;
+  let sawApply = false;
   const opts: Options = {
     dryRun: true,
     apply: false,
@@ -108,50 +115,64 @@ function parseArgs(argv: string[]): Options {
     sources: [...ALL_SOURCES],
     offline: false,
   };
-  const arg = (name: string): string | undefined => {
-    const i = argv.indexOf(`--${name}`);
-    return i !== -1 ? argv[i + 1] : undefined;
-  };
-  const has = (name: string): boolean => argv.includes(`--${name}`);
-  if (has('help') || has('h')) {
+  const showHelp = (): never => {
     console.log(
       'node scripts/fetch-rankings.ts [--dry-run] [--apply] [--seed <path>] [--map <path>] [--budget <path>] [--sources aa,benchlm,llmstats] [--offline]\n' +
         'Default is --dry-run (prints what would change; seed untouched). --apply writes the seed back with a .bak backup first.',
     );
     process.exit(0);
+  };
+  const valueFlags = new Set(['seed', 'map', 'budget', 'sources']);
+  const setValue = (name: string, value: string): void => {
+    if (!value) usageError(`--${name} needs a value`);
+    if (name === 'seed') opts.seedPath = path.resolve(value);
+    else if (name === 'map') opts.mapPath = path.resolve(value);
+    else if (name === 'budget') opts.budgetPath = path.resolve(value);
+    else if (name === 'sources') {
+      const list = value
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean) as RankingSource[];
+      if (list.length === 0) usageError('--sources needs at least one of aa,benchlm,llmstats');
+      for (const s of list) {
+        if (!ALL_SOURCES.includes(s)) usageError(`unknown source "${s}" (want aa, benchlm, llmstats)`);
+      }
+      opts.sources = list;
+    }
+  };
+  for (let i = 0; i < argv.length; i++) {
+    const token = argv[i]!;
+    if (token === '-h' || token === '--help' || token === '--h') showHelp();
+    if (token === '--dry-run') { sawDryRun = true; continue; }
+    if (token === '--apply') { sawApply = true; continue; }
+    if (token === '--offline') { opts.offline = true; continue; }
+    if (token.startsWith('--')) {
+      const eq = token.indexOf('=');
+      const name = eq === -1 ? token.slice(2) : token.slice(2, eq);
+      if (!valueFlags.has(name)) usageError(`unknown flag ${token}`);
+      if (eq !== -1) {
+        setValue(name, token.slice(eq + 1));
+      } else {
+        const next = argv[i + 1];
+        if (next === undefined || next.startsWith('--') || next === '-h') {
+          usageError(`--${name} needs a value`);
+        }
+        setValue(name, next);
+        i++;
+      }
+      continue;
+    }
+    if (token.startsWith('-')) usageError(`unknown flag ${token}`);
+    usageError(`unexpected argument ${token}`);
   }
-  if (has('apply')) {
-    opts.apply = true;
-    opts.dryRun = false;
-  }
-  if (has('dry-run')) {
+  // --dry-run wins regardless of order: a wrapper appending --apply to a base
+  // command carrying --dry-run must never turn it into a write.
+  if (sawDryRun) {
     opts.dryRun = true;
     opts.apply = false;
-  }
-  if (has('offline')) opts.offline = true;
-  const seed = arg('seed');
-  if (seed) opts.seedPath = path.resolve(seed);
-  const map = arg('map');
-  if (map) opts.mapPath = path.resolve(map);
-  const budget = arg('budget');
-  if (budget) opts.budgetPath = path.resolve(budget);
-  const sources = arg('sources');
-  if (sources !== undefined) {
-    const list = sources
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean) as RankingSource[];
-    if (list.length === 0) usageError('--sources needs at least one of aa,benchlm,llmstats');
-    for (const s of list) {
-      if (!ALL_SOURCES.includes(s)) usageError(`unknown source "${s}" (want aa, benchlm, llmstats)`);
-    }
-    opts.sources = list;
-  }
-  for (const a of argv) {
-    if (a.startsWith('--') && !['--dry-run', '--apply', '--offline', '--help', '--h'].includes(a)) {
-      const name = a.slice(2);
-      if (!['seed', 'map', 'budget', 'sources'].includes(name)) usageError(`unknown flag ${a}`);
-    }
+  } else if (sawApply) {
+    opts.dryRun = false;
+    opts.apply = true;
   }
   return opts;
 }
@@ -176,7 +197,16 @@ function printSourceReport(result: SourceResult): void {
 
 async function main(): Promise<number> {
   loadDotEnv();
-  const opts = parseArgs(process.argv.slice(2));
+  let opts: Options;
+  try {
+    opts = parseArgs(process.argv.slice(2));
+  } catch (err) {
+    if (err instanceof UsageError) {
+      printUsageError(err.message);
+      return 2;
+    }
+    throw err;
+  }
   const paths = defaultPaths();
 
   let seed: SeedCatalog;
@@ -310,4 +340,6 @@ async function main(): Promise<number> {
   return failed ? 1 : 0;
 }
 
-process.exitCode = await main();
+if (path.resolve(process.argv[1] ?? '') === fileURLToPath(import.meta.url)) {
+  process.exitCode = await main();
+}
