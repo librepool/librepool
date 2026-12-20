@@ -65,8 +65,9 @@ function backfillProfiles(db: Db): BackfillProfile[] {
 }
 
 function accepts(profile: BackfillProfile, modelId: string): boolean {
-  // A chain with no keyword rule (only possible when it follows the catalog)
-  // accepts every model. A rule — including exclude-only — filters (#267).
+  // A chain with no keyword rule accepts every model here only when it follows
+  // the catalog: backfillProfiles' WHERE/filter exclude curated chains with no
+  // rule. A rule — including exclude-only — filters (#267).
   if (profile.include.length === 0 && profile.exclude.length === 0) return true;
   return matchesKeywords(modelId, profile.include, profile.exclude);
 }
