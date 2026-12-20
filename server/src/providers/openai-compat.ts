@@ -9,6 +9,7 @@ import type {
 import { BaseProvider, providerHttpError, type CompletionOptions, type KeyValidationResult } from './base.js';
 import { extendedBodyParams, resolveMaxTokens } from '../lib/sampling-params.js';
 import { rescueInlineToolCalls } from '../lib/tool-call-rescue.js';
+import { newRescuedToolCallId } from '../lib/rescue-tool-call-ids.js';
 import { extractThinkFromMessage } from '../lib/think-tags.js';
 import { repairToolArguments, toolSchemaMap } from '../lib/tool-args.js';
 import { invalidToolCallReasons, isToolArgumentValidationEnabled } from '../lib/tool-validate.js';
@@ -352,8 +353,8 @@ export class OpenAICompatProvider extends BaseProvider {
     const rescue = rescueInlineToolCalls(failed, toolNames);
     if (!rescue.detected || !rescue.calls?.length) return null;
     const schemas = toolSchemaMap(options?.tools);
-    const rescued = rescue.calls.map((c, i) => ({
-      id: `call_rescued_${i + 1}`,
+    const rescued = rescue.calls.map((c) => ({
+      id: newRescuedToolCallId(),
       type: 'function' as const,
       function: { name: c.name, arguments: repairToolArguments(c.arguments, schemas.get(c.name)) },
     }));
