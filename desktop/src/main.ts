@@ -204,6 +204,8 @@ if (!app.requestSingleInstanceLock()) {
     if (enabling) {
       const { response } = await dialog.showMessageBox({
         type: 'warning',
+        // Button order is locale-independent: index 0 is Enable (translated)
+        // and index 1 is the safe Cancel default, so response === 0 enables.
         buttons: [dt(locale, 'lanAccessEnable'), dt(locale, 'lanAccessCancel')],
         defaultId: 1,
         cancelId: 1,
