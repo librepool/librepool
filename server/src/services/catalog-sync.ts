@@ -1249,11 +1249,13 @@ function launchSync(force: boolean): Promise<SyncResult> {
 }
 
 async function runSyncPass(force: boolean): Promise<SyncResult> {
-  const db = getDb();
-  const key = getSetting(SETTING_LICENSE_KEY);
-  const applied = getSetting(SETTING_APPLIED_VERSION);
-
   try {
+    // The prologue reads are inside the try too (#265): a locked/busy DB on a
+    // scheduled tick must be reported as a sync failure, not an unhandled
+    // rejection that trips the fatal process safety net.
+    const db = getDb();
+    const key = getSetting(SETTING_LICENSE_KEY);
+    const applied = getSetting(SETTING_APPLIED_VERSION);
     const headers: Record<string, string> = {};
     if (key) headers.Authorization = `Bearer ${key}`;
     const url = new URL(`${catalogBaseUrl()}/v1/latest`);
@@ -1339,7 +1341,13 @@ async function runSyncPass(force: boolean): Promise<SyncResult> {
     // so "Last sync problem" says more than a bare "fetch failed".
     const message = describeFetchError(err);
     console.warn(`[catalog-sync] ${message}`);
-    setSetting(SETTING_LAST_ERROR, message);
+    try {
+      setSetting(SETTING_LAST_ERROR, message);
+    } catch (writeErr) {
+      // The same DB fault that caused the failure can reject this write too;
+      // never let error reporting escape as an unhandled rejection.
+      console.warn(`[catalog-sync] could not record sync error: ${writeErr instanceof Error ? writeErr.message : writeErr}`);
+    }
     return { ok: false, action: 'error', detail: message };
   }
 }
@@ -1411,24 +1419,30 @@ export async function storeActivatedLicense(key: string, activation: LicenseActi
 
 /** Revalidate the stored license against the catalog service and cache the result. */
 export async function refreshLicenseStatus(): Promise<LicenseStatus | null> {
-  const key = getSetting(SETTING_LICENSE_KEY);
-  if (!key) return null;
   try {
-    const res = await catalogFetch(`${catalogBaseUrl()}/v1/license/check`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${key}` },
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-    });
-    if (!res.ok && res.status !== 401) throw new Error(`HTTP ${res.status}`);
-    const body = (await res.json()) as Omit<LicenseStatus, 'checkedAtMs'>;
-    const status: LicenseStatus = { ...body, checkedAtMs: Date.now() };
-    setSetting(SETTING_LICENSE_STATUS, JSON.stringify(status));
-    return status;
+    const key = getSetting(SETTING_LICENSE_KEY);
+    if (!key) return null;
+    try {
+      const res = await catalogFetch(`${catalogBaseUrl()}/v1/license/check`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${key}` },
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      });
+      if (!res.ok && res.status !== 401) throw new Error(`HTTP ${res.status}`);
+      const body = (await res.json()) as Omit<LicenseStatus, 'checkedAtMs'>;
+      const status: LicenseStatus = { ...body, checkedAtMs: Date.now() };
+      setSetting(SETTING_LICENSE_STATUS, JSON.stringify(status));
+      return status;
+    } catch (err) {
+      // Offline or service down: keep the cached status. Entitlement is enforced
+      // server-side at /v1/latest anyway — this cache is informational UI state.
+      console.warn(`[catalog-sync] license check unreachable: ${err instanceof Error ? err.message : err}`);
+      return getCachedLicenseStatus();
+    }
   } catch (err) {
-    // Offline or service down: keep the cached status. Entitlement is enforced
-    // server-side at /v1/latest anyway — this cache is informational UI state.
-    console.warn(`[catalog-sync] license check unreachable: ${err instanceof Error ? err.message : err}`);
-    return getCachedLicenseStatus();
+    // A DB read/write failure here must not reject into the scheduler (#265).
+    console.warn(`[catalog-sync] license status refresh failed: ${err instanceof Error ? err.message : err}`);
+    return null;
   }
 }
 
@@ -1511,9 +1525,19 @@ export function startCatalogSync(scheduler: Scheduler): void {
   const run = async () => {
     cancelRetryTimer?.();
     cancelRetryTimer = null;
-    void refreshLicenseStatus();
-    const result = await syncCatalog();
-    if (result.ok) {
+    void refreshLicenseStatus().catch((err) => {
+      console.warn(`[catalog-sync] license status refresh failed: ${err instanceof Error ? err.message : err}`);
+    });
+    let ok = false;
+    try {
+      ok = (await syncCatalog()).ok;
+    } catch (err) {
+      // A scheduled tick must never reject into NodeScheduler's void fn():
+      // installProcessSafetyNet treats an unhandled rejection as fatal (#265).
+      console.warn(`[catalog-sync] sync pass failed: ${err instanceof Error ? err.message : err}`);
+      ok = false;
+    }
+    if (ok) {
       failures = 0;
       return;
     }
