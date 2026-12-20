@@ -190,15 +190,21 @@ export function resolveBackupDir(db: Db, override?: string): string {
 
   fs.mkdirSync(dir, { recursive: true });
 
+  // Enforce the resolved-path containment check before chmod: if the root was
+  // absent during the pre-check and a symlink was planted in the meantime,
+  // realpathSync now resolves it and this rejects before restrictDirToOwner
+  // can touch the target. mkdirSync succeeded, so a failure here is an error
+  // condition (permissions, loop, dangling root), not something to ignore.
+  let realRoot: string;
+  let realDir: string;
   try {
-    const realRoot = fs.realpathSync(root);
-    const realDir = fs.realpathSync(dir);
-    if (!isInside(realRoot, realDir)) {
-      throw httpError(`backupPath resolves outside the database directory (${realRoot})`, 400);
-    }
-  } catch (err) {
-    if ((err as { status?: number }).status === 400) throw err;
-    // realpath is best-effort hardening; the lexical check above already ran.
+    realRoot = fs.realpathSync(root);
+    realDir = fs.realpathSync(dir);
+  } catch {
+    throw httpError(`backupPath could not be resolved inside the database directory (${root})`, 400);
+  }
+  if (!isInside(realRoot, realDir)) {
+    throw httpError(`backupPath resolves outside the database directory (${realRoot})`, 400);
   }
 
   restrictDirToOwner(dir);
