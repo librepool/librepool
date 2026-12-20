@@ -988,11 +988,16 @@ export async function probeCustomDecisionEndpoint(keyId: number, apiKey: string,
   const config = decisionConfigKey(keyId, trimmed, row.model_id, row.decision_format);
   if (verifiedDecisionConfigs.has(config)) return { checked: false };
 
+  // #622: count across the endpoint's whole credential pool (sibling keys
+  // on the same base_url, #619), not only rows bound to the probed key — a
+  // chat model bound to a sibling key still means this endpoint serves chat.
+  const poolIds = [...customEndpointKeyIds(db, keyId)];
+  const poolPlaceholders = poolIds.map(() => '?').join(', ');
   const others = db.prepare(`
-    SELECT (SELECT COUNT(*) FROM models WHERE platform = 'custom' AND key_id = ?)
-         + (SELECT COUNT(*) FROM embedding_models WHERE platform = 'custom' AND key_id = ?)
-         + (SELECT COUNT(*) FROM media_models WHERE platform = 'custom' AND key_id = ? AND modality <> ?) AS n
-  `).get(keyId, keyId, keyId, DECISION_MODALITY) as { n: number };
+    SELECT (SELECT COUNT(*) FROM models WHERE platform = 'custom' AND key_id IN (${poolPlaceholders}))
+         + (SELECT COUNT(*) FROM embedding_models WHERE platform = 'custom' AND key_id IN (${poolPlaceholders}))
+         + (SELECT COUNT(*) FROM media_models WHERE platform = 'custom' AND key_id IN (${poolPlaceholders}) AND modality <> ?) AS n
+  `).get(...poolIds, ...poolIds, ...poolIds, DECISION_MODALITY) as { n: number };
   const decisionOnly = others.n === 0;
 
   try {
