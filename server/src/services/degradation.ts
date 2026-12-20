@@ -151,12 +151,16 @@ export function computeHealthSnapshot(): HealthSnapshot {
   `).all() as KeyInfo[];
 
   // Model rows may bind a legacy unscoped custom model by key_id; map every
-  // custom key to its normalized base_url scope.
+  // custom key to its normalized base_url scope. Include disabled keys too:
+  // a custom endpoint whose only key is disabled still exists as a provider.
   const customKeyScopes = new Map<number, string>();
+  const allCustomProviderIds = new Set<string>();
   for (const row of db.prepare(
     "SELECT id, base_url FROM api_keys WHERE platform = 'custom'",
   ).all() as Array<{ id: number; base_url: string | null }>) {
-    customKeyScopes.set(row.id, normalizeBaseUrl(row.base_url ?? ''));
+    const scope = normalizeBaseUrl(row.base_url ?? '');
+    customKeyScopes.set(row.id, scope);
+    allCustomProviderIds.add(customProviderId(scope) ?? `custom-key:${row.id}`);
   }
 
   const groups = new Map<string, { keys: KeyInfo[]; healthyKeys: KeyInfo[] }>();
@@ -200,7 +204,9 @@ export function computeHealthSnapshot(): HealthSnapshot {
     // outside the models loop so an outage over many models x keys doesn't
     // multiply persisted-counter queries. The exact provider token check stays
     // in the inner loop because its billed-token multiplier is per model; the
-    // conservative used >= cap prefilter here drops exhausted keys up front.
+    // prefilter here drops keys that can never pass canUseProviderTokens
+    // (it returns `used + positive estimate <= cap`, so `used >= cap` is
+    // already exhausted for every model).
     const eligibleKeys: Array<{ id: number; platform: string; scope: ReturnType<typeof parseModelScope> }> = [];
     for (const key of group.healthyKeys) {
       if (!canUseProvider(key.platform, key.id, now)) continue;
@@ -231,13 +237,15 @@ export function computeHealthSnapshot(): HealthSnapshot {
     if (usable) healthyProviders++;
   }
 
-  // Count custom endpoints that have model rows but no enabled key too: the
-  // endpoint still exists and must sit in the denominator as unhealthy, or the
-  // ratio would be inflated. Built-in catalog platforms without keys are left
-  // out, as before.
+  // Count custom endpoints that have model rows but no enabled key too: as
+  // long as at least one key row (of any enabled state) defines the endpoint,
+  // it still exists and sits in the denominator as unhealthy. Stale/orphaned
+  // model rows with no key row at all are ignored so they cannot permanently
+  // depress the ratio. Built-in catalog platforms without keys are left out,
+  // as before.
   const providerIds = new Set<string>(groups.keys());
   for (const id of modelsByProvider.keys()) {
-    if (id.startsWith('custom')) providerIds.add(id);
+    if (allCustomProviderIds.has(id)) providerIds.add(id);
   }
   const totalProviders = providerIds.size;
   const ratio = totalProviders === 0 ? 1 : healthyProviders / totalProviders;

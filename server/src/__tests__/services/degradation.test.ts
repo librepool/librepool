@@ -228,6 +228,18 @@ describe('degraded-mode state machine', () => {
     expect(snap).toEqual({ healthyProviders: 1, totalProviders: 2, ratio: 0.5 });
   });
 
+  it('ignores stale custom model rows with no key row at all (#666 review)', () => {
+    seedKey('groq', { status: 'healthy' });
+    getDb().prepare(`
+      INSERT INTO models (platform, model_id, display_name, intelligence_rank, speed_rank, size_label,
+                          enabled, key_id, endpoint_scope, source)
+      VALUES ('custom', 'stale-orphan', 'Stale', 50, 50, 'Custom', 1, NULL, 'http://127.0.0.1:9301/v1', 'user')
+    `).run();
+
+    const snap = computeHealthSnapshot();
+    expect(snap).toEqual({ healthyProviders: 1, totalProviders: 1, ratio: 1 });
+  });
+
   it('normalizes endpoint_scope so trailing-slash variants group with their key (#666 review)', () => {
     const seedCustom = (keyBaseUrl: string, scope: string, enabledModel: boolean) => {
       const id = seedKey('custom', { status: 'healthy' });
