@@ -157,6 +157,9 @@ jobs:
       - name: Run desktop tests
         run: npm --prefix desktop test
 
+      - name: Typecheck desktop
+        run: npm --prefix desktop run typecheck
+
       - name: Build client + desktop bundles
         shell: bash
         run: |
