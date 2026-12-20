@@ -36,9 +36,8 @@ test('CI runs catalog and desktop suites on Node 22 and 24', () => {
   const [name, lines] = match;
   const block = lines.join('\n');
 
-  for (const version of ['22', '24']) {
-    assert.match(block, new RegExp(`node-version:[^\\n]*['"]?${version}['"]?`), `${name}: Node ${version}`);
-  }
+  assert.match(block, /node-version:\s*\[\s*['"]22['"]\s*,\s*['"]24['"]\s*\]/, `${name}: matrix runs Node 22 and 24`);
+  assert.match(block, /node-version:\s*\$\{\{\s*matrix\.node-version\s*\}\}/, `${name}: setup-node uses the matrix node version`);
   assert.match(block, /run: npm ci(?:\s|$)/, `${name}: root npm ci (desktop imports server/src)`);
   assert.match(block, /working-directory: catalog/, `${name}: catalog commands`);
   assert.match(block, /run: npm ci && npm test && npm run typecheck/, `${name}: catalog suite + typecheck`);
@@ -47,9 +46,12 @@ test('CI runs catalog and desktop suites on Node 22 and 24', () => {
 
   const testJob = allJobs.get('test')?.join('\n') ?? '';
   for (const action of ['actions/checkout', 'actions/setup-node']) {
-    const pattern = new RegExp(`uses: ${action}@([a-f0-9]+)`);
-    const expected = testJob.match(pattern)?.[1];
+    const pattern = new RegExp(`uses: ${action}@([a-f0-9]+)\\s+#\\s*(\\S+)`);
+    const expected = testJob.match(pattern);
     assert.ok(expected, `test job pins ${action}`);
-    assert.equal(block.match(pattern)?.[1], expected, `${name} pins ${action} to the same SHA`);
+    const actual = block.match(pattern);
+    assert.ok(actual, `${name} pins ${action}`);
+    assert.equal(actual[1], expected[1], `${name} pins ${action} to the same SHA`);
+    assert.equal(actual[2], expected[2], `${name} pins ${action} to the same version comment`);
   }
 });
