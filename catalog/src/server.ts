@@ -27,7 +27,6 @@ import http from 'node:http';
 import type { CatalogStore } from './catalog-store.ts';
 import type { PurchaseEmailInput } from './email.ts';
 import type { LicenseStore } from './license-store.ts';
-import { signBytes } from './signing.ts';
 import {
   createCheckoutSession,
   createPortalSession,
@@ -109,22 +108,25 @@ export function createFeedHandler(deps: FeedServiceDeps): (req: http.IncomingMes
       }
 
       if (req.method === 'GET' && url.pathname === '/v1/latest') {
-        const key = bearerKey(req);
-        const live = key !== null && licenseStore.activate(key).valid;
-        const doc = live ? catalogStore.liveDocument() : catalogStore.monthlyDocument();
+        // Answer revalidation cheaply against the store version before
+        // building or serializing either tier document (#693).
         const since = url.searchParams.get('since');
-        if (since && since === doc.version) {
+        if (since && since === catalogStore.version) {
           res.writeHead(304, NO_SHARED_CACHE);
           res.end();
           return;
         }
-        const bytes = Buffer.from(JSON.stringify(doc));
+        const key = bearerKey(req);
+        const live = key !== null && licenseStore.activate(key).valid;
+        const payload = live
+          ? catalogStore.signedLivePayload(privateKey)
+          : catalogStore.signedMonthlyPayload(privateKey);
         res.writeHead(200, {
           'Content-Type': 'application/json',
-          'x-catalog-signature': signBytes(privateKey, bytes),
+          'x-catalog-signature': payload.signature,
           ...NO_SHARED_CACHE,
         });
-        res.end(bytes);
+        res.end(payload.bytes);
         return;
       }
 

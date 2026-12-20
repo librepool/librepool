@@ -42,6 +42,11 @@ import { tanodEmbed, tanodStatus } from '../providers/tanod.js';
 import { apifyEmbed } from './apify-embeddings.js';
 import { ApifyRunError } from './apify-run.js';
 
+// Per-key cooldowns matching search/decision routing (#268).
+const RATE_LIMIT_COOLDOWN_MS = 60_000;
+const BAD_KEY_COOLDOWN_MS = 60 * 60_000;
+const NO_CREDIT_COOLDOWN_MS = 12 * 60 * 60_000;
+
 const ROBOFLOW_CLIP_DIMS = new Map<string, number>([
   ['clip/ViT-B-16', 512], ['clip/ViT-B-32', 512], ['clip/RN50', 1024], ['clip/RN101', 512],
   ['clip/RN50x4', 640], ['clip/RN50x16', 768], ['clip/RN50x64', 1024],
@@ -837,8 +842,10 @@ export async function runEmbeddings(model: string | undefined, inputs: string[],
     const limits = { rpm: row.rpm_limit, rpd: row.rpd_limit, tpm: row.tpm_limit, tpd: row.tpd_limit };
     const ledgerModelId = embeddingRateLimitModelId(row.model_id);
     let retryKey = false;
+    let retrySameModel = false;
     do {
       retryKey = false;
+      retrySameModel = false;
       const { credential, budgetBlocked, cooldownBlocked, cooldownRetryAfterMs, providerMinuteBlocked } =
         // providerMinuteCap: the provider ACCOUNT's per-minute budget is shared
         // with chat (NVIDIA NIM meters ~40 requests/minute across the whole
@@ -898,7 +905,11 @@ export async function runEmbeddings(model: string | undefined, inputs: string[],
       const leaseId = acquireLease(row.platform, ledgerModelId, credential.id, estimatedTokens);
       try {
         const out = await callProvider(row, credential, inputs, dimensions, inputType);
-        if (out.vectors.length === 0 || out.vectors.length !== inputs.length || out.vectors.some(v => !Array.isArray(v) || v.length === 0)) {
+        const expectedWidth = dimensions ?? row.dimensions;
+        if (out.vectors.length === 0 || out.vectors.length !== inputs.length || out.vectors.some(v =>
+          !Array.isArray(v) || v.length !== expectedWidth ||
+          v.some(value => typeof value !== 'number' || !Number.isFinite(value))
+        )) {
           throw new EmbeddingsError('upstream returned malformed embeddings', 502);
         }
         const tokens = out.inputTokens ?? estimatedTokens;
@@ -927,8 +938,15 @@ export async function runEmbeddings(model: string | undefined, inputs: string[],
         sawUpstreamFailure = true;
         const e = err instanceof EmbeddingsError ? err : new EmbeddingsError(String(err?.message ?? err), 502);
         logEmbeddingRequest(row, credential.id, 'error', 0, Date.now() - started, sanitizeProviderErrorMessage(e.message).slice(0, 300));
-        if (row.platform === 'custom' && e.status === 429) {
-          setCooldown(row.platform, row.model_id, credential.id, e.retryAfterMs);
+        // Bench the failing key for every platform according to what the
+        // upstream said (#268): bad keys and exhausted credits must not keep
+        // sitting first in the family chain. Matches search/decision routing.
+        if (e.status === 401 || e.status === 403) {
+          setCooldown(row.platform, row.model_id, credential.id, BAD_KEY_COOLDOWN_MS);
+        } else if (e.status === 402 || e.status === 432 || e.status === 433) {
+          setCooldown(row.platform, row.model_id, credential.id, NO_CREDIT_COOLDOWN_MS, 'credit');
+        } else if (e.status === 429) {
+          setCooldown(row.platform, row.model_id, credential.id, e.retryAfterMs ?? RATE_LIMIT_COOLDOWN_MS);
         }
         // Workers AI's daily neuron pool is per ACCOUNT and embeddings draw on
         // it too: an exhausted one has to bench the account's chat and media
@@ -937,12 +955,16 @@ export async function runEmbeddings(model: string | undefined, inputs: string[],
         lastError = e;
         hints.record(e.status, e.retryAfterMs);
         if (![401, 402, 403, 429].includes(e.status)) break;
-        // fall through to the next provider in the family
+        // A sibling key of the same model may still be healthy: loop the model
+        // before giving up on this row (#654). reserveProviderCredential skips
+        // keys in `tried` and the failing key was benched above, so the next
+        // iteration picks a fresh credential or falls out when none is left.
+        retrySameModel = true;
       } finally {
         releaseLease(leaseId);
         credential.release();
       }
-    } while (retryKey || row.platform === 'custom');
+    } while (retryKey || retrySameModel || row.platform === 'custom');
   }
 
   // Every candidate that could have served was skipped by OUR OWN windows and

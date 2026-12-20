@@ -18,6 +18,7 @@ import {
 } from '../lib/error-classify.js';
 import { contentToString, stripImagesFromMessages } from '../lib/content.js';
 import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
+import { withModelEgress } from '../lib/proxy.js';
 import { getSetting, setSetting } from '../db/index.js';
 import type { CompletionOptions } from '../providers/base.js';
 import { routeOutputBudget } from '../lib/output-cap.js';
@@ -350,10 +351,13 @@ const ZERO_USAGE: TokenUsage = { prompt_tokens: 0, completion_tokens: 0, total_t
 
 function addUsage(a: TokenUsage, b: TokenUsage | undefined): TokenUsage {
   if (!b) return a;
+  const prompt = (a.prompt_tokens ?? 0) + (b.prompt_tokens ?? 0);
+  const completion = (a.completion_tokens ?? 0) + (b.completion_tokens ?? 0);
   return {
-    prompt_tokens: a.prompt_tokens + (b.prompt_tokens ?? 0),
-    completion_tokens: a.completion_tokens + (b.completion_tokens ?? 0),
-    total_tokens: a.total_tokens + (b.total_tokens ?? 0),
+    prompt_tokens: prompt,
+    completion_tokens: completion,
+    total_tokens: (a.total_tokens ?? 0)
+      + (b.total_tokens ?? ((b.prompt_tokens ?? 0) + (b.completion_tokens ?? 0))),
   };
 }
 
@@ -420,7 +424,10 @@ export async function runModelCall(
     const guard = judge ? newJudgeAttemptGuard(options.signal) : null;
     try {
       const routeOpts: CompletionOptions = { ...options, contextBudget: routeOutputBudget(route, estimatedTokens), openrouterAuto: route.openrouterAuto };
-      let pending = route.provider.chatCompletion(route.apiKey, messages, route.modelId, guard ? { ...routeOpts, signal: guard.signal } : routeOpts);
+      // #653: the model's own network route rides the same AsyncLocalStorage
+      // the shared fallback loop sets (proxyFetch reads it); without it fusion
+      // sent every panel slot through the global proxy or direct path.
+      let pending = withModelEgress(route.egress, () => route.provider.chatCompletion(route.apiKey, messages, route.modelId, guard ? { ...routeOpts, signal: guard.signal } : routeOpts));
       if (guard && judge) {
         const waitMs = Math.min(judge.attemptMs, judge.deadlineAt - Date.now());
         guard.arm(waitMs, `fusion judge ${route.displayName}: no answer within ${Math.max(1, waitMs)}ms (judge timeout)`);
@@ -443,11 +450,33 @@ export async function runModelCall(
         continue;
       }
 
-      const usage = result.usage ?? ZERO_USAGE;
+      // Normalize usage like the proxy does (#289): free/custom providers
+      // often omit usage or its total_tokens. Estimate the same chars/4
+      // fallback (text + reasoning trace + tool-call arguments) so panel and
+      // judge traffic is never booked as zero tokens or as undefined/NaN.
+      const message = choice?.message as any;
+      const reasoning = typeof message?.reasoning_content === 'string'
+        ? message.reasoning_content
+        : typeof message?.reasoning === 'string'
+          ? message.reasoning
+          : '';
+      const toolArgChars = (toolCalls ?? []).reduce(
+        (n, tc: any) => n + (tc?.function?.arguments?.length ?? 0), 0,
+      );
+      const promptTokens = result.usage?.prompt_tokens ?? estimatedTokens;
+      const completionTokens = result.usage?.completion_tokens
+        ?? Math.ceil((text.length + reasoning.length + toolArgChars) / 4);
+      const totalTokens = result.usage?.total_tokens ?? (promptTokens + completionTokens);
+      const usage: TokenUsage = {
+        ...(result.usage ?? {}),
+        prompt_tokens: promptTokens,
+        completion_tokens: completionTokens,
+        total_tokens: totalTokens,
+      };
       recordRequest(route.platform, route.modelId, route.keyId);
-      recordTokens(route.platform, route.modelId, route.keyId, usage.total_tokens);
+      recordTokens(route.platform, route.modelId, route.keyId, totalTokens);
       recordSuccess(route.modelDbId);
-      logRequest(route.platform, route.modelId, route.keyId, 'success', usage.prompt_tokens ?? 0, usage.completion_tokens ?? 0, Date.now() - startedAt, null, null, FUSION_TAG, null, 'http');
+      logRequest(route.platform, route.modelId, route.keyId, 'success', promptTokens, completionTokens, Date.now() - startedAt, null, null, FUSION_TAG, null, 'http');
       return {
         ok: true,
         route,
@@ -595,34 +624,40 @@ async function runJudgeStreaming(
     try {
       const routeOpts: CompletionOptions = { ...options, contextBudget: routeOutputBudget(route, estimatedTokens), signal: guard.signal, openrouterAuto: route.openrouterAuto };
       armWatchdog();
-      iterator = route.provider.streamChatCompletion(route.apiKey, messages, route.modelId, routeOpts)[Symbol.asyncIterator]();
-      while (true) {
-        const step = await guard.race(iterator.next());
-        if (step.done) { finished = true; break; }
-        const delta = (step.value as any)?.choices?.[0]?.delta?.content;
-        if (typeof delta === 'string' && delta.length > 0) {
-          if (!started) { started = true; cb.onStart?.({ platform: route.platform, model: route.modelId }); }
-          text += delta;
-          cb.onDelta?.(delta);
+      // #653: an async generator resumes in the context of the .next() call, so
+      // the whole stream lifecycle must run inside the route's ALS scope.
+      const outcome = await withModelEgress(route.egress, async (): Promise<CallOutcome | { emptyAttempt: true }> => {
+        iterator = route.provider.streamChatCompletion(route.apiKey, messages, route.modelId, routeOpts)[Symbol.asyncIterator]();
+        while (true) {
+          const step = await guard.race(iterator.next());
+          if (step.done) { finished = true; break; }
+          const delta = (step.value as any)?.choices?.[0]?.delta?.content;
+          if (typeof delta === 'string' && delta.length > 0) {
+            if (!started) { started = true; cb.onStart?.({ platform: route.platform, model: route.modelId }); }
+            text += delta;
+            cb.onDelta?.(delta);
+          }
+          // Any chunk (reasoning included) shows the model is alive.
+          armWatchdog();
         }
-        // Any chunk (reasoning included) shows the model is alive.
-        armWatchdog();
-      }
-      if (!text) {
-        logRequest(route.platform, route.modelId, route.keyId, 'error', 0, 0, Date.now() - startedAt, 'empty completion (fusion judge)', null, FUSION_TAG, null, 'http');
-        skipKeys.add(`${route.platform}:${route.modelId}:${route.keyId}`);
-        setCooldown(route.platform, route.modelId, route.keyId, getCooldownDurationForLimit(route.platform, route.modelId, route.keyId, { rpd: route.rpdLimit, tpd: route.tpdLimit }));
-        recordRateLimitHit(route.modelDbId);
-        lastError = `empty judge completion from ${route.displayName}`;
-        continue;
-      }
-      const out = Math.ceil(text.length / 4);
-      const usage: TokenUsage = { prompt_tokens: estimatedTokens, completion_tokens: out, total_tokens: estimatedTokens + out };
-      recordRequest(route.platform, route.modelId, route.keyId);
-      recordTokens(route.platform, route.modelId, route.keyId, usage.total_tokens);
-      recordSuccess(route.modelDbId);
-      logRequest(route.platform, route.modelId, route.keyId, 'success', estimatedTokens, out, Date.now() - startedAt, null, null, FUSION_TAG, null, 'http');
-      return { ok: true, route, text, usage };
+        if (!text) {
+          logRequest(route.platform, route.modelId, route.keyId, 'error', 0, 0, Date.now() - startedAt, 'empty completion (fusion judge)', null, FUSION_TAG, null, 'http');
+          skipKeys.add(`${route.platform}:${route.modelId}:${route.keyId}`);
+          setCooldown(route.platform, route.modelId, route.keyId, getCooldownDurationForLimit(route.platform, route.modelId, route.keyId, { rpd: route.rpdLimit, tpd: route.tpdLimit }));
+          recordRateLimitHit(route.modelDbId);
+          lastError = `empty judge completion from ${route.displayName}`;
+          return { emptyAttempt: true };
+        }
+        const out = Math.ceil(text.length / 4);
+        const usage: TokenUsage = { prompt_tokens: estimatedTokens, completion_tokens: out, total_tokens: estimatedTokens + out };
+        recordRequest(route.platform, route.modelId, route.keyId);
+        recordTokens(route.platform, route.modelId, route.keyId, usage.total_tokens);
+        recordSuccess(route.modelDbId);
+        logRequest(route.platform, route.modelId, route.keyId, 'success', estimatedTokens, out, Date.now() - startedAt, null, null, FUSION_TAG, null, 'http');
+        return { ok: true, route, text, usage };
+      });
+      if ('emptyAttempt' in outcome) continue;
+      return outcome;
     } catch (caught: any) {
       // A fired watchdog is this route's timeout, whatever the provider threw.
       const err = guard.timedOut ?? caught;

@@ -80,6 +80,7 @@
     "delete": "刪除",
     "confirm": "確認",
     "copy": "複製",
+    "copyCode": "複製程式碼",
     "copied": "已複製",
     "copyFailed": "無法複製——請手動選取文字並複製",
     "show": "顯示",

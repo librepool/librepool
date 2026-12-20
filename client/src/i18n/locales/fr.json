@@ -80,6 +80,7 @@
     "delete": "Supprimer",
     "confirm": "Confirmer",
     "copy": "Copier",
+    "copyCode": "Copier le code",
     "copied": "Copié",
     "copyFailed": "Copie impossible — sélectionnez le texte et copiez-le manuellement",
     "show": "Afficher",

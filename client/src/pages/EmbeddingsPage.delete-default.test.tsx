@@ -125,6 +125,18 @@ async function removeFirstProvider(familyName: string) {
 }
 
 describe('EmbeddingsPage custom provider removal', () => {
+  // #610: deleting a custom embedding provider can delete the endpoint's
+  // key row server-side; the delete mutation must invalidate the key-set
+  // queries, not just embeddings.
+  it('invalidates key queries when a custom provider is removed (#610)', async () => {
+    await renderPage()
+    const spy = vi.spyOn(queryClient, 'invalidateQueries')
+    await removeFirstProvider('custom-a')
+    await settleUntil(() => expect(container.querySelector('a[href$="/custom-a"]')).toBeNull())
+    const keys = spy.mock.calls.map(c => (c[0] as { queryKey?: unknown[] } | undefined)?.queryKey?.[0])
+    expect(keys).toEqual(expect.arrayContaining(['keys', 'health', 'fallback', 'keyless-available']))
+  })
+
   it('falls back to the saved default when the pending default family disappears', async () => {
     await renderPage()
     await click(card('custom-a'), 'Make default')

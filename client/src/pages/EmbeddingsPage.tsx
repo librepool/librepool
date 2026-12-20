@@ -14,6 +14,7 @@ import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, v
 import { CSS } from '@dnd-kit/utilities'
 import { ArrowDown, ArrowUp, Layers } from 'lucide-react'
 import { apiFetch } from '@/lib/api'
+import { invalidateCustomModelDeletedQueries } from '@/lib/keys'
 import { dragDots } from '@/components/model-table'
 import { Button } from '@/components/ui/button'
 import { ConfirmButton } from '@/components/confirm-button'
@@ -216,6 +217,9 @@ export default function EmbeddingsPage() {
   const deleteCustom = useMutation({
     mutationFn: (id: number) => apiFetch(`/api/embeddings/custom/${id}`, { method: 'DELETE' }),
     onSuccess: async () => {
+      // #610: deleting the last custom model of an endpoint deletes its key
+      // row server-side — the key/health/keyless queries go stale too.
+      invalidateCustomModelDeletedQueries(queryClient)
       setLocalFamilies(null)
       void queryClient.invalidateQueries({ queryKey: ['embeddings', 'usage'] })
       await queryClient.invalidateQueries({ queryKey: ['embeddings'], exact: true })

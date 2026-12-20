@@ -49,6 +49,7 @@ import { sortRows, useTableSort, type SortValueFn } from '@/lib/table-sort'
 import { platformColors } from '@/lib/routing'
 import { categoryAxisProps, verticalCategoryAxisProps } from '@/lib/chart-axis'
 import { useI18n } from '@/i18n'
+import { QueryError } from '@/components/query-error'
 import type { SearchAnalytics } from '@/lib/search'
 
 type TimeRange = '24h' | '7d' | '30d' | '90d' | 'all'
@@ -412,7 +413,7 @@ function DetailField({ label, value, mono }: { label: string; value: React.React
 function RequestDetailDialog({ requestId, onClose }: { requestId: number | null; onClose: () => void }) {
   const { t } = useI18n()
 
-  const { data: detail, isLoading } = useQuery({
+  const { data: detail, isLoading, isError, error, refetch, isFetching } = useQuery({
     queryKey: ['analytics', 'request-detail', requestId],
     queryFn: () => apiFetch<RequestDetail>(`/api/analytics/requests/${requestId}`),
     enabled: requestId != null,
@@ -434,7 +435,9 @@ function RequestDetailDialog({ requestId, onClose }: { requestId: number | null;
           </DialogClose>
         </div>
 
-        {isLoading || !detail ? (
+        {isError ? (
+          <QueryError compact error={error} onRetry={() => refetch()} retrying={isFetching} />
+        ) : isLoading || !detail ? (
           <div className="space-y-3">
             <Skeleton className="h-24 rounded-xl" />
             <Skeleton className="h-32 rounded-xl" />
@@ -889,7 +892,7 @@ export default function AnalyticsPage() {
                       const max = Math.max(...searchStats.byEngine.map(r => r.count), 1)
                       const platform = row.engineId.split('-')[0]
                       return (
-                        <div key={row.engineId} className="flex items-center gap-3 text-xs">
+                        <div key={`${row.engineId}:${row.endpointScope ?? ''}`} className="flex items-center gap-3 text-xs">
                           <span className="w-24 shrink-0 truncate text-muted-foreground" title={row.engineId}>{row.displayName}</span>
                           <div className="h-2.5 flex-1 overflow-hidden rounded-full bg-muted">
                             <div

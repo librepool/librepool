@@ -98,6 +98,13 @@ describe('per-chain routing strategy', () => {
     expect(cleared.body.routing_strategy).toBeNull();
   });
 
+  it('allows a chain to select decision routing through the API (#322)', async () => {
+    const chain = (await request('POST', '/api/profiles', { name: 'decider', empty: true })).body;
+    const set = await request('PUT', `/api/profiles/${chain.id}`, { routing_strategy: 'decision' });
+    expect(set.status).toBe(200);
+    expect(set.body.routing_strategy).toBe('decision');
+  });
+
   it('rejects a preset that is not a routing strategy', async () => {
     const chain = (await request('POST', '/api/profiles', { name: 'bogus', empty: true })).body;
     const bad = await request('PUT', `/api/profiles/${chain.id}`, { routing_strategy: 'not-a-strategy' });

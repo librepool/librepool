@@ -6,6 +6,7 @@ import { Switch } from '@/components/ui/switch'
 import { CopyButton } from '@/components/copy-button'
 import { UPDATE_CHECK_CHANGED_EVENT } from '@/components/update-reminder'
 import { apiFetch } from '@/lib/api'
+import { toast } from '@/lib/toast'
 import { checkDesktopUpdates, useDesktopUpdater } from '@/lib/desktop-updater'
 import { useDockerUpdate } from '@/lib/docker-update'
 import { RELEASES_URL, STORE_URL } from '@/lib/updates'
@@ -132,8 +133,9 @@ function UpdatesContent() {
       })
       setAutoCheck(r.enabled)
       window.dispatchEvent(new Event(UPDATE_CHECK_CHANGED_EVENT))
-    } catch {
+    } catch (err) {
       setAutoCheck(previous)
+      toast.error(err instanceof Error ? err.message : String(err))
     }
   }
 

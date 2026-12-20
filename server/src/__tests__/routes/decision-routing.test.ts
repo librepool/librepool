@@ -160,6 +160,31 @@ describe('decision routing over HTTP (#1354)', () => {
     expect(decisionCalls).toBe(10);
   });
 
+  it('lets a chain preset override global decision routing with no call or header (#322)', async () => {
+    await request('PUT', '/api/fallback/routing', { strategy: 'decision', exploreEnabled: false });
+    const db = getDb();
+    const chain = db.prepare(
+      "INSERT INTO profiles (name, type, routing_strategy, sort_order) VALUES ('manual-chain', 'custom', 'priority', 1) RETURNING id",
+    ).get() as { id: number };
+    const models = db.prepare(
+      "SELECT id, model_id FROM models WHERE model_id IN ('big-slow', 'small-fast')",
+    ).all() as { id: number; model_id: string }[];
+    const small = models.find(m => m.model_id === 'small-fast')!;
+    const big = models.find(m => m.model_id === 'big-slow')!;
+    db.prepare('INSERT INTO profile_models (profile_id, model_db_id, priority, enabled) VALUES (?, ?, 1, 1)').run(chain.id, small.id);
+    db.prepare('INSERT INTO profile_models (profile_id, model_db_id, priority, enabled) VALUES (?, ?, 2, 1)').run(chain.id, big.id);
+    db.prepare(
+      "INSERT INTO settings (key, value) VALUES ('active_profile_id', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+    ).run(String(chain.id));
+
+    decisionChoice = 'smartest';
+    const res = await request('POST', '/v1/chat/completions', { messages: [{ role: 'user', content: 'prove a theorem' }] }, auth());
+    expect(res.status).toBe(200);
+    expect(res.headers.get('x-librepool-routing-strategy')).toBeNull();
+    expect(decisionCalls).toBe(0);
+    expect(servedModel()).toBe('small-fast');
+  });
+
   it('works on the Anthropic and Responses surfaces too', async () => {
     await request('PUT', '/api/fallback/routing', { strategy: 'decision', exploreEnabled: false });
     decisionChoice = 'fastest';

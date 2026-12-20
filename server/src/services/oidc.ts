@@ -8,6 +8,7 @@ import {
   stampSessionReauthenticated,
 } from './auth.js';
 import { clearSetupCode } from '../lib/setup-code.js';
+import { normalizeHostname } from '../lib/url-guard.js';
 
 // Opt-in OpenID Connect (OIDC) dashboard authentication (#2008).
 //
@@ -130,8 +131,8 @@ function isLoopbackIssuer(issuerUrl: string): boolean {
   try {
     const u = new URL(issuerUrl);
     if (u.protocol !== 'http:') return false;
-    const h = u.hostname.toLowerCase();
-    return h === 'localhost' || h === '127.0.0.1' || h === '[::1]' || h === '::1';
+    const h = normalizeHostname(u.hostname);
+    return h === 'localhost' || h === '127.0.0.1' || h === '::1';
   } catch {
     return false;
   }

@@ -203,6 +203,27 @@ describe('POST /v1/moderations route', () => {
     expect(calls).toEqual(['openai', 'openrouter']);
   });
 
+  it('caps an oversized moderation success body before parsing it (#338)', async () => {
+    insertKey('openai');
+    let pulls = 0;
+    let cancelled = false;
+    const chunk = new Uint8Array(512 * 1024).fill(97);
+    const stream = new ReadableStream<Uint8Array>({
+      pull(c) { pulls++; c.enqueue(chunk); if (pulls >= 12) c.close(); },
+      cancel() { cancelled = true; },
+    });
+    const origFetch = global.fetch;
+    vi.spyOn(global, 'fetch').mockImplementation(async (url: any, init?: any) => {
+      if (String(url).startsWith('http://127.0.0.1')) return origFetch(url, init);
+      return new Response(stream, { status: 200, headers: { 'content-type': 'application/json' } });
+    });
+    const { status, body } = await postModeration({ input: 'fine' }, getUnifiedApiKey());
+    expect(status).toBe(502);
+    expect(body.error.message).toMatch(/too large/i);
+    expect(pulls).toBeLessThan(12);
+    expect(cancelled).toBe(true);
+  });
+
   it('returns 503 when no moderation provider has an enabled key', async () => {
     const { status, body } = await postModeration({ input: 'x' }, getUnifiedApiKey());
     expect(status).toBe(503);

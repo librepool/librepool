@@ -5,6 +5,10 @@ import { createRoot, type Root } from 'react-dom/client'
 import { I18nProvider } from '@/i18n'
 import type { DesktopUpdateState } from '@/lib/desktop-updater'
 import { UpdatesDialog } from './updates-dialog'
+import { toast } from '@/lib/toast'
+import { UPDATE_CHECK_CHANGED_EVENT } from './update-reminder'
+
+vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }))
 
 const current: DesktopUpdateState = { phase: 'current', checkedAt: '2026-11-23T00:00:00Z' }
 const unsupported: DesktopUpdateState = { phase: 'unsupported', reason: 'package' }
@@ -152,5 +156,75 @@ describe('LIBREPOOL_UPDATE_CHECK=off (#2385)', () => {
     expect(toggle!.hasAttribute('data-disabled')).toBe(true)
     expect(toggle!.getAttribute('aria-checked')).toBe('false')
     expect(document.body.textContent).toContain('Turned off by the server setting.')
+  })
+})
+
+describe('automatic update check switch (#284)', () => {
+  it('toasts the error and restores the previous value when the save fails', async () => {
+    vi.mocked(toast.error).mockReset()
+    let changed = 0
+    const onChange = () => { changed += 1 }
+    window.addEventListener(UPDATE_CHECK_CHANGED_EVENT, onChange)
+    fetchMock.mockImplementation(async (url: string, ...rest: unknown[]) => {
+      const init = rest[0] as RequestInit | undefined
+      if (url === '/api/update/check' || url === '/api/update/check?force=1') return Response.json({ installation: 'source', status: 'current', version: '0.16.37' })
+      if (url === '/api/settings/version') return Response.json({ version: '0.16.37' })
+      if (url === '/api/settings/update-check') {
+        if (init?.method === 'PUT') return Response.json({ error: { message: 'disk full' } }, { status: 500 })
+        return Response.json({ enabled: true })
+      }
+      throw new Error(`Unexpected request to ${url}`)
+    })
+    try {
+      await render(unsupported)
+      const toggle = () => document.querySelector<HTMLElement>('[data-slot="switch"]')!
+      for (let i = 0; i < 50 && toggle()?.getAttribute('aria-checked') !== 'true'; i++) {
+        await act(async () => { await new Promise(r => setTimeout(r, 10)) })
+      }
+      expect(toggle().getAttribute('aria-checked')).toBe('true')
+
+      await act(async () => { toggle().click() })
+      await act(async () => { await new Promise(r => setTimeout(r, 20)) })
+
+      expect(toast.error).toHaveBeenCalledWith('disk full')
+      expect(toggle().getAttribute('aria-checked')).toBe('true')
+      expect(changed).toBe(0)
+    } finally {
+      window.removeEventListener(UPDATE_CHECK_CHANGED_EVENT, onChange)
+    }
+  })
+
+  it('keeps the new value and dispatches the change event on success', async () => {
+    vi.mocked(toast.error).mockReset()
+    let changed = 0
+    const onChange = () => { changed += 1 }
+    window.addEventListener(UPDATE_CHECK_CHANGED_EVENT, onChange)
+    fetchMock.mockImplementation(async (url: string, ...rest: unknown[]) => {
+      const init = rest[0] as RequestInit | undefined
+      if (url === '/api/update/check' || url === '/api/update/check?force=1') return Response.json({ installation: 'source', status: 'current', version: '0.16.37' })
+      if (url === '/api/settings/version') return Response.json({ version: '0.16.37' })
+      if (url === '/api/settings/update-check') {
+        if (init?.method === 'PUT') return Response.json({ enabled: JSON.parse(String(init.body)).enabled })
+        return Response.json({ enabled: true })
+      }
+      throw new Error(`Unexpected request to ${url}`)
+    })
+    try {
+      await render(unsupported)
+      const toggle = () => document.querySelector<HTMLElement>('[data-slot="switch"]')!
+      for (let i = 0; i < 50 && toggle()?.getAttribute('aria-checked') !== 'true'; i++) {
+        await act(async () => { await new Promise(r => setTimeout(r, 10)) })
+      }
+      expect(toggle().getAttribute('aria-checked')).toBe('true')
+
+      await act(async () => { toggle().click() })
+      await act(async () => { await new Promise(r => setTimeout(r, 20)) })
+
+      expect(toggle().getAttribute('aria-checked')).toBe('false')
+      expect(changed).toBe(1)
+      expect(toast.error).not.toHaveBeenCalled()
+    } finally {
+      window.removeEventListener(UPDATE_CHECK_CHANGED_EVENT, onChange)
+    }
   })
 })

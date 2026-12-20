@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { parseRouteId } from '../lib/route-params.js';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { getDb } from '../db/index.js';
@@ -67,8 +68,8 @@ function getProfile(id: number): ProfileRow | undefined {
 }
 
 function parseId(req: Request, res: Response): number | null {
-  const id = Number(req.params.id);
-  if (!Number.isInteger(id) || id <= 0) {
+  const id = parseRouteId(req.params.id);
+  if (id === null || id <= 0) {
     res.status(400).json({ error: { message: 'Invalid profile id' } });
     return null;
   }

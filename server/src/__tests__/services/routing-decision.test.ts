@@ -80,6 +80,35 @@ describe('decision routing (#1354)', () => {
     expect(fn).not.toHaveBeenCalled();
   });
 
+  it('skips the decision when the active chain carries a non-decision preset (#322)', async () => {
+    addKey('cloudflare', 'acct:token');
+    const chain = getDb().prepare(
+      "INSERT INTO profiles (name, type, routing_strategy, sort_order) VALUES ('manual', 'custom', 'priority', 1) RETURNING id",
+    ).get() as { id: number };
+    getDb().prepare(
+      "INSERT INTO settings (key, value) VALUES ('active_profile_id', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+    ).run(String(chain.id));
+    const fn = mockFetch(() => cloudflareAnswer('smartest', 0.9));
+    expect(await applyDecisionRouting(HARD)).toBeNull();
+    expect(fn).not.toHaveBeenCalled();
+    expect(getDecisionRoutingStats().counts).toEqual({ smartest: 0, fastest: 0, balanced: 0, reliable: 0 });
+  });
+
+  it('asks the decision model when a chain explicitly selects decision even if global is not (#322)', async () => {
+    addKey('cloudflare', 'acct:token');
+    const chain = getDb().prepare(
+      "INSERT INTO profiles (name, type, routing_strategy, sort_order) VALUES ('decide', 'custom', 'decision', 1) RETURNING id",
+    ).get() as { id: number };
+    getDb().prepare(
+      "INSERT INTO settings (key, value) VALUES ('active_profile_id', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+    ).run(String(chain.id));
+    setRoutingStrategy('balanced');
+    const fn = mockFetch(() => cloudflareAnswer('fastest', 0.9));
+    const pick = await applyDecisionRouting(HARD);
+    expect(pick).toMatchObject({ strategy: 'fastest', source: 'decision' });
+    expect(fn).toHaveBeenCalledTimes(1);
+  });
+
   it('skips the decision when the request pins a model', async () => {
     addKey('cloudflare', 'acct:token');
     const fn = mockFetch(() => cloudflareAnswer('smartest', 0.9));

@@ -26,17 +26,27 @@ export function desktopAppPath(platform: string = process.platform): string | un
   return '/Applications/ChatGPT.app';
 }
 
-function executableOnPath(name: string): string | undefined {
+const DEFAULT_PATHEXT = '.COM;.EXE;.BAT;.CMD';
+
+function executableOnPath(name: string, platform: string = process.platform): string | undefined {
   const dirs = (process.env.PATH ?? '').split(path.delimiter).filter(Boolean);
+  // On Windows a globally installed npm CLI is a .cmd shim, not a bare name.
+  // Probe the bare name first (direct binaries), then each PATHEXT extension.
+  const extensions = platform === 'win32'
+    ? (process.env.PATHEXT || DEFAULT_PATHEXT).split(';').map(ext => ext.trim()).filter(Boolean)
+    : [];
+  const names = [name, ...extensions.map(ext => name + ext)];
   for (const dir of dirs) {
-    const candidate = path.join(dir, name);
-    try {
-      fs.accessSync(candidate, fs.constants.X_OK);
-      // Directories on PATH shadow real binaries (a common nvm artifact);
-      // only a regular file counts.
-      if (fs.statSync(candidate).isFile()) return candidate;
-    } catch {
-      // Not here; keep scanning.
+    for (const candidateName of names) {
+      const candidate = path.join(dir, candidateName);
+      try {
+        fs.accessSync(candidate, fs.constants.X_OK);
+        // Directories on PATH shadow real binaries (a common nvm artifact);
+        // only a regular file counts.
+        if (fs.statSync(candidate).isFile()) return candidate;
+      } catch {
+        // Not here; keep scanning.
+      }
     }
   }
   return undefined;
@@ -48,7 +58,7 @@ function executableOnPath(name: string): string | undefined {
 export function detectChatGptClient(
   platform: string = process.platform,
 ): DetectedClient | undefined {
-  const cliPath = executableOnPath('codex');
+  const cliPath = executableOnPath('codex', platform);
   const appPath = desktopAppPath(platform);
   const hasDesktop = appPath !== undefined && fs.existsSync(appPath);
   if (cliPath && hasDesktop) return { kind: 'both', cliPath, desktopPath: appPath };

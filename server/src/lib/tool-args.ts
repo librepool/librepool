@@ -183,15 +183,46 @@ function repairInPlace(node: unknown, schema: JsonSchemaish | undefined, depth: 
  * pass through unchanged. This is the provider-agnostic sibling of google.ts's
  * `sanitizeForGemini`, which strips a much larger Gemini-specific key set.
  */
+const SCHEMA_MAP_KEYWORDS = new Set([
+  'properties', 'patternProperties', '$defs', 'definitions', 'dependentSchemas',
+]);
+const SCHEMA_ARRAY_KEYWORDS = new Set(['anyOf', 'oneOf', 'allOf', 'prefixItems']);
+const SCHEMA_VALUE_KEYWORDS = new Set([
+  'items', 'additionalItems', 'additionalProperties', 'unevaluatedItems', 'unevaluatedProperties',
+  'contains', 'propertyNames', 'not', 'if', 'then', 'else',
+]);
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
 export function stripSchemaKeys<T>(schema: T, keys: Set<string>): T {
   if (Array.isArray(schema)) {
     return schema.map((s) => stripSchemaKeys(s, keys)) as unknown as T;
   }
-  if (schema && typeof schema === 'object') {
+  if (isObject(schema)) {
     const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(schema as Record<string, unknown>)) {
+    for (const [k, v] of Object.entries(schema)) {
       if (keys.has(k)) continue;
-      out[k] = stripSchemaKeys(v, keys);
+      if (SCHEMA_MAP_KEYWORDS.has(k) && isObject(v)) {
+        // Map keys are user-defined names (property/definition names), never
+        // schema keywords — preserve them and sanitize only their schemas.
+        out[k] = Object.fromEntries(
+          Object.entries(v).map(([name, sub]) => [name, stripSchemaKeys(sub, keys)]),
+        );
+      } else if (k === 'dependencies' && isObject(v)) {
+        out[k] = Object.fromEntries(
+          Object.entries(v).map(([name, sub]) => [name, Array.isArray(sub) ? sub : stripSchemaKeys(sub, keys)]),
+        );
+      } else if (SCHEMA_ARRAY_KEYWORDS.has(k) && Array.isArray(v)) {
+        out[k] = v.map((sub) => stripSchemaKeys(sub, keys));
+      } else if (SCHEMA_VALUE_KEYWORDS.has(k) && isObject(v)) {
+        out[k] = stripSchemaKeys(v, keys);
+      } else {
+        // Data keywords (examples, default, enum, const, required) and anything
+        // unknown are preserved verbatim.
+        out[k] = v;
+      }
     }
     return out as unknown as T;
   }

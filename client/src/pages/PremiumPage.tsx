@@ -9,6 +9,7 @@ import { Label } from '@/components/ui/label'
 import { Badge } from '@/components/ui/badge'
 import { FieldError } from '@/components/ui/field-error'
 import { CardSkeleton } from '@/components/ui/skeleton'
+import { QueryError } from '@/components/query-error'
 import { usePremium } from '@/hooks/use-premium'
 import { useI18n } from '@/i18n'
 
@@ -28,7 +29,7 @@ export default function PremiumPage() {
   const [keyInput, setKeyInput] = useState('')
   const [activateAttempted, setActivateAttempted] = useState(false)
 
-  const { data, isLoading, licensed } = usePremium()
+  const { data, isLoading, isError, error, refetch, isFetching, licensed } = usePremium()
 
   const invalidate = () => {
     queryClient.invalidateQueries({ queryKey: ['premium'] })
@@ -66,6 +67,15 @@ export default function PremiumPage() {
       window.open(url, '_blank', 'noopener')
     },
   })
+
+  if (isError) {
+    return (
+      <div>
+        <PageHeader title={t('premium.title')} description={t('premium.description')} />
+        <QueryError error={error} onRetry={() => refetch()} retrying={isFetching} />
+      </div>
+    )
+  }
 
   if (isLoading || !data) {
     return (

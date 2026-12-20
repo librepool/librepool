@@ -35,11 +35,15 @@ interface WindowState {
   resetAt: number;
 }
 
+// #340: a fat-fingered RPM above this falls back to the default instead of
+// being indistinguishable from the 0 (off) sentinel.
+const MAX_ENV_RPM = 10_000_000;
+
 function parseEnvLimit(envVar: string, fallback: number): number {
   const raw = process.env[envVar];
   if (raw === undefined || raw.trim() === '') return fallback;
   const n = Number(raw);
-  if (!Number.isFinite(n) || n < 0) return fallback;
+  if (!Number.isFinite(n) || n < 0 || n > MAX_ENV_RPM) return fallback;
   return Math.floor(n);
 }
 

@@ -133,6 +133,26 @@ describe('built-in provider model discovery routes (#1348)', () => {
     expect(list.body.find((m: any) => m.platform === 'longcat')).toMatchObject({ source: 'discovered' });
   });
 
+  it('stores discovered contextWindow and vision metadata on picked built-in models (#273)', async () => {
+    const key = await addKey(app, 'longcat');
+    const { status, body } = await post(app, REGISTER, {
+      keyId: key.id,
+      models: [
+        { model: 'qwen-vl', contextWindow: 32768, vision: true },
+        'plain-model',
+      ],
+    });
+    expect(status).toBe(200);
+    expect(body).toMatchObject({ created: 2, registered: ['qwen-vl', 'plain-model'] });
+    const rows = getDb().prepare(
+      'SELECT model_id, context_window, supports_vision FROM models WHERE platform = ? ORDER BY model_id',
+    ).all('longcat');
+    expect(rows).toEqual([
+      { model_id: 'plain-model', context_window: null, supports_vision: 0 },
+      { model_id: 'qwen-vl', context_window: 32768, supports_vision: 1 },
+    ]);
+  });
+
   it('refuses registration for ineligible and custom keys', async () => {
     const groq = await addKey(app, 'groq');
     expect((await post(app, REGISTER, { keyId: groq.id, models: ['x'] })).status).toBe(400);

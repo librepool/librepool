@@ -184,7 +184,6 @@ export type Platform =
   | 'radeon'
   | 'nvidia'
   | 'mistral'
-  | 'sambanova'
   | 'openrouter'
   | 'cohere'
   // Web search APIs (#1174), not chat providers. Their keys serve POST
@@ -332,7 +331,6 @@ export type Platform =
   // required (third-party summaries); card terms not confirmed from a
   // primary page. Spare capacity means 503s are possible. Alex approved
   // 2026-12-12; serving unprobed (no key held).
-  | 'munito'
   // Kado (kado.so) — OpenAI-compatible at api.kado.so/v1. Managed Free is
   // a permanent $0 tier, no card, commercial use allowed, funded by
   // contextual partner offers on commercial queries (ad-funded; Alex
@@ -343,7 +341,6 @@ export type Platform =
   // Built-in web search is auto-enabled on Managed Free and new coding
   // conversations are auto-assigned to the overflow model (own docs,
   // checked 2026-12-12). Serving unprobed (no key held).
-  | 'kado'
   // Freepi (freepi.ai) — OpenAI-compatible Inference API at
   // inference.freepi.ai/v1, key from freepi.ai/dashboard/api. Free and
   // ad/training-funded: prompts/code/conversations may be stored, used
@@ -435,12 +432,10 @@ export type Platform =
   // numeric quota is published, so it is a rate-limited uncapped lane, never
   // summed. Catalog rows live in the hosted catalog (premium now, free after
   // the 15-day model-age gate).
-  | 'llmkiwi'
   // MegaNova AI — OpenAI-compatible inference API. Free Tier 1 is $0, no
   // card: 50 requests/day per free model, 60 RPM / 200,000 TPM. Catalog rows
   // live in the hosted catalog (premium now, free after the 15-day
   // model-age gate).
-  | 'meganova'
   // Mixlayer — OpenAI-compatible. One $0 model (qwen/qwen3.5-4b-free, 131K
   // context), callable without prepaid credit, no card; per-org/per-model
   // rate limits are unpublished, so no token figure. Catalog rows live in
@@ -471,7 +466,6 @@ export type Platform =
   // the guard is a frozen set of those two ids plus their `zro/` aliases.
   // Catalog rows live in the hosted catalog (premium now, free after the
   // 15-day model-age gate).
-  | 'zro'
   // User-configured OpenAI-compatible endpoint (llama.cpp, LM Studio, vLLM,
   // Ollama, any base_url). The endpoint URL lives on the api_keys row; see #117.
   | 'custom';

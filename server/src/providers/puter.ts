@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { ChatCompletionChunk, ChatCompletionResponse, ChatMessage } from '@librepool/shared/types.js';
-import { BaseProvider, providerHttpError, type CompletionOptions } from './base.js';
+import { BaseProvider, providerHttpError, type CompletionOptions, type ProviderHttpError } from './base.js';
+import { readCappedText } from '../lib/capped-body.js';
 
 // Wire IDs only. No route is discovered or enabled without the signed catalog.
 const pinned: Record<string,string> = {
@@ -111,6 +112,7 @@ function usage(raw?: {prompt_tokens?:number; completion_tokens?:number}) {
   return {prompt_tokens:p,completion_tokens:c,total_tokens:p+c};
 }
 const chatTimeoutMs=(opts?:CompletionOptions)=>opts?.timeoutMs??90000;
+const MAX_PUTER_RESPONSE_BYTES = 2 * 1024 * 1024;
 export class PuterProvider extends BaseProvider {
   readonly platform='puter' as const;
   readonly name='Puter';
@@ -133,7 +135,12 @@ export class PuterProvider extends BaseProvider {
     return r;
   }
   async chatCompletion(key:string,messages:ChatMessage[],model:string,opts?:CompletionOptions):Promise<ChatCompletionResponse>{
-    const j=await (await this.call(key,messages,model,opts,false)).json() as NativeResult & {result?:NativeResult},v=j.result??j;
+    const r=await this.call(key,messages,model,opts,false);
+    const text=await readCappedText(r,MAX_PUTER_RESPONSE_BYTES,()=>{
+      const err=new Error('Oversized Puter response body') as ProviderHttpError;
+      err.status=502;err.providerRejection='upstream';return err;
+    });
+    const j=JSON.parse(text) as NativeResult & {result?:NativeResult},v=j.result??j;
     if(j.error||v.error||v.usageDetails?.fallbackModel)throw new Error('Puter returned an error or substituted completion');
     const raw=v.message?.content;
     const content=Array.isArray(raw)?raw.map(x=>typeof x?.text==='string'?x.text:'').join(''):raw;

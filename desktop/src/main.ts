@@ -11,7 +11,8 @@ import { shouldOpenDashboardOnLaunch } from './tray-platform.js';
 import { registerAgentSetup } from './agent-setup.js';
 import { getDashboardWindow, openDashboard } from './window.js';
 import { todayStats, hourlyRequests, successRateToday } from './stats.js';
-import { normalizeLocale, nativeStrings, type NativeLocale } from './i18n.js';
+import { normalizeLocale, nativeStrings, dt, type NativeLocale } from './i18n.js';
+import { resolveBootThemeChoice, type ThemeChoice } from './theme-choice.js';
 import { installGpuRecovery } from './gpu-recovery-host.js';
 import { initUpdater, getUpdateState, checkForUpdates, downloadUpdate, installUpdate, checkFromTray } from './updater.js';
 import { gatewayBaseUrl, parseBaseUrlKind } from './base-urls.js';
@@ -59,10 +60,8 @@ if (!app.requestSingleInstanceLock()) {
   // case themeSource is handed back to the OS so the dashboard's
   // prefers-color-scheme tracks live appearance changes; `theme` is always
   // the resolved dark/light the popover snapshot needs.
-  let themeChoice: 'dark' | 'light' | 'system' =
-    (process.env.LIBREPOOL_THEME as 'dark' | 'light' | 'system' | undefined) // dev-only screenshot override
-    ?? loadConfig().theme
-    ?? 'system';
+  let themeChoice: ThemeChoice =
+    resolveBootThemeChoice(process.env.LIBREPOOL_THEME, loadConfig().theme); // env is the dev-only screenshot override
   nativeTheme.themeSource = themeChoice;
   let theme: 'dark' | 'light' = themeChoice === 'system'
     ? (nativeTheme.shouldUseDarkColors ? 'dark' : 'light')
@@ -164,7 +163,7 @@ if (!app.requestSingleInstanceLock()) {
     const { getPopoverWindow } = await import('./popover.js');
     getPopoverWindow()?.webContents.send('librepool:refresh');
   });
-  ipcMain.on('librepool:locale-changed', async (_e, raw: string) => {
+  ipcMain.on('librepool:locale-changed', async (_e, raw: unknown) => {
     const next = normalizeLocale(raw);
     if (next === locale) return;
     locale = next;
@@ -205,18 +204,14 @@ if (!app.requestSingleInstanceLock()) {
     if (enabling) {
       const { response } = await dialog.showMessageBox({
         type: 'warning',
-        buttons: ['Enable LAN access', 'Cancel'],
+        // Button order is locale-independent: index 0 is Enable (translated)
+        // and index 1 is the safe Cancel default, so response === 0 enables.
+        buttons: [dt(locale, 'lanAccessEnable'), dt(locale, 'lanAccessCancel')],
         defaultId: 1,
         cancelId: 1,
-        title: 'Allow LAN access',
-        message: 'Expose LibrePool to your local network?',
-        detail:
-          'The server will bind to 0.0.0.0 so other devices (Tailscale, VMs, ' +
-          'phones on your Wi-Fi) can reach it at http://<this-machine-ip>:' +
-          `${resolvedPort}/v1 (OpenAI-style clients) or http://<this-machine-ip>:` +
-          `${resolvedPort} (Claude / Anthropic clients, no /v1).\n\nThe API is protected only by your unified ` +
-          'API key. Only do this on a network you trust. The app will restart ' +
-          'to apply the change.',
+        title: dt(locale, 'lanAccessTitle'),
+        message: dt(locale, 'lanAccessMessage'),
+        detail: dt(locale, 'lanAccessWarning', { port: resolvedPort }),
       });
       if (response !== 0) return;
     }
@@ -248,16 +243,10 @@ if (!app.requestSingleInstanceLock()) {
 
     const choice = dialog.showMessageBoxSync({
       type: 'info',
-      title: 'LibrePool has no menu-bar icon',
-      message: 'macOS is not showing the LibrePool menu-bar icon.',
-      detail:
-        'The app and its API are running normally, but the icon everything else ' +
-        'hangs off is not being drawn, so there is nothing to click.\n\n' +
-        'To bring it back: System Settings > Menu Bar, find LibrePool and set it ' +
-        'to Allow. On a Mac with a notch, quitting a few other menu-bar apps can ' +
-        'also free up the room it needs.\n\n' +
-        'Until then, relaunching LibrePool from Finder opens the dashboard.',
-      buttons: ['Open Dashboard', 'Continue in Background'],
+      title: dt(locale, 'trayHiddenTitle'),
+      message: dt(locale, 'trayHiddenMessage'),
+      detail: dt(locale, 'trayHiddenDetail'),
+      buttons: [dt(locale, 'openDashboard'), dt(locale, 'trayHiddenContinue')],
       defaultId: 0,
       cancelId: 1,
     });
@@ -408,7 +397,7 @@ if (!app.requestSingleInstanceLock()) {
       }
     } catch (err: any) {
       dialog.showErrorBox(
-        'LibrePool failed to start',
+        dt(locale, 'startupFailedTitle'),
         err?.message ?? String(err),
       );
       app.quit();

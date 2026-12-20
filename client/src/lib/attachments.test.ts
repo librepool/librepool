@@ -39,6 +39,13 @@ describe('classifyFile', () => {
     }
   })
 
+  it('accepts image files by extension when MIME is empty or generic (#627)', () => {
+    for (const name of ['shot.png', 'photo.jpg', 'photo.jpeg', 'pic.webp', 'anim.gif']) {
+      expect(classifyFile({ name, type: '' }), `${name} with empty type`).toBe('image')
+      expect(classifyFile({ name, type: 'application/octet-stream' }), `${name} with octet-stream`).toBe('image')
+    }
+  })
+
   it('rejects the document formats left for the follow-up', () => {
     expect(classifyFile({ name: 'book.xlsx', type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })).toBeNull()
     expect(classifyFile({ name: 'paper.pdf', type: 'application/pdf' })).toBeNull()

@@ -80,6 +80,7 @@
     "delete": "Radera",
     "confirm": "Bekräfta",
     "copy": "Kopiera",
+    "copyCode": "Kopiera kod",
     "copied": "Kopierat",
     "copyFailed": "Det gick inte att kopiera — markera texten och kopiera manuellt",
     "show": "Show",

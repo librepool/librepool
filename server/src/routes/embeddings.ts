@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { parseRouteId } from '../lib/route-params.js';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { QUOTA_LABEL_MAX, sanitizeLabel } from '../lib/label.js';
@@ -292,8 +293,8 @@ embeddingsRouter.put('/', (req: Request, res: Response) => {
 });
 
 embeddingsRouter.delete('/custom/:id', (req: Request, res: Response) => {
-  const id = Number(req.params.id);
-  if (!Number.isInteger(id)) {
+  const id = parseRouteId(req.params.id);
+  if (id === null) {
     res.status(400).json({ error: { message: 'Invalid id' } });
     return;
   }
@@ -335,6 +336,17 @@ embeddingsRouter.get('/usage', (_req: Request, res: Response) => {
      AND r.status = 'success'
      AND r.platform = em.platform
      AND r.model_id = em.model_id
+     -- #619: a custom row belongs to its bound key's endpoint (embedding_models
+     -- has no endpoint_scope column; the bound key's base_url is the scope).
+     -- Only count requests served through that endpoint's key pool, mirroring
+     -- the media usage join. Catalog rows keep the platform+model join.
+     AND (em.platform <> 'custom' OR COALESCE((
+           SELECT RTRIM(TRIM(k.base_url), '/') FROM api_keys k
+            WHERE k.id = r.key_id AND k.platform = 'custom'
+         ), '') = COALESCE((
+           SELECT RTRIM(TRIM(k2.base_url), '/') FROM api_keys k2
+            WHERE k2.id = em.key_id AND k2.platform = 'custom'
+         ), ''))
      AND r.created_at >= datetime('now', 'start of month')
     GROUP BY em.family
   `).all() as { family: string; requests_today: number; tokens_month: number }[];

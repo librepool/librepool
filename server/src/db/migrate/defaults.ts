@@ -64,6 +64,7 @@ import * as chainKeywordRules from '../migrations/20261209_000001_chain_keyword_
 import * as modelEgress from '../migrations/20261209_000002_model_egress.js';
 import * as playgroundAttachments from '../migrations/20261211_000001_playground_attachments.js';
 import * as rateLimitUsageKeyIndex from '../migrations/20261213_000001_rate_limit_usage_key_index.js';
+import * as modelMonthlyUsageSuccessOnly from '../migrations/20261219_000001_model_monthly_usage_success_only.js';
 
 export interface MigrationModule {
   up(db: Db): void;
@@ -139,6 +140,7 @@ export const CHAIN_KEYWORD_RULES_FILENAME = '20261209_000001_chain_keyword_rules
 export const MODEL_EGRESS_FILENAME = '20261209_000002_model_egress.ts';
 export const PLAYGROUND_ATTACHMENTS_FILENAME = '20261211_000001_playground_attachments.ts';
 export const RATE_LIMIT_USAGE_KEY_INDEX_FILENAME = '20261213_000001_rate_limit_usage_key_index.ts';
+export const MODEL_MONTHLY_USAGE_SUCCESS_ONLY_FILENAME = '20261219_000001_model_monthly_usage_success_only.ts';
 
 export const DEFAULT_MIGRATIONS: readonly DefaultMigration[] = [
   { filename: LEGACY_BASELINE_FILENAME, module: legacyBaseline },
@@ -206,4 +208,5 @@ export const DEFAULT_MIGRATIONS: readonly DefaultMigration[] = [
   { filename: MODEL_EGRESS_FILENAME, module: modelEgress },
   { filename: PLAYGROUND_ATTACHMENTS_FILENAME, module: playgroundAttachments },
   { filename: RATE_LIMIT_USAGE_KEY_INDEX_FILENAME, module: rateLimitUsageKeyIndex },
+  { filename: MODEL_MONTHLY_USAGE_SUCCESS_ONLY_FILENAME, module: modelMonthlyUsageSuccessOnly },
 ];

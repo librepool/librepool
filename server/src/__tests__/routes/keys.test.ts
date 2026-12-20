@@ -106,6 +106,17 @@ describe('Keys API', () => {
     expect(getDb().prepare('SELECT COUNT(*) AS n FROM media_models WHERE platform=?').get(platform)).toEqual({ n: 0 });
   });
 
+  it('POST /api/keys rejects platform custom without inserting an orphan row (#271)', async () => {
+    const { status, body } = await request(app, 'POST', '/api/keys', {
+      platform: 'custom',
+      key: 'sk-test',
+    });
+    expect(status).toBe(400);
+    expect(body.error.message).toMatch(/\/api\/keys\/custom/);
+    const rows = getDb().prepare("SELECT COUNT(*) AS n FROM api_keys WHERE platform = 'custom'").get() as { n: number };
+    expect(rows.n).toBe(0);
+  });
+
   it('GET /api/keys returns the created key', async () => {
     // First create a key
     await request(app, 'POST', '/api/keys', {

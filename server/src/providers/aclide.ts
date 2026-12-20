@@ -1,5 +1,6 @@
 import type { ChatCompletionChunk, ChatCompletionResponse, ChatMessage, ChatToolCall, Platform } from '@librepool/shared/types.js';
 import { BaseProvider, providerHttpError, type CompletionOptions, type KeyValidationResult } from './base.js';
+import { truncateUnits } from '../lib/truncate.js';
 import { contentToString } from '../lib/content.js';
 import { providerTimeoutMs } from '../lib/provider-timeout.js';
 import { resolveMaxTokens } from '../lib/sampling-params.js';
@@ -133,7 +134,7 @@ export class AclideProvider extends BaseProvider {
       try { detail = JSON.parse(body); } catch { /* Keep non-JSON diagnostics. */ }
       // The shared "<name> API error <status>: <text>" wording is what the
       // failover classifier reads; without it a 400 ended the whole chain.
-      throw providerHttpError(res, `ACLIDE API error ${res.status}: ${body.slice(0, 500)}`, detail);
+      throw providerHttpError(res, `ACLIDE API error ${res.status}: ${truncateUnits(body, 500)}`, detail);
     }
     const response = await res.json() as AclideResponse;
     if (response.model !== modelId) throw upstreamError('returned a different or missing model identity');

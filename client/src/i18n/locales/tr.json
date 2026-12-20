@@ -80,6 +80,7 @@
     "delete": "Sil",
     "confirm": "Onayla",
     "copy": "Kopyala",
+    "copyCode": "Kodu kopyala",
     "copied": "Kopyalandı",
     "copyFailed": "Kopyalanamadı — metni seçip elle kopyalayın",
     "show": "Göster",

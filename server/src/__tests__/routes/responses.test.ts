@@ -229,6 +229,81 @@ describe('POST /v1/responses (#96)', () => {
     expect(mockRouteRequest).not.toHaveBeenCalled();
   });
 
+  it('rejects unsupported input_file and input_audio parts with 422 before routing (#288)', async () => {
+    const cases = [
+      { type: 'input_file', filename: 'a.txt', file_data: 'data:text/plain;base64,aGVsbG8=' },
+      { type: 'input_audio', data: 'AAAA', format: 'wav' },
+    ];
+    for (const part of cases) {
+      mockRouteRequest.mockClear();
+      const { status, text } = await post(app, '/v1/responses', {
+        input: [{
+          role: 'user',
+          content: [{ type: 'input_text', text: 'Summarize' }, part],
+        }],
+      }, key);
+      expect(status, part.type).toBe(422);
+      const body = JSON.parse(text);
+      expect(body.error.type).toBe('invalid_request_error');
+      expect(body.error.message).toContain(part.type);
+      expect(mockRouteRequest).not.toHaveBeenCalled();
+    }
+    // Text-only payloads still pass through untouched.
+    mockRouteRequest.mockClear();
+    mockRouteRequest.mockReturnValue(fakeRoute({
+      async chatCompletion() {
+        return {
+          id: 'c', object: 'chat.completion', created: 0, model: 'fake-model',
+          choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }],
+          usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+        };
+      },
+      async *streamChatCompletion() { /* unused */ },
+    }));
+    const ok = await post(app, '/v1/responses', {
+      input: [{ role: 'user', content: [{ type: 'input_text', text: 'hello' }] }],
+    }, key);
+    expect(ok.status).toBe(200);
+    expect(mockRouteRequest).toHaveBeenCalled();
+  });
+
+  it('rejects non-text parts inside a function_call_output array with 422 before routing (#288)', async () => {
+    const parts = [
+      { type: 'input_image', image_url: 'data:image/png;base64,iVBORw0KGgo=' },
+      { type: 'input_file', filename: 'a.txt', file_data: 'data:text/plain;base64,aGVsbG8=' },
+      { type: 'input_audio', data: 'AAAA', format: 'wav' },
+    ];
+    for (const part of parts) {
+      mockRouteRequest.mockClear();
+      const { status, text } = await post(app, '/v1/responses', {
+        input: [
+          { type: 'function_call', call_id: 'call_1', name: 'shot', arguments: '{}' },
+          { type: 'function_call_output', call_id: 'call_1', output: [
+            { type: 'input_text', text: 'see shot' },
+            part,
+          ] },
+        ],
+      }, key);
+      expect(status, part.type).toBe(422);
+      const body = JSON.parse(text);
+      expect(body.error.type).toBe('invalid_request_error');
+      expect(body.error.message).toContain(part.type);
+      expect(mockRouteRequest).not.toHaveBeenCalled();
+    }
+    // Text-only function_call_output arrays still pass.
+    mockRouteRequest.mockClear();
+    const ok = await post(app, '/v1/responses', {
+      input: [
+        { type: 'function_call', call_id: 'call_1', name: 'shot', arguments: '{}' },
+        { type: 'function_call_output', call_id: 'call_1', output: [
+          { type: 'input_text', text: 'see shot' },
+        ] },
+      ],
+    }, key);
+    expect(ok.status).toBe(200);
+    expect(mockRouteRequest).toHaveBeenCalled();
+  });
+
   it('rejects an image request with 422 no_vision_model when no vision model is enabled', async () => {
     mockRouteRequest.mockClear();
     getDb().prepare('UPDATE models SET enabled = 0 WHERE supports_vision = 1').run();

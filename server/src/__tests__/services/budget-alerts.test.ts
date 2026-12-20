@@ -77,7 +77,7 @@ describe('budget alerts (end to end through the request log)', () => {
     const first = alertEntries();
     expect(first).toHaveLength(1);
     expect(first[0].message).toMatch(/80% of its monthly requests cap \(8\/10\)/);
-    expect(firedBudgetAlerts(keyId)).toEqual(['requests:0.8']);
+    expect(firedBudgetAlerts(keyId)).toEqual(['requests:0.8:10']);
 
     logRequest('groq', 'llama', keyId, 'success', 10, 0, 5, null); // 9th → still 80% band
     expect(alertEntries()).toHaveLength(1); // deduped
@@ -92,7 +92,7 @@ describe('budget alerts (end to end through the request log)', () => {
     expect(hard).toBeDefined();
     expect(hard!.level).toBe('warn');
     expect(hard!.message).toMatch(/100% of its monthly requests cap \(5\/5\)/);
-    expect(firedBudgetAlerts(keyId).sort()).toEqual(['requests:0.8', 'requests:1']);
+    expect(firedBudgetAlerts(keyId).sort()).toEqual(['requests:0.8:5', 'requests:1:5']);
 
     logRequest('groq', 'llama', keyId, 'success', 10, 0, 5, null); // over cap: no new alerts
     expect(alertEntries()).toHaveLength(2);
@@ -109,6 +109,40 @@ describe('budget alerts (end to end through the request log)', () => {
   it('stays silent for uncapped keys (the hot path pays one indexed read)', () => {
     logRequest('groq', 'llama', keyId, 'success', 1_000_000, 0, 5, null);
     expect(alertEntries()).toHaveLength(0);
+  });
+
+  it('re-arms alerts when the monthly cap changes so raising a cap does not silence them (#266)', () => {
+    setMonthlyBudgetCaps(keyId, { requestCap: 10, tokenCap: 0 });
+    for (let i = 0; i < 10; i++) logRequest('groq', 'llama', keyId, 'success', 10, 0, 5, null);
+    expect(alertEntries()).toHaveLength(2);
+    expect(firedBudgetAlerts(keyId).sort()).toEqual(['requests:0.8:10', 'requests:1:10']);
+
+    // Same cap and same usage band: still deduped.
+    logRequest('groq', 'llama', keyId, 'success', 10, 0, 5, null);
+    expect(alertEntries()).toHaveLength(2);
+
+    // Raise the cap; reaching 80% and 100% of the new cap fires fresh alerts.
+    setMonthlyBudgetCaps(keyId, { requestCap: 20, tokenCap: 0 });
+    logRequest('groq', 'llama', keyId, 'success', 10, 0, 5, null); // usage 12 of 20
+    expect(alertEntries()).toHaveLength(2);
+    for (let i = 0; i < 4; i++) logRequest('groq', 'llama', keyId, 'success', 10, 0, 5, null); // 16 → 80%
+    expect(alertEntries()).toHaveLength(3);
+    for (let i = 0; i < 4; i++) logRequest('groq', 'llama', keyId, 'success', 10, 0, 5, null); // 20 → 100%
+    expect(alertEntries()).toHaveLength(4);
+    expect(firedBudgetAlerts(keyId).sort()).toEqual([
+      'requests:0.8:10', 'requests:0.8:20', 'requests:1:10', 'requests:1:20',
+    ]);
+  });
+
+  it('fires newly crossed alerts immediately when the cap is lowered (#266)', () => {
+    setMonthlyBudgetCaps(keyId, { requestCap: 20, tokenCap: 0 });
+    for (let i = 0; i < 10; i++) logRequest('groq', 'llama', keyId, 'success', 10, 0, 5, null);
+    expect(firedBudgetAlerts(keyId)).toEqual([]);
+
+    setMonthlyBudgetCaps(keyId, { requestCap: 10, tokenCap: 0 });
+    noteBudgetAlerts(keyId);
+    expect(alertEntries()).toHaveLength(2);
+    expect(firedBudgetAlerts(keyId).sort()).toEqual(['requests:0.8:10', 'requests:1:10']);
   });
 
   it('noteBudgetAlerts never throws on a bogus key id', () => {

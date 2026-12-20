@@ -14,6 +14,7 @@ import { getDb, getSetting } from '../db/index.js';
 import { resolveAuth, prependSystemPrompt, invalidApiKeyMessage, type ResolvedAuth } from '../lib/system-prompt.js';
 import { maybeInjectSystemDate } from '../lib/system-date.js';
 import { contentToString, estimateInputTokens } from '../lib/content.js';
+import { truncateUnits } from '../lib/truncate.js';
 import { checkVisionCapacity } from '../lib/vision-gate.js';
 import { routeOutputBudget } from '../lib/output-cap.js';
 import { resolveTaskType } from '../lib/task-type.js';
@@ -25,7 +26,7 @@ import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
 import { convertDocumentBlock, documentRejectionMessage } from '../lib/anthropic-documents.js';
 import { isClientAbortError, newClientAbortError, newHedgeAbortError, isUpstreamClassificationOutput } from '../lib/error-classify.js';
 import { logRequest } from '../lib/request-log.js';
-import { extractApiToken, getStickyModel, setStickyModel, providerSafeStop, sessionIdentityMessages } from './proxy.js';
+import { extractApiToken, getStickyModel, setStickyModel, providerSafeStop, sessionIdentityMessages, completionReasoningText } from './proxy.js';
 import { runFallbackLoop, newFallbackState, fallbackRoutingTokens, recordUpstreamSuccess, type ExhaustionBody, setFallbackHeaders, setExhaustionHeaders, type AttemptRecord, type FallbackState, REASONING_HOLD_MAX_MS } from '../lib/fallback-loop.js';
 import { routedViaValue, safeHeaderValue } from '../lib/header-value.js';
 import { isFusionModel, runFusion, fusionConfigSchema, FusionError, FUSION_MODEL_ID, type FusionConfig } from '../services/fusion.js';
@@ -405,7 +406,8 @@ function convertRequest(input: AnthropicRequest): ConvertedRequest {
   const system = flattenSystem(input.system);
   if (system) messages.push({ role: 'system', content: system });
 
-  for (const message of input.messages) {
+  for (let messageIndex = 0; messageIndex < input.messages.length; messageIndex++) {
+    const message = input.messages[messageIndex]!;
     // A `system` turn inlined in the messages array → fold into system context
     // (flatten text blocks). Anthropic clients occasionally send this; the real
     // API rejects it, but we'd rather route the request than 400.
@@ -418,14 +420,19 @@ function convertRequest(input: AnthropicRequest): ConvertedRequest {
     }
 
     if (typeof message.content === 'string') {
-      messages.push({ role: message.role, content: message.content });
+      // Drop empty user strings. An explicit empty assistant string may be a
+      // client prefill; whether it really is final is decided after the loop,
+      // once we know which input turns actually produced output.
+      if (message.content.length > 0 || message.role === 'assistant') {
+        messages.push({ role: message.role, content: message.content });
+      }
       continue;
     }
 
     const textParts: string[] = [];
     const imageBlocks: ChatContentBlock[] = [];
     const toolCalls: ChatToolCall[] = [];
-    const toolResults: ChatMessage[] = [];
+    const toolResults: Array<{ message: ChatMessage; images: ChatContentBlock[] }> = [];
 
     for (const block of message.content) {
       const type = (block as any).type;
@@ -460,11 +467,13 @@ function convertRequest(input: AnthropicRequest): ConvertedRequest {
           resultText = resultText ? `${resultText}\n${text}` : text;
         }
         toolResults.push({
-          role: 'tool',
-          tool_call_id: String((block as any).tool_use_id ?? ''),
-          content: resultText || (images.length > 0 ? 'Image attached in the next message.' : ''),
+          message: {
+            role: 'tool',
+            tool_call_id: String((block as any).tool_use_id ?? ''),
+            content: resultText || (images.length > 0 ? 'Image attached in the next message.' : ''),
+          },
+          images,
         });
-        if (images.length > 0) { imageBlocks.push(...images); hasImage = true; }
       } else if (type === 'server_tool_use') {
         // A replayed web search (ours, or real Anthropic's): the routed model
         // has no server tool, so the search and its results come back as text.
@@ -486,16 +495,61 @@ function convertRequest(input: AnthropicRequest): ConvertedRequest {
     const text = textParts.join('\n');
 
     if (message.role === 'assistant') {
-      messages.push({
-        role: 'assistant',
-        content: text.length > 0 ? text : null,
-        ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
-      });
+      // Drop an assistant turn that converts to nothing (content: [] or only
+      // blocks the converter drops); a null-content assistant turn without
+      // tool_calls is rejected by strict upstreams.
+      if (toolCalls.length > 0) {
+        messages.push({
+          role: 'assistant',
+          content: text.length > 0 ? text : null,
+          tool_calls: toolCalls,
+        });
+      } else if (text.length > 0) {
+        messages.push({ role: 'assistant', content: text });
+      } else {
+        // Empty / thinking-only assistant turn: keep a placeholder prefill;
+        // the sweep below removes it unless it is the last non-system turn.
+        messages.push({ role: 'assistant', content: '' });
+      }
     } else {
       // User turn. Anthropic carries tool results inside a user message; split
       // them into the `tool` messages OpenAI expects (which must directly
       // follow the assistant's tool_calls), then any fresh user text/images.
-      messages.push(...toolResults);
+      // Skip stray tool results with no preceding assistant tool_call to pair
+      // with, and drop the turn when nothing survives conversion. Walk back
+      // past inlined system messages so a valid tool_result still pairs with
+      // the assistant tool_calls it answers.
+      let priorIndex = messages.length - 1;
+      while (priorIndex >= 0 && messages[priorIndex].role === 'system') priorIndex--;
+      const prior = priorIndex >= 0 ? messages[priorIndex] : undefined;
+      const pendingToolCallIds = new Set(
+        prior?.role === 'assistant' && prior.tool_calls
+          ? prior.tool_calls.map(call => call.id)
+          : [],
+      );
+      // Keep tool messages directly after their assistant tool_calls (strict
+      // upstreams reject an intervening system message); re-append any
+      // trailing system turns afterwards.
+      const trailingSystem = prior?.role === 'assistant' && prior.tool_calls && priorIndex < messages.length - 1
+        ? messages.splice(priorIndex + 1)
+        : [];
+      for (const result of toolResults) {
+        if (!pendingToolCallIds.has(String(result.message.tool_call_id))) {
+          // Even a stray tool_result's attached images came from the user;
+          // keep them on the user turn rather than silently discarding them.
+          if (result.images.length > 0) {
+            imageBlocks.push(...result.images);
+            hasImage = true;
+          }
+          continue;
+        }
+        messages.push(result.message);
+        if (result.images.length > 0) {
+          imageBlocks.push(...result.images);
+          hasImage = true;
+        }
+      }
+      messages.push(...trailingSystem);
       if (imageBlocks.length > 0) {
         const blocks: ChatContentBlock[] = [];
         if (text.length > 0) blocks.push({ type: 'text', text });
@@ -504,6 +558,20 @@ function convertRequest(input: AnthropicRequest): ConvertedRequest {
       } else if (text.length > 0) {
         messages.push({ role: 'user', content: text });
       }
+    }
+  }
+
+  // An empty assistant placeholder is only a valid prefill when it is the last
+  // non-system message actually dispatched; drop any that ended up mid-
+  // conversation (strict upstreams reject empty assistant turns). Ignore
+  // trailing system turns when deciding which message is the final turn.
+  let lastConversational = -1;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i].role !== 'system') { lastConversational = i; break; }
+  }
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (i !== lastConversational && messages[i].role === 'assistant' && messages[i].content === '') {
+      messages.splice(i, 1);
     }
   }
 
@@ -639,6 +707,10 @@ export async function handleMessages(req: Request, res: Response): Promise<void>
     const message = documentRejectionMessage(converted.documentRejections);
     console.warn(`[anthropic] 400 unsupported document block: ${converted.documentRejections.join('; ')}`);
     sendError(res, 400, 'invalid_request_error', message);
+    return;
+  }
+  if (!converted.messages.some(message => message.role !== 'system')) {
+    sendError(res, 400, 'invalid_request_error', 'messages must contain at least one non-empty message');
     return;
   }
   let { messages } = converted;
@@ -931,7 +1003,7 @@ export async function handleMessages(req: Request, res: Response): Promise<void>
   // model picks which preset (Smartest / Fastest / Balanced / Most reliable)
   // this turn routes with. Skipped when the client pinned a model or the
   // conversation is sticky to one. Any doubt routes as Balanced.
-  const routingPick = await applyDecisionRouting(messages, { pinned: pinnedModelId != null || preferredModel != null, preset: resolvedChain?.strategyOverride, signal: clientAbort.signal });
+  const routingPick = await applyDecisionRouting(messages, { pinned: pinnedModelId != null || preferredModel != null, preset: resolvedChain?.strategyOverride, chain: resolvedChain?.chain, signal: clientAbort.signal });
   if (routingPick && !res.headersSent) res.setHeader('X-LibrePool-Routing-Strategy', routingStrategyHeader(routingPick));
 
   await runFallbackLoop({
@@ -1006,7 +1078,7 @@ export async function handleMessages(req: Request, res: Response): Promise<void>
         const rescue = rescueInlineToolCalls(respText, new Set((tools ?? []).map(t => t.function.name)));
         if (rescue.detected) {
           if (!rescue.calls) {
-            throw new Error(`unparseable inline tool-call dialect from ${route.displayName}: ${respText.slice(0, 120)}`);
+            throw new Error(`unparseable inline tool-call dialect from ${route.displayName}: ${truncateUnits(respText, 120)}`);
           }
           const schemas = toolSchemaMap(tools);
           respMsg.tool_calls = rescuedToToolCalls(rescue.calls, schemas);
@@ -1037,7 +1109,7 @@ export async function handleMessages(req: Request, res: Response): Promise<void>
       }
 
       const promptTokens = result.usage?.prompt_tokens ?? estimatedInputTokens;
-      const completionTokens = result.usage?.completion_tokens ?? Math.ceil((respText.length + respToolCalls.reduce((n, c) => n + c.function.arguments.length, 0)) / 4);
+      const completionTokens = result.usage?.completion_tokens ?? Math.ceil((respText.length + completionReasoningText(result).length + respToolCalls.reduce((n, c) => n + c.function.arguments.length, 0)) / 4);
 
       recordUpstreamSuccess(route, result.usage?.total_tokens ?? promptTokens + completionTokens, state);
       // Remember this model for the rest of the auto-routed session. A pin used
@@ -1478,7 +1550,7 @@ async function streamCompletion(
     if (heldText.length > 0) {
       const rescue = inline.finish(completedCalls.length > 0);
       if (rescue.detected && !rescue.calls && !textBlockOpen) {
-        throw new Error(`unparseable inline tool-call dialect from ${route.displayName}: ${heldText.slice(0, 120)}`);
+        throw new Error(`unparseable inline tool-call dialect from ${route.displayName}: ${truncateUnits(heldText, 120)}`);
       }
       if (rescue.detected && rescue.calls) {
         if (rescue.cleanText.length > 0) emitText(rescue.cleanText);
@@ -1667,6 +1739,9 @@ anthropicRouter.get('/models', (req: Request, res: Response, next: NextFunction)
   // Claude Desktop discover the gateway through them.
   const readyNow = wantsReadyOnlyListing(req.query) ? readyNowFilter() : null;
   const listed = readyNow ? available.filter(readyNow.isReady) : available;
+  // A listed catalog/custom model whose id collides with a Claude family alias
+  // (or an exposed `claude/<id>` alias) wins — never emit a duplicate id (#641).
+  const listedIds = new Set(listed.map(m => m.id));
   let autoListed = true;
   if (readyNow) {
     try {
@@ -1687,21 +1762,25 @@ anthropicRouter.get('/models', (req: Request, res: Response, next: NextFunction)
     // Only when something can actually serve them: advertising a Sonnet slot
     // backed by an empty pool would trade "0 models" for a model that 503s.
     ...(available.length > 0
-      ? claudeFamilyDiscoveryEntries().map(a => ({
-        type: 'model' as const,
-        id: a.id,
-        display_name: a.displayName,
-        created_at: MODEL_CREATED_AT,
-      }))
+      ? claudeFamilyDiscoveryEntries()
+        .filter(a => !listedIds.has(a.id))
+        .map(a => ({
+          type: 'model' as const,
+          id: a.id,
+          display_name: a.displayName,
+          created_at: MODEL_CREATED_AT,
+        }))
       : []),
     ...listed.map(m => ({ type: 'model' as const, id: m.id, display_name: m.name, created_at: MODEL_CREATED_AT })),
     ...(aliasesEnabled
-      ? listed.map(m => ({
-        type: 'model' as const,
-        id: `claude/${m.id}`,
-        display_name: `${m.name} (Claude Code)`,
-        created_at: MODEL_CREATED_AT,
-      }))
+      ? listed
+        .filter(m => !listedIds.has(`claude/${m.id}`))
+        .map(m => ({
+          type: 'model' as const,
+          id: `claude/${m.id}`,
+          display_name: `${m.name} (Claude Code)`,
+          created_at: MODEL_CREATED_AT,
+        }))
       : []),
   ];
   res.json({ data, has_more: false, first_id: data[0]?.id ?? null, last_id: data[data.length - 1]?.id ?? null });

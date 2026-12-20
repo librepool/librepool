@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   Check,
   ChevronsUpDown,
@@ -26,6 +26,7 @@ import { Tooltip } from '@/components/tooltip'
 import { SUPPORTED_LOCALES, type Locale, useI18n } from '@/i18n'
 import { type Theme, useTheme } from '@/theme-context'
 import { apiFetch } from '@/lib/api'
+import { toast } from '@/lib/toast'
 import { useDesktopLoginItem } from '@/lib/desktop-login-item'
 
 // Small info affordance used next to labels a first-time user can't be expected
@@ -300,31 +301,44 @@ function useCompressionSettings(open: boolean) {
   const [stats, setStats] = useState<CompressionStats | null>(null)
   const [busy, setBusy] = useState<'load' | 'save' | 'preview' | null>('load')
   const [error, setError] = useState('')
+  // The loader must not depend on `t`: the dictionary loads asynchronously on
+  // locale switches, which recreated `t` and re-ran this effect, overwriting
+  // unsaved compression edits. Keep the latest `t` in a ref for error text.
+  const tRef = useRef(t)
+  tRef.current = t
+  // Track unsaved edits so a refetch never clobbers them.
+  const dirtyRef = useRef(false)
 
   useEffect(() => {
-    if (!open) return
+    if (!open) {
+      dirtyRef.current = false
+      return
+    }
     let cancelled = false
+    setBusy('load')
     Promise.all([
       apiFetch<CompressionConfig>('/api/settings/compression'),
       apiFetch<CompressionStats>('/api/compression/stats'),
     ]).then(([nextConfig, nextStats]) => {
       if (cancelled) return
-      setConfig(nextConfig)
+      if (!dirtyRef.current) setConfig(nextConfig)
       setStats(nextStats)
       setError('')
     }).catch(reason => {
-      if (!cancelled) setError(reason instanceof Error ? reason.message : t('common.unknownError'))
+      if (!cancelled) setError(reason instanceof Error ? reason.message : tRef.current('common.unknownError'))
     }).finally(() => {
       if (!cancelled) setBusy(null)
     })
     return () => { cancelled = true }
-  }, [open, t])
+  }, [open])
 
   const patch = useCallback((update: Partial<CompressionConfig>) => {
+    dirtyRef.current = true
     setConfig(current => current ? { ...current, ...update } : current)
   }, [])
 
   const setEngineEnabled = useCallback((id: string, enabled: boolean) => {
+    dirtyRef.current = true
     setConfig(current => current ? {
       ...current,
       engines: { ...current.engines, [id]: { ...(current.engines[id] ?? {}), enabled } },
@@ -340,12 +354,13 @@ function useCompressionSettings(open: boolean) {
         method: 'PUT',
         body: JSON.stringify(config),
       }))
+      dirtyRef.current = false
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : t('common.unknownError'))
+      setError(reason instanceof Error ? reason.message : tRef.current('common.unknownError'))
     } finally {
       setBusy(null)
     }
-  }, [config, t])
+  }, [config])
 
   return { config, stats, busy, setBusy, error, setError, patch, setEngineEnabled, save }
 }
@@ -581,8 +596,9 @@ function GeneralSection({ open }: { open: boolean }) {
       body: JSON.stringify({ enabled: next }),
     })
       .then(res => setReadyOnlyModels(res.enabled))
-      .catch(() => {
+      .catch((err: unknown) => {
         setReadyOnlyModels(prev)
+        toast.error(err instanceof Error ? err.message : t('common.unknownError'))
       })
   }
 
@@ -592,8 +608,9 @@ function GeneralSection({ open }: { open: boolean }) {
     apiFetch<{ mode: SystemDateMode }>('/api/settings/system-date', {
       method: 'PUT',
       body: JSON.stringify({ mode: next }),
-    }).catch(() => {
+    }).catch((err: unknown) => {
       setSystemDateMode(prev)
+      toast.error(err instanceof Error ? err.message : t('common.unknownError'))
     })
   }
 

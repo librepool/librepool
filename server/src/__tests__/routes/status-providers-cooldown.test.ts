@@ -54,13 +54,13 @@ function insertKey(
 function insertModel(
   platform: string,
   modelId: string,
-  opts: { enabled?: number; keyId?: number; rpm?: number; rpd?: number } = {},
+  opts: { enabled?: number; keyId?: number; rpm?: number; rpd?: number; endpointScope?: string } = {},
 ): void {
   getDb().prepare(`
     INSERT INTO models (platform, model_id, display_name, intelligence_rank, speed_rank, context_window, enabled, key_id,
-                        rpm_limit, rpd_limit)
-    VALUES (?, ?, ?, 50, 50, 32000, ?, ?, ?, ?)
-  `).run(platform, modelId, modelId, opts.enabled ?? 1, opts.keyId ?? null, opts.rpm ?? null, opts.rpd ?? null);
+                        rpm_limit, rpd_limit, endpoint_scope)
+    VALUES (?, ?, ?, 50, 50, 32000, ?, ?, ?, ?, ?)
+  `).run(platform, modelId, modelId, opts.enabled ?? 1, opts.keyId ?? null, opts.rpm ?? null, opts.rpd ?? null, opts.endpointScope ?? '');
 }
 
 function cool(platform: string, modelId: string, keyId: number, expiresAtMs: number): void {
@@ -96,6 +96,8 @@ describe('/v1/providers rate_limited means the provider cannot serve now (#2271)
 
   const find = (body: Awaited<ReturnType<typeof getProviders>>, platform: string) =>
     body.providers.find(p => p.platform === platform);
+  const findEndpoint = (body: Awaited<ReturnType<typeof getProviders>>, endpoint: string) =>
+    body.providers.find(p => p.provider_id === `custom:${endpoint}`);
 
   it('one cooling model on one key leaves the provider healthy', async () => {
     const k1 = insertKey(PLATFORM);
@@ -188,21 +190,25 @@ describe('/v1/providers rate_limited means the provider cannot serve now (#2271)
   it('custom: one relay fully cooling does not hide another relay that can serve', async () => {
     const relayA = insertKey('custom', { baseUrl: 'http://relay-a.example/v1' });
     const relayB = insertKey('custom', { baseUrl: 'http://relay-b.example/v1' });
-    insertModel('custom', 'a-model', { keyId: relayA });
-    insertModel('custom', 'b-model', { keyId: relayB });
+    insertModel('custom', 'a-model', { keyId: relayA, endpointScope: 'http://relay-a.example/v1' });
+    insertModel('custom', 'b-model', { keyId: relayB, endpointScope: 'http://relay-b.example/v1' });
     cool('custom', 'a-model', relayA, Date.now() + 60_000);
 
-    expect(find(await getProviders(app, unifiedKey), 'custom')!.status).toBe('healthy');
+    const body = await getProviders(app, unifiedKey);
+    expect(findEndpoint(body, 'http://relay-a.example/v1')!.status).toBe('rate_limited');
+    expect(findEndpoint(body, 'http://relay-b.example/v1')!.status).toBe('healthy');
   });
 
   it('custom: a relay key cannot serve another relay\'s model', async () => {
     const relayA = insertKey('custom', { baseUrl: 'http://relay-a.example/v1' });
     insertKey('custom', { baseUrl: 'http://relay-b.example/v1' });
-    insertModel('custom', 'a-model', { keyId: relayA });
+    insertModel('custom', 'a-model', { keyId: relayA, endpointScope: 'http://relay-a.example/v1' });
     cool('custom', 'a-model', relayA, Date.now() + 60_000);
 
     // relay-b has no models of its own, and its key cannot serve a-model.
-    expect(find(await getProviders(app, unifiedKey), 'custom')!.status).toBe('rate_limited');
+    const body = await getProviders(app, unifiedKey);
+    expect(findEndpoint(body, 'http://relay-a.example/v1')!.status).toBe('rate_limited');
+    expect(findEndpoint(body, 'http://relay-b.example/v1')!.status).toBe('healthy');
   });
 
   it('expired cooldowns are ignored', async () => {

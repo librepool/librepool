@@ -97,6 +97,48 @@ describe('media service', () => {
   });
 
   describe('image generation', () => {
+    it('retries a sibling key on the same native platform after a 429 and benches the failing key (#654)', async () => {
+      addMedia('nvidia', 'black-forest-labs/flux.1-schnell', 'image');
+      const encryptKey = (raw: string) => {
+        const { encrypted, iv, authTag } = encrypt(raw);
+        return Number(getDb().prepare(`INSERT INTO api_keys (platform, label, encrypted_key, iv, auth_tag, status, enabled)
+          VALUES ('nvidia', ?, ?, ?, ?, 'healthy', 1)`).run(raw, encrypted, iv, authTag).lastInsertRowid);
+      };
+      const idByRaw: Record<string, number> = {
+        'nv-image-key-1': encryptKey('nv-image-key-1'),
+        'nv-image-key-2': encryptKey('nv-image-key-2'),
+      };
+      const calls: string[] = [];
+      globalThis.fetch = vi.fn(async (_url: string, init?: RequestInit) => {
+        const auth = new Headers(init?.headers).get('Authorization') ?? '';
+        calls.push(auth);
+        if (calls.length === 1) return new Response('slow down', { status: 429 });
+        return jsonResponse({ artifacts: [{ base64: 'AAAA' }] });
+      }) as unknown as typeof fetch;
+
+      const result = await runImageGeneration('black-forest-labs/flux.1-schnell', { prompt: 'a cat' });
+      expect(result.platform).toBe('nvidia');
+      expect(calls).toHaveLength(2);
+      expect(calls[0]).not.toBe(calls[1]);
+      expect(new Set(calls)).toEqual(new Set(['Bearer nv-image-key-1', 'Bearer nv-image-key-2']));
+      const firstKeyId = idByRaw[calls[0].replace(/^Bearer /, '')];
+      expect(isOnCooldown('nvidia', 'black-forest-labs/flux.1-schnell', firstKeyId)).toBe(true);
+    });
+
+    it('does not loop forever on a keyless platform 429 (#654)', async () => {
+      addMedia('pollinations', 'turbo', 'image');
+      let calls = 0;
+      globalThis.fetch = vi.fn(async () => {
+        calls += 1;
+        if (calls === 1) return new Response('slow down', { status: 429 });
+        throw new Error('unexpected retry of a keyless row');
+      }) as unknown as typeof fetch;
+
+      const err = await runImageGeneration('turbo', { prompt: 'a cat' }).catch((e: Error) => e);
+      expect(err).toBeInstanceOf(Error);
+      expect(calls).toBe(1);
+    });
+
     it.each([[false, '0000000000'], [true, 'registered-horde-key']] as const)('uses the proper Horde image credential (registered=%s)', async (registered, expected) => {
       addMedia('aihorde', 'AIO Pixel Art', 'image');
       addKey('nvidia', 'unrelated-key');
@@ -131,6 +173,47 @@ describe('media service', () => {
         ['https://aihorde.net/api/v2/generate/async','POST'],
         ['https://aihorde.net/api/v2/generate/status/job-1234','DELETE'],
       ]);
+    });
+    it.each(['not a url', 'http://[broken'])('rejects a malformed xKiro image URL (%s) as a typed 502', async badUrl => {
+      addMedia('xkiro', 'sensenova/sensenova-u1.5-lite', 'image');
+      addKey('xkiro', 'xkiro-key');
+      vi.useFakeTimers();
+      try {
+        const send = vi.fn()
+          .mockResolvedValueOnce(jsonResponse({ id: 'job-1234', model: 'sensenova/sensenova-u1.5-lite' }))
+          .mockResolvedValueOnce(jsonResponse({
+            status: 'succeeded', model: 'sensenova/sensenova-u1.5-lite', data: [{ url: badUrl }],
+          }));
+        globalThis.fetch = send as unknown as typeof fetch;
+        const work = runImageGeneration('sensenova/sensenova-u1.5-lite', { prompt: 'apple' });
+        const rejection = expect(work).rejects.toMatchObject({ status: 502 });
+        await vi.advanceTimersByTimeAsync(3000);
+        await rejection;
+        await expect(work).rejects.toThrow('xKiro returned an invalid image URL');
+        await expect(work).rejects.not.toThrow('Invalid URL');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+    it('rejects a non-string xKiro image URL as a typed 502', async () => {
+      addMedia('xkiro', 'sensenova/sensenova-u1.5-lite', 'image');
+      addKey('xkiro', 'xkiro-key');
+      vi.useFakeTimers();
+      try {
+        const send = vi.fn()
+          .mockResolvedValueOnce(jsonResponse({ id: 'job-1234', model: 'sensenova/sensenova-u1.5-lite' }))
+          .mockResolvedValueOnce(jsonResponse({
+            status: 'succeeded', model: 'sensenova/sensenova-u1.5-lite', data: [{ url: 42 }],
+          }));
+        globalThis.fetch = send as unknown as typeof fetch;
+        const work = runImageGeneration('sensenova/sensenova-u1.5-lite', { prompt: 'apple' });
+        const rejection = expect(work).rejects.toMatchObject({ status: 502 });
+        await vi.advanceTimersByTimeAsync(3000);
+        await rejection;
+        await expect(work).rejects.toThrow('xKiro image job did not produce the requested model');
+      } finally {
+        vi.useRealTimers();
+      }
     });
     it('benches any image platform key on 429 and skips it on the next request (#454)', async () => {
       addMedia('nvidia', 'black-forest-labs/flux.1-schnell', 'image');
@@ -592,6 +675,35 @@ describe('media service', () => {
       });
     });
 
+    it('retries a sibling key for the same video model after an upstream 429 (#637)', async () => {
+      addMedia('pollinations', 'nova-reel', 'video');
+      addKey('pollinations', 'sk_pollinations_one');
+      addKey('pollinations', 'sk_pollinations_two');
+      const seenAuth: string[] = [];
+      const fetchMock = vi.fn(async (_url: unknown, init?: RequestInit) => {
+        const auth = new Headers(init?.headers).get('authorization') ?? '';
+        seenAuth.push(auth);
+        if (seenAuth.length === 1) return new Response('slow down', { status: 429, headers: { 'Retry-After': '60' } });
+        return new Response(Buffer.from('MP4DATA'), { status: 200, headers: { 'content-type': 'video/mp4' } });
+      });
+      globalThis.fetch = fetchMock as any;
+
+      try {
+        const result = await runVideoGeneration('nova-reel', { prompt: 'sunrise' });
+        expect(result.video.toString()).toBe('MP4DATA');
+        expect(seenAuth).toHaveLength(2);
+        expect(seenAuth[0]).not.toBe(seenAuth[1]);
+        expect(seenAuth.every(h => h.startsWith('Bearer sk_pollinations_'))).toBe(true);
+        // The rate-limited key is benched so the next request skips it.
+        const cooled = getDb().prepare(
+          "SELECT COUNT(*) AS n FROM rate_limit_cooldowns WHERE platform = 'pollinations' AND model_id = 'nova-reel'",
+        ).get() as { n: number };
+        expect(cooled.n).toBe(1);
+      } finally {
+        clearAllCooldowns();
+      }
+    });
+
     it('preserves the upstream Retry-After in the key cooldown on 429 (#560)', async () => {
       addMedia('pollinations', 'nova-reel', 'video');
       addKey('pollinations', 'sk_pollinations_test');
@@ -799,6 +911,8 @@ describe('media service', () => {
       globalThis.fetch = vi.fn(async () => new Response('nope', { status: 401 })) as any;
       await expect(runVideoGeneration('nova-reel', { prompt: 'x' }))
         .rejects.toMatchObject({ status: 502 });
+      // The 401 bench is key-scoped; clear it to exercise the next error mapping.
+      clearAllCooldowns();
 
       globalThis.fetch = vi.fn(async () => new Response('bad prompt', { status: 400 })) as any;
       await expect(runVideoGeneration('nova-reel', { prompt: 'x' }))
@@ -1131,5 +1245,184 @@ describe('media service', () => {
       const log = getDb().prepare("SELECT key_id FROM requests WHERE request_type = 'audio' ORDER BY id DESC LIMIT 1").get() as { key_id: number };
       expect(log.key_id).toBe(keyId);
     });
+  });
+
+  describe('credential failure cooldowns (#276)', () => {
+    type Modality = 'image' | 'video' | 'transcription' | 'speech';
+    const HOUR = 60 * 60_000;
+    const HALF_DAY = 12 * 60 * 60_000;
+    const statusCases = [
+      { status: 401, duration: HOUR, source: 'heuristic' },
+      { status: 402, duration: HALF_DAY, source: 'credit' },
+      { status: 403, duration: HOUR, source: 'heuristic' },
+      { status: 429, duration: 120_000, source: 'heuristic' },
+    ] as const;
+
+    function setupKeys(modality: Modality, model: string, raws: string[]) {
+      const rawIds = new Map<string, number>();
+      const platform = modality === 'video' ? 'pollinations' : 'custom';
+      if (modality === 'video') {
+        for (const raw of raws) {
+          addKey('pollinations', raw);
+          rawIds.set(raw, (getDb().prepare('SELECT id FROM api_keys ORDER BY id DESC LIMIT 1').get() as { id: number }).id);
+        }
+        addMedia('pollinations', model, 'video');
+      } else {
+        const baseUrl = 'http://127.0.0.1:8480/v1';
+        for (const raw of raws) rawIds.set(raw, addCustomKey(baseUrl, raw));
+        registerCustomMediaModel(getDb(), rawIds.get(raws[0]!)!, {
+          modelId: model,
+          displayName: null,
+          modality: modality === 'speech' ? 'audio' : modality,
+        });
+      }
+      return { platform, rawIds };
+    }
+
+    function successResponse(modality: Modality): Response {
+      switch (modality) {
+        case 'image':
+          return jsonResponse({ data: [{ url: 'https://example.test/image.png' }] });
+        case 'video':
+          return new Response(Buffer.from('MP4DATA'), { status: 200, headers: { 'content-type': 'video/mp4' } });
+        case 'transcription':
+          return jsonResponse({ text: 'hello' });
+        case 'speech':
+          return new Response(Buffer.from('MP3DATA'), { status: 200, headers: { 'content-type': 'audio/mpeg' } });
+      }
+    }
+
+    function invoke(modality: Modality, model: string) {
+      switch (modality) {
+        case 'image':
+          return runImageGeneration(model, { prompt: 'a cat' });
+        case 'video':
+          return runVideoGeneration(model, { prompt: 'a cat' });
+        case 'transcription':
+          return runTranscription(model, { file: Buffer.from('audio'), filename: 'clip.wav', responseFormat: 'json' });
+        case 'speech':
+          return runSpeech(model, { input: 'hello' });
+      }
+    }
+
+    const authOf = (init?: RequestInit) => new Headers(init?.headers).get('authorization') ?? '';
+    const rawOf = (auth: string) => auth.replace(/^Bearer /, '');
+
+    async function expectFailoverAndBench(
+      modality: Modality,
+      model: string,
+      status: number,
+      duration: number,
+      source: string,
+      headers?: Record<string, string>,
+    ) {
+      const { platform, rawIds } = setupKeys(modality, model, [`key-${model}-1`, `key-${model}-2`]);
+      const seen: string[] = [];
+      let first = true;
+      globalThis.fetch = vi.fn(async (_url: unknown, init?: RequestInit) => {
+        seen.push(authOf(init));
+        if (first) {
+          first = false;
+          return new Response('failure', { status, headers });
+        }
+        return successResponse(modality);
+      }) as any;
+
+      await expect(invoke(modality, model)).resolves.toMatchObject({ platform });
+      expect(seen).toHaveLength(2);
+      expect(seen[0]).not.toBe(seen[1]);
+      const failedId = rawIds.get(rawOf(seen[0]!))!;
+      const row = getDb().prepare(
+        'SELECT expires_at_ms, source FROM rate_limit_cooldowns WHERE platform = ? AND model_id = ? AND key_id = ?',
+      ).get(platform, model, failedId) as { expires_at_ms: number; source: string } | undefined;
+      expect(row).toBeTruthy();
+      expect(row!.source).toBe(source);
+      const remaining = row!.expires_at_ms - Date.now();
+      expect(remaining).toBeGreaterThan(duration - 5_000);
+      expect(remaining).toBeLessThanOrEqual(duration);
+
+      // The next request skips the benched key and succeeds through the sibling.
+      const nextSeen: string[] = [];
+      globalThis.fetch = vi.fn(async (_url: unknown, init?: RequestInit) => {
+        nextSeen.push(authOf(init));
+        return successResponse(modality);
+      }) as any;
+      await expect(invoke(modality, model)).resolves.toMatchObject({ platform });
+      expect(nextSeen).toEqual([seen[1]]);
+    }
+
+    for (const modality of ['image', 'video', 'transcription', 'speech'] as const) {
+      for (const c of statusCases) {
+        it(`${modality}: benches a ${c.status} key and skips it next time`, async () => {
+          const model = `cool-${modality}-${c.status}`;
+          await expectFailoverAndBench(
+            modality, model, c.status, c.duration, c.source,
+            c.status === 429 ? { 'Retry-After': '120' } : undefined,
+          );
+        });
+      }
+    }
+
+    it.each([432, 433])('image: benches a %i credits-spent key', async status => {
+      const model = `cool-image-${status}`;
+      const { platform, rawIds } = setupKeys('image', model, [`key-${model}-1`, `key-${model}-2`]);
+      const seen: string[] = [];
+      globalThis.fetch = vi.fn(async (_url: unknown, init?: RequestInit) => {
+        seen.push(authOf(init));
+        return new Response('credits spent', { status });
+      }) as any;
+
+      await expect(invoke('image', model)).rejects.toMatchObject({ status: 502 });
+      expect(seen).toHaveLength(1);
+      const failedId = rawIds.get(rawOf(seen[0]!))!;
+      const row = getDb().prepare(
+        'SELECT expires_at_ms, source FROM rate_limit_cooldowns WHERE platform = ? AND model_id = ? AND key_id = ?',
+      ).get(platform, model, failedId) as { expires_at_ms: number; source: string } | undefined;
+      expect(row).toBeTruthy();
+      expect(row!.source).toBe('credit');
+      const remaining = row!.expires_at_ms - Date.now();
+      expect(remaining).toBeGreaterThan(HALF_DAY - 5_000);
+      expect(remaining).toBeLessThanOrEqual(HALF_DAY);
+
+      // The next request skips the benched key and succeeds through the sibling.
+      const nextSeen: string[] = [];
+      globalThis.fetch = vi.fn(async (_url: unknown, init?: RequestInit) => {
+        nextSeen.push(authOf(init));
+        return successResponse('image');
+      }) as any;
+      await expect(invoke('image', model)).resolves.toMatchObject({ platform });
+      expect(nextSeen).toHaveLength(1);
+      expect(nextSeen[0]).not.toBe(seen[0]);
+    });
+
+    for (const modality of ['image', 'video', 'transcription', 'speech'] as const) {
+      it(`${modality}: retries a benched key after its cooldown expires`, async () => {
+        const model = `expire-${modality}`;
+        const { platform } = setupKeys(modality, model, [`only-${model}-key`]);
+        const keyId = (getDb().prepare('SELECT id FROM api_keys ORDER BY id DESC LIMIT 1').get() as { id: number }).id;
+        let calls = 0;
+        globalThis.fetch = vi.fn(async () => {
+          calls += 1;
+          if (calls === 1) return new Response('invalid key', { status: 401 });
+          return successResponse(modality);
+        }) as any;
+
+        await expect(invoke(modality, model)).rejects.toMatchObject({ status: 502 });
+        expect(calls).toBe(1);
+        const row = getDb().prepare(
+          'SELECT expires_at_ms FROM rate_limit_cooldowns WHERE platform = ? AND model_id = ? AND key_id = ?',
+        ).get(platform, model, keyId) as { expires_at_ms: number } | undefined;
+        expect(row).toBeTruthy();
+
+        // While benched, the key is not called again.
+        await expect(invoke(modality, model)).rejects.toBeInstanceOf(Error);
+        expect(calls).toBe(1);
+
+        // Once the persisted cooldown expires, the key is eligible again.
+        getDb().prepare('UPDATE rate_limit_cooldowns SET expires_at_ms = ? WHERE key_id = ?').run(Date.now() - 1_000, keyId);
+        await expect(invoke(modality, model)).resolves.toMatchObject({ platform });
+        expect(calls).toBe(2);
+      });
+    }
   });
 });

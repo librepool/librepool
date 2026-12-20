@@ -51,12 +51,18 @@ let nextPruneAtMs = 0;
 let nextHourlyPruneAtMs = 0;
 let nextQuotaObservationsPruneAtMs = 0;
 
-function readNonNegativeInt(name: string, defaultValue: number): number {
+// Ceilings for the retention knobs (#340): these exist to cap disk growth, so
+// an absurd value (typo'd extra zeros) falls back to the default rather than
+// effectively disabling the prune. 0 still means "that half off".
+const MAX_RETENTION_DAYS = 3650;
+const MAX_RETENTION_ROWS = 100_000_000;
+
+function readNonNegativeInt(name: string, defaultValue: number, max: number): number {
   const raw = process.env[name];
   if (raw === undefined || raw.trim() === '') return defaultValue;
 
   const parsed = Number(raw);
-  if (!Number.isInteger(parsed) || parsed < 0) return defaultValue;
+  if (!Number.isInteger(parsed) || parsed < 0 || parsed > max) return defaultValue;
   return parsed;
 }
 
@@ -66,8 +72,8 @@ function toSqliteTimestamp(date: Date): string {
 
 export function getRequestAnalyticsRetentionConfig(): RequestAnalyticsRetentionConfig {
   return {
-    retentionDays: readNonNegativeInt('REQUEST_ANALYTICS_RETENTION_DAYS', DEFAULT_RETENTION_DAYS),
-    maxRows: readNonNegativeInt('REQUEST_ANALYTICS_MAX_ROWS', DEFAULT_MAX_ROWS),
+    retentionDays: readNonNegativeInt('REQUEST_ANALYTICS_RETENTION_DAYS', DEFAULT_RETENTION_DAYS, MAX_RETENTION_DAYS),
+    maxRows: readNonNegativeInt('REQUEST_ANALYTICS_MAX_ROWS', DEFAULT_MAX_ROWS, MAX_RETENTION_ROWS),
   };
 }
 
@@ -80,8 +86,8 @@ export interface ServerLogRetentionConfig {
  *  same parser as the analytics pair above. */
 export function getServerLogRetentionConfig(): ServerLogRetentionConfig {
   return {
-    retentionDays: readNonNegativeInt('SERVER_LOGS_RETENTION_DAYS', DEFAULT_SERVER_LOGS_RETENTION_DAYS),
-    maxRows: readNonNegativeInt('SERVER_LOGS_MAX_ROWS', DEFAULT_SERVER_LOGS_MAX_ROWS),
+    retentionDays: readNonNegativeInt('SERVER_LOGS_RETENTION_DAYS', DEFAULT_SERVER_LOGS_RETENTION_DAYS, MAX_RETENTION_DAYS),
+    maxRows: readNonNegativeInt('SERVER_LOGS_MAX_ROWS', DEFAULT_SERVER_LOGS_MAX_ROWS, MAX_RETENTION_ROWS),
   };
 }
 
@@ -93,8 +99,8 @@ export interface QuotaObservationRetentionConfig {
 /** Same env convention as the pairs above; 0 on either knob disables that half. */
 export function getQuotaObservationRetentionConfig(): QuotaObservationRetentionConfig {
   return {
-    retentionDays: readNonNegativeInt('QUOTA_OBSERVATIONS_RETENTION_DAYS', DEFAULT_QUOTA_OBSERVATIONS_RETENTION_DAYS),
-    maxRows: readNonNegativeInt('QUOTA_OBSERVATIONS_MAX_ROWS', DEFAULT_QUOTA_OBSERVATIONS_MAX_ROWS),
+    retentionDays: readNonNegativeInt('QUOTA_OBSERVATIONS_RETENTION_DAYS', DEFAULT_QUOTA_OBSERVATIONS_RETENTION_DAYS, MAX_RETENTION_DAYS),
+    maxRows: readNonNegativeInt('QUOTA_OBSERVATIONS_MAX_ROWS', DEFAULT_QUOTA_OBSERVATIONS_MAX_ROWS, MAX_RETENTION_ROWS),
   };
 }
 
@@ -106,8 +112,8 @@ export interface SearchLogRetentionConfig {
 /** Same env convention as the pairs above; 0 on either knob disables that half. */
 export function getSearchLogRetentionConfig(): SearchLogRetentionConfig {
   return {
-    retentionDays: readNonNegativeInt('SEARCH_LOGS_RETENTION_DAYS', DEFAULT_SEARCH_RETENTION_DAYS),
-    maxRows: readNonNegativeInt('SEARCH_LOGS_MAX_ROWS', DEFAULT_SEARCH_MAX_ROWS),
+    retentionDays: readNonNegativeInt('SEARCH_LOGS_RETENTION_DAYS', DEFAULT_SEARCH_RETENTION_DAYS, MAX_RETENTION_DAYS),
+    maxRows: readNonNegativeInt('SEARCH_LOGS_MAX_ROWS', DEFAULT_SEARCH_MAX_ROWS, MAX_RETENTION_ROWS),
   };
 }
 
@@ -119,8 +125,8 @@ export interface DecisionLogRetentionConfig {
 /** Same env convention as the pairs above; 0 on either knob disables that half. */
 export function getDecisionLogRetentionConfig(): DecisionLogRetentionConfig {
   return {
-    retentionDays: readNonNegativeInt('DECISION_LOGS_RETENTION_DAYS', DEFAULT_DECISION_RETENTION_DAYS),
-    maxRows: readNonNegativeInt('DECISION_LOGS_MAX_ROWS', DEFAULT_DECISION_MAX_ROWS),
+    retentionDays: readNonNegativeInt('DECISION_LOGS_RETENTION_DAYS', DEFAULT_DECISION_RETENTION_DAYS, MAX_RETENTION_DAYS),
+    maxRows: readNonNegativeInt('DECISION_LOGS_MAX_ROWS', DEFAULT_DECISION_MAX_ROWS, MAX_RETENTION_ROWS),
   };
 }
 
