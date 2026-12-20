@@ -4,6 +4,11 @@ node_modules
 client/node_modules
 server/node_modules
 shared/node_modules
+cli/node_modules
+catalog/node_modules
+desktop/node_modules
+desktop/build
+catalog/data
 client/dist
 server/dist
 server/data
