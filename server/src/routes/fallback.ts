@@ -15,6 +15,7 @@ import { getModelGroups } from '../services/model-groups.js';
 import { getPenaltyInspector, clearRouterPressure } from '../services/penalty-inspector.js';
 import { getCooldownCeilingMs, setCooldownCeilingMs, MIN_COOLDOWN_CEILING_MS, MAX_COOLDOWN_CEILING_MS, dailyWindowSql } from '../services/ratelimit.js';
 import { getActiveProfileId } from '../services/profile-models.js';
+import { listUsableKeys, usableKeyCountsByPlatform } from '../services/key-counts.js';
 import { endpointScopeForBaseUrl, qualifiedModelMemberId } from '../lib/endpoint-scope.js';
 import { overriddenFieldNames } from '../services/model-state.js';
 import { parseModelScope, scopeAllows } from '../lib/model-scope.js';
@@ -291,23 +292,14 @@ fallbackRouter.get('/', (req: Request, res: Response) => {
   // Count usable keys per platform — enabled AND healthy/unknown status. Unified
   // with /token-usage and the routing scorer (#456) so budget pooling is computed
   // from the same key set everywhere (a disabled or invalid key adds no capacity).
-  const keyCounts = db.prepare(`
-    SELECT platform, COUNT(*) as count
-    FROM api_keys WHERE enabled = 1 AND status IN ('healthy', 'unknown')
-    GROUP BY platform
-  `).all() as { platform: string; count: number }[];
-  const keyCountMap = new Map(keyCounts.map(k => [k.platform, k.count]));
+  const keyCountMap = usableKeyCountsByPlatform(db);
 
   // Custom endpoints pool keys per base_url, not across all custom providers.
   const customScopeKeyCount = new Map<string, number>();
-  for (const row of db.prepare(`
-    SELECT base_url, COUNT(*) as count
-    FROM api_keys
-    WHERE platform = 'custom' AND enabled = 1 AND status IN ('healthy', 'unknown') AND base_url IS NOT NULL
-    GROUP BY base_url
-  `).all() as { base_url: string; count: number }[]) {
+  for (const row of listUsableKeys(db)) {
+    if (row.platform !== 'custom' || !row.base_url) continue;
     const scope = endpointScopeForBaseUrl(row.base_url);
-    if (scope) customScopeKeyCount.set(scope, (customScopeKeyCount.get(scope) ?? 0) + row.count);
+    if (scope) customScopeKeyCount.set(scope, (customScopeKeyCount.get(scope) ?? 0) + 1);
   }
 
   // Get current dynamic penalties
@@ -593,28 +585,27 @@ fallbackRouter.get('/token-usage', (_req: Request, res: Response) => {
   `).all() as { platform: string; model_id: string; used: number }[];
   const usageByModel = new Map(usageRows.map(r => [`${r.platform}:${r.model_id}`, r.used]));
 
-  const keyCountMap = new Map(
-    (db.prepare("SELECT platform, COUNT(*) as count FROM api_keys WHERE enabled = 1 AND status IN ('healthy', 'unknown') GROUP BY platform").all() as { platform: string; count: number }[])
-      .map(k => [k.platform, k.count])
-  );
+  const keyCountMap = usableKeyCountsByPlatform(db);
 
   // Custom endpoints pool keys and monthly token caps per normalized base_url.
   const enabledCustomScopes = new Set<string>();
   const customScopeKeyCount = new Map<string, number>();
   const customScopeTokenCap = new Map<string, number>();
   for (const row of db.prepare(`
-    SELECT base_url, status, COALESCE(monthly_token_cap, 0) AS monthly_token_cap
+    SELECT base_url
     FROM api_keys
     WHERE platform = 'custom' AND enabled = 1 AND base_url IS NOT NULL
-  `).all() as { base_url: string; status: string; monthly_token_cap: number }[]) {
+  `).all() as { base_url: string }[]) {
+    const scope = endpointScopeForBaseUrl(row.base_url);
+    if (scope) enabledCustomScopes.add(scope);
+  }
+  for (const row of listUsableKeys(db)) {
+    if (row.platform !== 'custom' || !row.base_url) continue;
     const scope = endpointScopeForBaseUrl(row.base_url);
     if (!scope) continue;
-    enabledCustomScopes.add(scope);
-    if (row.status === 'healthy' || row.status === 'unknown') {
-      customScopeKeyCount.set(scope, (customScopeKeyCount.get(scope) ?? 0) + 1);
-      if (row.monthly_token_cap > 0) {
-        customScopeTokenCap.set(scope, (customScopeTokenCap.get(scope) ?? 0) + row.monthly_token_cap);
-      }
+    customScopeKeyCount.set(scope, (customScopeKeyCount.get(scope) ?? 0) + 1);
+    if (row.monthly_token_cap > 0) {
+      customScopeTokenCap.set(scope, (customScopeTokenCap.get(scope) ?? 0) + row.monthly_token_cap);
     }
   }
 

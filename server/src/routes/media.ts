@@ -3,6 +3,7 @@ import { parseRouteId } from '../lib/route-params.js';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { getDb } from '../db/index.js';
+import { listUsableKeys } from '../services/key-counts.js';
 import { QUOTA_LABEL_MAX, sanitizeLabel } from '../lib/label.js';
 import { maskKey } from '../lib/crypto.js';
 import { deleteUnusedCustomEndpointKey } from '../lib/custom-provider-cleanup.js';
@@ -19,9 +20,7 @@ export const mediaRouter = Router();
 // surfaces whether the row's platform has a usable key configured.
 mediaRouter.get('/', (_req: Request, res: Response) => {
   const db = getDb();
-  const healthyKeys = db.prepare(
-    "SELECT id, platform, model_scope_json FROM api_keys WHERE enabled = 1 AND status IN ('healthy', 'unknown')",
-  ).all() as { id: number; platform: string; model_scope_json: string | null }[];
+  const healthyKeys = listUsableKeys(db);
   const customKeyScopes = new Map(
     healthyKeys.filter(k => k.platform === 'custom').map(k => [k.id, k.model_scope_json]),
   );

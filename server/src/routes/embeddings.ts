@@ -4,6 +4,7 @@ import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { QUOTA_LABEL_MAX, sanitizeLabel } from '../lib/label.js';
 import { getDb, setSetting } from '../db/index.js';
+import { listUsableKeys } from '../services/key-counts.js';
 import { decrypt, maskKey } from '../lib/crypto.js';
 import { deleteUnusedCustomEndpointKey } from '../lib/custom-provider-cleanup.js';
 import { resolveCustomEndpointKey } from '../services/custom-endpoint.js';
@@ -24,9 +25,7 @@ export const embeddingsRouter = Router();
 // Families with their provider chains, for the dashboard Embeddings tab.
 embeddingsRouter.get('/', (_req: Request, res: Response) => {
   const db = getDb();
-  const healthyKeys = db.prepare(
-    "SELECT id, platform, model_scope_json FROM api_keys WHERE enabled = 1 AND status IN ('healthy', 'unknown')",
-  ).all() as { id: number; platform: string; model_scope_json: string | null }[];
+  const healthyKeys = listUsableKeys(db);
   const customKeyScopes = new Map(
     healthyKeys.filter(k => k.platform === 'custom').map(k => [k.id, k.model_scope_json]),
   );
