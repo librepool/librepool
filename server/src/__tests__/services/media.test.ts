@@ -174,6 +174,47 @@ describe('media service', () => {
         ['https://aihorde.net/api/v2/generate/status/job-1234','DELETE'],
       ]);
     });
+    it.each(['not a url', 'http://[broken'])('rejects a malformed xKiro image URL (%s) as a typed 502', async badUrl => {
+      addMedia('xkiro', 'sensenova/sensenova-u1.5-lite', 'image');
+      addKey('xkiro', 'xkiro-key');
+      vi.useFakeTimers();
+      try {
+        const send = vi.fn()
+          .mockResolvedValueOnce(jsonResponse({ id: 'job-1234', model: 'sensenova/sensenova-u1.5-lite' }))
+          .mockResolvedValueOnce(jsonResponse({
+            status: 'succeeded', model: 'sensenova/sensenova-u1.5-lite', data: [{ url: badUrl }],
+          }));
+        globalThis.fetch = send as unknown as typeof fetch;
+        const work = runImageGeneration('sensenova/sensenova-u1.5-lite', { prompt: 'apple' });
+        const rejection = expect(work).rejects.toMatchObject({ status: 502 });
+        await vi.advanceTimersByTimeAsync(3000);
+        await rejection;
+        await expect(work).rejects.toThrow('xKiro returned an invalid image URL');
+        await expect(work).rejects.not.toThrow('Invalid URL');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+    it('rejects a non-string xKiro image URL as a typed 502', async () => {
+      addMedia('xkiro', 'sensenova/sensenova-u1.5-lite', 'image');
+      addKey('xkiro', 'xkiro-key');
+      vi.useFakeTimers();
+      try {
+        const send = vi.fn()
+          .mockResolvedValueOnce(jsonResponse({ id: 'job-1234', model: 'sensenova/sensenova-u1.5-lite' }))
+          .mockResolvedValueOnce(jsonResponse({
+            status: 'succeeded', model: 'sensenova/sensenova-u1.5-lite', data: [{ url: 42 }],
+          }));
+        globalThis.fetch = send as unknown as typeof fetch;
+        const work = runImageGeneration('sensenova/sensenova-u1.5-lite', { prompt: 'apple' });
+        const rejection = expect(work).rejects.toMatchObject({ status: 502 });
+        await vi.advanceTimersByTimeAsync(3000);
+        await rejection;
+        await expect(work).rejects.toThrow('xKiro image job did not produce the requested model');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
     it('benches any image platform key on 429 and skips it on the next request (#454)', async () => {
       addMedia('nvidia', 'black-forest-labs/flux.1-schnell', 'image');
       addKey('nvidia', 'nv-key');
