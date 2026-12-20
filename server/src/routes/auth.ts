@@ -68,7 +68,19 @@ const LOCKOUT_MS = 15 * 60 * 1000;
 // expired buckets are pruned opportunistically, mirroring the per-IP limiter in
 // middleware/rateLimit.ts.
 const MAX_TRACKED_EMAILS = 10_000;
+let maxTrackedEmails = MAX_TRACKED_EMAILS;
 const attempts = new Map<string, { count: number; lockedUntil: number }>();
+
+// Test seams: the cap is too large to drive with real login requests.
+export function __setLoginLockoutCapForTests(limit: number | null): void {
+  maxTrackedEmails = limit ?? MAX_TRACKED_EMAILS;
+}
+export function __resetLoginLockoutForTests(): void {
+  attempts.clear();
+}
+export function __loginLockoutTrackedCountForTests(): number {
+  return attempts.size;
+}
 
 // The bucket key MUST be the same spelling verifyCredentials looks the user up
 // by. Keying on `.toLowerCase()` alone while the lookup also trimmed meant
@@ -99,10 +111,19 @@ function recordFailure(email: string): void {
     a.count = 0;
   }
   attempts.set(key, a);
-  if (attempts.size > MAX_TRACKED_EMAILS) {
+  if (attempts.size > maxTrackedEmails) {
     const now = Date.now();
     for (const [tracked, state] of attempts) {
       if (tracked !== key && state.lockedUntil <= now) attempts.delete(tracked);
+    }
+    // Locked buckets are not expired, so a flood of distinct locked addresses
+    // cannot be pruned. Evict the oldest entries (Map insertion order) until
+    // the cap holds; the current key is protected because it is the newest
+    // attempt. An evicted address gets fresh tries, no worse than the new
+    // address that caused the eviction (#684).
+    for (const tracked of attempts.keys()) {
+      if (attempts.size <= maxTrackedEmails) break;
+      if (tracked !== key) attempts.delete(tracked);
     }
   }
 }

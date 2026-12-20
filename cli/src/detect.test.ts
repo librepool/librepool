@@ -32,6 +32,44 @@ describe('detectChatGptClient', () => {
     expect(found).toEqual({ kind: 'cli', cliPath: path.join('/opt/tools/bin', 'codex') });
   });
 
+  it('finds a Windows codex.cmd shim via PATHEXT on win32', () => {
+    vi.stubEnv('PATH', '/opt/bin');
+    vi.stubEnv('PATHEXT', '.cmd;.exe');
+    const exists = new Set([path.join('/opt/bin', 'codex.cmd')]);
+    vi.spyOn(fs, 'accessSync').mockImplementation((file) => {
+      if (!exists.has(String(file))) throw new Error('ENOENT');
+    });
+    vi.spyOn(fs, 'statSync').mockReturnValue({ isFile: () => true } as fs.Stats);
+    vi.spyOn(fs, 'existsSync').mockReturnValue(false);
+    expect(detectChatGptClient('win32')).toEqual({
+      kind: 'cli', cliPath: path.join('/opt/bin', 'codex.cmd'),
+    });
+  });
+
+  it('falls back to the default PATHEXT list on win32 when the variable is unset', () => {
+    vi.stubEnv('PATH', '/opt/bin');
+    vi.stubEnv('PATHEXT', '');
+    const exists = new Set([path.join('/opt/bin', 'codex.EXE')]);
+    vi.spyOn(fs, 'accessSync').mockImplementation((file) => {
+      if (!exists.has(String(file))) throw new Error('ENOENT');
+    });
+    vi.spyOn(fs, 'statSync').mockReturnValue({ isFile: () => true } as fs.Stats);
+    vi.spyOn(fs, 'existsSync').mockReturnValue(false);
+    expect(detectChatGptClient('win32')?.cliPath).toBe(path.join('/opt/bin', 'codex.EXE'));
+  });
+
+  it('does not probe PATHEXT extensions on POSIX', () => {
+    vi.stubEnv('PATH', '/opt/bin');
+    vi.stubEnv('PATHEXT', '.cmd;.exe');
+    const exists = new Set([path.join('/opt/bin', 'codex.cmd')]);
+    vi.spyOn(fs, 'accessSync').mockImplementation((file) => {
+      if (!exists.has(String(file))) throw new Error('ENOENT');
+    });
+    vi.spyOn(fs, 'statSync').mockReturnValue({ isFile: () => true } as fs.Stats);
+    vi.spyOn(fs, 'existsSync').mockReturnValue(false);
+    expect(detectChatGptClient('linux')).toBeUndefined();
+  });
+
   it('ignores PATH directories that merely shadow the binary name', () => {
     vi.stubEnv('PATH', '/opt/shadow');
     vi.spyOn(fs, 'accessSync').mockImplementation(() => {});

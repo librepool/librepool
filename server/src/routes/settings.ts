@@ -581,30 +581,53 @@ function proxyUrlError(proxyUrl: string, proxyMode: ProxyMode): string | undefin
   return undefined;
 }
 
+// Shared validation for PUT /api/settings/proxy and POST /api/settings/proxy/test
+// (#679). Without it a wrong-typed field was silently ignored (or crashed the
+// bypass list with a raw TypeError) instead of returning the route's 400.
+const proxyModeSchema = z.enum(PROXY_MODES as [ProxyMode, ...ProxyMode[]], {
+  message: 'Proxy mode must be forward or fetch-relay',
+});
+const proxyBypassPlatformsSchema = z
+  .array(z.string().trim().min(1, 'Platform names must not be empty')
+    .refine(value => !value.includes(','), 'Platform names must not contain commas'));
+const proxySettingsUpdateSchema = z.object({
+  proxyUrl: z.string().optional(),
+  proxyMode: proxyModeSchema.optional(),
+  fetchRelayToken: z.string().optional(),
+  enabled: z.boolean().optional(),
+  bypassPlatforms: proxyBypassPlatformsSchema.optional(),
+});
+const proxyTestSchema = proxySettingsUpdateSchema.pick({
+  proxyUrl: true,
+  proxyMode: true,
+  fetchRelayToken: true,
+});
+
+function proxyValidationError(res: Response, error: z.ZodError): void {
+  res.status(400).json({
+    error: {
+      message: error.issues.map(issue => issue.message).join(', '),
+      type: 'invalid_request_error',
+    },
+  });
+}
+
 // Set the proxy settings. Accepts partial updates.
 settingsRouter.put('/proxy', (req: Request, res: Response) => {
-  const { proxyUrl, proxyMode, fetchRelayToken, enabled, bypassPlatforms } = req.body as {
-    proxyUrl?: string;
-    proxyMode?: ProxyMode;
-    fetchRelayToken?: string;
-    enabled?: boolean;
-    bypassPlatforms?: string[];
-  };
-
-  if (proxyMode !== undefined && !PROXY_MODES.includes(proxyMode)) {
-    res.status(400).json({
-      error: { message: 'Proxy mode must be forward or fetch-relay', type: 'invalid_request_error' },
-    });
+  const parsed = proxySettingsUpdateSchema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    proxyValidationError(res, parsed.error);
     return;
   }
+  const { proxyUrl, proxyMode, fetchRelayToken, enabled, bypassPlatforms } = parsed.data;
 
   // Only validate the URL when this request actually decides it. A body that
   // touches neither proxyUrl nor proxyMode — the enabled switch, the
   // per-platform bypass list — must not 400 on an ambient ALL_PROXY value the
   // dashboard never set and cannot fix (getProxyUrl may return exactly that).
-  if (typeof proxyUrl === 'string' || proxyMode !== undefined) {
+  if (proxyUrl !== undefined || proxyMode !== undefined) {
     const nextMode = proxyMode ?? getProxyMode();
-    const nextUrl = typeof proxyUrl === 'string' ? proxyUrl.trim() : getProxyUrl();
+    const nextUrl = proxyUrl !== undefined ? proxyUrl.trim() : getProxyUrl();
     const urlError = proxyUrlError(nextUrl, nextMode);
     if (urlError) {
       res.status(400).json({ error: { message: urlError, type: 'invalid_request_error' } });
@@ -613,7 +636,7 @@ settingsRouter.put('/proxy', (req: Request, res: Response) => {
   }
 
   // --- proxyUrl ---
-  if (typeof proxyUrl === 'string') {
+  if (proxyUrl !== undefined) {
     const trimmed = proxyUrl.trim();
     setSetting('proxy_url', trimmed);
     applyProxyUrl(trimmed);
@@ -628,20 +651,20 @@ settingsRouter.put('/proxy', (req: Request, res: Response) => {
   // --- fetchRelayToken ---
   // Never return this value from the API. Undefined retains the saved token;
   // an explicit empty string clears it.
-  if (typeof fetchRelayToken === 'string') {
+  if (fetchRelayToken !== undefined) {
     const trimmed = fetchRelayToken.trim();
     setSetting('fetch_relay_token', encodeFetchRelayToken(trimmed));
     applyFetchRelayToken(trimmed);
   }
 
   // --- enabled ---
-  if (typeof enabled === 'boolean') {
+  if (enabled !== undefined) {
     setSetting('proxy_enabled', enabled ? '1' : '0');
     applyProxyEnabled(enabled);
   }
 
   // --- bypassPlatforms ---
-  if (Array.isArray(bypassPlatforms)) {
+  if (bypassPlatforms !== undefined) {
     const csv = bypassPlatforms.map(s => s.trim()).filter(Boolean).join(',');
     setSetting('proxy_bypass', csv);
     applyProxyBypass(csv);
@@ -694,15 +717,12 @@ function proxyProbeTarget(): string {
 }
 
 settingsRouter.post('/proxy/test', async (req: Request, res: Response) => {
-  const { proxyUrl, proxyMode, fetchRelayToken } = (req.body ?? {}) as {
-    proxyUrl?: string;
-    proxyMode?: ProxyMode;
-    fetchRelayToken?: string;
-  };
-  if (proxyMode !== undefined && !PROXY_MODES.includes(proxyMode)) {
-    res.status(400).json({ error: { message: 'Proxy mode must be forward or fetch-relay', type: 'invalid_request_error' } });
+  const parsed = proxyTestSchema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    proxyValidationError(res, parsed.error);
     return;
   }
+  const { proxyUrl, proxyMode, fetchRelayToken } = parsed.data;
   const mode = proxyMode ?? getProxyMode();
   const url = (proxyUrl ?? '').trim() || getProxyUrl();
   const urlError = proxyUrlError(url, mode);

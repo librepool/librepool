@@ -208,6 +208,37 @@ describe('embeddings rate limits', () => {
     expect(String(fetchMock.mock.calls[0][0])).toContain('openrouter.ai');
   });
 
+  it('retries a sibling key on the same native platform after an upstream 429 (#654)', async () => {
+    const firstKey = addKey('nvidia', 'nv-sibling-key-1');
+    const secondKey = addKey('nvidia', 'nv-sibling-key-2');
+    addEmbeddingRow({ family: 'sibling-retry-embed', platform: 'nvidia', modelId: 'nvidia/sibling-retry-embed', dims: 8, priority: 1 });
+
+    const seenAuth: string[] = [];
+    let calls = 0;
+    mockFetch(async (_url, init) => {
+      calls += 1;
+      const headers = init?.headers as Record<string, string> | undefined;
+      seenAuth.push(headers?.Authorization ?? headers?.authorization ?? '');
+      if (calls === 1) {
+        return new Response(JSON.stringify({ error: { message: 'slow down' } }), {
+          status: 429,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return okEmbeddingResponse(8);
+    });
+
+    const result = await runEmbeddings('sibling-retry-embed', ['hello']);
+    expect(result.platform).toBe('nvidia');
+    expect(calls).toBe(2);
+    expect(seenAuth).toHaveLength(2);
+    expect(seenAuth[0]).not.toBe(seenAuth[1]);
+    expect(new Set(seenAuth)).toEqual(new Set(['Bearer nv-sibling-key-1', 'Bearer nv-sibling-key-2']));
+    const firstKeyId = seenAuth[0] === 'Bearer nv-sibling-key-1' ? firstKey : secondKey;
+    const secondKeyId = firstKeyId === firstKey ? secondKey : firstKey;
+    expect(firstKeyId).not.toBe(secondKeyId);
+  });
+
   it('tries a sibling key on the same native platform when the first key exhausts its per-model rpm window', async () => {
     const firstKey = addKey('nvidia', 'nv-key-1');
     addKey('nvidia', 'nv-key-2');

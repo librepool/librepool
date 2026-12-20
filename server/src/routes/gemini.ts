@@ -280,13 +280,6 @@ async function handleGenerate(req: Request, res: Response, stream: boolean): Pro
   const rawSession = req.headers['x-goog-request-id'] ?? req.headers['x-session-id'];
   const sessionId = Array.isArray(rawSession) ? rawSession[0] : rawSession;
   const tools = geminiToolsToChatTools(body.tools);
-  // maxOutputTokens <= 0 means "no explicit cap", not a 1-token limit (#648):
-  // zero must fall back to the 8192 default instead of being clamped to 1.
-  const requestedMaxTokens = typeof generation?.maxOutputTokens === 'number'
-    && Number.isFinite(generation.maxOutputTokens)
-    && generation.maxOutputTokens > 0
-    ? Math.floor(generation.maxOutputTokens)
-    : undefined;
   await runInboundChat(req, res, {
     model: resolveGeminiModel(model),
     // Opt-in system date (#1931) + server-enforced system prompt (#411):
@@ -297,14 +290,19 @@ async function handleGenerate(req: Request, res: Response, stream: boolean): Pro
     ),
     stream,
     // Gemini CLI never sends maxOutputTokens; the shared 1024-token default
-    // would truncate every response, so match Gemini's own model default.
-    maxTokens: requestedMaxTokens && requestedMaxTokens > 0 ? requestedMaxTokens : 8192,
-    temperature: typeof generation?.temperature === 'number' ? generation.temperature : undefined,
-    topP: typeof generation?.topP === 'number' ? generation.topP : undefined,
-    topK: typeof generation?.topK === 'number' ? generation.topK : undefined,
-    stop: Array.isArray(generation?.stopSequences)
-      ? generation.stopSequences.filter((value): value is string => typeof value === 'string')
+    // would truncate every response, so match Gemini's own model default via
+    // defaultMaxTokens (#573): passing the 8192 fallback as maxTokens made the
+    // token-budget guardrail reject every request over a small budget.
+    maxTokens: typeof generation?.maxOutputTokens === 'number'
+      && Number.isFinite(generation.maxOutputTokens)
+      && generation.maxOutputTokens > 0
+      ? Math.floor(generation.maxOutputTokens)
       : undefined,
+    defaultMaxTokens: 8192,
+    temperature: generation?.temperature,
+    topP: generation?.topP,
+    topK: generation?.topK,
+    stop: generation?.stopSequences,
     tools,
     // tool_choice without tools 400s on strict OpenAI-compatible upstreams.
     toolChoice: tools ? geminiToolChoice(body.toolConfig) : undefined,

@@ -124,6 +124,12 @@ export function stripeIsConfigured(config: StripeConfig): boolean {
   return Boolean(config.secretKey && config.priceId && config.webhookSecret);
 }
 
+/** The webhook only needs the secret key (to build a client) and the signing
+ *  secret; STRIPE_PRICE_ID is a Checkout-only setting (#577). */
+export function stripeWebhookConfigured(config: StripeConfig): boolean {
+  return Boolean(config.secretKey && config.webhookSecret);
+}
+
 /** Checkout needs the secret key and a price to sell, but not the webhook secret. */
 export function stripeCheckoutConfigured(config: StripeConfig): boolean {
   return Boolean(config.secretKey && config.priceId);
@@ -525,7 +531,9 @@ export async function handleStripeWebhook(
   config: StripeConfig,
   deps: StripeWebhookDeps = {},
 ): Promise<WebhookResult> {
-  if (!stripeIsConfigured(config)) {
+  // The webhook needs the secret key and the signing secret only; PRICE_ID is
+  // Checkout-only, so a webhook-only deployment processes events (#577).
+  if (!stripeWebhookConfigured(config)) {
     return { status: 501, body: { ...STRIPE_NOT_CONFIGURED } };
   }
   if (!signature) {

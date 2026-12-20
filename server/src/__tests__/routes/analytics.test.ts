@@ -388,6 +388,19 @@ describe('Analytics API', () => {
       expect(typeof groq.p95LatencyMs).toBe('number');
     });
 
+    // #611: by-model restricts tokens/sec to success rows; by-platform must
+    // too — error/canceled rows carry partial output tokens that would skew it.
+    it('excludes error and canceled rows from tokens/sec (#611)', async () => {
+      insertRaw({ platform: 'groq', status: 'success', outputTokens: 1000, latencyMs: 100, createdAt: '2026-05-29 11:00:00' });
+      insertRaw({ platform: 'groq', status: 'error', outputTokens: 500, latencyMs: 1000, error: 'mid-stream boom', createdAt: '2026-05-29 11:01:00' });
+      insertRaw({ platform: 'groq', status: 'canceled', outputTokens: 9999, latencyMs: 10, createdAt: '2026-05-29 11:02:00' });
+
+      const { status, body } = await request(app, '/api/analytics/by-platform?range=24h');
+      expect(status).toBe(200);
+      const groq = body.find((r: any) => r.platform === 'groq');
+      expect(groq.avgTokensPerSecond).toBe(10000);
+    });
+
     it('reports null TTFT and tokens/sec when no rows qualify', async () => {
       insertRaw({ platform: 'nokey', status: 'success', outputTokens: 0, latencyMs: 0, ttfbMs: null, createdAt: '2026-05-29 11:00:00' });
 
@@ -522,6 +535,21 @@ describe('Analytics API', () => {
         expect(body.map((b: any) => b.timestamp)).toEqual(['2026-05-28']);
       }
     });
+  });
+
+  it('includes the boundary hour bucket in /timeline like /summary (#308)', async () => {
+    vi.setSystemTime(new Date('2026-05-29T12:37:00.000Z'));
+    // Inside the 24h window and inside the boundary hour bucket, before the
+    // unfloored cutoff of 2026-05-28 12:37:00.
+    insertRequest('2026-05-28 12:30:00');
+
+    const timeline = await request(app, '/api/analytics/timeline?range=24h&interval=hour');
+    const summary = await request(app, '/api/analytics/summary?range=24h');
+    expect(timeline.status).toBe(200);
+    expect(summary.status).toBe(200);
+    const timelineTotal = timeline.body.reduce((sum: number, b: any) => sum + b.requests, 0);
+    expect(timelineTotal).toBe(summary.body.totalRequests);
+    expect(timelineTotal).toBe(1);
   });
 
   describe('90d range', () => {
