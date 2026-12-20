@@ -65,18 +65,21 @@ interface OidcHashPayload {
   reauthOk: boolean
 }
 
-function consumeOidcHash(): OidcHashPayload {
+function readOidcHash(): OidcHashPayload {
   if (typeof window === 'undefined') return { code: null, error: null, reauthOk: false }
   const raw = window.location.hash.replace(/^#/, '')
   if (!raw) return { code: null, error: null, reauthOk: false }
   const params = new URLSearchParams(raw)
-  const code = params.get('oidc_code')
-  const error = params.get('oidc_error')
-  const reauthOk = params.get('oidc_reauth') === 'ok'
-  if (code || error || reauthOk) {
-    window.history.replaceState(null, '', window.location.pathname + window.location.search)
+  return {
+    code: params.get('oidc_code'),
+    error: params.get('oidc_error'),
+    reauthOk: params.get('oidc_reauth') === 'ok',
   }
-  return { code, error, reauthOk }
+}
+
+function stripOidcHash(): void {
+  if (typeof window === 'undefined') return
+  window.history.replaceState(null, '', window.location.pathname + window.location.search)
 }
 
 function oidcErrorMessage(t: (key: string, params?: Record<string, string | number>) => string, code: string): string {
@@ -555,7 +558,9 @@ export function ChangeCredentialsModal({ mode, onClose }: ChangeCredentialsModal
 export function AuthGate({ children }: { children: ReactNode }) {
   const { t } = useI18n()
   const queryClient = useQueryClient()
-  const [initialHash] = useState<OidcHashPayload>(() => consumeOidcHash())
+  // Pure read: StrictMode double-invokes initializers, so the fragment must
+  // stay in the URL until the mount effect has captured the payload (#306).
+  const [initialHash] = useState<OidcHashPayload>(() => readOidcHash())
   const [oidcExchanging, setOidcExchanging] = useState<boolean>(() => Boolean(initialHash.code))
   const [oidcError, setOidcError] = useState<string | null>(() => (
     initialHash.error ? oidcErrorMessage(t, initialHash.error) : null
@@ -570,14 +575,16 @@ export function AuthGate({ children }: { children: ReactNode }) {
   const oidcHandledRef = useRef(false)
   useEffect(() => {
     if (oidcHandledRef.current) return
-    if (initialHash.reauthOk) {
+    if (initialHash.code || initialHash.error || initialHash.reauthOk) {
       oidcHandledRef.current = true
+      stripOidcHash()
+    }
+    if (initialHash.reauthOk) {
       toast.success(t('auth.oidcReauthSuccess'))
       void refetch()
       return
     }
     if (!initialHash.code) return
-    oidcHandledRef.current = true
     ;(async () => {
       try {
         const res = await apiFetch<{ token: string }>('/api/auth/oidc/exchange', {
