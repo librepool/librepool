@@ -32,6 +32,12 @@ describe('endpoint scope (#651)', () => {
       .not.toBe(endpointHandle('https://relay-a.example.com/v1'));
     expect(endpointHandle('https://a-b.example/v1'))
       .not.toBe(endpointHandle('https://a--b.example/v1'));
+    // Case variants are the same endpoint for matching, so they share a
+    // handle and cannot both exact-match the same URL ref (#773).
+    expect(endpointHandle('HTTPS://Relay-A.Example.com/v1'))
+      .toBe(endpointHandle('https://relay-a.example.com/v1'));
+    expect(endpointHandle('https://Relay-A.Example.com/v1'))
+      .toBe(endpointHandle('https://relay-a.example.com/v1'));
   });
 
   it('leaves catalog stat keys exactly as they were', () => {

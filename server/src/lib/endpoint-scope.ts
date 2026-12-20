@@ -68,7 +68,10 @@ function slugifyReadable(raw: string): string {
 export function endpointHandle(scope: string): string {
   const raw = scope.trim();
   const normalized = normalizeBaseUrl(raw);
-  const hash = createHash('sha256').update(normalized).digest('hex').slice(0, 10);
+  // Matching treats URL refs case-insensitively, so the handle hash must too;
+  // otherwise case-variant scopes get distinct handles that exact-match the
+  // same URL ref (#773).
+  const hash = createHash('sha256').update(normalized.toLowerCase()).digest('hex').slice(0, 10);
   const schemeMatch = normalized.match(/^([a-z][a-z0-9+.-]*):\/\//i);
   const scheme = schemeMatch ? slugifyReadable(schemeMatch[1]) : '';
   const slug = slugifyReadable(normalized);
