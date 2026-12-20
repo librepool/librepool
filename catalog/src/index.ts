@@ -48,7 +48,7 @@ function main(): void {
   const host = process.env.CATALOG_HOST ?? '127.0.0.1';
   console.log(`[catalog] signing public key:\n${publicKeyPem(privateKey).trim()}`);
   console.log(`[catalog] seed: ${seedPath} (v${catalogStore.version}), licenses: ${licenseStore.size} key(s) in store`);
-  console.log(`[catalog] stripe: ${stripeIsConfigured(stripeConfig) ? 'configured' : 'NOT configured (checkout/portal/webhook return not_configured)'}`);
+  console.log(`[catalog] stripe: ${stripeIsConfigured(stripeConfig) ? 'configured' : `checkout=${stripeCheckoutConfigured(stripeConfig) ? 'yes' : 'no'}/portal=${stripePortalConfigured(stripeConfig) ? 'yes' : 'no'}/webhook=${stripeWebhookConfigured(stripeConfig) ? 'yes' : 'no'} (NOT fully configured)`}`);
   startFeedService({ catalogStore, licenseStore, privateKey, stripeConfig }, port, host);
 }
 
