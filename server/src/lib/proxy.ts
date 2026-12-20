@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { getSetting } from '../db/index.js';
 import { decrypt, encrypt } from './crypto.js';
+import { logger } from './logger.js';
 import { assertProviderUrlAllowed, isLoopbackOrPrivateHostname, normalizeHostname } from './url-guard.js';
 import type { ProxyMode } from '@librepool/shared/types.js';
 
@@ -387,15 +388,15 @@ export function applyProxyUrl(dbValue: string): void {
   _proxyLocalDestinations = /^(1|true|yes)$/i.test(readEnv('LIBREPOOL_PROXY_LOCAL_DESTINATIONS'));
   cached = null;
   if (_proxyUrl) {
-    console.log(`[proxy] Configured → ${redactProxyUrl(_proxyUrl)} (source: ${source})`);
+    logger.info(`[proxy] Configured → ${redactProxyUrl(_proxyUrl)} (source: ${source})`);
     if (_noProxyRules.length > 0) {
-      console.log(`[proxy] NO_PROXY direct for: ${_noProxyRules.join(', ')}`);
+      logger.info(`[proxy] NO_PROXY direct for: ${_noProxyRules.join(', ')}`);
     }
     if (_proxyLocalDestinations) {
-      console.log('[proxy] LIBREPOOL_PROXY_LOCAL_DESTINATIONS is set — localhost/LAN destinations go through the proxy too.');
+      logger.info('[proxy] LIBREPOOL_PROXY_LOCAL_DESTINATIONS is set — localhost/LAN destinations go through the proxy too.');
     }
   } else {
-    console.log('[proxy] Not configured — outbound requests go direct.');
+    logger.info('[proxy] Not configured — outbound requests go direct.');
   }
   enforceRelayUrlPolicy();
   _initialized = true;
@@ -414,12 +415,12 @@ function enforceRelayUrlPolicy(): void {
   let protocol = '';
   try { protocol = new URL(_proxyUrl).protocol; } catch { /* handled below */ }
   if (protocol !== 'http:' && protocol !== 'https:') {
-    console.warn(`[proxy] fetch-relay mode needs an http(s) relay URL; ${redactProxyUrl(_proxyUrl)} is not one. Falling back to a forward proxy.`);
+    logger.warn(`[proxy] fetch-relay mode needs an http(s) relay URL; ${redactProxyUrl(_proxyUrl)} is not one. Falling back to a forward proxy.`);
     _proxyMode = 'forward';
     return;
   }
   const error = fetchRelayUrlError(_proxyUrl);
-  if (error) console.warn(`[proxy] ${error}`);
+  if (error) logger.warn(`[proxy] ${error}`);
 }
 
 /**
@@ -494,7 +495,7 @@ function decodeFetchRelayToken(value: string): string {
     if (!parsed.encrypted || !parsed.iv || !parsed.authTag) return '';
     return decrypt(parsed.encrypted, parsed.iv, parsed.authTag);
   } catch {
-    console.warn('[proxy] Saved Fetch Relay token could not be decrypted; configure it again.');
+    logger.warn('[proxy] Saved Fetch Relay token could not be decrypted; configure it again.');
     return '';
   }
 }
@@ -502,7 +503,7 @@ function decodeFetchRelayToken(value: string): string {
 /** Toggle the proxy on/off without losing the URL. */
 export function applyProxyEnabled(enabled: boolean): void {
   _proxyEnabled = enabled;
-  if (!enabled) console.log('[proxy] Disabled — requests go direct.');
+  if (!enabled) logger.info('[proxy] Disabled — requests go direct.');
 }
 
 export function isProxyEnabled(): boolean {
@@ -518,7 +519,7 @@ export function applyProxyBypass(platformsCsv: string): void {
       .filter(Boolean),
   );
   if (_bypassPlatforms.size > 0) {
-    console.log(`[proxy] Bypass for: ${[..._bypassPlatforms].join(', ')}`);
+    logger.info(`[proxy] Bypass for: ${[..._bypassPlatforms].join(', ')}`);
   }
 }
 
@@ -616,7 +617,7 @@ async function resolveDispatcher(): Promise<{ dispatcher: unknown; isSocks: bool
     cached = { dispatcher, proxyUrl: _proxyUrl, isSocks: false, ts: now };
     return { dispatcher, isSocks: false };
   } catch (err: any) {
-    console.error(`[proxy] Failed to create dispatcher for "${redactProxyUrl(_proxyUrl)}": ${err.message}`);
+    logger.error(`[proxy] Failed to create dispatcher for "${redactProxyUrl(_proxyUrl)}": ${err.message}`, { event: 'proxy_dispatcher_error' });
     cached = { dispatcher: undefined, proxyUrl: _proxyUrl, isSocks: false, ts: now };
     return undefined;
   }
@@ -1203,7 +1204,7 @@ async function resolvePerKeyDispatcher(proxyUrl: string): Promise<{ dispatcher: 
     rememberPerKeyDispatcher(proxyUrl, { dispatcher, isSocks: false, ts: now });
     return { dispatcher, isSocks: false };
   } catch (err: any) {
-    console.error(`[proxy] Failed to create per-key dispatcher for "${redactProxyUrl(proxyUrl)}": ${err.message}`);
+    logger.error(`[proxy] Failed to create per-key dispatcher for "${redactProxyUrl(proxyUrl)}": ${err.message}`, { event: 'proxy_dispatcher_error' });
     rememberPerKeyDispatcher(proxyUrl, { dispatcher: undefined, isSocks: false, ts: now });
     return undefined;
   }
@@ -1245,7 +1246,7 @@ export function flushProxyCache(): void {
       (globalThis as Record<symbol, unknown>)[sym] = new current.constructor();
     }
   } catch (err: any) {
-    console.warn(`[proxy] could not replace the global fetch dispatcher on wake: ${err?.message ?? err}`);
+    logger.warn(`[proxy] could not replace the global fetch dispatcher on wake: ${err?.message ?? err}`, { event: 'proxy_wake_error' });
   }
 }
 

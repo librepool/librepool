@@ -57,7 +57,8 @@ import { decrypt } from '../lib/crypto.js';
 import { decryptProxyUrl } from '../lib/key-proxy.js';
 import { withKeyProxy, withModelEgress } from '../lib/proxy.js';
 import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
-import { providerLog } from '../lib/server-logs.js';
+import { formatLogArgs, providerLog } from '../lib/server-logs.js';
+import { logger } from '../lib/logger.js';
 import { inferQuotaPoolKey } from './provider-quota.js';
 import { CHURN_PLATFORMS } from './health.js';
 import { TTFB_BEST_MS, TTFB_WORST_MS } from './scoring.js';
@@ -505,14 +506,14 @@ export function startModelProbe(scheduler: Scheduler): void {
     // only the graded score's routing use and the churn-prioritized selection
     // are off — but log it at startup so an operator can see why probe scores
     // are not moving routing (mirrors startCooldownProbe's disabled log).
-    console.log('[ModelProbe] live-signal probing disabled via LIVE_SIGNAL_PROBE_DISABLED=1 (graded scores and churn prioritization off; observation-only probing continues)');
+    logger.info('[ModelProbe] live-signal probing disabled via LIVE_SIGNAL_PROBE_DISABLED=1 (graded scores and churn prioritization off; observation-only probing continues)');
   }
   if (process.env.MODEL_PROBE_ENABLED !== '1') return;
-  console.log(`[ModelProbe] starting proactive model probes (every ${MODEL_PROBE_INTERVAL_MS / 60_000}m, max ${getMaxProbesPerPass()}/pass)`);
+  logger.info(`[ModelProbe] starting proactive model probes (every ${MODEL_PROBE_INTERVAL_MS / 60_000}m, max ${getMaxProbesPerPass()}/pass)`);
   cancelProbeJob = scheduler.every(
     MODEL_PROBE_INTERVAL_MS,
     async () => {
-      await runGuardedPass().catch(err => console.error('[ModelProbe] pass failed:', err));
+      await runGuardedPass().catch(err => logger.error(`[ModelProbe] pass failed: ${formatLogArgs([err])}`, { event: 'model_probe_error' }));
     },
     { name: 'model-probe' },
   );

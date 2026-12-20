@@ -35,6 +35,8 @@ import { getContextHandoffMode, recordIncomingMessages, maybeInjectContextHandof
 import { isFusionModel, runFusion, fusionConfigSchema, FusionError, FUSION_MODEL_ID, resolveEffectiveConfig } from '../services/fusion.js';
 import { isRetryableError, isPaymentRequiredError, isModelNotFoundError, isModelAccessForbiddenError, isClientAbortError, newClientAbortError, newHedgeAbortError, isUpstreamClassificationOutput } from '../lib/error-classify.js';
 import { logRequest } from '../lib/request-log.js';
+import { logger } from '../lib/logger.js';
+import { formatLogArgs } from '../lib/server-logs.js';
 import { observeServedModel } from '../lib/served-model.js';
 import { parseCacheDirective, cacheActive, isCacheableTemperature, computeCacheKey, getCachedResponse, storeCachedResponse, getCachedStreamResponse, storeCachedStreamResponse, STREAM_CACHE_MAX_BYTES } from '../services/cache.js';
 import { normalizeIdempotencyKey, hashIdempotencyKey, computeIdempotencyFingerprint, lookupIdempotencyReplay, storeIdempotencyResult } from '../services/idempotency.js';
@@ -171,7 +173,7 @@ export function traceRouteEvent(
   if (opts.inputTokens != null) parts.push(`in=${opts.inputTokens}`);
   if (opts.outputTokens != null) parts.push(`out=${opts.outputTokens}`);
   if (opts.error) parts.push(`err=${JSON.stringify(opts.error)}`);
-  console.log(parts.join(' '));
+  logger.info(parts.join(' '));
 }
 
 // exhaustedRetryError moved to lib/fallback-loop.ts (the shared retry loop needs
@@ -1803,7 +1805,7 @@ proxyRouter.post('/completions', async (req: Request, res: Response) => {
           // this check every Ctrl-C during a reasoning model's TTFB window
           // benched the healthy model+key for 90s and logged a provider error.
           if (clientGone && !headerSent && !sawText) {
-            console.log(`[Proxy] client disconnected before first token from ${route.displayName} — dropping attempt without benching`);
+            logger.info(`[Proxy] client disconnected before first token from ${route.displayName} — dropping attempt without benching`);
             return 'committed';
           }
 
@@ -1845,7 +1847,7 @@ proxyRouter.post('/completions', async (req: Request, res: Response) => {
           // headers + comments went out, throw so the fallback loop can still
           // try the next provider on the same open SSE stream (#2217).
           if (headerSent) {
-            console.error(`[Proxy] Mid-stream legacy completion error from ${route.displayName}:`, streamErr.message);
+            logger.error(`[Proxy] Mid-stream legacy completion error from ${route.displayName}: ${streamErr.message}`);
             const payload = { error: { message: `Provider error (${route.displayName}): stream interrupted`, type: 'stream_error' } };
             writeOpenAiSseError(res, payload);
             traceRouteEvent('Proxy', {
@@ -1992,7 +1994,7 @@ proxyRouter.post('/completions', async (req: Request, res: Response) => {
   });
   } catch (err: any) {
     if (stream && (sseHeadersFlushed || res.headersSent) && !res.writableEnded && !clientGone) {
-      console.error('[Proxy] Unexpected error after SSE headers flushed:', err);
+      logger.error(`[Proxy] Unexpected error after SSE headers flushed: ${formatLogArgs([err])}`);
       const message = (process.env.NODE_ENV ?? 'development') === 'production'
         ? 'Internal server error'
         : sanitizeProviderErrorMessage(err?.message ?? 'Internal server error');
@@ -2028,7 +2030,7 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
       .map(e => (e.path.length ? `${e.path.join('.')}: ${e.message}` : e.message))
       .slice(0, 5)
       .join(', ');
-    console.warn(`[proxy] 400 invalid /chat/completions request: ${detail}`);
+    logger.warn(`[proxy] 400 invalid /chat/completions request: ${detail}`, { event: 'invalid_request' });
     res.status(400).json({
       error: {
         message: `Invalid request: ${detail}`,
@@ -2920,7 +2922,7 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
     let injectedHandoffTokens = 0;
     if (handoffMode !== 'off' && sessionKey) {
       const handoff = maybeInjectContextHandoff({ mode: handoffMode, sessionKey, messages, selectedModelKey: modelKey });
-      if (handoff.injected) console.log(`[Proxy] Context handoff injected (session ${rawSessionKey.slice(0, 8)}…, model switch detected)`);
+      if (handoff.injected) logger.info(`[Proxy] Context handoff injected (session ${rawSessionKey.slice(0, 8)}…, model switch detected)`);
       outboundMessages = handoff.messages;
       injectedHandoffTokens = handoff.injectedTokens;
     }
@@ -3065,7 +3067,7 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
             if (anyChunk.error && !anyChunk.choices) {
               const msg = anyChunk.error.message ?? JSON.stringify(anyChunk.error).slice(0, 200);
               if (!headerSent) throw new Error(`in-band provider error from ${route.displayName}: ${msg}`);
-              console.error(`[Proxy] In-band error frame from ${route.displayName} mid-stream:`, msg);
+              logger.error(`[Proxy] In-band error frame from ${route.displayName} mid-stream: ${msg}`);
               writeChunk({ error: { message: `Provider error (${route.displayName}): ${sanitizeProviderErrorMessage(String(msg))}`, type: 'stream_error' } });
               try { res.write('data: [DONE]\n\n'); res.end(); } catch { /* socket gone */ }
               traceRouteEvent('Proxy', {
@@ -3167,7 +3169,7 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
             for (const c of rescue.calls) {
               completedCalls.push({ id: newRescuedToolCallId(), type: 'function', function: { name: c.name, arguments: repairToolArguments(c.arguments, schemas.get(c.name)) } });
             }
-            console.log(`[Proxy] Rescued ${rescuedCount} inline tool call(s) from ${route.displayName} into structured tool_calls`);
+            logger.info(`[Proxy] Rescued ${rescuedCount} inline tool call(s) from ${route.displayName} into structured tool_calls`);
           }
 
           // Opt-in schema verdict, taken AFTER the rescue so it covers the
@@ -3195,7 +3197,7 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
           // log a provider error for every Ctrl-C during a reasoning model's
           // TTFB window.
           if (clientGone && !inline.sentText && heldText.trim().length === 0 && completedCalls.length === 0) {
-            console.log(`[Proxy] client disconnected before first token from ${route.displayName} — dropping attempt without benching`);
+            logger.info(`[Proxy] client disconnected before first token from ${route.displayName} — dropping attempt without benching`);
             return 'committed';
           }
 
@@ -3358,7 +3360,7 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
           if (headerSent) {
             // Mid-stream error after real payload reached the client — finish
             // the SSE response honestly instead of leaving the client hanging.
-            console.error(`[Proxy] Mid-stream error from ${route.displayName}:`, streamErr.message);
+            logger.error(`[Proxy] Mid-stream error from ${route.displayName}: ${streamErr.message}`);
             const payload = { error: { message: `Provider error (${route.displayName}): stream interrupted`, type: 'stream_error' } };
             writeOpenAiSseError(res, payload);
             traceRouteEvent('Proxy', {
@@ -3446,7 +3448,7 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
             }));
             respMsg.content = rescue.cleanText.length > 0 ? rescue.cleanText : null;
             if (result.choices?.[0]) result.choices[0].finish_reason = 'tool_calls';
-            console.log(`[Proxy] Rescued ${rescue.calls.length} inline tool call(s) from ${route.displayName} into structured tool_calls`);
+            logger.info(`[Proxy] Rescued ${rescue.calls.length} inline tool call(s) from ${route.displayName} into structured tool_calls`);
           }
         }
 
@@ -3659,7 +3661,7 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
   });
   } catch (err: any) {
     if (stream && (sseHeadersFlushed || res.headersSent) && !res.writableEnded && !clientGone) {
-      console.error('[Proxy] Unexpected error after SSE headers flushed:', err);
+      logger.error(`[Proxy] Unexpected error after SSE headers flushed: ${formatLogArgs([err])}`);
       const message = (process.env.NODE_ENV ?? 'development') === 'production'
         ? 'Internal server error'
         : sanitizeProviderErrorMessage(err?.message ?? 'Internal server error');
