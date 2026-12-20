@@ -192,6 +192,16 @@ export function selectProbeCandidates(
        m.intelligence_rank ASC,
        (p.last_probed_at IS NULL) DESC, julianday(p.last_probed_at) ASC, m.id ASC, k.id ASC`;
   const prePhaseBOrder = `(p.last_probed_at IS NULL) DESC, julianday(p.last_probed_at) ASC, m.id ASC, k.id ASC`;
+  // Same per-key model scope wall as reserveProviderCredential (#657/#320):
+  // a key scoped to other models is not a probe candidate for this model.
+  const scopeWhere = `CASE
+      WHEN k.model_scope_json IS NULL THEN 1
+      WHEN json_valid(k.model_scope_json) = 0 THEN 1
+      WHEN json_type(k.model_scope_json) <> 'array' THEN 1
+      WHEN NOT EXISTS (SELECT 1 FROM json_each(k.model_scope_json) WHERE typeof(value) = 'text' AND length(value) > 0) THEN 1
+      WHEN EXISTS (SELECT 1 FROM json_each(k.model_scope_json) WHERE typeof(value) = 'text' AND value = m.model_id) THEN 1
+      ELSE 0
+    END = 1`;
 
   let rows: Array<{
     modelDbId: number; platform: string; modelId: string; endpointScope: string;
@@ -218,6 +228,7 @@ export function selectProbeCandidates(
                   ON p.platform = m.platform AND p.model_id = m.model_id
                  AND p.endpoint_scope = m.endpoint_scope AND p.key_id = k.id
            WHERE ${freshnessWhere}
+             AND ${scopeWhere}
         )
        WHERE platformRank <= ?
        ORDER BY CASE WHEN platform IN (${churnPlaceholders}) THEN 0 ELSE 1 END ASC,
@@ -237,6 +248,7 @@ export function selectProbeCandidates(
               ON p.platform = m.platform AND p.model_id = m.model_id
              AND p.endpoint_scope = m.endpoint_scope AND p.key_id = k.id
        WHERE ${freshnessWhere}
+         AND ${scopeWhere}
        ORDER BY ${prePhaseBOrder}
        LIMIT ?
     `).all(freshCutoff, limit) as typeof rows;

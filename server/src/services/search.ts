@@ -19,6 +19,7 @@ import { randomUUID } from 'node:crypto';
 import { secondsUntilNextMonth } from './key-budget.js';
 import { noteBudgetAlerts } from './budget-alerts.js';
 import { reserveProviderCredential, type ReservedProviderCredential } from './provider-credential.js';
+import { parseModelScope, scopeAllows } from '../lib/model-scope.js';
 import { isOnCooldown, setCooldown } from './ratelimit.js';
 import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
 import { markKeyHealthyFromRequest } from './health.js';
@@ -613,13 +614,13 @@ export function searchAvailable(): boolean {
     if (row.enabled !== 1) continue;
     if (row.platform === 'custom') {
       if (row.key_id == null) continue;
-      const k = db.prepare("SELECT 1 FROM api_keys WHERE id = ? AND enabled = 1 AND status IN ('healthy', 'unknown')").get(row.key_id);
-      if (k) return true;
+      const k = db.prepare("SELECT model_scope_json FROM api_keys WHERE id = ? AND enabled = 1 AND status IN ('healthy', 'unknown')").get(row.key_id) as { model_scope_json: string | null } | undefined;
+      if (k && scopeAllows(parseModelScope(k.model_scope_json), row.model_id)) return true;
       continue;
     }
     if (!ADAPTERS[row.platform]) continue;
-    const k = db.prepare("SELECT 1 FROM api_keys WHERE platform = ? AND enabled = 1 AND status IN ('healthy', 'unknown') LIMIT 1").get(row.platform);
-    if (k) return true;
+    const keys = db.prepare("SELECT model_scope_json FROM api_keys WHERE platform = ? AND enabled = 1 AND status IN ('healthy', 'unknown')").all(row.platform) as { model_scope_json: string | null }[];
+    if (keys.some(k => scopeAllows(parseModelScope(k.model_scope_json), row.model_id))) return true;
   }
   return false;
 }
@@ -659,11 +660,12 @@ export interface SearchStatus {
  *  cooldowns. Runs no search and spends no quota. */
 export function searchStatus(): SearchStatus {
   const db = getDb();
-  const keys = db.prepare('SELECT id, platform, status FROM api_keys WHERE enabled = 1').all() as
-    { id: number; platform: string; status: string }[];
+  const keys = db.prepare('SELECT id, platform, status, model_scope_json FROM api_keys WHERE enabled = 1').all() as
+    { id: number; platform: string; status: string; model_scope_json: string | null }[];
   const rows = orderedEngines().filter(r => ADAPTERS[r.platform]);
   const engines = rows.map(row => {
-    const own = row.platform === 'custom' ? keys.filter(k => k.id === row.key_id) : keys.filter(k => k.platform === row.platform);
+    const own = (row.platform === 'custom' ? keys.filter(k => k.id === row.key_id) : keys.filter(k => k.platform === row.platform))
+      .filter(k => scopeAllows(parseModelScope(k.model_scope_json), row.model_id));
     const usable = own.filter(k => k.status === 'healthy' || k.status === 'unknown');
     const state: SearchEngineState = row.enabled !== 1 ? 'disabled'
       : own.length === 0 ? 'needs_key'

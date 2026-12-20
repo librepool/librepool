@@ -84,7 +84,10 @@ export function reserveProviderCredential(
     : null;
   for (const keyRow of keys) {
     if (skip(keyRow.id)) continue;
-    if (customEndpoint && row.model_id && !scopeAllows(parseModelScope(keyRow.model_scope_json), row.model_id)) continue;
+    // Per-key model scope (#657/#320) applies to every platform, not just
+    // custom endpoints: a key scoped to other models must never be picked for
+    // this target model.
+    if (row.model_id && !scopeAllows(parseModelScope(keyRow.model_scope_json), row.model_id)) continue;
     if (checkCooldowns && isOnCooldown(row.platform, row.model_id!, keyRow.id)) {
       cooldownBlocked = true;
       const cooldown = cooldowns?.get(keyRow.id)?.find(c => c.platform === row.platform && c.modelId === row.model_id);

@@ -7,6 +7,7 @@ import { QUOTA_LABEL_MAX, sanitizeLabel } from '../lib/label.js';
 import { maskKey } from '../lib/crypto.js';
 import { deleteUnusedCustomEndpointKey } from '../lib/custom-provider-cleanup.js';
 import { resolveCustomEndpointKey } from '../services/custom-endpoint.js';
+import { parseModelScope, scopeAllows } from '../lib/model-scope.js';
 import { registerCustomMediaModel } from '../services/custom-media-register.js';
 import { listAllMediaModels } from '../services/media.js';
 import { CUSTOM_DECISION_FORMATS, customDecisionFormatOf } from '../services/decision.js';
@@ -18,16 +19,15 @@ export const mediaRouter = Router();
 // surfaces whether the row's platform has a usable key configured.
 mediaRouter.get('/', (_req: Request, res: Response) => {
   const db = getDb();
-  const keyCounts = new Map(
-    (db.prepare(
-      "SELECT platform, COUNT(*) AS n FROM api_keys WHERE enabled = 1 AND status IN ('healthy', 'unknown') GROUP BY platform",
-    ).all() as { platform: string; n: number }[]).map(r => [r.platform, r.n]),
+  const healthyKeys = db.prepare(
+    "SELECT id, platform, model_scope_json FROM api_keys WHERE enabled = 1 AND status IN ('healthy', 'unknown')",
+  ).all() as { id: number; platform: string; model_scope_json: string | null }[];
+  const customKeyScopes = new Map(
+    healthyKeys.filter(k => k.platform === 'custom').map(k => [k.id, k.model_scope_json]),
   );
-  const customKeyIds = new Set(
-    (db.prepare(
-      "SELECT id FROM api_keys WHERE platform = 'custom' AND enabled = 1 AND status IN ('healthy', 'unknown')",
-    ).all() as { id: number }[]).map(r => r.id),
-  );
+  const keyCountFor = (platform: string, modelId: string) => healthyKeys.filter(k =>
+    k.platform === platform && scopeAllows(parseModelScope(k.model_scope_json), modelId),
+  ).length;
 
   res.json({
     models: listAllMediaModels().map(r => ({
@@ -39,8 +39,8 @@ mediaRouter.get('/', (_req: Request, res: Response) => {
       enabled: r.enabled === 1,
       quotaLabel: r.quota_label,
       keyCount: r.platform === 'custom' && r.key_id != null
-        ? (customKeyIds.has(r.key_id) ? 1 : 0)
-        : keyCounts.get(r.platform) ?? 0,
+        ? (customKeyScopes.has(r.key_id) && scopeAllows(parseModelScope(customKeyScopes.get(r.key_id)), r.model_id) ? 1 : 0)
+        : keyCountFor(r.platform, r.model_id),
       isCustom: r.platform === 'custom',
     })),
   });

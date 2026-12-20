@@ -17,6 +17,7 @@ import { proxyFetch } from '../lib/proxy.js';
 import { recordMonthlyUsage, secondsUntilNextMonth } from './key-budget.js';
 import { noteBudgetAlerts } from './budget-alerts.js';
 import { reserveProviderCredential, type ReservedProviderCredential } from './provider-credential.js';
+import { parseModelScope, scopeAllows } from '../lib/model-scope.js';
 import { customEndpointKeyIds } from './custom-endpoint.js';
 import { meterCloudflare, roughTokens, type CloudflareNeuronCapError } from './cloudflare-neurons.js';
 import { isOnCooldown, setCooldown } from './ratelimit.js';
@@ -910,10 +911,11 @@ function coolDown(row: DecisionModelRow, keyId: number, e: DecisionError): void 
   }
 }
 
-function hasUsableKey(platform: string): boolean {
-  return !!getDb()
-    .prepare("SELECT 1 FROM api_keys WHERE platform = ? AND enabled = 1 AND status IN ('healthy', 'unknown') LIMIT 1")
-    .get(platform);
+function hasUsableKey(platform: string, modelId: string): boolean {
+  const keys = getDb()
+    .prepare("SELECT model_scope_json FROM api_keys WHERE platform = ? AND enabled = 1 AND status IN ('healthy', 'unknown')")
+    .all(platform) as { model_scope_json: string | null }[];
+  return keys.some(k => scopeAllows(parseModelScope(k.model_scope_json), modelId));
 }
 
 /** True when at least one enabled decision model has a usable key. A custom
@@ -924,11 +926,12 @@ export function decisionsAvailable(): boolean {
     if (r.enabled !== 1 || r.platform === 'nyckel' || isClairic(r.model_id) || !ADAPTERS[r.platform]) return false;
     if (r.platform === 'custom') {
       if (r.key_id == null) return false;
-      return !!getDb()
-        .prepare("SELECT 1 FROM api_keys WHERE id = ? AND enabled = 1 AND status IN ('healthy', 'unknown')")
-        .get(r.key_id);
+      const key = getDb()
+        .prepare("SELECT model_scope_json FROM api_keys WHERE id = ? AND enabled = 1 AND status IN ('healthy', 'unknown')")
+        .get(r.key_id) as { model_scope_json: string | null } | undefined;
+      return !!key && scopeAllows(parseModelScope(key.model_scope_json), r.model_id);
     }
-    return hasUsableKey(r.platform);
+    return hasUsableKey(r.platform, r.model_id);
   });
 }
 
@@ -1061,7 +1064,7 @@ export async function runDecision(body: DecisionRequest | ExtractionRequest, opt
       // Custom rows are bound to their own endpoint key; catalog rows draw
       // from any healthy key of their platform (key_id null there).
       const { credential, budgetBlocked } = reserveProviderCredential(
-        { platform: row.platform, key_id: row.key_id },
+        { platform: row.platform, key_id: row.key_id, model_id: row.model_id },
         ESTIMATED_TOKENS,
         keyId => tried.has(keyId) || isOnCooldown(row.platform, row.model_id, keyId),
       );
@@ -1121,18 +1124,21 @@ export async function runDecision(body: DecisionRequest | ExtractionRequest, opt
     // instead of suggesting a Cloudflare or OpenRouter key.
     const failingCustom = chain
       .filter(row => row.platform === 'custom' && row.key_id != null)
-      .map(row => getDb()
-        .prepare("SELECT last_health_error FROM api_keys WHERE id = ? AND enabled = 1 AND status NOT IN ('healthy', 'unknown')")
-        .get(row.key_id) as { last_health_error: string | null } | undefined)
+      .map(row => {
+        const key = getDb()
+          .prepare("SELECT last_health_error, model_scope_json FROM api_keys WHERE id = ? AND enabled = 1 AND status NOT IN ('healthy', 'unknown')")
+          .get(row.key_id) as { last_health_error: string | null; model_scope_json: string | null } | undefined;
+        return key && scopeAllows(parseModelScope(key.model_scope_json), row.model_id) ? key : undefined;
+      })
       .find(k => k?.last_health_error);
-    if (failingCustom && !chain.some(row => row.platform !== 'custom' && hasUsableKey(row.platform))) {
+    if (failingCustom && !chain.some(row => row.platform !== 'custom' && hasUsableKey(row.platform, row.model_id))) {
       throw new DecisionError(
         `The custom decision endpoint failed its key check: ${failingCustom.last_health_error!.slice(0, 300)}`,
         503,
         'no_decision_keys',
       );
     }
-    if (chain.some(row => hasUsableKey(row.platform))) {
+    if (chain.some(row => hasUsableKey(row.platform, row.model_id))) {
       throw new DecisionError(
         'Every decision key is cooling down (rate limited or rejected). Try again later.',
         429,
@@ -1187,9 +1193,9 @@ export function listDecisionModels(): DecisionModelView[] {
   const db = getDb();
   const platforms = [...DECISION_PLATFORMS];
   const keyRows = db.prepare(`
-    SELECT id, platform, enabled, status, base_url FROM api_keys
+    SELECT id, platform, enabled, status, base_url, model_scope_json FROM api_keys
      WHERE platform IN (${platforms.map(() => '?').join(', ')})
-  `).all(...platforms) as { id: number; platform: string; enabled: number; status: string; base_url: string | null }[];
+  `).all(...platforms) as { id: number; platform: string; enabled: number; status: string; base_url: string | null; model_scope_json: string | null }[];
   const healthy = (k: { enabled: number; status: string }) => k.enabled === 1 && (k.status === 'healthy' || k.status === 'unknown');
   const keyBaseUrl = new Map(keyRows.map(k => [k.id, (k.base_url ?? '').trim().replace(/\/+$/, '')]));
   // Custom decision endpoints sharing a model id are distinct rows; group usage
@@ -1214,7 +1220,9 @@ export function listDecisionModels(): DecisionModelView[] {
       ? row.key_id == null ? new Set<number>() : customEndpointKeyIds(db, row.key_id)
       : null;
     const keys = keyRows.filter(k =>
-      k.platform === row.platform && (endpointKeyIds == null || endpointKeyIds.has(k.id)),
+      k.platform === row.platform
+      && (endpointKeyIds == null || endpointKeyIds.has(k.id))
+      && scopeAllows(parseModelScope(k.model_scope_json), row.model_id),
     );
     return {
       id: row.id,
