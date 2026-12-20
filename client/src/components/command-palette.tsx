@@ -148,12 +148,12 @@ export function CommandPalette() {
         icon: Copy,
         run: () => {
           if (!keyData?.apiKey) {
-            const message = keyError instanceof Error
-              ? keyError.message
-              : keyErrorDetail instanceof Error
-                ? keyErrorDetail.message
-                : t('common.error')
-            toast.error(message)
+            // Only a failed read is an error; pending or unconfigured key
+            // stays silent (as before) instead of toasting a false failure.
+            if (keyError) {
+              const message = keyErrorDetail instanceof Error ? keyErrorDetail.message : t('common.error')
+              toast.error(message)
+            }
             return
           }
           void copyAndToast(keyData.apiKey, t('setup.copiedKey'), t('common.copyFailed'))

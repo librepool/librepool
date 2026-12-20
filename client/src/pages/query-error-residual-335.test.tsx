@@ -280,6 +280,41 @@ describe('CommandPalette query error (#335)', () => {
   })
 })
 
+describe('CommandPalette copy-key states (#335)', () => {
+  it('stays silent when no key is configured or the key read is still pending', async () => {
+    let hang = true
+    apiFetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/fallback') return []
+      if (url === '/api/settings/api-key') {
+        if (hang) return new Promise(() => {})
+        return {}
+      }
+      return {}
+    })
+    await mount(<CommandPalette />)
+    await act(async () => { window.dispatchEvent(new Event(COMMAND_PALETTE_EVENT)) })
+    await flush()
+    let dialog = document.body.querySelector('[role="dialog"]')!
+    let copyKey = [...dialog.querySelectorAll('button[role="option"]')]
+      .find(b => b.textContent?.includes('Copy API key')) as HTMLButtonElement
+    expect(copyKey).toBeDefined()
+    await act(async () => { copyKey.click() })
+    await flush()
+    expect(toastErrorMock).not.toHaveBeenCalled()
+
+    hang = false
+    await act(async () => { window.dispatchEvent(new Event(COMMAND_PALETTE_EVENT)) })
+    await flush()
+    dialog = document.body.querySelector('[role="dialog"]')!
+    copyKey = [...dialog.querySelectorAll('button[role="option"]')]
+      .find(b => b.textContent?.includes('Copy API key')) as HTMLButtonElement
+    expect(copyKey).toBeDefined()
+    await act(async () => { copyKey.click() })
+    await flush()
+    expect(toastErrorMock).not.toHaveBeenCalled()
+  })
+})
+
 describe('ExportKeysDialog query error (#335)', () => {
   it('shows the failed /api/keys read with retry instead of 0 keys, keeping export disabled, then recovers', async () => {
     let failing = true
