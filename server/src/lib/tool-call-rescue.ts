@@ -325,8 +325,10 @@ function parseFunctionTagDialect(text: string, toolNames: Set<string>): { calls:
     const closeBeforeNext = candidateClose !== -1 && (nextHead === -1 || candidateClose < nextHead)
       ? candidateClose
       : -1;
-    const extracted = text[afterHead] === '{' || text[afterHead] === '['
-      ? extractBalancedJson(text, afterHead)
+    let jsonStart = afterHead;
+    while (jsonStart < text.length && /\s/.test(text[jsonStart]!)) jsonStart++;
+    const extracted = text[jsonStart] === '{' || text[jsonStart] === '['
+      ? extractBalancedJson(text, jsonStart)
       : null;
     let ok = false;
     if (extracted && isKnownTool(name, toolNames) && extracted.json.startsWith('{')) {
