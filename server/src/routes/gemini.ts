@@ -12,6 +12,7 @@ import {
   geminiContentsToMessages,
   geminiFinishReason,
   geminiPartsFromResult,
+  geminiUnsupportedInlineMimeType,
   geminiResponseFormat,
   geminiResponseFromResult,
   geminiToolChoice,
@@ -279,6 +280,15 @@ async function handleGenerate(req: Request, res: Response, stream: boolean): Pro
   );
   const rawSession = req.headers['x-goog-request-id'] ?? req.headers['x-session-id'];
   const sessionId = Array.isArray(rawSession) ? rawSession[0] : rawSession;
+  const unsupportedInlineMimeType = geminiUnsupportedInlineMimeType(body);
+  if (unsupportedInlineMimeType) {
+    sendError(
+      res,
+      400,
+      `Unsupported inlineData MIME type "${unsupportedInlineMimeType}" on the Gemini surface: only image/* inline data can be translated to chat-completions providers. Send audio, PDF, or video content as text instead, or remove the part.`,
+    );
+    return;
+  }
   const tools = geminiToolsToChatTools(body.tools);
   await runInboundChat(req, res, {
     model: resolveGeminiModel(model),
@@ -328,5 +338,14 @@ geminiRouter.post(/^\/models\/(.+):countTokens$/, (req, res) => {
   if (!authenticate(req, res)) return;
   const body = parseGenerateBody(req, res);
   if (!body) return;
+  const unsupportedInlineMimeType = geminiUnsupportedInlineMimeType(body);
+  if (unsupportedInlineMimeType) {
+    sendError(
+      res,
+      400,
+      `Unsupported inlineData MIME type "${unsupportedInlineMimeType}" on the Gemini surface: only image/* inline data can be translated to chat-completions providers.`,
+    );
+    return;
+  }
   res.json({ totalTokens: estimateGeminiTokens(body) });
 });

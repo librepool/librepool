@@ -261,6 +261,36 @@ describe('native Gemini /v1beta surface', () => {
     for (const body of upstreamBodies) expect(body.max_tokens).toBe(8192);
   });
 
+  it('rejects non-image inlineData with a clear 400 listing the MIME type (#304)', async () => {
+    const originalFetch = global.fetch;
+    let upstreamCalls = 0;
+    vi.spyOn(global, 'fetch').mockImplementation(async (url, init) => {
+      if (String(url).includes('api.groq.com')) upstreamCalls++;
+      return originalFetch(url, init);
+    });
+    for (const mimeType of ['application/pdf', 'audio/wav']) {
+      const body = {
+        contents: [{
+          role: 'user',
+          parts: [{ text: 'transcribe or read this' }, { inlineData: { mimeType, data: 'aGVsbG8=' } }],
+        }],
+      };
+      for (const suffix of [':generateContent', ':countTokens']) {
+        const res = await request(
+          app,
+          'POST',
+          `/v1beta/models/gemini-2.5-flash${suffix}`,
+          body,
+          { 'x-goog-api-key': getUnifiedApiKey() },
+        );
+        expect(res.status).toBe(400);
+        expect(res.body.error.status).toBe('INVALID_ARGUMENT');
+        expect(res.body.error.message).toContain(mimeType);
+      }
+    }
+    expect(upstreamCalls).toBe(0);
+  });
+
   it('rejects wrong-typed Gemini generationConfig fields with 400 naming the field (#648)', async () => {
     const originalFetch = global.fetch;
     let upstreamCalls = 0;

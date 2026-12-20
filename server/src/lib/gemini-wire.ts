@@ -306,6 +306,31 @@ function systemText(system?: GeminiInboundRequest['systemInstruction']): string 
     .join('\n');
 }
 
+/** Only image inline data can be represented as an OpenAI image_url block;
+ *  audio/PDF/video inline payloads have no chat-completions equivalent here. */
+function isImageInlineMimeType(mimeType: string): boolean {
+  return /^image\//i.test(mimeType);
+}
+
+/** First non-image inlineData MIME type in the request, if any. */
+export function geminiUnsupportedInlineMimeType(
+  body: Pick<GeminiInboundRequest, 'contents'>,
+): string | undefined {
+  for (const content of body.contents ?? []) {
+    for (const part of content.parts ?? []) {
+      const inline = part.inlineData ?? (
+        part.inline_data
+          ? { mimeType: part.inline_data.mime_type, data: part.inline_data.data }
+          : undefined
+      );
+      if (inline?.mimeType && inline.data && !isImageInlineMimeType(inline.mimeType)) {
+        return inline.mimeType;
+      }
+    }
+  }
+  return undefined;
+}
+
 export function geminiContentsToMessages(body: GeminiInboundRequest): ChatMessage[] {
   const messages: ChatMessage[] = [];
   // FIFO per name: parallel calls to the same tool without client-echoed ids
@@ -331,7 +356,7 @@ export function geminiContentsToMessages(body: GeminiInboundRequest): ChatMessag
           ? { mimeType: part.inline_data.mime_type, data: part.inline_data.data }
           : undefined
       );
-      if (inline?.mimeType && inline.data) {
+      if (inline?.mimeType && inline.data && isImageInlineMimeType(inline.mimeType)) {
         textBlocks.push({
           type: 'image_url',
           image_url: { url: `data:${inline.mimeType};base64,${inline.data}` },
@@ -525,7 +550,14 @@ export function estimateGeminiTokens(
   for (const content of body.contents ?? []) {
     for (const part of content.parts ?? []) {
       if (typeof part.text === 'string') tokens += Math.ceil(part.text.length / 4);
-      if (part.inlineData?.data || part.inline_data?.data) tokens += GEMINI_IMAGE_TOKENS;
+      const inline = part.inlineData ?? (
+        part.inline_data
+          ? { mimeType: part.inline_data.mime_type, data: part.inline_data.data }
+          : undefined
+      );
+      if (inline?.mimeType && inline.data && isImageInlineMimeType(inline.mimeType)) {
+        tokens += GEMINI_IMAGE_TOKENS;
+      }
       if (part.functionCall) tokens += Math.ceil(JSON.stringify(part.functionCall).length / 4);
       if (part.functionResponse) tokens += Math.ceil(JSON.stringify(part.functionResponse).length / 4);
     }
