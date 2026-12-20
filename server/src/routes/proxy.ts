@@ -2501,7 +2501,7 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
           hashIdempotencyKey(fusionIdemKey),
           fusionIdemFingerprint,
           200,
-          fusionBody,
+          JSON.parse(JSON.stringify(fusionBody)),
           requestGroupId,
         );
       }

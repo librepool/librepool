@@ -216,6 +216,20 @@ describe('fusion Idempotency-Key (#669)', () => {
     expect(conflict.status).toBe(409);
     expect(conflict.body.error.message).toBe('idempotency_key_conflict');
     expect(calls.length).toBe(firstCalls);
+
+    // expose_panel and judge are part of the effective config fingerprint.
+    for (const change of [
+      { judge: null, k: 1, strategy: 'best_of', expose_panel: true },
+      { judge: model.model_id, k: 1, strategy: 'best_of', expose_panel: false },
+    ]) {
+      db.prepare("UPDATE settings SET value = ? WHERE key = 'fusion_config'").run(JSON.stringify({
+        mode: 'explicit', models: [model.model_id], ...change,
+      }));
+      const changed = await request('POST', '/v1/chat/completions', body, headers);
+      expect(changed.status).toBe(409);
+      expect(changed.body.error.message).toBe('idempotency_key_conflict');
+      expect(calls.length).toBe(firstCalls);
+    }
   });
 });
 
