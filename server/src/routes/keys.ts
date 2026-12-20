@@ -1657,14 +1657,14 @@ keysRouter.post('/custom', async (req: Request, res: Response) => {
     }
   }
 
-  const embeddingsRegistered: Array<{ model: string }> = [];
+  const embeddingsRegistered: Array<{ model: string; created: boolean }> = [];
   for (const e of embedEntries) {
     try {
       const existing = db.prepare(
         "SELECT dimensions FROM embedding_models WHERE platform = 'custom' AND model_id = ?",
       ).get(e.modelId) as { dimensions: number } | undefined;
       const dimensions = existing?.dimensions ?? await probeEmbeddingDimensions(baseUrl, providedKey ?? storedKey, e.modelId);
-      registerCustomEmbeddingModel(db, {
+      const reg = registerCustomEmbeddingModel(db, {
         keyId,
         modelId: e.modelId,
         displayName: e.displayName,
@@ -1673,7 +1673,7 @@ keysRouter.post('/custom', async (req: Request, res: Response) => {
         maxInputTokens: null,
         quotaLabel: 'custom endpoint',
       });
-      embeddingsRegistered.push({ model: e.modelId });
+      embeddingsRegistered.push({ model: e.modelId, created: reg.created });
     } catch (err: any) {
       perModelErrors.push({ model: e.modelId, error: err?.message ?? 'embedding registration failed' });
     }
@@ -1705,9 +1705,10 @@ keysRouter.post('/custom', async (req: Request, res: Response) => {
     // picking a whole discovered list re-submits ids that are already there.
     created: registered.filter(m => m.created).length
       + mediaRegistered.filter(m => m.created).length
-      + embeddingsRegistered.length,
+      + embeddingsRegistered.filter(m => m.created).length,
     alreadyRegistered: registered.filter(m => !m.created).length
-      + mediaRegistered.filter(m => !m.created).length,
+      + mediaRegistered.filter(m => !m.created).length
+      + embeddingsRegistered.filter(m => !m.created).length,
     maskedKey: maskKey(storedKey),
   });
 });
