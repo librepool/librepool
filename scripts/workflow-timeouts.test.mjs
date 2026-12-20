@@ -8,24 +8,52 @@ const workflows = new URL('../.github/workflows/', import.meta.url);
 
 function jobsOf(source) {
   const lines = source.split(/\r?\n/);
-  const jobsStart = lines.findIndex(line => /^jobs:\s*$/.test(line));
-  assert.ok(jobsStart >= 0, 'workflow has a jobs block');
   const jobs = new Map();
-  for (let i = jobsStart + 1; i < lines.length; i += 1) {
-    const line = lines[i];
-    if (/^\S/.test(line)) break;
-    const match = /^  ([A-Za-z0-9_-]+):\s*$/.exec(line);
-    if (!match) continue;
-    const body = [];
-    for (let j = i + 1; j < lines.length; j += 1) {
-      const next = lines[j];
-      if (/^\S/.test(next) || /^  [A-Za-z0-9_-]+:\s*$/.test(next)) break;
-      body.push(next);
+  let inJobs = false;
+  let current = null;
+  for (const line of lines) {
+    if (/^jobs:\s*$/.test(line)) {
+      inJobs = true;
+      current = null;
+      continue;
     }
-    jobs.set(match[1], body.join('\n'));
+    if (/^\S/.test(line)) {
+      // Another top-level key ends the jobs block, but keep scanning so a
+      // later top-level key can never hide a jobs block or job (#317).
+      inJobs = false;
+      current = null;
+      continue;
+    }
+    if (!inJobs) continue;
+    const match = /^  ([A-Za-z0-9_-]+):\s*$/.exec(line);
+    if (match) {
+      current = match[1];
+      jobs.set(current, []);
+      continue;
+    }
+    if (current) jobs.get(current).push(line);
   }
-  return jobs;
+  return new Map([...jobs].map(([name, body]) => [name, body.join('\n')]));
 }
+
+test('job parser still sees jobs when jobs is not the last top-level key', () => {
+  const source = [
+    'name: x',
+    'on:',
+    '  push:',
+    'jobs:',
+    '  first:',
+    '    runs-on: ubuntu-latest',
+    '    timeout-minutes: 5',
+    'permissions:',
+    '  contents: read',
+    'env:',
+    '  FOO: bar',
+  ].join('\n');
+  const jobs = jobsOf(source);
+  assert.deepEqual([...jobs.keys()], ['first']);
+  assert.match(jobs.get('first'), /timeout-minutes: 5/);
+});
 
 test('every job in every workflow sets timeout-minutes', () => {
   const files = readdirSync(workflows).filter(name => /\.ya?ml$/.test(name));
