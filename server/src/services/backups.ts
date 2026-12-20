@@ -595,6 +595,10 @@ export function restoreBackup(db: Db, id: number): RestoreResult {
     }
   }
 
+  // better-sqlite3 commits the transaction synchronously when the wrapper
+  // returns, and a failed commit throws into the catch above. So this line is
+  // only reached after a successful commit; a rolled-back restore never
+  // re-applies in-memory state.
   reapplyRestoredServerState();
 
   return { backup: toMeta(row), snapshot };
