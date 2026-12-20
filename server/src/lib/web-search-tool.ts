@@ -109,12 +109,12 @@ function scopedQuery(query: string, filter: DomainFilter): string {
 
 /** Run one search on behalf of an agent. Never throws: failures become the
  *  protocol's in-band error result so the model can carry on without it. */
-export async function performWebSearch(rawQuery: unknown, filter: DomainFilter = {}): Promise<WebSearchOutcome> {
+export async function performWebSearch(rawQuery: unknown, filter: DomainFilter = {}, signal?: AbortSignal): Promise<WebSearchOutcome> {
   const query = typeof rawQuery === 'string' ? rawQuery.trim() : '';
   if (!query) return { ok: false, query: '', errorCode: 'invalid_tool_input', message: 'missing query' };
   if (query.length > MAX_QUERY_CHARS) return { ok: false, query, errorCode: 'query_too_long', message: 'query too long' };
   try {
-    const response = await runSearch(scopedQuery(query, filter), { maxResults: RESULTS_PER_SEARCH * 2 });
+    const response = await runSearch(scopedQuery(query, filter), { maxResults: RESULTS_PER_SEARCH * 2, ...(signal ? { signal } : {}) });
     const hits = filterHitsByDomain(response.results, filter).slice(0, RESULTS_PER_SEARCH);
     const engine = (response as { engine?: unknown }).engine;
     return {
@@ -235,16 +235,23 @@ class CaptureResponse {
 
 /** Run `handler` with `body` in place of the client's body and capture its
  *  reply. A disconnect of the real client aborts the inner call. */
-export async function invokeHandlerCaptured(handler: Handler, req: Request, outer: Response, body: unknown): Promise<CapturedResponse> {
+export async function invokeHandlerCaptured(handler: Handler, req: Request, outer: Response, body: unknown, signal?: AbortSignal): Promise<CapturedResponse> {
   const capture = new CaptureResponse();
   const innerReq = Object.create(req) as Request;
   Object.defineProperty(innerReq, 'body', { value: body, writable: true, enumerable: true, configurable: true });
   const onOuterClose = () => { if (!outer.writableEnded) capture.abort(); };
+  const onSignalAbort = () => capture.abort();
   outer.on('close', onOuterClose);
+  if (signal) {
+    if (signal.aborted) capture.abort();
+    else signal.addEventListener('abort', onSignalAbort, { once: true });
+  }
+  if (outer.destroyed) capture.abort();
   try {
     await handler(innerReq, capture as unknown as Response);
   } finally {
     outer.off('close', onOuterClose);
+    signal?.removeEventListener('abort', onSignalAbort);
   }
   let parsed = capture.body;
   if (typeof parsed === 'string') {

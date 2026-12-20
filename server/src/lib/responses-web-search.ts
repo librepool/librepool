@@ -200,8 +200,16 @@ export async function maybeServeResponsesWebSearch(
     sse?.item(item);
   };
 
+  // A disconnected client must stop in-flight searches and later turns (#269).
+  const clientAbort = new AbortController();
+  const onResClose = () => { if (!res.writableEnded) clientAbort.abort(); };
+  res.on('close', onResClose);
+  if (res.destroyed) clientAbort.abort();
+  const aborted = () => clientAbort.signal.aborted || res.destroyed;
+
   try {
     for (let turn = 0; turn < maxTurns; turn++) {
+      if (aborted()) return true;
       const lastTurn = turn === maxTurns - 1;
       let toolChoice = body.tool_choice;
       if (turn > 0 && toolChoice === 'required') toolChoice = 'auto';
@@ -216,9 +224,9 @@ export async function maybeServeResponsesWebSearch(
         commitTimer = setTimeout(() => sse.start(), STREAM_COMMIT_AFTER_MS);
         commitTimer.unref?.();
       }
-      const captured = await invokeHandlerCaptured(handler, req, res, innerBody);
+      const captured = await invokeHandlerCaptured(handler, req, res, innerBody, clientAbort.signal);
       if (commitTimer) { clearTimeout(commitTimer); commitTimer = null; }
-      if (res.writableEnded || res.destroyed) return true;
+      if (res.writableEnded || aborted()) return true;
 
       if (captured.status !== 200 || captured.body?.object !== 'response') {
         if (sse?.committed) {
@@ -264,6 +272,7 @@ export async function maybeServeResponsesWebSearch(
 
       const followUp: Item[] = [];
       for (const item of output) {
+        if (aborted()) return true;
         if (!isOurSearchCall(item)) {
           emitItem(item);
           // Interim assistant text goes back into the next turn's history;
@@ -281,7 +290,8 @@ export async function maybeServeResponsesWebSearch(
           outcome = { ok: false, query, errorCode: 'max_uses_exceeded', message: 'max searches exceeded' };
         } else {
           searchesRun++;
-          outcome = await performWebSearch(args.query, filter);
+          outcome = await performWebSearch(args.query, filter, clientAbort.signal);
+          if (aborted()) return true;
         }
         const done = searchCallItem(callId, query, outcome);
         assembled.push(done);
@@ -299,6 +309,7 @@ export async function maybeServeResponsesWebSearch(
     else if (!res.headersSent) res.status(500).json({ error: { message: `web search failed: ${message}`, type: 'server_error' } });
     return true;
   } finally {
+    res.off('close', onResClose);
     if (commitTimer) clearTimeout(commitTimer);
     sse?.stopHeartbeat();
   }
