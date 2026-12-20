@@ -199,6 +199,10 @@ function usageSummary(args: Record<string, unknown>): unknown {
   // routes/analytics.ts.
   const since = new Date(Date.now() - USAGE_RANGES[range] * 3600_000)
     .toISOString().slice(0, 19).replace('T', ' ');
+  // request_hourly is hour-bucketed, so floor the cutoff to the hour and use
+  // the same floored instant for top_models; otherwise the two halves cover
+  // different windows and disagree except exactly on the hour (#346).
+  const flooredSince = since.slice(0, 13) + ':00:00';
   const totals = db.prepare(`
     SELECT COALESCE(SUM(total_requests), 0) AS requests,
            COALESCE(SUM(success_count), 0) AS successes,
@@ -206,13 +210,13 @@ function usageSummary(args: Record<string, unknown>): unknown {
            COALESCE(SUM(input_tokens), 0) AS input_tokens,
            COALESCE(SUM(output_tokens), 0) AS output_tokens
     FROM request_hourly WHERE hour >= ?
-  `).get(since.slice(0, 13) + ':00:00') as { requests: number; successes: number; errors: number; input_tokens: number; output_tokens: number };
+  `).get(flooredSince) as { requests: number; successes: number; errors: number; input_tokens: number; output_tokens: number };
   const topModels = db.prepare(`
     SELECT platform, model_id, COUNT(*) AS requests,
            SUM(CASE WHEN status = 'success' THEN 1 ELSE 0 END) AS successes
     FROM requests WHERE created_at >= ?
     GROUP BY platform, model_id ORDER BY requests DESC LIMIT 5
-  `).all(since) as Array<{ platform: string; model_id: string; requests: number; successes: number }>;
+  `).all(flooredSince) as Array<{ platform: string; model_id: string; requests: number; successes: number }>;
   return {
     range,
     requests: totals.requests,
