@@ -288,7 +288,20 @@ export async function runBuiltinModelDiscovery(db: Db, only?: string): Promise<B
     if (keys.length === 0) continue;
     result.platforms += 1;
     try {
-      const discovered = await discoverBuiltinModels(eligibility.provider, keys[0]!);
+      // Try the platform's usable credentials in order: a stale/revoked key or
+      // an undecryptable row must not fail the whole platform while a sibling
+      // still works (#274). Record one failure only after every key fails.
+      let discovered: DiscoveredModel[] | null = null;
+      let lastError: unknown;
+      for (const key of keys) {
+        try {
+          discovered = await discoverBuiltinModels(eligibility.provider, key);
+          break;
+        } catch (err) {
+          lastError = err;
+        }
+      }
+      if (discovered === null) throw lastError;
       // Re-check after the network round-trip: a catalog sync may have landed
       // in between, and the catalog always wins.
       if (!isBuiltinDiscoveryEligible(db, platform)) continue;

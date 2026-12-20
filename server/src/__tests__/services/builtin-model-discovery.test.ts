@@ -222,6 +222,69 @@ describe('built-in model discovery (#1348)', () => {
       expect(result.failures).toEqual([{ platform: 'longcat', error: expect.stringContaining('rejected the key') }]);
     });
 
+    it('skips an undecryptable first key and discovers with a healthy sibling (#274)', async () => {
+      const db = getDb();
+      db.prepare(`
+        INSERT INTO api_keys (platform, label, encrypted_key, iv, auth_tag, status, enabled)
+        VALUES ('siliconflow', '', 'not-ciphertext', '0', '0', 'healthy', 1)
+      `).run();
+      addKey('siliconflow', 'sk-good');
+      const mock = stubModels(['deepseek-ai/DeepSeek-V3']);
+
+      const result = await runBuiltinModelDiscovery(db);
+
+      expect(result.failures).toEqual([]);
+      expect(result.added).toBe(1);
+      expect(rows('siliconflow').map(r => r.model_id)).toEqual(['deepseek-ai/DeepSeek-V3']);
+      const init = mock.mock.calls[0]![1] as RequestInit;
+      expect((init.headers as Record<string, string>).Authorization).toBe('Bearer sk-good');
+    });
+
+    it('tries the next key when the first is rejected, then registers its models (#274)', async () => {
+      addKey('longcat', 'bad-key');
+      addKey('longcat', 'good-key');
+      const mock = vi.fn(async (_url: string, init?: RequestInit) => {
+        const auth = (init?.headers as Record<string, string> | undefined)?.Authorization;
+        if (auth === 'Bearer bad-key') {
+          return new Response('{"error":{"message":"bad key"}}', { status: 401 });
+        }
+        return new Response(JSON.stringify({ object: 'list', data: [{ id: 'LongCat-Flash-Chat' }] }), {
+          status: 200, headers: { 'content-type': 'application/json' },
+        });
+      });
+      globalThis.fetch = mock as any;
+
+      const result = await runBuiltinModelDiscovery(getDb());
+
+      expect(result.failures).toEqual([]);
+      expect(result.added).toBe(1);
+      expect(mock).toHaveBeenCalledTimes(2);
+      expect(rows('longcat').map(r => r.model_id)).toEqual(['LongCat-Flash-Chat']);
+    });
+
+    it('records one failure after all keys fail and continues to later platforms (#274)', async () => {
+      addKey('longcat', 'bad-1');
+      addKey('longcat', 'bad-2');
+      addKey('siliconflow', 'good-key');
+      const mock = vi.fn(async (url: string, init?: RequestInit) => {
+        const auth = (init?.headers as Record<string, string> | undefined)?.Authorization;
+        if (String(url).includes('longcat') || auth !== 'Bearer good-key') {
+          return new Response('{"error":{"message":"bad key"}}', { status: 401 });
+        }
+        return new Response(JSON.stringify({ object: 'list', data: [{ id: 'Qwen/Qwen3-8B' }] }), {
+          status: 200, headers: { 'content-type': 'application/json' },
+        });
+      });
+      globalThis.fetch = mock as any;
+
+      const result = await runBuiltinModelDiscovery(getDb());
+
+      expect(result.failures).toHaveLength(1);
+      expect(result.failures[0]?.platform).toBe('longcat');
+      expect(result.added).toBe(1);
+      expect(rows('siliconflow').map(r => r.model_id)).toEqual(['Qwen/Qwen3-8B']);
+    });
+
     it('the healthy-check trigger runs once for an empty platform and then stays quiet', async () => {
       addKey('longcat');
       const mock = stubModels(['LongCat-Flash-Chat']);
