@@ -229,8 +229,17 @@ describe('declarative config import', () => {
       .toThrow(/invalid declarative config/);
     // An unknown platform is no longer fatal (#2271): a provider can leave the
     // catalog in a later release, so it is skipped with a warning instead.
-    process.env.FREEAPI_CONFIG_JSON = '{ not json';
-    expect(() => applyDeclarativeConfigFromEnv()).toThrow();
+    // Malformed JSON is likewise skipped with a warning naming its source
+    // (#249) rather than bricking boot.
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      process.env.FREEAPI_CONFIG_JSON = '{ not json';
+      const result = applyDeclarativeConfigFromEnv();
+      expect(result.applied).toBe(false);
+      expect(result.warnings[0]).toContain('FREEAPI_CONFIG_JSON');
+    } finally {
+      warn.mockRestore();
+    }
   });
 });
 

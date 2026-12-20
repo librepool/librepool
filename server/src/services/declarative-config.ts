@@ -182,13 +182,45 @@ interface NormalizedCustomModel {
   fallbackEnabled?: boolean;
 }
 
-function readConfigFromEnv(): { source: string; value: unknown } | null {
-  // The LIBREPOOL_* names win; FREEAPI_* stays accepted like the other aliases in env.ts.
-  const inline = process.env.LIBREPOOL_CONFIG_JSON?.trim() || process.env.FREEAPI_CONFIG_JSON?.trim();
-  if (inline) return { source: 'LIBREPOOL_CONFIG_JSON', value: JSON.parse(inline) };
+class DeclarativeConfigLoadError extends Error {}
 
-  const configPath = process.env.LIBREPOOL_CONFIG_PATH?.trim() || process.env.FREEAPI_CONFIG_PATH?.trim();
-  if (configPath) return { source: configPath, value: JSON.parse(fs.readFileSync(configPath, 'utf8')) };
+function configLoadError(message: string, cause: unknown): DeclarativeConfigLoadError {
+  const detail = cause instanceof Error ? cause.message : String(cause);
+  return new DeclarativeConfigLoadError(`${message}: ${detail}`, { cause });
+}
+
+function readConfigFromEnv(): { source: string; value: unknown } | null {
+  // The LIBREPOOL_* names win; FREEAPI_* stays accepted like the other aliases
+  // in env.ts. Report the exact variable that supplied the config (#249).
+  const inlineLibre = process.env.LIBREPOOL_CONFIG_JSON?.trim();
+  const inlineLegacy = process.env.FREEAPI_CONFIG_JSON?.trim();
+  const inlineName = inlineLibre ? 'LIBREPOOL_CONFIG_JSON' : inlineLegacy ? 'FREEAPI_CONFIG_JSON' : '';
+  const inline = inlineLibre || inlineLegacy;
+  if (inline && inlineName) {
+    try {
+      return { source: inlineName, value: JSON.parse(inline) };
+    } catch (err) {
+      throw configLoadError(`Failed to parse declarative config from ${inlineName}`, err);
+    }
+  }
+
+  const pathLibre = process.env.LIBREPOOL_CONFIG_PATH?.trim();
+  const pathLegacy = process.env.FREEAPI_CONFIG_PATH?.trim();
+  const pathEnvName = pathLibre ? 'LIBREPOOL_CONFIG_PATH' : pathLegacy ? 'FREEAPI_CONFIG_PATH' : '';
+  const configPath = pathLibre || pathLegacy;
+  if (configPath && pathEnvName) {
+    let raw: string;
+    try {
+      raw = fs.readFileSync(configPath, 'utf8');
+    } catch (err) {
+      throw configLoadError(`Failed to read declarative config from ${pathEnvName} (${configPath})`, err);
+    }
+    try {
+      return { source: configPath, value: JSON.parse(raw) };
+    } catch (err) {
+      throw configLoadError(`Failed to parse declarative config from ${pathEnvName} (${configPath})`, err);
+    }
+  }
 
   return null;
 }
@@ -697,7 +729,18 @@ export async function activateConfiguredLicense(key: string): Promise<void> {
 }
 
 export function applyDeclarativeConfigFromEnv(): DeclarativeConfigResult {
-  const loaded = readConfigFromEnv();
+  let loaded: { source: string; value: unknown } | null;
+  try {
+    loaded = readConfigFromEnv();
+  } catch (err) {
+    if (!(err instanceof DeclarativeConfigLoadError)) throw err;
+    // Reading/parsing the config is the one failure that isn't attributable to
+    // a single entry; warn loudly naming its source and skip the whole config
+    // so the server still boots on dashboard-managed state (#249).
+    const warning = `${err.message}; declarative config skipped`;
+    console.warn(`[config] warning: ${warning}`);
+    return { applied: false, admin: false, license: false, keys: 0, customModels: 0, models: 0, fallback: 0, routing: false, warnings: [warning] };
+  }
   if (!loaded) {
     return { applied: false, admin: false, license: false, keys: 0, customModels: 0, models: 0, fallback: 0, routing: false, warnings: [] };
   }
