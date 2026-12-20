@@ -454,18 +454,33 @@ function ProviderSettingsRow({
   // Per-model network route (#1947). Saved with the rest of the row.
   const savedMode = egressMode(model.egress)
   const savedProxyUrl = model.egress?.proxyUrl ?? ''
+  // Never seed the editable field with the masked form: submit it back
+  // unchanged only to say "keep the saved password", or type a new URL.
+  const savedProxyIsMasked = savedProxyUrl.includes(':***@')
+  const initialProxyDraft = savedProxyIsMasked ? '' : savedProxyUrl
   const [routeMode, setRouteMode] = useState<ModelEgressMode>(savedMode)
-  const [routeProxyUrl, setRouteProxyUrl] = useState(savedProxyUrl)
+  const [routeProxyUrl, setRouteProxyUrl] = useState(initialProxyDraft)
+  const [clearRouteProxy, setClearRouteProxy] = useState(false)
   // Collapsed by default: most providers never need their own route.
   const [routeOpen, setRouteOpen] = useState(false)
   useEffect(() => {
     setRouteMode(savedMode)
-    setRouteProxyUrl(savedProxyUrl)
-  }, [model.modelDbId, savedMode, savedProxyUrl])
-  const routeDirty = routeMode !== savedMode || (routeMode === 'proxy' && routeProxyUrl.trim() !== savedProxyUrl)
+    setRouteProxyUrl(initialProxyDraft)
+    setClearRouteProxy(false)
+  }, [model.modelDbId, savedMode, savedProxyUrl, initialProxyDraft])
+  const routeProxyDraft = routeProxyUrl.trim()
+  const routeDirty = routeMode !== savedMode || (
+    routeMode === 'proxy' && (
+      routeProxyDraft !== initialProxyDraft ||
+      (clearRouteProxy && Boolean(savedProxyUrl))
+    )
+  )
+  const routeProxyValue = clearRouteProxy && !routeProxyDraft
+    ? undefined
+    : routeProxyDraft || (savedProxyIsMasked ? savedProxyUrl : undefined)
   const routeValue: ModelEgress | null = routeMode === 'inherit'
     ? null
-    : { mode: routeMode, ...(routeMode === 'proxy' && routeProxyUrl.trim() ? { proxyUrl: routeProxyUrl.trim() } : {}) }
+    : { mode: routeMode, ...(routeMode === 'proxy' && routeProxyValue ? { proxyUrl: routeProxyValue } : {}) }
   const testRoute = useMutation({
     mutationFn: (body: { egress: ModelEgress | null }) =>
       apiFetch<{ ok: boolean; latencyMs?: number; status?: number; error?: string }>(`/api/models/${model.modelDbId}/egress/test`, {
@@ -704,15 +719,33 @@ function ProviderSettingsRow({
             </Select>
           </label>
           {routeMode === 'proxy' && (
-            <label className="flex min-w-56 flex-1 flex-col gap-1 text-xs text-muted-foreground">
-              <span>{t('models.egressProxyUrl')}</span>
+            <div className="flex min-w-56 flex-1 flex-col gap-1 text-xs text-muted-foreground">
+              <div className="flex items-center justify-between gap-2">
+                <span>{t('models.egressProxyUrl')}</span>
+                {savedProxyIsMasked && savedProxyUrl && (
+                  <div className="flex min-w-0 items-center gap-2">
+                    <code className={`truncate font-mono text-[11px] text-muted-foreground${clearRouteProxy ? ' line-through' : ''}`}>
+                      {savedProxyUrl}
+                    </code>
+                    <button
+                      type="button"
+                      onClick={() => { setClearRouteProxy(c => !c); testRoute.reset() }}
+                      className="shrink-0 text-[11px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+                    >
+                      {clearRouteProxy ? t('keys.keyProxyUndo') : t('common.remove')}
+                    </button>
+                  </div>
+                )}
+              </div>
               <Input
                 value={routeProxyUrl}
-                onChange={e => { setRouteProxyUrl(e.target.value); testRoute.reset() }}
+                onChange={e => { setRouteProxyUrl(e.target.value); setClearRouteProxy(false); testRoute.reset() }}
                 placeholder="socks5h://127.0.0.1:7890"
+                autoComplete="off"
+                spellCheck={false}
                 className="font-mono text-xs text-foreground"
               />
-            </label>
+            </div>
           )}
           <Button
             type="button"
@@ -727,8 +760,8 @@ function ProviderSettingsRow({
         <p className="mt-2 text-[11px] text-muted-foreground">
           {routeMode === 'inherit'
             ? t('models.egressInheritNow', { route: inheritRoute })
-            : routeMode === 'proxy' && !routeProxyUrl.trim()
-              ? t('models.egressProxyEmpty')
+            : routeMode === 'proxy' && !routeProxyDraft
+              ? (savedProxyIsMasked && !clearRouteProxy ? t('keys.keyProxyHint') : t('models.egressProxyEmpty'))
               : t('models.egressHint')}
         </p>
         {testRoute.isSuccess && (() => {
