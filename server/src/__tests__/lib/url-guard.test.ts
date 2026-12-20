@@ -68,6 +68,84 @@ describe('classifyIp', () => {
   });
 });
 
+describe('IANA special-purpose and translation ranges (#278)', () => {
+  it.each([
+    ['198.18.0.1', 'benchmark'],
+    ['198.19.255.255', 'benchmark'],
+    ['192.0.2.1', 'TEST-NET-1'],
+    ['198.51.100.1', 'TEST-NET-2'],
+    ['203.0.113.1', 'TEST-NET-3'],
+    ['224.0.0.1', 'multicast'],
+    ['239.255.255.255', 'multicast'],
+    ['240.0.0.1', 'reserved'],
+    ['255.255.255.255', 'limited broadcast'],
+  ])('always blocks IPv4 special-purpose address %s (%s)', async (ip) => {
+    expect(classifyIp(ip)).toBe('reserved');
+    expect((await assessProviderUrl(`http://${ip}/v1`)).allowed).toBe(false);
+    expect((await assessProviderUrl('http://innocent.example/v1', { resolve: async () => [ip] })).allowed).toBe(false);
+  });
+
+  it.each(['198.17.255.255', '198.20.0.0', '223.255.255.255', '203.0.114.1', '8.8.8.8'])(
+    'keeps neighboring public IPv4 address %s public',
+    async ip => {
+      expect(classifyIp(ip)).toBe('public');
+      expect((await assessProviderUrl(`http://${ip}/v1`)).allowed).toBe(true);
+    },
+  );
+
+  const translatedMetadata = [
+    '::ffff:0:a9fe:a9fe',
+    '0:0:0:0:ffff:0:a9fe:a9fe',
+    '0000:0000:0000:0000:ffff:0000:a9fe:a9fe',
+  ];
+  const sixToFourMetadata = [
+    '2002:a9fe:a9fe::1',
+    '2002:a9fe:a9fe:0:0:0:0:1',
+    '2002:a9fe:a9fe:0000:0000:0000:0000:0001',
+  ];
+  const teredo = [
+    '2001::1',
+    '2001:0:a9fe:a9fe::1',
+    '2001:0000:a9fe:a9fe:0000:0000:0000:0001',
+    '2001:0000:0000:0000:0000:0000:0000:0001',
+  ];
+  const siteLocal = [
+    'fec0::1',
+    'fec0:0:0:0:0:0:0:1',
+    'fec0:0000:0000:0000:0000:0000:0000:0001',
+  ];
+
+  it.each(translatedMetadata)('unwraps IPv4-translated metadata spelling %s', async ip => {
+    expect(classifyIp(ip)).toBe('metadata');
+    expect((await assessProviderUrl(`http://[${ip}]/v1`)).allowed).toBe(false);
+    expect((await assessProviderUrl('http://innocent.example/v1', { resolve: async () => [ip] })).allowed).toBe(false);
+  });
+
+  it.each(sixToFourMetadata)('unwraps 6to4 metadata spelling %s', async ip => {
+    expect(classifyIp(ip)).toBe('metadata');
+    expect((await assessProviderUrl(`http://[${ip}]/v1`)).allowed).toBe(false);
+    expect((await assessProviderUrl('http://innocent.example/v1', { resolve: async () => [ip] })).allowed).toBe(false);
+  });
+
+  it.each(teredo)('never treats Teredo address %s as public', async ip => {
+    expect(classifyIp(ip)).toBe('reserved');
+    expect((await assessProviderUrl(`http://[${ip}]/v1`)).allowed).toBe(false);
+  });
+
+  it.each(siteLocal)('classifies deprecated site-local %s as private', async ip => {
+    expect(classifyIp(ip)).toBe('private');
+    expect((await assessProviderUrl(`http://[${ip}]/v1`, { blockPrivate: true })).allowed).toBe(false);
+    expect((await assessProviderUrl(`http://[${ip}]/v1`, { blockPrivate: false })).allowed).toBe(true);
+  });
+
+  it('keeps public IPv4-translated and 6to4 embedded addresses public', async () => {
+    expect(classifyIp('::ffff:0:808:808')).toBe('public');
+    expect(classifyIp('2002:808:808::1')).toBe('public');
+    expect((await assessProviderUrl('http://[::ffff:0:808:808]/v1')).allowed).toBe(true);
+    expect((await assessProviderUrl('http://[2002:808:808::1]/v1')).allowed).toBe(true);
+  });
+});
+
 describe('assessProviderUrl', () => {
   it('always blocks cloud metadata targets', async () => {
     const aws = await assessProviderUrl('http://169.254.169.254/latest/meta-data/');
