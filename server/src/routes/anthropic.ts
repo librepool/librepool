@@ -41,6 +41,13 @@ import { compressRequest, formatCompressionHeader } from '../services/compressio
 import { normalizeMessageImages } from '../lib/image-normalize.js';
 import { maybeServeAnthropicWebSearch, serverToolUseToText, webSearchResultToText } from '../lib/anthropic-web-search.js';
 import { applyDecisionRouting, routingStrategyHeader } from '../services/routing-decision.js';
+import {
+  normalizeIdempotencyKey,
+  hashScopedIdempotencyKey,
+  computeCanonicalIdempotencyFingerprint,
+  lookupIdempotencyReplay,
+  storeIdempotencyResult,
+} from '../services/idempotency.js';
 
 // Anthropic-compatible Messages API (`POST /v1/messages`). This is a thin
 // translation layer over the SAME router/fallback/analytics machinery the
@@ -802,6 +809,51 @@ export async function handleMessages(req: Request, res: Response): Promise<void>
   const outputReserve = routingReserveTokens(max_tokens);
   const estimatedTotal = estimatedInputTokens + imageCount * IMAGE_TOKEN_ESTIMATE + outputReserve;
 
+  // ── Idempotency-Key (#299) ──
+  // Same non-streaming contract as the OpenAI surfaces: retries with the same
+  // key + canonical body replay the stored Anthropic response at zero provider
+  // cost, changed content is a 409, and claims are scoped to the authenticated
+  // caller and this route so keys never cross principals or wire formats.
+  // Streaming always bypasses idempotency, matching /v1/chat/completions.
+  const idemKeyRaw = req.headers['idempotency-key'] ?? req.headers['Idempotency-Key'];
+  const idemKey = !stream ? normalizeIdempotencyKey(idemKeyRaw) : null;
+  const idemCallerScope = auth.kind === 'profile' ? `profile:${auth.profileId}` : 'unified';
+  const idemFingerprint = idemKey
+    ? computeCanonicalIdempotencyFingerprint({
+        model: requestedModel,
+        messages,
+        temperature: temperature ?? null,
+        top_p: top_p ?? null,
+        max_tokens,
+        tools,
+        tool_choice,
+        generationOptions: {
+          top_k: body.top_k ?? null,
+          parallel_tool_calls: completionOptions.parallel_tool_calls ?? null,
+          stop: completionOptions.stop ?? null,
+          reasoning_effort: completionOptions.reasoning_effort ?? null,
+          thinking: body.thinking ?? null,
+          anthropicCompat,
+          fusion: body.fusion ?? null,
+        },
+      })
+    : null;
+  const idemKeyHash = idemKey && idemFingerprint
+    ? hashScopedIdempotencyKey('anthropic-messages', idemCallerScope, idemKey)
+    : null;
+  if (idemKeyHash && idemFingerprint) {
+    const claim = lookupIdempotencyReplay(idemKeyHash, idemFingerprint);
+    if (claim.kind === 'replay') {
+      res.setHeader('X-Routed-Via', 'idempotency');
+      res.status(claim.status).json(claim.body);
+      return;
+    }
+    if (claim.kind === 'conflict') {
+      sendError(res, 409, 'invalid_request_error', 'idempotency_key_conflict');
+      return;
+    }
+  }
+
   // Fusion (#2305): the virtual "fusion" id is not a catalog row, so it must be
   // taken here, before model resolution 404s it. The panel and judge run in
   // services/fusion.ts exactly as for /v1/chat/completions; this surface only
@@ -817,6 +869,7 @@ export async function handleMessages(req: Request, res: Response): Promise<void>
       stream: stream === true,
       tools,
       anthropicCompat,
+      idempotency: idemKeyHash && idemFingerprint ? { keyHash: idemKeyHash, fingerprint: idemFingerprint } : null,
     });
     return;
   }
@@ -1135,6 +1188,9 @@ export async function handleMessages(req: Request, res: Response): Promise<void>
       res.setHeader('X-Routed-Via', routedViaValue(route.platform, route.modelId));
       setFallbackHeaders(res, attempt, attemptLog);
       logRequest(route.platform, route.modelId, route.keyId, 'success', promptTokens, completionTokens, Date.now() - start, null, null, pinnedModelId, null, 'http');
+      if (idemKeyHash && idemFingerprint && result.choices?.[0]?.finish_reason !== 'length') {
+        storeIdempotencyResult(idemKeyHash, idemFingerprint, 200, anthropicResponse);
+      }
       res.json(anthropicResponse);
       return 'done';
     },
@@ -1192,6 +1248,7 @@ async function serveFusionMessages(res: Response, params: {
   stream: boolean;
   tools?: ChatToolDefinition[];
   anthropicCompat: AnthropicCompatMetadata;
+  idempotency?: { keyHash: string; fingerprint: string } | null;
 }): Promise<void> {
   const { stream, estimatedInputTokens } = params;
   let clientGone = false;
@@ -1297,6 +1354,14 @@ async function serveFusionMessages(res: Response, params: {
         ...safeguards,
       };
       res.setHeader('X-Routed-Via', safeHeaderValue(routedVia));
+      if (params.idempotency && response.choices?.[0]?.finish_reason !== 'length') {
+        storeIdempotencyResult(
+          params.idempotency.keyHash,
+          params.idempotency.fingerprint,
+          200,
+          anthropicResponse,
+        );
+      }
       res.json(anthropicResponse);
       return;
     }

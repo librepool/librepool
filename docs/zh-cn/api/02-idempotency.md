@@ -4,9 +4,9 @@
 
 # Idempotency-Key —— 非流式聊天补全的安全重试
 
-> **来源：** `server/src/services/idempotency.ts`、`server/src/routes/proxy.ts:2488-2533`（入口）+ `3461-3477`（持久化）、`server/src/db/migrations/20260901_000001_idempotency_claims.ts`、提交 `36b877d`（功能）、`95bc46f`（在途请求说明），环境变量 `IDEMPOTENCY_TTL_MS` 记录在 [`docs/en/env/01-variables.md#idempotency`](../../en/env/01-variables.md#idempotency)。
+> **来源：** `server/src/services/idempotency.ts`、`server/src/routes/proxy.ts`（聊天入口/持久化）、`server/src/routes/responses.ts`（`/v1/responses`）、`server/src/routes/anthropic.ts`（`/v1/messages`）、`server/src/db/migrations/20260901_000001_idempotency_claims.ts`、提交 `36b877d`（功能）、`95bc46f`（在途请求说明），环境变量 `IDEMPOTENCY_TTL_MS` 记录在 [`docs/en/env/01-variables.md#idempotency`](../../en/env/01-variables.md#idempotency)。
 
-非流式的 `POST /v1/chat/completions` 支持可选的 `Idempotency-Key` 请求头：客户端超时后重试时，不会为一个已经收到过的答案再消耗一次免费额度。在重放窗口内再次看到相同的键与相同的请求内容时，网关以**零提供方成本**重放已存储的响应；相同的键配上不同的内容则返回 `409`，而不是悄悄给出错误答案。
+非流式的 `POST /v1/chat/completions`、`POST /v1/responses` 与 `POST /v1/messages`（Anthropic）支持可选的 `Idempotency-Key` 请求头：客户端超时后重试时，不会为一个已经收到过的答案再消耗一次免费额度。在重放窗口内再次看到相同的键与相同的请求内容时，网关以**零提供方成本**重放已存储的响应；相同的键配上不同的内容则返回 `409`，而不是悄悄给出错误答案。
 
 ---
 
@@ -48,7 +48,8 @@ Idempotency-Key: <opaque client token>
 
 ## 3. 仅限非流式
 
-- **仅**适用于 `stream` 为假值的 `POST /v1/chat/completions`。流式、`/v1/responses`、`/v1/messages`（Anthropic）、`/v1/completions`、`/v1/embeddings` 以及媒体端点均不覆盖。
+- **仅**适用于 `POST /v1/chat/completions`、`POST /v1/responses` 与 `POST /v1/messages`（Anthropic）上 `stream` 为假值的非流式请求。所有接口的流式请求都会绕过幂等（键被忽略，而不是被缓冲）。`/v1/completions`、`/v1/embeddings` 以及媒体端点均不覆盖。
+- Responses 与 Anthropic 路由把存储的键哈希限定到已认证调用方与接口，因此其他调用方或其他端点使用同一个键值时会落在独立的声明空间。它们的请求指纹与对象属性顺序无关（`computeCanonicalIdempotencyFingerprint`）。
 - 被截断的回合（`finish_reason === 'length'`）**不会存储**也不会重放 —— 重放一个被截断的答案比重新生成更糟。这与响应缓存的策略一致（`proxy.ts:3466-3469` 检查 `result.choices?.[0]?.finish_reason !== 'length'`）。
 
 ---
@@ -178,7 +179,7 @@ curl -i http://localhost:3001/v1/chat/completions \
 | 表 | `idempotency_claims`（`id`、`key_hash UNIQUE`、`request_fingerprint`、`response_status`、`response_body TEXT`、`execution_id`、`created_at_ms`、`expires_at_ms`）—— 迁移 `20260901_000001_idempotency_claims.ts` |
 | 索引 | `idx_idempotency_claims_expires ON expires_at_ms` |
 | 成本 | 重放 = **零提供方密钥/额度**，不产生 `requests`/`request_attempts` 行，与缓存 `HIT` 相同 |
-| 作用域 | 按调用方的键（键由调用方控制），不同于响应缓存对请求内容做全局精确匹配 |
+| 作用域 | Responses 与 Anthropic 的声明按 `hashScopedIdempotencyKey(surface, caller, key)`（已认证调用方 + 路由）哈希；chat-completions 保留原有的按键哈希。不同于响应缓存对请求内容做全局精确匹配。 |
 | 语义 | 每个 `key_hash` 一行；新的成功补全会**替换**旧的（指纹与正文一并覆盖） |
 
 ---

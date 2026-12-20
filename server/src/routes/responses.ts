@@ -58,6 +58,13 @@ import {
 import { applyDecisionRouting, routingStrategyHeader } from '../services/routing-decision.js';
 import { resolveListedClaudeAlias } from '../services/anthropic-map.js';
 import { ToolCallAccumulator, type ToolCallAcc } from '../lib/tool-call-accumulator.js';
+import {
+  normalizeIdempotencyKey,
+  hashScopedIdempotencyKey,
+  computeCanonicalIdempotencyFingerprint,
+  lookupIdempotencyReplay,
+  storeIdempotencyResult,
+} from '../services/idempotency.js';
 
 export const responsesRouter = Router();
 
@@ -918,6 +925,54 @@ export async function handleResponses(req: Request, res: Response): Promise<void
   const routedModel = claudeAlias?.kind === 'model' ? claudeAlias.modelId : claudeAlias ? 'auto' : requestedModelLabel;
   const aliasTierChain = claudeAlias?.kind === 'tier' ? resolveModelGroupCandidates(claudeAlias.dbIds) : [];
 
+  // ── Idempotency-Key (#299) ──
+  // Same non-streaming contract as /v1/chat/completions: a client retrying a
+  // timed-out Responses request with the same key gets the stored response
+  // without spending provider quota again; a different body is a 409 conflict.
+  // Claims are scoped to the authenticated caller and this surface so a key
+  // can neither replay across principals nor collide with chat/messages rows.
+  // Streaming bypasses idempotency entirely, mirroring the chat route.
+  const idemKeyRaw = req.headers['idempotency-key'] ?? req.headers['Idempotency-Key'];
+  const idemKey = !stream ? normalizeIdempotencyKey(idemKeyRaw) : null;
+  const idemCallerScope = auth.kind === 'profile' ? `profile:${auth.profileId}` : 'unified';
+  const idemFingerprint = idemKey
+    ? computeCanonicalIdempotencyFingerprint({
+        model: requestedModelLabel,
+        messages,
+        temperature: completionOpts.temperature ?? null,
+        top_p: completionOpts.top_p ?? null,
+        max_tokens: completionOpts.max_tokens ?? null,
+        tools,
+        tool_choice,
+        generationOptions: {
+          parallel_tool_calls: reqData.parallel_tool_calls ?? null,
+          ...samplingParams,
+          fusion: reqData.fusion ?? null,
+          text: reqData.text ?? null,
+        },
+      })
+    : null;
+  const idemKeyHash = idemKey && idemFingerprint
+    ? hashScopedIdempotencyKey('responses', idemCallerScope, idemKey)
+    : null;
+  if (idemKeyHash && idemFingerprint) {
+    const claim = lookupIdempotencyReplay(idemKeyHash, idemFingerprint);
+    if (claim.kind === 'replay') {
+      res.setHeader('X-Routed-Via', 'idempotency');
+      res.status(claim.status).json(claim.body);
+      return;
+    }
+    if (claim.kind === 'conflict') {
+      res.status(409).json({
+        error: {
+          message: 'idempotency_key_conflict',
+          type: 'invalid_request_error',
+        },
+      });
+      return;
+    }
+  }
+
   // Explicit `model` field pins routing. If the catalog has no enabled row
   // matching the requested id, return 400 — silently auto-routing to a
   // different model would be surprising to Responses API clients.
@@ -1066,7 +1121,11 @@ export async function handleResponses(req: Request, res: Response): Promise<void
         });
         enforceFusionResponseFormat(result, samplingParams.response_format);
         res.setHeader('X-Routed-Via', safeHeaderValue(result.routedVia));
-        res.json(buildFusionResponseObject(responseId, result));
+        const fusionResponseObject = buildFusionResponseObject(responseId, result);
+        if (idemKeyHash && idemFingerprint && result.response.choices?.[0]?.finish_reason !== 'length') {
+          storeIdempotencyResult(idemKeyHash, idemFingerprint, 200, fusionResponseObject, requestGroupId);
+        }
+        res.json(fusionResponseObject);
       } catch (err: any) {
         if (err instanceof FusionError) {
           res.status(err.status).json({
@@ -1806,12 +1865,16 @@ export async function handleResponses(req: Request, res: Response): Promise<void
 
       res.setHeader('X-Routed-Via', routedViaValue(route.platform, route.modelId));
       setFallbackHeaders(res, attempt, attemptLog);
-      res.json(buildResponseObject({
+      const responseObject = buildResponseObject({
         id: responseId, model: route.modelId, text, toolCalls,
         promptTokens, completionTokens, reasoningTokens,
         cachedTokens: result.usage?.prompt_tokens_details?.cached_tokens,
         incompleteReason: incompleteReason(result.choices[0]?.finish_reason),
-      }));
+      });
+      if (idemKeyHash && idemFingerprint && result.choices[0]?.finish_reason !== 'length') {
+        storeIdempotencyResult(idemKeyHash, idemFingerprint, 200, responseObject, requestGroupId);
+      }
+      res.json(responseObject);
 
       traceRouteEvent('Responses', {
         event: 'ok',
