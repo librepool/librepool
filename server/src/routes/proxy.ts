@@ -28,6 +28,7 @@ import { repairToolArguments, toolSchemaMap } from '../lib/tool-args.js';
 import { invalidToolArgumentsError, invalidToolCallReasons, isToolArgumentValidationEnabled } from '../lib/tool-validate.js';
 import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
 import { InlineToolCallStream, rescueInlineToolCalls } from '../lib/tool-call-rescue.js';
+import { newRescuedToolCallId } from '../lib/rescue-tool-call-ids.js';
 import { ToolCallAccumulator } from '../lib/tool-call-accumulator.js';
 import { getContextHandoffMode, recordIncomingMessages, maybeInjectContextHandoff, recordSuccessfulModel, hasPriorModel, HANDOFF_MAX_TOKENS } from '../services/context-handoff.js';
 import { isFusionModel, runFusion, fusionConfigSchema, FusionError, FUSION_MODEL_ID } from '../services/fusion.js';
@@ -3038,11 +3039,11 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
           let heldText = rescue.cleanText;
           if (rescue.detected) {
             if (!rescue.calls) throw new Error(`unparseable inline tool-call dialect from ${route.displayName}: ${inline.heldText.slice(0, 120)}`);
-            let rescuedIds = 0;
+            const rescuedCount = rescue.calls.length;
             for (const c of rescue.calls) {
-              completedCalls.push({ id: `call_rescued_${++rescuedIds}`, type: 'function', function: { name: c.name, arguments: repairToolArguments(c.arguments, schemas.get(c.name)) } });
+              completedCalls.push({ id: newRescuedToolCallId(), type: 'function', function: { name: c.name, arguments: repairToolArguments(c.arguments, schemas.get(c.name)) } });
             }
-            console.log(`[Proxy] Rescued ${rescuedIds} inline tool call(s) from ${route.displayName} into structured tool_calls`);
+            console.log(`[Proxy] Rescued ${rescuedCount} inline tool call(s) from ${route.displayName} into structured tool_calls`);
           }
 
           // Opt-in schema verdict, taken AFTER the rescue so it covers the
@@ -3314,8 +3315,8 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
               throw new Error(`unparseable inline tool-call dialect from ${route.displayName}: ${respText.slice(0, 120)}`);
             }
             const schemas = toolSchemaMap(tools);
-            respMsg.tool_calls = rescue.calls.map((c, i) => ({
-              id: `call_rescued_${i + 1}`,
+            respMsg.tool_calls = rescue.calls.map((c) => ({
+              id: newRescuedToolCallId(),
               type: 'function' as const,
               function: { name: c.name, arguments: repairToolArguments(c.arguments, schemas.get(c.name)) },
             }));
