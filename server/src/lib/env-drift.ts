@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { DEPRECATED_ENV_ALIAS_NAMES } from './deprecated-env-aliases.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '../../..');
@@ -11,17 +12,12 @@ const COMMENTED_ENV_RE = /^\s*#\s*(?:export\s+)?([A-Z][A-Z0-9_]*)\s*=/;
 const KNOWN_UNDOCUMENTED_ENV = new Set([
   'NODE_ENV',
   'DEV_MODE',
-  'LIBREPOOL_DIR',
   'PROXY_URL',
   'CATALOG_BASE_URL',
   'CATALOG_PUBKEY',
   'CATALOG_SYNC_DISABLED',
   'LIBREPOOL_DB_BACKUP_TARGET',
   'PREMIUM_SITE_URL',
-  // Deprecated FreeLLMAPI-era aliases (see server/src/env.ts): a .env that
-  // still uses an old name is recognised, not flagged as unknown.
-  'FREELLMAPI_DIR',
-  'FREEAPI_DB_BACKUP_TARGET',
 ]);
 
 const KNOWN_UNDOCUMENTED_PATTERNS = [
@@ -63,7 +59,11 @@ export function parseEnvNames(text: string, opts: { includeCommented?: boolean }
 }
 
 function isKnownUndocumentedEnv(name: string): boolean {
-  return KNOWN_UNDOCUMENTED_ENV.has(name) || KNOWN_UNDOCUMENTED_PATTERNS.some(re => re.test(name));
+  // Deprecated FreeLLMAPI-era aliases (see server/src/env.ts) are still read
+  // and honoured, so a legacy .env that uses one is recognised, not unknown.
+  return KNOWN_UNDOCUMENTED_ENV.has(name)
+    || DEPRECATED_ENV_ALIAS_NAMES.has(name)
+    || KNOWN_UNDOCUMENTED_PATTERNS.some(re => re.test(name));
 }
 
 export function compareEnvText(envText: string, exampleText: string): EnvDriftReport {

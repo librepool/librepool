@@ -75,6 +75,13 @@ function ollamaDoneReason(finishReason: string | null | undefined): string {
 // Epoch-0 renders as "55 years ago" in Ollama UIs; boot time is honest enough.
 const CATALOG_MODIFIED_AT = new Date().toISOString();
 
+function ollamaCapabilities(supportsTools: boolean, supportsVision: boolean): string[] {
+  const capabilities = ['completion'];
+  if (supportsTools) capabilities.push('tools');
+  if (supportsVision) capabilities.push('vision');
+  return capabilities;
+}
+
 function ollamaModel(model: ReturnType<typeof buildModelListing>['models'][number]) {
   return {
     name: model.id,
@@ -154,7 +161,10 @@ ollamaRouter.post('/api/show', (req, res) => {
         'general.architecture': 'librepool',
         'general.context_length': autoContextWindow ?? 128000,
       },
-      capabilities: ['completion', 'tools'],
+      capabilities: ollamaCapabilities(
+        models.some(entry => entry.supportsTools),
+        models.some(entry => entry.supportsVision),
+      ),
     });
     return;
   }
@@ -174,9 +184,7 @@ ollamaRouter.post('/api/show', (req, res) => {
       'general.architecture': model.ownedBy,
       'general.context_length': model.contextWindow ?? 128000,
     },
-    capabilities: model.supportsTools
-      ? ['completion', 'tools']
-      : ['completion'],
+    capabilities: ollamaCapabilities(model.supportsTools, model.supportsVision),
   });
 });
 
@@ -620,6 +628,11 @@ ollamaRouter.post('/api/embed', (req, res) => {
 // always falls through to that router; otherwise this exact path is Ollama's
 // legacy embeddings endpoint and is governed by the emulation auth mode.
 ollamaRouter.post('/api/embeddings', (req: Request, res: Response, next: NextFunction) => {
+  // A verified URL-token request injected the unified key itself (#625):
+  // letting handleEmbed's authorize() answer is always correct, never 401.
+  if ((req as Request & { urlTokenAuthenticated?: boolean }).urlTokenAuthenticated) {
+    return handleEmbed(req, res, true);
+  }
   const dashboardToken = req.headers.authorization?.replace(/^Bearer\s+/i, '')
     ?? (req.headers['x-dashboard-token'] as string | undefined);
   if (validateSession(dashboardToken)) {

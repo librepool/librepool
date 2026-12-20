@@ -196,6 +196,74 @@ describe('PUT /api/settings/proxy scheme validation', () => {
     }
   });
 
+  // #679: wrong-typed fields used to crash or silently no-op with 200, and a
+  // comma inside a bypass entry smuggled extra platforms into the CSV setting.
+  it('rejects wrong-typed proxy fields with 400 and leaves settings unchanged', async () => {
+    await request(app, 'PUT', '/api/settings/proxy', {
+      proxyUrl: 'socks5://127.0.0.1:1080', enabled: true, bypassPlatforms: ['groq'],
+    }, token);
+    const before = {
+      url: getSetting('proxy_url'),
+      enabled: getSetting('proxy_enabled'),
+      bypass: getSetting('proxy_bypass'),
+    };
+
+    for (const body of [
+      { proxyUrl: 123 },
+      { enabled: 'yes' },
+      { bypassPlatforms: [123] },
+      { fetchRelayToken: {} },
+      { proxyMode: 'transparent' },
+      { bypassPlatforms: ['groq,openai'] },
+      { bypassPlatforms: [''] },
+    ]) {
+      const { status, body: resBody } = await request(app, 'PUT', '/api/settings/proxy', body, token);
+      expect(status, JSON.stringify(body)).toBe(400);
+      expect(resBody.error.type).toBe('invalid_request_error');
+    }
+    expect({
+      url: getSetting('proxy_url'),
+      enabled: getSetting('proxy_enabled'),
+      bypass: getSetting('proxy_bypass'),
+    }).toEqual(before);
+  });
+
+  it('rejects a wrong-typed proxyUrl on /proxy/test with 400 instead of 500', async () => {
+    for (const body of [{ proxyUrl: 123 }, { proxyMode: 'transparent' }, { fetchRelayToken: {} }]) {
+      const { status, body: resBody } = await request(app, 'POST', '/api/settings/proxy/test', body, token);
+      expect(status, JSON.stringify(body)).toBe(400);
+      expect(resBody.error.type).toBe('invalid_request_error');
+    }
+  });
+
+  it('applies valid partial updates field by field', async () => {
+    // Establish this test's own starting state instead of relying on an
+    // earlier test's writes (so it passes in isolation / under reordering).
+    const setup = await request(app, 'PUT', '/api/settings/proxy', {
+      proxyUrl: 'socks5://127.0.0.1:1080', enabled: true, bypassPlatforms: ['groq'],
+    }, token);
+    expect(setup.status).toBe(200);
+    const enabled = await request(app, 'PUT', '/api/settings/proxy', { enabled: false }, token);
+    expect(enabled.status).toBe(200);
+    expect(enabled.body.enabled).toBe(false);
+    expect(enabled.body.bypassPlatforms).toEqual(['groq']);
+
+    const bypass = await request(app, 'PUT', '/api/settings/proxy', { bypassPlatforms: [' groq ', 'openai'] }, token);
+    expect(bypass.status).toBe(200);
+    expect(bypass.body.bypassPlatforms).toEqual(['groq', 'openai']);
+    expect(bypass.body.enabled).toBe(false);
+    expect(getSetting('proxy_bypass')).toBe('groq,openai');
+
+    const cleared = await request(app, 'PUT', '/api/settings/proxy', { fetchRelayToken: '' }, token);
+    expect(cleared.status).toBe(200);
+    expect(cleared.body.fetchRelayTokenConfigured).toBe(false);
+
+    // Leave no proxy URL behind for the tests that follow.
+    const reset = await request(app, 'PUT', '/api/settings/proxy', { proxyUrl: '' }, token);
+    expect(reset.status).toBe(200);
+    expect(reset.body.storedProxyUrl).toBe('');
+  });
+
   // #2384: the effective proxy may come from the environment. The dashboard
   // needs it apart from what it saved, so a Save does not pin HTTPS_PROXY.
   it('reports an inherited proxy apart from the stored one', async () => {

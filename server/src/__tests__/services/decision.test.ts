@@ -142,6 +142,21 @@ describe('decision service', () => {
     await expect(runDecision(REQUEST, { model: 'jev-latest' })).rejects.toMatchObject({ status: 502 });
   });
 
+  it('caps an oversized decision success body before parsing it (#338)', async () => {
+    seed('halx', 'THX-01'); addKey('halx', 'no-key');
+    let pulls = 0;
+    let cancelled = false;
+    const chunk = new Uint8Array(512 * 1024).fill(97);
+    const stream = new ReadableStream<Uint8Array>({
+      pull(c) { pulls++; c.enqueue(chunk); if (pulls >= 12) c.close(); },
+      cancel() { cancelled = true; },
+    });
+    mockFetch(() => new Response(stream));
+    await expect(runDecision(REQUEST, { model: 'THX-01' })).rejects.toMatchObject({ status: 502 });
+    expect(pulls).toBeLessThan(12);
+    expect(cancelled).toBe(true);
+  });
+
   it('rejects substituted and missing keyless decision answers', async () => {
     seed('halx', 'THX-01'); addKey('halx', 'no-key');
     for (const response of [{ model: 'other', answers: ANSWERS }, { model: 'THX-01', answers: {} }, { model: 'THX-01', answers: { tier: { type: 'choice', choice: 'wrong' } } }]) {
@@ -313,6 +328,45 @@ describe('decision service', () => {
     expect(rows.find(m => m.modelId === 'second-model')).toMatchObject({ keyCount: 1, healthyKeyCount: 0 });
     expect(rows.find(m => m.modelId === 'unbound-model')).toMatchObject({ keyCount: 0, healthyKeyCount: 0 });
     expect(rows.find(m => m.platform === 'cloudflare')).toMatchObject({ keyCount: 1, healthyKeyCount: 1 });
+  });
+
+  it('keeps monthly usage separate for custom decision endpoints sharing a model id (#326)', () => {
+    const first = addKey('custom', 'first-test-key');
+    const second = addKey('custom', 'second-test-key');
+    const db = getDb();
+    db.prepare('UPDATE api_keys SET base_url = ? WHERE id = ?').run('https://first.invalid/v1', first);
+    db.prepare('UPDATE api_keys SET base_url = ? WHERE id = ?').run('https://second.invalid/v1', second);
+    const insertModel = db.prepare(`
+      INSERT INTO media_models (platform, model_id, display_name, modality, priority, enabled, quota_label, key_id, endpoint_scope)
+      VALUES ('custom', 'shared-model', ?, 'decision', 20, 1, '', ?, ?)
+    `);
+    insertModel.run('First', first, 'https://first.invalid/v1');
+    insertModel.run('Second', second, 'https://second.invalid/v1');
+    const insertRequest = db.prepare(`
+      INSERT INTO decision_requests (model_id, platform, key_id, status)
+      VALUES ('shared-model', 'custom', ?, 'ok')
+    `);
+    insertRequest.run(first);
+    insertRequest.run(second);
+
+    const rows = listDecisionModels().filter(m => m.modelId === 'shared-model');
+    expect(rows).toHaveLength(2);
+    expect(rows.map(m => [m.endpointScope, m.decisionsThisMonth]).sort()).toEqual([
+      ['https://first.invalid/v1', 1],
+      ['https://second.invalid/v1', 1],
+    ]);
+  });
+
+  it('keeps built-in decision monthly usage keyed by model even when the key has a base URL (#326)', () => {
+    const keyId = addKey('cloudflare', 'acct:tok');
+    const db = getDb();
+    db.prepare('UPDATE api_keys SET base_url = ? WHERE id = ?').run('https://relay.example/v1', keyId);
+    db.prepare(`
+      INSERT INTO decision_requests (model_id, platform, key_id, status)
+      VALUES ('@cf/cloudflare/clef-flash', 'cloudflare', ?, 'ok')
+    `).run(keyId);
+    const cf = listDecisionModels().find(m => m.platform === 'cloudflare');
+    expect(cf).toMatchObject({ decisionsThisMonth: 1, endpointScope: '' });
   });
 
   it('keeps decision models off the image/audio media list', () => {

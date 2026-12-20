@@ -12,9 +12,11 @@
  * (models age into the free tier daily, not just on version bumps). The
  * monthly minimum is a floor; regenerating on version change is the rule.
  */
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import type { Catalog, SeedCatalog } from './types.ts';
 import { applyBenchmarkRanks } from './ranking.ts';
+import { signBytes } from './signing.ts';
 import { buildLiveDocument, buildMonthlySnapshot } from './snapshot.ts';
 
 export const MIN_CATALOG_VERSION = '2026.06.07';
@@ -75,9 +77,22 @@ export function loadSeed(seedPath: string): SeedCatalog {
   return seed;
 }
 
+interface CachedCatalogEntry {
+  doc: Catalog;
+  bytes?: Buffer;
+  signature?: { key: crypto.KeyObject; value: string };
+}
+
+export interface SignedCatalogPayload {
+  doc: Catalog;
+  bytes: Buffer;
+  signature: string;
+}
+
 export class CatalogStore {
   private seed: SeedCatalog;
-  private monthlyCache: { builtAtMs: number; version: string; doc: Catalog } | null = null;
+  private liveCache: (CachedCatalogEntry & { version: string }) | null = null;
+  private monthlyCache: (CachedCatalogEntry & { builtAtMs: number; version: string }) | null = null;
   private readonly seedPath: string | null;
   private seedFingerprint: string | null = null;
 
@@ -132,9 +147,10 @@ export class CatalogStore {
   }
 
   /** Replace the live catalog (e.g. after a scraper run) and drop the
-   *  cached monthly snapshot so it rebuilds on next use. */
+   *  cached live document and monthly snapshot so both rebuild on next use. */
   replaceSeed(seed: SeedCatalog): void {
     this.seed = seed;
+    this.liveCache = null;
     this.monthlyCache = null;
   }
 
@@ -142,8 +158,7 @@ export class CatalogStore {
    *  fields (chat-model premiumSince, benchmarks) still present. This is
    *  what the monthly snapshot is filtered from — the served live document
    *  strips those fields, so filtering must happen BEFORE stripping. */
-  private internalLive(nowMs: number = Date.now()): Catalog {
-    this.maybeReloadSeed();
+  private buildInternalLive(nowMs: number): Catalog {
     const ranked = applyBenchmarkRanks(this.seed.models);
     return {
       ...(this.seed as Catalog),
@@ -153,26 +168,68 @@ export class CatalogStore {
     };
   }
 
+  private internalLive(nowMs: number = Date.now()): Catalog {
+    this.maybeReloadSeed();
+    return this.buildInternalLive(nowMs);
+  }
+
   /** The live document: benchmark ranks folded into intelligenceRank,
-   *  feed-internal fields stripped, signed at serve time. */
+   *  feed-internal fields stripped, signed at serve time. Cached until the
+   *  seed changes (version bump or file reload); generatedAt freezes with
+   *  the cached document, which is safe because routers key on version. */
   liveDocument(nowMs: number = Date.now()): Catalog {
-    const internal = this.internalLive(nowMs);
-    return buildLiveDocument(internal, internal.models, nowMs);
+    this.maybeReloadSeed();
+    const version = this.seed.version;
+    if (!this.liveCache || this.liveCache.version !== version) {
+      const internal = this.buildInternalLive(nowMs);
+      this.liveCache = { version, doc: buildLiveDocument(internal, internal.models, nowMs) };
+    }
+    return this.liveCache.doc;
   }
 
   /** The monthly document: the catalog as of 15 days ago. Regenerated when
    *  the live version changed or the cached snapshot is older than 24h. */
   monthlyDocument(nowMs: number = Date.now()): Catalog {
-    const live = this.internalLive(nowMs);
+    this.maybeReloadSeed();
     if (
       this.monthlyCache &&
-      this.monthlyCache.version === live.version &&
+      this.monthlyCache.version === this.seed.version &&
       nowMs - this.monthlyCache.builtAtMs < SNAPSHOT_MAX_AGE_MS
     ) {
       return this.monthlyCache.doc;
     }
+    const live = this.buildInternalLive(nowMs);
     const doc = buildMonthlySnapshot(live, nowMs);
     this.monthlyCache = { builtAtMs: nowMs, version: live.version, doc };
     return doc;
+  }
+
+  /** Serialize once per cached document and reuse the bytes and signature. */
+  private signedPayload(entry: CachedCatalogEntry, privateKey: crypto.KeyObject): SignedCatalogPayload {
+    if (!entry.bytes) entry.bytes = Buffer.from(JSON.stringify(entry.doc));
+    if (!entry.signature || entry.signature.key !== privateKey) {
+      entry.signature = { key: privateKey, value: signBytes(privateKey, entry.bytes) };
+    }
+    return { doc: entry.doc, bytes: entry.bytes, signature: entry.signature.value };
+  }
+
+  /** Cached live payload: serialized bytes and Ed25519 signature (#693). */
+  signedLivePayload(privateKey: crypto.KeyObject, nowMs: number = Date.now()): SignedCatalogPayload {
+    this.liveDocument(nowMs);
+    const entry = this.liveCache;
+    if (!entry || entry.version !== this.seed.version) {
+      throw new Error('liveDocument must populate the current live cache entry');
+    }
+    return this.signedPayload(entry, privateKey);
+  }
+
+  /** Cached monthly payload: serialized bytes and Ed25519 signature (#693). */
+  signedMonthlyPayload(privateKey: crypto.KeyObject, nowMs: number = Date.now()): SignedCatalogPayload {
+    this.monthlyDocument(nowMs);
+    const entry = this.monthlyCache;
+    if (!entry || entry.version !== this.seed.version) {
+      throw new Error('monthlyDocument must populate the current monthly cache entry');
+    }
+    return this.signedPayload(entry, privateKey);
   }
 }

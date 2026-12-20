@@ -91,6 +91,38 @@ describe('model network route API (#1947)', () => {
     expect(getModelEgress(getDb(), id)?.proxyUrl).toBe('socks5h://alice:hunter2@127.0.0.1:7890');
   });
 
+  it('keeps the stored password when only the host of a masked URL changes (#321)', async () => {
+    const id = addModel('zz-egress-mask-host');
+    await request('PATCH', `/api/models/${id}`, { egress: { mode: 'proxy', proxyUrl: 'socks5h://alice:hunter2@127.0.0.1:7890' } });
+    const changed = await request('PATCH', `/api/models/${id}`, {
+      egress: { mode: 'proxy', proxyUrl: 'socks5h://alice:***@new-proxy.internal:1080' },
+    });
+    expect(changed.status).toBe(200);
+    expect(getModelEgress(getDb(), id)).toEqual({
+      mode: 'proxy',
+      proxyUrl: 'socks5h://alice:hunter2@new-proxy.internal:1080',
+    });
+    expect(await listedEgress(id)).toEqual({
+      mode: 'proxy',
+      proxyUrl: 'socks5h://alice:***@new-proxy.internal:1080',
+    });
+  });
+
+  it('rejects a mask marker password when no matching stored credential exists (#321)', async () => {
+    const id = addModel('zz-egress-mask-stray');
+    const stray = await request('PATCH', `/api/models/${id}`, {
+      egress: { mode: 'proxy', proxyUrl: 'socks5h://alice:***@proxy.internal:1080' },
+    });
+    expect(stray.status).toBe(400);
+    expect(storedRow(id)).toBeUndefined();
+    await request('PATCH', `/api/models/${id}`, { egress: { mode: 'proxy', proxyUrl: 'socks5h://alice:hunter2@127.0.0.1:7890' } });
+    const otherUser = await request('PATCH', `/api/models/${id}`, {
+      egress: { mode: 'proxy', proxyUrl: 'socks5h://bob:***@new-proxy.internal:1080' },
+    });
+    expect(otherUser.status).toBe(400);
+    expect(getModelEgress(getDb(), id)?.proxyUrl).toBe('socks5h://alice:hunter2@127.0.0.1:7890');
+  });
+
   it('saves a direct route and a proxy route with no URL (global address)', async () => {
     const direct = addModel('zz-egress-c');
     const global = addModel('zz-egress-d');

@@ -93,8 +93,8 @@ export interface SearchAnalytics {
   today: number
   successRate: number
   avgLatencyMs: number
-  byEngine: { engineId: string; displayName: string; count: number }[]
-  series: { date: string; engineId: string; count: number }[]
+  byEngine: { engineId: string; displayName: string; endpointScope?: string; count: number }[]
+  series: { date: string; engineId: string; endpointScope?: string; count: number }[]
 }
 
 export interface SearchHit {

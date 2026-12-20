@@ -128,6 +128,36 @@ describe('MCP server (/mcp, stateless Streamable HTTP)', () => {
     expect(data.top_models.some((m: any) => m.model_id === 'test-model')).toBe(true);
   });
 
+  it('usage_summary totals and top_models use the same hour-floored window (#346)', async () => {
+    const db = getDb();
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-06-15T14:37:00.000Z'));
+    // Isolate from rows earlier tests inserted at the real current time,
+    // which would also fall inside the mocked window.
+    db.prepare("DELETE FROM requests").run();
+    db.prepare("DELETE FROM request_hourly").run();
+    try {
+      // 27 minutes before the exact 24h cutoff (14:37:00) but inside the same
+      // hour bucket the totals read.
+      db.prepare(`INSERT INTO requests (platform, model_id, status, input_tokens, output_tokens, created_at)
+                  VALUES ('mcp-window-test', 'window-model', 'success', 10, 5, '2026-06-14 14:10:00')`).run();
+      db.prepare(`INSERT INTO request_hourly (hour, total_requests, success_count, input_tokens, output_tokens)
+                  VALUES ('2026-06-14 14:00:00', 1, 1, 10, 5)`).run();
+      const { body } = await rpc({
+        jsonrpc: '2.0', id: 13, method: 'tools/call',
+        params: { name: 'usage_summary', arguments: { range: '24h' } },
+      });
+      const data = toolResultJson(body);
+      expect(data.requests).toBe(1);
+      expect(data.top_models).toEqual([
+        { platform: 'mcp-window-test', model_id: 'window-model', requests: 1, successes: 1 },
+      ]);
+    } finally {
+      nowSpy.mockRestore();
+      db.prepare("DELETE FROM requests").run();
+      db.prepare("DELETE FROM request_hourly").run();
+    }
+  });
+
   it('lists the ChatGPT inference and gateway tools with complete metadata', async () => {
     const { body } = await rpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
     const names = body.result.tools.map((t: any) => t.name).sort();

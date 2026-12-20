@@ -3,6 +3,7 @@ import { initDb, getDb } from '../../db/index.js';
 import { encrypt } from '../../lib/crypto.js';
 import { MEDIA_PLATFORMS, runSpeech } from '../../services/media.js';
 import { applyCatalog } from '../../services/catalog-sync.js';
+import { clearAllCooldowns, isOnCooldown } from '../../services/ratelimit.js';
 
 const models = ['canopylabs/orpheus-v1-english', 'canopylabs/orpheus-arabic-saudi'];
 function wav() {
@@ -67,6 +68,27 @@ describe('Groq Orpheus speech', () => {
   it('preserves provider rate-limit backoff', async () => {
     seed(); vi.spyOn(global, 'fetch').mockResolvedValue(new Response('', { status: 429, headers: { 'Retry-After': '60' } }));
     await expect(runSpeech(models[0], { input: 'Hi' })).rejects.toMatchObject({ status: 429, retryAfterMs: 60000 });
+  });
+  it('benches a rate-limited Groq speech key and skips it on the next request (#636)', async () => {
+    clearAllCooldowns();
+    seed();
+    const keyId = (getDb().prepare("SELECT id FROM api_keys WHERE platform = 'groq'").get() as { id: number }).id;
+    try {
+      const fetch = vi.spyOn(global, 'fetch').mockResolvedValue(
+        new Response('', { status: 429, headers: { 'Retry-After': '60' } }),
+      );
+      await expect(runSpeech(models[0], { input: 'Hi' })).rejects.toMatchObject({ status: 429, retryAfterMs: 60000 });
+      expect(isOnCooldown('groq', models[0], keyId)).toBe(true);
+
+      // The second request must not hit the benched key again; with no other
+      // key it reports 429 with the cooldown's remaining retry hint.
+      const second = await runSpeech(models[0], { input: 'Hi' }).then(() => null, (e: any) => e);
+      expect(second).toMatchObject({ status: 429 });
+      expect(second.retryAfterMs).toBeGreaterThan(0);
+      expect(fetch).toHaveBeenCalledTimes(1);
+    } finally {
+      clearAllCooldowns();
+    }
   });
   it('fails over after malformed successful audio instead of serving the error body', async () => {
     seed();

@@ -4,6 +4,7 @@ import { createApp } from '../../app.js';
 import { getDb, getUnifiedApiKey, initDb } from '../../db/index.js';
 import { encrypt } from '../../lib/crypto.js';
 import { mintDashboardToken } from '../helpers/auth.js';
+import { stubPublicDns } from '../helpers/dns.js';
 
 async function request(
   app: Express,
@@ -115,6 +116,54 @@ describe('revocable URL-token aliases', () => {
   it('never accepts the unified API key as a URL credential', async () => {
     const response = await request(app, 'GET', `/v1/t/${getUnifiedApiKey()}/models`);
     expect(response.status).toBe(401);
+  });
+
+  it('serves legacy /api/embeddings through a URL token in every emulation mode (#625)', async () => {
+    stubPublicDns();
+    const minted = await request(app, 'POST', '/api/settings/url-tokens', { label: 'Legacy embeddings' }, {
+      Authorization: `Bearer ${dashboardToken}`,
+    });
+    expect(minted.status).toBe(201);
+    const db = getDb();
+    const key = encrypt('url-token-embed-key');
+    const keyId = Number(db.prepare(`
+      INSERT INTO api_keys (platform, label, encrypted_key, iv, auth_tag, status, enabled, base_url)
+      VALUES ('custom', 'url-token-embed', ?, ?, ?, 'healthy', 1, 'http://url-token-embed.test/v1')
+    `).run(key.encrypted, key.iv, key.authTag).lastInsertRowid);
+    db.prepare(`
+      INSERT INTO embedding_models (family, platform, model_id, display_name, dimensions, priority, enabled, quota_label, key_id)
+      VALUES ('url-token-embed', 'custom', 'url-token-embed', 'URL token embed', 2, 1, 1, '', ?)
+    `).run(keyId);
+    const originalFetch = global.fetch;
+    vi.spyOn(global, 'fetch').mockImplementation(async (url, init) => {
+      if (String(url).includes('url-token-embed.test')) {
+        return new Response(JSON.stringify({
+          data: [{ index: 0, embedding: [0.1, 0.2] }],
+          usage: { prompt_tokens: 3 },
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      return originalFetch(url as any, init as any);
+    });
+    const { setSetting } = await import('../../db/index.js');
+    for (const mode of ['off', 'open-loopback']) {
+      setSetting('ollama_emulation', mode);
+      const res = await request(app, 'POST', `/v1/t/${minted.body.token}/api/embeddings`, {
+        model: 'url-token-embed', prompt: 'hello',
+      });
+      expect(res.status, mode).toBe(200);
+      expect(res.body.embedding).toEqual([0.1, 0.2]);
+    }
+    setSetting('ollama_emulation', 'off');
+  });
+
+  it('keeps rejecting a stale dashboard bearer on /api/embeddings with 401', async () => {
+    const { setSetting } = await import('../../db/index.js');
+    setSetting('ollama_emulation', 'off');
+    const stale = await request(app, 'POST', '/api/embeddings', { model: 'x', prompt: 'hi' }, {
+      Authorization: 'Bearer stale-dashboard-token',
+    });
+    expect(stale.status).toBe(401);
+    expect(stale.body.error.type).toBe('authentication_error');
   });
 
   it('does not let a URL token read the unified-only /v1/usage ledger', async () => {

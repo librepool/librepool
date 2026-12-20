@@ -3,6 +3,7 @@ import type { Express } from 'express';
 import { createApp } from '../../app.js';
 import { initDb, getDb } from '../../db/index.js';
 import { mintDashboardToken, isGatedApiPath } from '../helpers/auth.js';
+import { encrypt } from '../../lib/crypto.js';
 
 // GET /api/embeddings/usage backs the month-to-date card on the Embeddings tab.
 // The response gained `platform`, `quotaLabel` and the two totals; the three
@@ -92,6 +93,40 @@ describe('GET /api/embeddings/usage', () => {
 
     const { body } = await get(app, '/api/embeddings/usage');
     expect(body.totalTokensMonth).toBe(0);
+  });
+
+  // #619: a custom embedding row bound to endpoint B must not count
+  // requests served through endpoint A's key (the row is the only
+  // `same-embed` row — embedding_models is UNIQUE(platform, model_id)
+  // until #155 lands — and registration re-binds it per endpoint).
+  it('counts only requests served through the row endpoint key (#619)', async () => {
+    const addKey = (baseUrl: string) => {
+      const { encrypted, iv, authTag } = encrypt(`key-for-${baseUrl}`);
+      return Number(getDb().prepare(`
+        INSERT INTO api_keys (platform, label, encrypted_key, iv, auth_tag, status, enabled, base_url)
+        VALUES ('custom', 'relay', ?, ?, ?, 'healthy', 1, ?)
+      `).run(encrypted, iv, authTag, baseUrl).lastInsertRowid);
+    };
+    const keyA = addKey('https://a.example/v1');
+    const keyB = addKey('https://b.example/v1');
+    // The single custom row is bound to endpoint B's key.
+    getDb().prepare(`
+      INSERT INTO embedding_models (family, platform, model_id, display_name, dimensions, priority, enabled, quota_label, key_id)
+      VALUES ('same-embed', 'custom', 'same-embed', 'same-embed', 1024, 1, 1, '', ?)
+    `).run(keyB);
+    const addRequest = (keyId: number, tokens: number) => getDb().prepare(`
+      INSERT INTO requests (platform, model_id, status, input_tokens, output_tokens, latency_ms, created_at, request_type, key_id)
+      VALUES ('custom', 'same-embed', 'success', ?, 0, 10, datetime('now'), 'embedding', ?)
+    `).run(tokens, keyId);
+    addRequest(keyA, 30);
+    addRequest(keyB, 70);
+
+    const { status, body } = await get(app, '/api/embeddings/usage');
+    expect(status).toBe(200);
+    expect(body.families).toHaveLength(1);
+    expect(body.families[0]).toMatchObject({ family: 'same-embed', requestsToday: 1, tokensMonth: 70 });
+    expect(body.totalTokensMonth).toBe(70);
+    expect(body.totalRequestsToday).toBe(1);
   });
 
   it('exposes no budget field — quota labels are not token budgets', async () => {

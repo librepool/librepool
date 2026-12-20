@@ -119,8 +119,13 @@ export const HEALTH_PASS_TIME_BUDGET_MS = HEALTH_CHECK_SCHEDULER_INTERVAL_MS / 2
 
 /** Parallel key probes per health pass. Tunable because the right number depends
  *  on how many keys share one provider; 0 or a bad value falls back to the default. */
+const MAX_HEALTH_CHECK_CONCURRENCY = 10_000;
 function getHealthCheckConcurrency(): number {
-  return positiveIntEnv(process.env.HEALTH_CHECK_CONCURRENCY, DEFAULT_HEALTH_CHECK_CONCURRENCY);
+  return positiveIntEnv(
+    process.env.HEALTH_CHECK_CONCURRENCY,
+    DEFAULT_HEALTH_CHECK_CONCURRENCY,
+    MAX_HEALTH_CHECK_CONCURRENCY,
+  );
 }
 
 /** Minimum gap between two probes aimed at the SAME provider (per platform +
@@ -130,13 +135,16 @@ function getMinSpacingMs(): number {
   return positiveIntEnv(process.env.HEALTH_CHECK_MIN_SPACING_MS, DEFAULT_MIN_SPACING_MS);
 }
 
-function positiveIntEnv(raw: string | undefined, fallback: number): number {
+function positiveIntEnv(raw: string | undefined, fallback: number, max = Infinity): number {
   if (raw !== undefined && raw.trim() !== '') {
     const n = Number(raw);
-    if (Number.isInteger(n) && n > 0) return n;
+    if (Number.isInteger(n) && n > 0 && n <= max) return n;
   }
   return fallback;
 }
+
+// #340: a parked-key threshold beyond this is indistinguishable from off.
+const MAX_TRANSPORT_PARK_AFTER = 10_000;
 
 // Track consecutive failures per key
 const failureCount = new Map<number, number>();
@@ -167,7 +175,7 @@ export const SUGGESTED_TRANSPORT_PARK_AFTER = 6;
 
 /** Streak length that parks a key, or 0 when parking is off (the default). */
 export function getTransportParkAfter(): number {
-  return positiveIntEnv(process.env.HEALTH_TRANSPORT_PARK_AFTER, 0);
+  return positiveIntEnv(process.env.HEALTH_TRANSPORT_PARK_AFTER, 0, MAX_TRANSPORT_PARK_AFTER);
 }
 
 const transportFailures = new Map<number, number>();
@@ -176,6 +184,17 @@ const transportFailures = new Map<number, number>();
 export function clearTransportFailureState(): void {
   transportFailures.clear();
   lastTransportErrorLog.clear();
+}
+
+/** Drop every per-key health book (failure streaks, transport parking,
+ *  validation-429 pacing) after a restore rewrote api_keys (#628): the ids
+ *  may survive while the rows are replaced, and a stale streak would
+ *  auto-disable a fresh key on its next failed probe. */
+export function clearAllKeyHealthState(): void {
+  failureCount.clear();
+  transportFailures.clear();
+  lastTransportErrorLog.clear();
+  validationRateLimitedAt.clear();
 }
 
 /** Reset health failure streaks when an operator re-enables a key or replaces

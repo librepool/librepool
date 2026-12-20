@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { apiFetch } from '@/lib/api'
+import { invalidateKeyQueries } from '@/lib/keys'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogPopup, DialogTitle } from '@/components/ui/dialog'
 import { useI18n } from '@/i18n'
@@ -64,7 +65,7 @@ export function EditModelsDialog({
         body: JSON.stringify({ modelScope }),
       }),
     onSuccess: (_data, modelScope) => {
-      queryClient.invalidateQueries({ queryKey: ['keys'] })
+      invalidateKeyQueries(queryClient)
       toast.success(t(
         modelScope === null
           ? 'keys.modelPicker.allSaved'

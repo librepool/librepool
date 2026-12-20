@@ -63,18 +63,64 @@ export interface ModelEgressInput {
   proxyUrl?: string | null;
 }
 
+interface ProxyCredentials {
+  username: string;
+  password: string;
+}
+
+function proxyCredentials(url: string): ProxyCredentials | null {
+  const schemeEnd = url.indexOf('://');
+  if (schemeEnd < 0) return null;
+  const rest = url.slice(schemeEnd + 3);
+  const pathStart = rest.search(/[/?#]/);
+  const authority = pathStart < 0 ? rest : rest.slice(0, pathStart);
+  const at = authority.lastIndexOf('@');
+  if (at < 0) return null;
+  const userinfo = authority.slice(0, at);
+  const colon = userinfo.indexOf(':');
+  if (colon < 0) return null;
+  return { username: userinfo.slice(0, colon), password: userinfo.slice(colon + 1) };
+}
+
+function withPassword(url: string, password: string): string {
+  const schemeEnd = url.indexOf('://');
+  const prefix = url.slice(0, schemeEnd + 3);
+  const rest = url.slice(schemeEnd + 3);
+  const pathStart = rest.search(/[/?#]/);
+  const authority = pathStart < 0 ? rest : rest.slice(0, pathStart);
+  const tail = pathStart < 0 ? '' : rest.slice(pathStart);
+  const at = authority.lastIndexOf('@');
+  const userinfo = authority.slice(0, at);
+  const host = authority.slice(at + 1);
+  const colon = userinfo.indexOf(':');
+  return `${prefix}${userinfo.slice(0, colon)}:${password}@${host}${tail}`;
+}
+
 /**
  * Turn dashboard input into the route to store or test. A proxy URL equal to
  * the masked form of the stored one means "unchanged": the dashboard never
- * receives the password, so it sends the mask back.
+ * receives the password, so it sends the mask back. If the operator edits the
+ * host/user of a masked URL, keeping the same username, the stored password is
+ * carried over instead of storing the literal `***`. A mask marker with no
+ * matching stored credential is refused rather than stored as a password.
  */
 export function resolveModelEgressInput(db: Db, modelDbId: number, input: ModelEgressInput | null): ModelEgress | null | { error: string } {
   if (input === null) return null;
   if (input.mode === 'direct') return { mode: 'direct', proxyUrl: '' };
   let url = (input.proxyUrl ?? '').trim();
   const stored = getModelEgress(db, modelDbId);
-  if (url && stored?.mode === 'proxy' && stored.proxyUrl && url === maskProxyUrl(stored.proxyUrl)) {
-    url = stored.proxyUrl;
+  const storedUrl = stored?.mode === 'proxy' && stored.proxyUrl ? stored.proxyUrl : '';
+  if (url && storedUrl && url === maskProxyUrl(storedUrl)) {
+    url = storedUrl;
+  } else if (url && url.includes('***')) {
+    const submitted = proxyCredentials(url);
+    if (submitted?.password === '***') {
+      const actual = storedUrl ? proxyCredentials(storedUrl) : null;
+      if (!actual || actual.password === '***' || submitted.username !== actual.username) {
+        return { error: MODEL_EGRESS_URL_ERROR };
+      }
+      url = withPassword(url, actual.password);
+    }
   }
   if (!isValidKeyProxyUrl(url)) return { error: MODEL_EGRESS_URL_ERROR };
   return { mode: 'proxy', proxyUrl: url };

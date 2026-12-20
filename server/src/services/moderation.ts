@@ -15,6 +15,7 @@ import { getDb } from '../db/index.js';
 import { getClientContext } from '../lib/client-context.js';
 import { decrypt } from '../lib/crypto.js';
 import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
+import { readCappedText } from '../lib/capped-body.js';
 import { parseModelScope, scopeAllows } from '../lib/model-scope.js';
 import { proxyFetch } from '../lib/proxy.js';
 import { reserveMonthlyBudget, secondsUntilNextMonth } from './key-budget.js';
@@ -68,6 +69,7 @@ const MODERATION_MODELS: Record<string, ModerationEndpoint> = {
 };
 
 const PLATFORM_ORDER = ['openai', 'openrouter', 'nvidia'] as const;
+const MAX_MODERATION_RESPONSE_BYTES = 2 * 1024 * 1024;
 
 /* ------------------------------------------------------------------ */
 /*  Helpers                                                            */
@@ -145,7 +147,12 @@ async function callProvider(
     throw new ModerationError(`moderation provider ${row.platform} returned ${res.status}: ${sanitizeProviderErrorMessage(body.slice(0, 200))}`, res.status);
   }
 
-  const json = await res.json() as Record<string, unknown>;
+  const text = await readCappedText(
+    res,
+    MAX_MODERATION_RESPONSE_BYTES,
+    () => new ModerationError('moderation response body too large', 502),
+  );
+  const json = JSON.parse(text) as Record<string, unknown>;
   if (!json.results || !Array.isArray(json.results)) {
     throw new ModerationError('upstream returned malformed moderation response', 502);
   }

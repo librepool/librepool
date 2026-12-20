@@ -271,7 +271,7 @@ export function createApp(config?: Config) {
   });
 
   app.use(
-    ['/v1', '/v1beta', '/mcp', '/api/chat', '/api/generate', '/api/embed', '/api/embeddings'],
+    ['/v1', '/v1beta', '/mcp', '/api/chat', '/api/generate', '/api/show', '/api/embed', '/api/embeddings'],
     express.json({ limit: cfg.requestBodyLimitBytes }),
   );
   // Caller identity (IP + User-Agent) for request analytics, carried in

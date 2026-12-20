@@ -1,5 +1,6 @@
 import type { ChatCompletionChunk, ChatCompletionResponse, ChatMessage, Platform } from '@librepool/shared/types.js';
 import { BaseProvider, providerHttpError, type CompletionOptions, type KeyValidationResult } from './base.js';
+import { truncateUnits } from '../lib/truncate.js';
 import { resolveMaxTokens } from '../lib/sampling-params.js';
 import { providerTimeoutMs } from '../lib/provider-timeout.js';
 import { recordQuotaObservationsFromResponse, type QuotaObservationContext } from '../services/provider-quota.js';
@@ -88,7 +89,7 @@ export class MoondreamProvider extends BaseProvider {
       const text = await res.text();
       let detail: unknown = text;
       try { detail = JSON.parse(text); } catch { /* Preserve non-JSON backoff diagnostics. */ }
-      throw providerHttpError(res, `Moondream API error ${res.status}: ${text.slice(0, 500)}`, detail);
+      throw providerHttpError(res, `Moondream API error ${res.status}: ${truncateUnits(text, 500)}`, detail);
     }
     return res;
   }

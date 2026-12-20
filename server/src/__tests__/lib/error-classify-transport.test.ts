@@ -144,4 +144,33 @@ describe('transport errors carried in err.cause', () => {
       expect(isTransportError(wrapped(3, new Error('model refused the prompt')))).toBe(false);
     });
   });
+
+describe('status-less errors with a stated HTTP status (#290)', () => {
+  const retryable = [
+    'API error 502: Bad Gateway',
+    'API error 504: Gateway Time-out',
+    'API error 529: overloaded_error',
+    'API error 529',
+    'API error 408',
+    'API error 409',
+    'Upstream failed (HTTP 502)',
+    'Upstream failed (HTTP 408)',
+    'Upstream failed (HTTP 504)',
+    'Upstream failed (HTTP 529)',
+  ];
+  for (const message of retryable) {
+    it(`retries "${message}"`, () => {
+      expect(isRetryableError(new Error(message))).toBe(true);
+    });
+  }
+
+  // 400/401 remain fatal. Use the "(HTTP nnn)" wording because the older
+  // 'api error 400' substring rule intentionally keeps provider-side 400s
+  // retryable and would mask what this rule does.
+  for (const code of [400, 401]) {
+    it(`keeps stated ${code} fatal`, () => {
+      expect(isRetryableError(new Error(`Upstream failed (HTTP ${code})`))).toBe(false);
+    });
+  }
+});
 });

@@ -8,26 +8,23 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseEnv } from 'node:util';
 import { CatalogStore, loadSeed } from './catalog-store.ts';
 import { LicenseStore } from './license-store.ts';
 import { startFeedService } from './server.ts';
 import { loadPrivateKey, publicKeyPem } from './signing.ts';
-import { loadStripeConfig, stripeIsConfigured } from './stripe.ts';
+import { loadStripeConfig, stripeCheckoutConfigured, stripeIsConfigured, stripePortalConfigured, stripeWebhookConfigured } from './stripe.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CATALOG_ROOT = path.resolve(__dirname, '..');
 
-function loadDotEnv(): void {
-  const envPath = path.join(CATALOG_ROOT, '.env');
+export function loadDotEnv(
+  envPath: string = path.join(CATALOG_ROOT, '.env'),
+  env: Record<string, string | undefined> = process.env,
+): void {
   if (!fs.existsSync(envPath)) return;
-  for (const line of fs.readFileSync(envPath, 'utf8').split('\n')) {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith('#')) continue;
-    const eq = trimmed.indexOf('=');
-    if (eq === -1) continue;
-    const name = trimmed.slice(0, eq).trim();
-    const value = trimmed.slice(eq + 1).trim();
-    if (!(name in process.env)) process.env[name] = value;
+  for (const [name, value] of Object.entries(parseEnv(fs.readFileSync(envPath, 'utf8')))) {
+    if (!(name in env)) env[name] = value;
   }
 }
 
@@ -48,8 +45,8 @@ function main(): void {
   const host = process.env.CATALOG_HOST ?? '127.0.0.1';
   console.log(`[catalog] signing public key:\n${publicKeyPem(privateKey).trim()}`);
   console.log(`[catalog] seed: ${seedPath} (v${catalogStore.version}), licenses: ${licenseStore.size} key(s) in store`);
-  console.log(`[catalog] stripe: ${stripeIsConfigured(stripeConfig) ? 'configured' : 'NOT configured (checkout/portal/webhook return not_configured)'}`);
+  console.log(`[catalog] stripe: ${stripeIsConfigured(stripeConfig) ? 'configured' : `checkout=${stripeCheckoutConfigured(stripeConfig) ? 'yes' : 'no'}/portal=${stripePortalConfigured(stripeConfig) ? 'yes' : 'no'}/webhook=${stripeWebhookConfigured(stripeConfig) ? 'yes' : 'no'} (NOT fully configured)`}`);
   startFeedService({ catalogStore, licenseStore, privateKey, stripeConfig }, port, host);
 }
 
-main();
+if (path.resolve(process.argv[1] ?? '') === fileURLToPath(import.meta.url)) main();

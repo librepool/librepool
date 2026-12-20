@@ -889,7 +889,7 @@ export default function AnalyticsPage() {
                       const max = Math.max(...searchStats.byEngine.map(r => r.count), 1)
                       const platform = row.engineId.split('-')[0]
                       return (
-                        <div key={row.engineId} className="flex items-center gap-3 text-xs">
+                        <div key={`${row.engineId}:${row.endpointScope ?? ''}`} className="flex items-center gap-3 text-xs">
                           <span className="w-24 shrink-0 truncate text-muted-foreground" title={row.engineId}>{row.displayName}</span>
                           <div className="h-2.5 flex-1 overflow-hidden rounded-full bg-muted">
                             <div

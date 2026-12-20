@@ -97,6 +97,48 @@ describe('media service', () => {
   });
 
   describe('image generation', () => {
+    it('retries a sibling key on the same native platform after a 429 and benches the failing key (#654)', async () => {
+      addMedia('nvidia', 'black-forest-labs/flux.1-schnell', 'image');
+      const encryptKey = (raw: string) => {
+        const { encrypted, iv, authTag } = encrypt(raw);
+        return Number(getDb().prepare(`INSERT INTO api_keys (platform, label, encrypted_key, iv, auth_tag, status, enabled)
+          VALUES ('nvidia', ?, ?, ?, ?, 'healthy', 1)`).run(raw, encrypted, iv, authTag).lastInsertRowid);
+      };
+      const idByRaw: Record<string, number> = {
+        'nv-image-key-1': encryptKey('nv-image-key-1'),
+        'nv-image-key-2': encryptKey('nv-image-key-2'),
+      };
+      const calls: string[] = [];
+      globalThis.fetch = vi.fn(async (_url: string, init?: RequestInit) => {
+        const auth = new Headers(init?.headers).get('Authorization') ?? '';
+        calls.push(auth);
+        if (calls.length === 1) return new Response('slow down', { status: 429 });
+        return jsonResponse({ artifacts: [{ base64: 'AAAA' }] });
+      }) as unknown as typeof fetch;
+
+      const result = await runImageGeneration('black-forest-labs/flux.1-schnell', { prompt: 'a cat' });
+      expect(result.platform).toBe('nvidia');
+      expect(calls).toHaveLength(2);
+      expect(calls[0]).not.toBe(calls[1]);
+      expect(new Set(calls)).toEqual(new Set(['Bearer nv-image-key-1', 'Bearer nv-image-key-2']));
+      const firstKeyId = idByRaw[calls[0].replace(/^Bearer /, '')];
+      expect(isOnCooldown('nvidia', 'black-forest-labs/flux.1-schnell', firstKeyId)).toBe(true);
+    });
+
+    it('does not loop forever on a keyless platform 429 (#654)', async () => {
+      addMedia('pollinations', 'turbo', 'image');
+      let calls = 0;
+      globalThis.fetch = vi.fn(async () => {
+        calls += 1;
+        if (calls === 1) return new Response('slow down', { status: 429 });
+        throw new Error('unexpected retry of a keyless row');
+      }) as unknown as typeof fetch;
+
+      const err = await runImageGeneration('turbo', { prompt: 'a cat' }).catch((e: Error) => e);
+      expect(err).toBeInstanceOf(Error);
+      expect(calls).toBe(1);
+    });
+
     it.each([[false, '0000000000'], [true, 'registered-horde-key']] as const)('uses the proper Horde image credential (registered=%s)', async (registered, expected) => {
       addMedia('aihorde', 'AIO Pixel Art', 'image');
       addKey('nvidia', 'unrelated-key');
@@ -131,6 +173,47 @@ describe('media service', () => {
         ['https://aihorde.net/api/v2/generate/async','POST'],
         ['https://aihorde.net/api/v2/generate/status/job-1234','DELETE'],
       ]);
+    });
+    it.each(['not a url', 'http://[broken'])('rejects a malformed xKiro image URL (%s) as a typed 502', async badUrl => {
+      addMedia('xkiro', 'sensenova/sensenova-u1.5-lite', 'image');
+      addKey('xkiro', 'xkiro-key');
+      vi.useFakeTimers();
+      try {
+        const send = vi.fn()
+          .mockResolvedValueOnce(jsonResponse({ id: 'job-1234', model: 'sensenova/sensenova-u1.5-lite' }))
+          .mockResolvedValueOnce(jsonResponse({
+            status: 'succeeded', model: 'sensenova/sensenova-u1.5-lite', data: [{ url: badUrl }],
+          }));
+        globalThis.fetch = send as unknown as typeof fetch;
+        const work = runImageGeneration('sensenova/sensenova-u1.5-lite', { prompt: 'apple' });
+        const rejection = expect(work).rejects.toMatchObject({ status: 502 });
+        await vi.advanceTimersByTimeAsync(3000);
+        await rejection;
+        await expect(work).rejects.toThrow('xKiro returned an invalid image URL');
+        await expect(work).rejects.not.toThrow('Invalid URL');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+    it('rejects a non-string xKiro image URL as a typed 502', async () => {
+      addMedia('xkiro', 'sensenova/sensenova-u1.5-lite', 'image');
+      addKey('xkiro', 'xkiro-key');
+      vi.useFakeTimers();
+      try {
+        const send = vi.fn()
+          .mockResolvedValueOnce(jsonResponse({ id: 'job-1234', model: 'sensenova/sensenova-u1.5-lite' }))
+          .mockResolvedValueOnce(jsonResponse({
+            status: 'succeeded', model: 'sensenova/sensenova-u1.5-lite', data: [{ url: 42 }],
+          }));
+        globalThis.fetch = send as unknown as typeof fetch;
+        const work = runImageGeneration('sensenova/sensenova-u1.5-lite', { prompt: 'apple' });
+        const rejection = expect(work).rejects.toMatchObject({ status: 502 });
+        await vi.advanceTimersByTimeAsync(3000);
+        await rejection;
+        await expect(work).rejects.toThrow('xKiro image job did not produce the requested model');
+      } finally {
+        vi.useRealTimers();
+      }
     });
     it('benches any image platform key on 429 and skips it on the next request (#454)', async () => {
       addMedia('nvidia', 'black-forest-labs/flux.1-schnell', 'image');
@@ -586,6 +669,35 @@ describe('media service', () => {
       expect((fetchMock.mock.calls[0][1] as RequestInit).headers).toMatchObject({
         Authorization: 'Bearer sk_pollinations_test',
       });
+    });
+
+    it('retries a sibling key for the same video model after an upstream 429 (#637)', async () => {
+      addMedia('pollinations', 'nova-reel', 'video');
+      addKey('pollinations', 'sk_pollinations_one');
+      addKey('pollinations', 'sk_pollinations_two');
+      const seenAuth: string[] = [];
+      const fetchMock = vi.fn(async (_url: unknown, init?: RequestInit) => {
+        const auth = new Headers(init?.headers).get('authorization') ?? '';
+        seenAuth.push(auth);
+        if (seenAuth.length === 1) return new Response('slow down', { status: 429, headers: { 'Retry-After': '60' } });
+        return new Response(Buffer.from('MP4DATA'), { status: 200, headers: { 'content-type': 'video/mp4' } });
+      });
+      globalThis.fetch = fetchMock as any;
+
+      try {
+        const result = await runVideoGeneration('nova-reel', { prompt: 'sunrise' });
+        expect(result.video.toString()).toBe('MP4DATA');
+        expect(seenAuth).toHaveLength(2);
+        expect(seenAuth[0]).not.toBe(seenAuth[1]);
+        expect(seenAuth.every(h => h.startsWith('Bearer sk_pollinations_'))).toBe(true);
+        // The rate-limited key is benched so the next request skips it.
+        const cooled = getDb().prepare(
+          "SELECT COUNT(*) AS n FROM rate_limit_cooldowns WHERE platform = 'pollinations' AND model_id = 'nova-reel'",
+        ).get() as { n: number };
+        expect(cooled.n).toBe(1);
+      } finally {
+        clearAllCooldowns();
+      }
     });
 
     it('preserves the upstream Retry-After in the key cooldown on 429 (#560)', async () => {

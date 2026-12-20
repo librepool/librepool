@@ -391,9 +391,13 @@ export function geminiContentsToMessages(body: GeminiInboundRequest): ChatMessag
 export function geminiToolsToChatTools(
   tools: GeminiInboundRequest['tools'],
 ): ChatToolDefinition[] | undefined {
-  const declarations = (tools ?? []).flatMap(tool => tool.functionDeclarations ?? []);
+  const declarations = (tools ?? []).flatMap(tool =>
+    tool && typeof tool === 'object' && Array.isArray(tool.functionDeclarations)
+      ? tool.functionDeclarations
+      : []);
   const converted = declarations
-    .filter(declaration => !!declaration.name)
+    .filter((declaration): declaration is NonNullable<typeof declaration> =>
+      !!declaration && typeof declaration === 'object' && typeof declaration.name === 'string' && declaration.name.length > 0)
     .map(declaration => ({
       type: 'function' as const,
       function: {
@@ -411,15 +415,15 @@ export function geminiToolsToChatTools(
 
 export function geminiToolChoice(config: GeminiInboundRequest['toolConfig']): ChatToolChoice | undefined {
   const fc = config?.functionCallingConfig;
-  const mode = fc?.mode?.toUpperCase();
+  const mode = typeof fc?.mode === 'string' ? fc.mode.toUpperCase() : undefined;
   // No toolConfig at all must map to undefined: emitting tool_choice on a
   // tool-free request 400s on strict OpenAI-compatible upstreams.
   if (!mode) return undefined;
   if (mode === 'AUTO') return 'auto';
   if (mode === 'NONE') return 'none';
   if (mode === 'ANY') {
-    const name = fc?.allowedFunctionNames?.[0];
-    return name ? { type: 'function', function: { name } } : 'required';
+    const name = Array.isArray(fc?.allowedFunctionNames) ? fc.allowedFunctionNames[0] : undefined;
+    return typeof name === 'string' && name.length > 0 ? { type: 'function', function: { name } } : 'required';
   }
   return undefined;
 }

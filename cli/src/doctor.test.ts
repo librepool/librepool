@@ -115,6 +115,14 @@ describe('url comparison', () => {
     expect(normalizeUrl('http://host:3000/v1?k=1#x')).toBe('http://host:3000');
   });
 
+  it('treats explicit default ports as equal to the bare scheme (#348)', () => {
+    expect(normalizeUrl('https://h:443/v1')).toBe('https://h');
+    expect(sameGateway('https://h:443/v1', 'https://h')).toBe(true);
+    expect(sameGateway('http://h:80', 'http://h')).toBe(true);
+    expect(sameGateway('http://h:8080', 'http://h')).toBe(false);
+    expect(normalizeUrl('https://h:8443/v1')).toBe('https://h:8443');
+  });
+
   it('falls back to lexical trimming for an unparseable value', () => {
     // A malformed config value must still produce a report, not an exception.
     expect(normalizeUrl('localhost:3000/v1/')).toBe('localhost:3000');

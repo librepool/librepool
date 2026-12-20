@@ -62,6 +62,8 @@ const PURE_MODULES = [
   'tool-call-rescue.ts',
   // Wrapped year video: payload builder and the December gate (env and date are passed in).
   'wrapped-video.ts',
+  // Surrogate-safe UTF-16 truncation shared by label sanitizing and UI helpers.
+  'truncate.ts',
   // Type-only imports today; listed so they stay that way.
   'client-classifier.ts',
   'content.ts',
