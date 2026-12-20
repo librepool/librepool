@@ -8,7 +8,7 @@ import { Router } from 'express';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { getDb } from '../db/index.js';
-import { getAllPenalties, getRoutingScores, getRoutingStrategy, setRoutingStrategy, setCustomWeights, getExploreEnabled, setExploreEnabled, getPeakHoursConfig, setPeakHoursConfig, getActiveRoutingWeights, getKeySelectionStrategy, setKeySelectionStrategy } from '../services/router.js';
+import { getAllPenalties, getRoutingScores, getRoutingStrategy, setRoutingStrategy, setCustomWeights, validateCustomWeights, getExploreEnabled, setExploreEnabled, getPeakHoursConfig, setPeakHoursConfig, validatePeakHoursConfig, getActiveRoutingWeights, getKeySelectionStrategy, setKeySelectionStrategy } from '../services/router.js';
 import { BANDIT_PRESETS, isValidTimezone, type RoutingStrategy } from '../services/scoring.js';
 import { effectiveMonthlyBudget, monthlyBudgetScore, parseBudget } from '../lib/budget.js';
 import { getModelGroups } from '../services/model-groups.js';
@@ -19,7 +19,7 @@ import { endpointScopeForBaseUrl, qualifiedModelMemberId } from '../lib/endpoint
 import { overriddenFieldNames } from '../services/model-state.js';
 import { parseModelScope, scopeAllows } from '../lib/model-scope.js';
 import { getQuotaOutlook } from '../services/quota-outlook.js';
-import { getDecisionRoutingStatus, setDecisionRoutingSettings } from '../services/routing-decision.js';
+import { getDecisionRoutingStatus, setDecisionRoutingSettings, validateDecisionRoutingSettings } from '../services/routing-decision.js';
 import { reasoningControlFor } from '../lib/reasoning-control.js';
 
 export const fallbackRouter = Router();
@@ -93,7 +93,9 @@ const routingSchema = z.object({
   // Decision routing (#1354): which decision model picks the preset ('auto' or
   // a decision model id) and the top probability below which it routes as
   // Balanced. Saved whatever the strategy, so they can be set before switching.
-  decisionModel: z.string().trim().min(1).max(200).optional(),
+  decisionModel: z.string().trim().min(1).max(200)
+    .refine(value => value !== 'text-sentiment-analyzer', { message: 'Nyckel is sentiment-only, not a routing model' })
+    .optional(),
   decisionMinProbability: z.number().min(0).max(1).optional(),
 });
 
@@ -106,15 +108,54 @@ fallbackRouter.put('/routing', (req: Request, res: Response) => {
     res.status(400).json({ error: { message: parsed.error.issues.map(e => e.message).join(', ') } });
     return;
   }
-  // Persist the weights before flipping the strategy so the new mode reads the
-  // intended vector immediately. setCustomWeights throws on an all-zero vector.
+  // Validate every supplied field before writing any of them, so a rejected
+  // field (decision model, peak hours, zero weights) cannot leave a partially
+  // applied routing config behind.
   if (parsed.data.weights) {
     try {
-      setCustomWeights(parsed.data.weights);
+      validateCustomWeights(parsed.data.weights);
     } catch (err: any) {
       res.status(400).json({ error: { message: err?.message ?? 'Invalid custom weights' } });
       return;
     }
+  }
+  if (parsed.data.decisionModel !== undefined || parsed.data.decisionMinProbability !== undefined) {
+    try {
+      validateDecisionRoutingSettings({
+        model: parsed.data.decisionModel,
+        minProbability: parsed.data.decisionMinProbability,
+      });
+    } catch (err: any) {
+      res.status(400).json({ error: { message: err?.message ?? 'Invalid decision routing settings' } });
+      return;
+    }
+  }
+  try {
+    validatePeakHoursConfig({
+      enabled: parsed.data.peakHoursAdjust,
+      startHour: parsed.data.peakStartHour,
+      endHour: parsed.data.peakEndHour,
+      timezone: parsed.data.peakTimezone,
+    });
+  } catch (err: any) {
+    res.status(400).json({ error: { message: err?.message ?? 'Invalid peak-hours settings' } });
+    return;
+  }
+  // Every field passed validation above; now persist the whole update.
+  setDecisionRoutingSettings({
+    model: parsed.data.decisionModel,
+    minProbability: parsed.data.decisionMinProbability,
+  });
+  setPeakHoursConfig({
+    enabled: parsed.data.peakHoursAdjust,
+    startHour: parsed.data.peakStartHour,
+    endHour: parsed.data.peakEndHour,
+    timezone: parsed.data.peakTimezone,
+  });
+  // Persist the weights before flipping the strategy so the new mode reads the
+  // intended vector immediately.
+  if (parsed.data.weights) {
+    setCustomWeights(parsed.data.weights);
   }
   if (parsed.data.strategy !== undefined) {
     setRoutingStrategy(parsed.data.strategy as RoutingStrategy);
@@ -127,18 +168,6 @@ fallbackRouter.put('/routing', (req: Request, res: Response) => {
   }
   if (parsed.data.cooldownCeilingMs !== undefined) {
     setCooldownCeilingMs(parsed.data.cooldownCeilingMs);
-  }
-  setDecisionRoutingSettings({ model: parsed.data.decisionModel, minProbability: parsed.data.decisionMinProbability });
-  try {
-    setPeakHoursConfig({
-      enabled: parsed.data.peakHoursAdjust,
-      startHour: parsed.data.peakStartHour,
-      endHour: parsed.data.peakEndHour,
-      timezone: parsed.data.peakTimezone,
-    });
-  } catch (err: any) {
-    res.status(400).json({ error: { message: err?.message ?? 'Invalid peak-hours settings' } });
-    return;
   }
   // `presets` is the raw preset table (unchanged); `weights` is what the router
   // will actually use right now, which differs from the preset while the
