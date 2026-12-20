@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act } from 'react'
+import { act, StrictMode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { I18nProvider } from '@/i18n'
@@ -51,16 +51,17 @@ async function waitFor(assertion: () => void, timeoutMs = 2000) {
   throw lastErr
 }
 
-function mount() {
+function mount(strict = false) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const tree = (
+    <QueryClientProvider client={client}>
+      <I18nProvider initialLocale="en">
+        <AuthGate><div data-testid="app">Dashboard</div></AuthGate>
+      </I18nProvider>
+    </QueryClientProvider>
+  )
   act(() => {
-    root.render(
-      <QueryClientProvider client={client}>
-        <I18nProvider initialLocale="en">
-          <AuthGate><div data-testid="app">Dashboard</div></AuthGate>
-        </I18nProvider>
-      </QueryClientProvider>,
-    )
+    root.render(strict ? <StrictMode>{tree}</StrictMode> : tree)
   })
 }
 
@@ -134,6 +135,38 @@ describe('AuthGate OIDC sign-in (#2008)', () => {
       expect(getToken()).toBe('oidc-session-token')
       expect(container.querySelector('[data-testid="app"]')?.textContent).toBe('Dashboard')
     })
+  })
+
+  it('exchanges #oidc_code from the URL fragment under StrictMode (#306)', async () => {
+    window.history.replaceState(null, '', '/#oidc_code=strict-mode-code')
+    const exchanges: unknown[] = []
+    let authed = false
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.endsWith('/api/auth/oidc/exchange')) {
+        exchanges.push(JSON.parse(String(init?.body)))
+        authed = true
+        return json({ token: 'strict-oidc-token', email: 'admin@example.com' })
+      }
+      if (url.endsWith('/api/auth/status')) {
+        return json({
+          needsSetup: false,
+          authenticated: authed,
+          email: authed ? 'admin@example.com' : null,
+          authSource: authed ? 'oidc' : undefined,
+          hasLocalPassword: authed ? false : undefined,
+        })
+      }
+      return json({}, 404)
+    }))
+
+    mount(true)
+    await waitFor(() => {
+      expect(window.location.hash).toBe('')
+      expect(getToken()).toBe('strict-oidc-token')
+      expect(container.querySelector('[data-testid="app"]')?.textContent).toBe('Dashboard')
+    })
+    expect(exchanges).toEqual([{ code: 'strict-mode-code' }])
   })
 
   it('displays a localized error when #oidc_error arrives', async () => {
