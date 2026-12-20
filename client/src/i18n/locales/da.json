@@ -80,6 +80,7 @@
     "delete": "Slet",
     "confirm": "Bekræft",
     "copy": "Modtaget",
+    "copyCode": "Kopiér kode",
     "copied": "Kopieret",
     "copyFailed": "Kunne ikke kopiere — markér teksten, og kopiér manuelt",
     "show": "Show",

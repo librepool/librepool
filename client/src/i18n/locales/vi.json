@@ -80,6 +80,7 @@
     "delete": "Xóa",
     "confirm": "Xác nhận",
     "copy": "Sao chép",
+    "copyCode": "Sao chép mã",
     "copied": "Đã sao chép",
     "copyFailed": "Không thể sao chép — hãy chọn văn bản và sao chép thủ công",
     "show": "Hiển thị",

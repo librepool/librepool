@@ -13,13 +13,13 @@ interface CopyButtonProps {
 
 // Small icon button that copies `text` to the clipboard and briefly shows a
 // check. Shared by markdown code blocks and Playground replies.
-export function CopyButton({ text, className, label = 'Copy' }: CopyButtonProps) {
+export function CopyButton({ text, className, label }: CopyButtonProps) {
   const { t } = useI18n()
   const [copied, setCopied] = useState(false)
   return (
     <button
       type="button"
-      aria-label={copied ? 'Copied' : label}
+      aria-label={copied ? t('common.copied') : (label ?? t('common.copy'))}
       onClick={() => {
         // Only claim success once the text is really on the clipboard: on an
         // insecure origin the copy can fail, and a check mark over an empty

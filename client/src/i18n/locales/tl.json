@@ -80,6 +80,7 @@
     "delete": "Tanggalin",
     "confirm": "Kumpirmahin",
     "copy": "Kopyahin",
+    "copyCode": "Kopyahin ang code",
     "copied": "kinopya",
     "copyFailed": "Hindi makopya — piliin ang teksto at kopyahin nang manu-mano",
     "show": "Ipakita",
