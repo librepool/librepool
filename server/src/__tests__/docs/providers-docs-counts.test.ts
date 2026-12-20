@@ -46,11 +46,17 @@ describe('providers docs counts match the registry (#298)', () => {
         ? `${builtIn.length} built-in platforms`
         : `${builtIn.length} 个内置平台`);
       expect(doc).toContain(locale === 'en'
+        ? `**${providers.length} entries**`
+        : `**${providers.length} 个条目**`);
+      expect(doc).toContain(locale === 'en'
         ? `${direct.length} direct \`new OpenAICompatProvider({...})\``
         : `${direct.length} 个直接 \`new OpenAICompatProvider({...})\``);
       expect(doc).toContain(locale === 'en'
         ? `${directBuiltIn.length} built-in`
         : `${directBuiltIn.length} 个内置`);
+      expect(doc).toContain(locale === 'en'
+        ? `**${dedicated} use dedicated adapter classes**`
+        : `**${dedicated} 个使用专属适配器类**`);
       expect(doc).toContain(locale === 'en'
         ? `${dedicated} dedicated-class registrations`
         : `${dedicated} 个专属适配器类注册`);
@@ -76,9 +82,16 @@ describe('providers docs counts match the registry (#298)', () => {
   it('keeps the adding-a-provider intro count in step in both languages', () => {
     const en = enAdding();
     const zh = zhAdding();
+    // The example names three direct adapters (groq, cerebras, openrouter);
+    // the rest of the direct built-in set is "and N others".
+    const exampleOthers = directBuiltIn.length - 3;
     expect(en).toContain(`${builtIn.length} built-in platforms`);
     expect(zh).toContain(`${builtIn.length} 个内置平台`);
+    expect(en).toContain(`and ${exampleOthers} others do`);
+    expect(zh).toContain(`以及另外 ${exampleOthers} 家`);
     expect(en).not.toContain('105 built-in');
     expect(zh).not.toContain('105 个内置平台');
+    expect(en).not.toContain('~32 others');
+    expect(zh).not.toContain('约 32 家');
   });
 });
