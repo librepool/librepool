@@ -8,6 +8,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseEnv } from 'node:util';
 import { CatalogStore, loadSeed } from './catalog-store.ts';
 import { LicenseStore } from './license-store.ts';
 import { startFeedService } from './server.ts';
@@ -17,17 +18,13 @@ import { loadStripeConfig, stripeIsConfigured } from './stripe.ts';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CATALOG_ROOT = path.resolve(__dirname, '..');
 
-function loadDotEnv(): void {
-  const envPath = path.join(CATALOG_ROOT, '.env');
+export function loadDotEnv(
+  envPath: string = path.join(CATALOG_ROOT, '.env'),
+  env: Record<string, string | undefined> = process.env,
+): void {
   if (!fs.existsSync(envPath)) return;
-  for (const line of fs.readFileSync(envPath, 'utf8').split('\n')) {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith('#')) continue;
-    const eq = trimmed.indexOf('=');
-    if (eq === -1) continue;
-    const name = trimmed.slice(0, eq).trim();
-    const value = trimmed.slice(eq + 1).trim();
-    if (!(name in process.env)) process.env[name] = value;
+  for (const [name, value] of Object.entries(parseEnv(fs.readFileSync(envPath, 'utf8')))) {
+    if (!(name in env)) env[name] = value;
   }
 }
 
@@ -52,4 +49,4 @@ function main(): void {
   startFeedService({ catalogStore, licenseStore, privateKey, stripeConfig }, port, host);
 }
 
-main();
+if (path.resolve(process.argv[1] ?? '') === fileURLToPath(import.meta.url)) main();
