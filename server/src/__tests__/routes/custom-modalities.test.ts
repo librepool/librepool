@@ -175,6 +175,42 @@ describe('custom provider modalities', () => {
     expect(decrypt(row.encrypted_key, row.iv, row.auth_tag)).toBe('embed-secret');
   });
 
+  it('reports created/alreadyRegistered accurately for existing embedding models (#275)', async () => {
+    const fetchMock = vi.fn(async () => embeddingResponse(3));
+    globalThis.fetch = fetchMock as any;
+    const baseUrl = 'http://127.0.0.1:8482/v1';
+    const body = { baseUrl, model: 'my-embedding-model', apiKey: 'embed-secret' };
+
+    const first = await post(app, '/api/keys/custom', body);
+    expect(first.status).toBe(201);
+    expect(first.body.created).toBe(1);
+    expect(first.body.alreadyRegistered).toBe(0);
+    expect(first.body.embeddings).toEqual([{ model: 'my-embedding-model', created: true }]);
+
+    const second = await post(app, '/api/keys/custom', body);
+    expect(second.status).toBe(201);
+    expect(second.body.created).toBe(0);
+    expect(second.body.alreadyRegistered).toBe(1);
+    expect(second.body.embeddings).toEqual([{ model: 'my-embedding-model', created: false }]);
+  });
+
+  it('sums existing chat and new embedding models in created/alreadyRegistered (#275)', async () => {
+    const fetchMock = vi.fn(async () => embeddingResponse(3));
+    globalThis.fetch = fetchMock as any;
+    const baseUrl = 'http://127.0.0.1:8483/v1';
+    const chat = await post(app, '/api/keys/custom', { baseUrl, model: 'relay-a', apiKey: 'embed-secret' });
+    expect(chat.status).toBe(201);
+
+    const mixed = await post(app, '/api/keys/custom', {
+      baseUrl,
+      models: ['relay-a', 'fresh-embedding-model'],
+    });
+    expect(mixed.status).toBe(201);
+    expect(mixed.body.created).toBe(1);
+    expect(mixed.body.alreadyRegistered).toBe(1);
+    expect(mixed.body.embeddings).toEqual([{ model: 'fresh-embedding-model', created: true }]);
+  });
+
   it('rejects a custom embedding provider with mismatched family dimensions', async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(embeddingResponse(3))
