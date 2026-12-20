@@ -1285,13 +1285,6 @@ async function runSyncPass(force: boolean): Promise<SyncResult> {
       throw new Error(`catalog payload has unexpected shape: ${shapeProblems.join('; ')}`);
     }
     const catalog = parsed as Catalog;
-    // #1870: a new install enables the no-key providers this catalog lists.
-    // Runs on the fetched document (whichever branch below), so the tier the
-    // catalog server picked decides: Premium now, free after the 15-day lag.
-    try { applyKeylessDefaults(catalog, db); } catch (err) {
-      console.warn(`[keyless] could not enable no-key providers: ${(err as Error).message}`);
-    }
-
     if (compareCatalogVersions(catalog.version, MIN_CATALOG_VERSION) < 0) {
       // Older than the bundled baseline (e.g. monthly snapshot lagging a fresh
       // app release) — applying it would roll back migrations. Wait it out.
@@ -1302,7 +1295,7 @@ async function runSyncPass(force: boolean): Promise<SyncResult> {
 
     // Compare and write the applied stamp in one transaction (#671): another
     // pass may have applied a newer catalog while this fetch was in flight.
-    return db.transaction((): SyncResult => {
+    const result = db.transaction((): SyncResult => {
       const currentVersion = getSetting(SETTING_APPLIED_VERSION) ?? '';
       const currentTier = getSetting(SETTING_APPLIED_TIER);
       if (currentVersion && compareCatalogVersions(catalog.version, currentVersion) < 0) {
@@ -1336,6 +1329,15 @@ async function runSyncPass(force: boolean): Promise<SyncResult> {
       setSetting(SETTING_LAST_ERROR, '');
       return { ok: true, action: 'applied', version: catalog.version, tier: catalog.tier, counts };
     })();
+    // #1870/#309: a new install enables the no-key providers the catalog lists,
+    // but only once that catalog is actually applied (or already is the applied
+    // one). A stale/older document must not consume the one-shot pending state.
+    if (result.action === 'applied' || result.action === 'up_to_date') {
+      try { applyKeylessDefaults(catalog, db); } catch (err) {
+        console.warn(`[keyless] could not enable no-key providers: ${(err as Error).message}`);
+      }
+    }
+    return result;
   } catch (err) {
     // describeFetchError adds the network cause (ECONNRESET, ENOTFOUND, ...)
     // so "Last sync problem" says more than a bare "fetch failed".

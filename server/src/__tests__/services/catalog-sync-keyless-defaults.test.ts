@@ -1,0 +1,92 @@
+// #309: syncCatalog must not consume the one-shot keyless-defaults step on a
+// catalog it rejects as older than MIN_CATALOG_VERSION.
+import crypto from 'node:crypto';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { getDb, getSetting, initDb } from '../../db/index.js';
+import { MIN_CATALOG_VERSION, syncCatalog } from '../../services/catalog-sync.js';
+
+const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
+const publicPem = publicKey.export({ type: 'spki', format: 'pem' }).toString();
+const originalPubkey = process.env.CATALOG_PUBKEY;
+
+function catalogEntry(platform: string) {
+  return {
+    platform,
+    modelId: `test-${platform}`,
+    displayName: `Test ${platform}`,
+    intelligenceRank: 10,
+    speedRank: 5,
+    sizeLabel: 'Medium',
+    limits: { rpm: 30, rpd: 1000, tpm: 6000, tpd: null },
+    monthlyTokenBudget: '~1M',
+    contextWindow: 8192,
+    enabled: true,
+    supportsVision: false,
+    supportsTools: true,
+  };
+}
+
+function catalog(version: string, platforms: string[]) {
+  return {
+    version,
+    generatedAt: new Date().toISOString(),
+    tier: 'monthly',
+    models: platforms.map(catalogEntry),
+    quirks: [],
+  };
+}
+
+function signed(payload: unknown): Response {
+  const bytes = Buffer.from(JSON.stringify(payload));
+  const signature = crypto.sign(null, bytes, privateKey).toString('base64');
+  return new Response(new Uint8Array(bytes), {
+    status: 200,
+    headers: { 'Content-Type': 'application/json', 'x-catalog-signature': signature },
+  });
+}
+
+const sentinelPlatforms = () =>
+  (getDb().prepare('SELECT platform FROM api_keys ORDER BY platform').all() as { platform: string }[])
+    .map(row => row.platform);
+
+describe('syncCatalog keyless defaults gating (#309)', () => {
+  beforeAll(() => {
+    process.env.ENCRYPTION_KEY = '0'.repeat(64);
+    process.env.CATALOG_PUBKEY = publicPem;
+    initDb(':memory:');
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  afterAll(() => {
+    if (originalPubkey === undefined) delete process.env.CATALOG_PUBKEY;
+    else process.env.CATALOG_PUBKEY = originalPubkey;
+  });
+
+  it('leaves keyless defaults pending on a stale catalog, then enables on a valid one', async () => {
+    const staleVersion = '2000.01.01';
+    expect(staleVersion < MIN_CATALOG_VERSION).toBe(true);
+    expect(getSetting('keyless_defaults')).toBe('pending');
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      if (!String(input).includes('/v1/latest')) return new Response('{}', { status: 404 });
+      return signed(catalog(staleVersion, ['kilo']));
+    }));
+    const skipped = await syncCatalog(true);
+    expect(skipped).toMatchObject({ ok: true, action: 'skipped_older', version: staleVersion });
+    expect(sentinelPlatforms()).toEqual([]);
+    expect(getSetting('keyless_defaults')).toBe('pending');
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      if (!String(input).includes('/v1/latest')) return new Response('{}', { status: 404 });
+      return signed(catalog('2099.01.01', ['aihorde']));
+    }));
+    const applied = await syncCatalog(true);
+    expect(applied).toMatchObject({ ok: true, action: 'applied', version: '2099.01.01' });
+    expect(getSetting('keyless_defaults')).toBe('done');
+    expect(sentinelPlatforms()).toEqual(['aihorde']);
+  });
+});
