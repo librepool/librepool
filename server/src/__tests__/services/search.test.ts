@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { initDb, getDb } from '../../db/index.js';
+import { initDb, getDb, getSetting, setSetting } from '../../db/index.js';
 import { encrypt } from '../../lib/crypto.js';
 import { clearAllCooldowns, isOnCooldown, setCooldown } from '../../services/ratelimit.js';
 import { getProvider } from '../../providers/index.js';
@@ -705,6 +705,52 @@ describe('search service', () => {
     await runSearch('q');
     expect(listSearchEngines()[0].searchesThisMonth).toBe(1);
     expect(updateSearchEngine(999_999, { enabled: false })).toBe(false);
+  });
+
+  // #623: two custom relays sharing a model id are distinct engines; a
+  // reorder of one must not write the same override key for both.
+  it('keeps per-endpoint priorities for same-id custom search engines (#623)', () => {
+    const addCustom = (baseUrl: string, _label: string, priority: number) => {
+      const { encrypted, iv, authTag } = encrypt('relay-key');
+      const keyId = Number(getDb().prepare(`
+        INSERT INTO api_keys (platform, label, encrypted_key, iv, auth_tag, status, enabled, base_url)
+        VALUES ('custom', 'relay', ?, ?, ?, 'healthy', 1, ?)
+      `).run(encrypted, iv, authTag, baseUrl).lastInsertRowid);
+      return Number(getDb().prepare(`
+        INSERT INTO media_models (platform, model_id, display_name, modality, priority, enabled, quota_label, key_id, endpoint_scope)
+        VALUES ('custom', 'search', ?, 'search', ?, 1, 'custom endpoint', ?, ?)
+      `).run(baseUrl, priority, keyId, baseUrl).lastInsertRowid);
+    };
+    const first = addCustom('https://relay-one.example/v1', 'one', 90);
+    const second = addCustom('https://relay-two.example/v1', 'two', 91);
+
+    expect(updateSearchEngine(second, { priority: 0 })).toBe(true);
+
+    const stored = JSON.parse(getSetting('search_engine_priority') ?? '{}') as Record<string, number>;
+    const customKeys = Object.keys(stored).filter(k => k.startsWith('custom:'));
+    expect(customKeys).toHaveLength(2);
+    expect(new Set(Object.values(stored)).size).toBe(Object.keys(stored).length);
+
+    const engines = listSearchEngines();
+    const byId = new Map(engines.map(e => [e.id, e]));
+    expect(byId.get(second)!.priority).toBe(0);
+    expect(byId.get(first)!.priority).not.toBe(0);
+    expect(byId.get(first)!.priority).toBe(stored[customKeys.find(k => k.includes('relay-one'))!]);
+    expect(engines.map(e => e.priority)).toEqual(engines.map((_, i) => i));
+  });
+
+  it('still reads a legacy platform:model override for a custom engine (#623)', () => {
+    const { encrypted, iv, authTag } = encrypt('relay-key');
+    const keyId = Number(getDb().prepare(`
+      INSERT INTO api_keys (platform, label, encrypted_key, iv, auth_tag, status, enabled, base_url)
+      VALUES ('custom', 'relay', ?, ?, ?, 'healthy', 1, 'https://relay-one.example/v1')
+    `).run(encrypted, iv, authTag).lastInsertRowid);
+    const id = Number(getDb().prepare(`
+      INSERT INTO media_models (platform, model_id, display_name, modality, priority, enabled, quota_label, key_id, endpoint_scope)
+      VALUES ('custom', 'search', 'r1', 'search', 99, 1, '', ?, 'https://relay-one.example/v1')
+    `).run(keyId).lastInsertRowid);
+    setSetting('search_engine_priority', JSON.stringify({ 'custom:search': 0 }));
+    expect(listSearchEngines().find(e => e.id === id)!.priority).toBe(0);
   });
 
   it('derives freeFrom 15 days after premiumSince', () => {
