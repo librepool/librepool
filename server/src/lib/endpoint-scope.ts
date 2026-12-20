@@ -19,6 +19,7 @@
 // everything except this module, so the per-key model groups of #657 can later
 // refine it (`<base_url>#<group>`) without a second identity migration.
 
+import { createHash } from 'crypto';
 import type { Db } from '../db/types.js';
 
 /** Trailing-slash-insensitive endpoint identity, matching how base_url is stored. */
@@ -43,22 +44,39 @@ export function endpointScopeOfKey(db: Db, keyId: number | null | undefined): st
   return endpointScopeForBaseUrl(row?.base_url);
 }
 
-/**
- * A short, typable handle for a scope, used only for naming: the host (with
- * port) plus path, slugified. Derived purely from the scope, so it is stable —
- * adding or removing OTHER endpoints never renames an existing one.
- *
- *   https://relay-a.example.com/v1  →  relay-a.example.com-v1
- *   http://127.0.0.1:11434/v1       →  127.0.0.1-11434-v1
- */
-export function endpointHandle(scope: string): string {
-  const withoutScheme = scope.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '');
+function slugifyReadable(raw: string): string {
+  const withoutScheme = raw.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '');
   const slug = withoutScheme
     .toLowerCase()
     .replace(/[^a-z0-9.]+/g, '-')
     .replace(/-+/g, '-')
     .replace(/^[-.]+|[-.]+$/g, '');
   return slug || 'endpoint';
+}
+
+const ENDPOINT_HANDLE_RE = /^[a-z0-9][a-z0-9.-]*-[0-9a-f]{10}$/;
+
+/**
+ * A short, typable handle for a scope, used only for naming. The readable part
+ * keeps the scheme + host/path, and a short hash of the exact normalized URL
+ * makes distinct endpoints collision-resistant even when their slugified forms
+ * coincide (http vs https, `a-b` vs `a--b`, trailing punctuation, etc.).
+ * Derived purely from the scope, so it is stable — adding or removing OTHER
+ * endpoints never renames an existing one — and idempotent so a handle matches
+ * itself.
+ *
+ *   https://relay-a.example.com/v1  →  https-relay-a.example.com-v1-<hash>
+ *   http://127.0.0.1:11434/v1       →  http-127.0.0.1-11434-v1-<hash>
+ */
+export function endpointHandle(scope: string): string {
+  const raw = scope.trim();
+  if (ENDPOINT_HANDLE_RE.test(raw)) return raw;
+  const normalized = normalizeBaseUrl(raw);
+  const hash = createHash('sha256').update(normalized).digest('hex').slice(0, 10);
+  const schemeMatch = normalized.match(/^([a-z][a-z0-9+.-]*):\/\//i);
+  const scheme = schemeMatch ? slugifyReadable(schemeMatch[1]) : '';
+  const slug = slugifyReadable(normalized);
+  return `${scheme ? `${scheme}-` : ''}${slug}-${hash}`;
 }
 
 /**
@@ -81,7 +99,7 @@ export const ENDPOINT_ID_SEPARATOR = '#';
 
 /**
  * The endpoint-qualified model id a client can send to pin ONE relay's copy:
- * `custom:deepseek-v3.1#relay-a.example.com-v1`. Null for rows with no scope,
+ * `custom:deepseek-v3.1#<endpointHandle(endpoint_scope)>`. Null for rows with no scope,
  * whose plain `platform:model_id` member id is already unambiguous — which is
  * why a single-endpoint install never sees a qualified id anywhere.
  */
@@ -102,9 +120,10 @@ export function qualifiedModelMemberId(
 export function endpointRefMatches(requested: string, endpointScope: string): boolean {
   const ref = requested.trim();
   if (!ref || !endpointScope) return false;
-  // Slugifying BOTH sides is what makes the handle and the raw URL equivalent:
-  // endpointHandle is idempotent, so handle→handle and url→handle both land on
-  // the same token.
+  // Compare the exact normalized URL first so an unambiguous raw URL never
+  // depends on slug/hash equality; then compare handles, which are themselves
+  // collision-resistant and idempotent.
+  if (normalizeBaseUrl(ref) === normalizeBaseUrl(endpointScope)) return true;
   return endpointHandle(ref) === endpointHandle(endpointScope);
 }
 
@@ -114,12 +133,12 @@ export function endpointRefMatches(requested: string, endpointScope: string): bo
  * Used after the separator: `custom:deepseek-v3.1#my-relays`.
  */
 export function groupHandle(label: string): string {
-  return endpointHandle(label);
+  return slugifyReadable(label);
 }
 
 /** Whether `requested` (after the separator) names the group `groupLabel`. */
 export function groupRefMatches(requested: string, groupLabel: string | null | undefined): boolean {
   const ref = requested.trim();
   if (!ref || !groupLabel) return false;
-  return endpointHandle(ref) === endpointHandle(groupLabel);
+  return groupHandle(ref) === groupHandle(groupLabel);
 }

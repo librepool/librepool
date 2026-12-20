@@ -279,6 +279,30 @@ describe('per-endpoint identity for custom relay models (#651)', () => {
       expect(resolveRequestedIdToMembers(`custom:${SHARED_MODEL}#nope.example.com`, groups)).toBeNull();
     });
 
+    it('keeps distinct qualified ids for endpoints differing by scheme or punctuation (#323)', async () => {
+      const HTTP = 'http://127.0.0.1:18095/v1';
+      const HTTPS = 'https://127.0.0.1:18095/v1';
+      const SINGLE = 'https://127.0.0.1:18096/a-b/v1';
+      const DOUBLE = 'https://127.0.0.1:18096/a--b/v1';
+      for (const [baseUrl, apiKey] of [[HTTP, 'key-http'], [HTTPS, 'key-https'], [SINGLE, 'key-single'], [DOUBLE, 'key-double']] as const) {
+        await post(app, '/api/keys/custom', { baseUrl, model: 'scheme-model', apiKey, label: baseUrl });
+      }
+      const rows = rowsFor('scheme-model');
+      expect(rows).toHaveLength(4);
+      const ids = new Set(rows.map(r => qualifiedModelMemberId('custom', 'scheme-model', r.endpoint_scope)));
+      expect(ids.size).toBe(4);
+
+      const groups = getModelGroups();
+      for (const scope of [HTTP, HTTPS, SINGLE, DOUBLE]) {
+        const row = rowOn(scope, 'scheme-model');
+        expect(resolveRequestedIdToMembers(`custom:scheme-model#${endpointHandle(scope)}`, groups)).toEqual([row.id]);
+        expect(resolveRequestedIdToMembers(`custom:scheme-model#${scope}`, groups)).toEqual([row.id]);
+      }
+      expect(resolveRequestedIdToMembers(`custom:scheme-model#${HTTP}`, groups)).toEqual([rowOn(HTTP, 'scheme-model').id]);
+      expect(resolveRequestedIdToMembers(`custom:scheme-model#${HTTP}`, groups))
+        .not.toEqual([rowOn(HTTPS, 'scheme-model').id]);
+    });
+
     it('keeps a bare model id reaching BOTH relays after one is renamed', async () => {
       // Display name is presentation, not identity. Renaming relay A's copy
       // moves it into a different display-name group — that must not make it
