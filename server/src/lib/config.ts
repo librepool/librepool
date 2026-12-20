@@ -35,6 +35,22 @@ function parseRequestBodyLimitBytes(): number {
   return Math.floor(n) * 1024 * 1024;
 }
 
+/** Validate a listen port env var (#235): an integer 1..65535, or fallback
+ *  when unset. Throws an operator-facing message naming the env var instead
+ *  of letting listen() die with ERR_SOCKET_BAD_PORT. */
+export function parseListenPort(
+  raw: string | number | undefined,
+  fallback: number,
+  label = 'PORT',
+): number {
+  if (raw === undefined) return fallback;
+  const n = typeof raw === 'number' ? raw : Number(raw);
+  if (!Number.isInteger(n) || n < 1 || n > 65535) {
+    throw new Error(`${label}=${raw} is not a valid port (expected an integer between 1 and 65535)`);
+  }
+  return n;
+}
+
 export interface Config {
   port: number | string;
   host: string;
