@@ -11,13 +11,18 @@ function parseUnionPlatforms(): string[] {
   const values: string[] = [];
   let terminated = false;
   for (const line of lines.slice(start + 1)) {
-    if (line.startsWith(';')) {
-      terminated = true;
+    if (line.startsWith(';') || line.startsWith('export ')) {
+      terminated = line.startsWith(';');
       break;
     }
-    if (line.startsWith('export ')) break;
-    const match = /^\s*\|\s*'([^']+)';?\s*$/.exec(line);
-    if (match) values.push(match[1]!);
+    const match = /^\s*\|\s*'([^']+)'(;?)\s*$/.exec(line);
+    if (match) {
+      values.push(match[1]!);
+      if (match[2] === ';') {
+        terminated = true;
+        break;
+      }
+    }
   }
   expect(terminated, 'Platform union must end with a semicolon').toBe(true);
   if (!terminated) throw new Error('Platform union closing semicolon not found');
