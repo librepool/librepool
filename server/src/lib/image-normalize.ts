@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type { ChatMessage } from '@librepool/shared/types.js';
 
@@ -154,6 +155,68 @@ function resolveOptions(overrides?: ImageNormalizeOptions): ResolvedOptions {
 
 const DATA_URL_RE = /^data:([^;,]+)?(;base64)?,(.*)$/s;
 
+// Bounded in-memory LRU of transform outcomes across requests (#311). Agents
+// replay their whole history every turn, so identical screenshots are seen
+// again and again; caching the result (including "keep original" markers)
+// makes steady-state turns decode-free. Keyed by the resolved options that
+// affect output plus the SHA-256 of the input data URL, and capped by both
+// entry count and stored output bytes so long histories cannot grow it
+// without bound. `thresholdBytes` is deliberately absent: a candidate that
+// clears the threshold normalizes identically whatever the threshold was.
+type CachedNormalize = { url: string; before: number; after: number } | null;
+interface NormalizeCacheEntry {
+  result: CachedNormalize;
+  bytes: number;
+}
+const MAX_NORMALIZE_CACHE_ENTRIES = 64;
+const MAX_NORMALIZE_CACHE_BYTES = 16 * 1024 * 1024;
+const normalizeCache = new Map<string, NormalizeCacheEntry>();
+let normalizeCacheBytes = 0;
+
+export function _resetImageNormalizeCacheForTests(): void {
+  normalizeCache.clear();
+  normalizeCacheBytes = 0;
+}
+
+function normalizeCacheKey(opts: ResolvedOptions, inputHash: string): string {
+  return `${opts.maxDimension}|${opts.quality}|${opts.maxInputPixels}|${inputHash}`;
+}
+
+function normalizeCacheGet(key: string): CachedNormalize | undefined {
+  const entry = normalizeCache.get(key);
+  if (!entry) return undefined;
+  // Refresh recency: Map iteration order is insertion order.
+  normalizeCache.delete(key);
+  normalizeCache.set(key, entry);
+  return entry.result;
+}
+
+function normalizeCacheSet(key: string, result: CachedNormalize): void {
+  const bytes = Buffer.byteLength(key) + (result ? Buffer.byteLength(result.url) : 0) + 64;
+  if (bytes > MAX_NORMALIZE_CACHE_BYTES) return;
+  const previous = normalizeCache.get(key);
+  if (previous) {
+    normalizeCacheBytes -= previous.bytes;
+    normalizeCache.delete(key);
+  }
+  normalizeCache.set(key, { result, bytes });
+  normalizeCacheBytes += bytes;
+  while (
+    normalizeCache.size > MAX_NORMALIZE_CACHE_ENTRIES
+    || normalizeCacheBytes > MAX_NORMALIZE_CACHE_BYTES
+  ) {
+    const oldest = normalizeCache.keys().next().value as string | undefined;
+    if (oldest === undefined) break;
+    const evicted = normalizeCache.get(oldest)!;
+    normalizeCache.delete(oldest);
+    normalizeCacheBytes -= evicted.bytes;
+  }
+}
+
+function hashDataUrl(url: string): string {
+  return createHash('sha256').update(url).digest('hex');
+}
+
 interface ImageSlot {
   /** Rewrite the block in place with the new data URL. */
   set(url: string): void;
@@ -305,12 +368,12 @@ export async function normalizeMessageImages(
   const summary: ImageNormalizeSummary = { messages, normalized: 0, bytesBefore: 0, bytesAfter: 0 };
   if (!opts.enabled) return summary;
 
-  const work: { slot: ImageSlot; candidate: Candidate }[] = [];
+  const work: { slot: ImageSlot; candidate: Candidate; key: string }[] = [];
   for (const message of messages) {
     for (const slot of imageSlots(message)) {
       if (!slot.url.startsWith('data:')) continue;
       const candidate = candidateOf(slot.url, opts);
-      if (candidate) work.push({ slot, candidate });
+      if (candidate) work.push({ slot, candidate, key: normalizeCacheKey(opts, hashDataUrl(slot.url)) });
     }
   }
   // Text-only and small-image requests never load the native module (#1469).
@@ -321,8 +384,23 @@ export async function normalizeMessageImages(
   const sharp = await loadSharp();
   if (!sharp) return summary;
 
-  for (const { slot, candidate } of work) {
-    const result = await normalizeDataUrl(sharp, candidate, opts);
+  // Within a call, identical input data URLs share one decode/encode; across
+  // calls the bounded LRU does the same for replayed conversation history.
+  const withinCall = new Map<string, CachedNormalize>();
+  for (const { slot, candidate, key } of work) {
+    let result: CachedNormalize;
+    if (withinCall.has(key)) {
+      result = withinCall.get(key)!;
+    } else {
+      const cached = normalizeCacheGet(key);
+      if (cached !== undefined) {
+        result = cached;
+      } else {
+        result = await normalizeDataUrl(sharp, candidate, opts);
+        normalizeCacheSet(key, result);
+      }
+      withinCall.set(key, result);
+    }
     if (!result) continue;
     slot.set(result.url);
     summary.normalized += 1;
