@@ -14,7 +14,7 @@ vi.mock('sharp', async (importOriginal) => {
   return { default: (...args: unknown[]) => { calls.push(args[1]); return real(...args); } };
 });
 
-const { normalizeMessageImages } = await import('../../lib/image-normalize.js');
+const { normalizeMessageImages, _resetImageNormalizeCacheForTests } = await import('../../lib/image-normalize.js');
 
 function crc32(bytes: Buffer): number {
   let crc = ~0;
@@ -67,5 +67,54 @@ describe('inbound image normalization pixel limit', () => {
     // ...and with that limit sharp refuses this image from its header.
     const real = (await vi.importActual<typeof import('sharp')>('sharp')).default;
     await expect(real(png, { limitInputPixels: 64 * 1024 * 1024 }).stats()).rejects.toThrow(/pixel limit/i);
+  });
+});
+
+describe('image normalization env caps (#191)', () => {
+  it('ignores a huge IMAGE_NORMALIZE_MAX_PIXELS and keeps the default pixel limit', async () => {
+    const prev = process.env.IMAGE_NORMALIZE_MAX_PIXELS;
+    process.env.IMAGE_NORMALIZE_MAX_PIXELS = '100000000000';
+    _resetImageNormalizeCacheForTests();
+    calls.length = 0;
+    try {
+      const png = hugeBlankPng(9000, 9000);
+      const url = `data:image/png;base64,${png.toString('base64')}`;
+      const messages: ChatMessage[] = [{ role: 'user', content: [{ type: 'image_url', image_url: { url } }] } as any];
+
+      const summary = await normalizeMessageImages(messages, { thresholdBytes: 0 });
+
+      expect(summary.normalized).toBe(0);
+      expect(calls.length).toBeGreaterThan(0);
+      for (const options of calls) expect(options).toMatchObject({ limitInputPixels: 64 * 1024 * 1024 });
+    } finally {
+      if (prev === undefined) delete process.env.IMAGE_NORMALIZE_MAX_PIXELS;
+      else process.env.IMAGE_NORMALIZE_MAX_PIXELS = prev;
+    }
+  });
+
+  it('ignores a huge IMAGE_NORMALIZE_MAX_DIMENSION and keeps the default 2048 edge', async () => {
+    const prev = process.env.IMAGE_NORMALIZE_MAX_DIMENSION;
+    process.env.IMAGE_NORMALIZE_MAX_DIMENSION = '1000000000';
+    _resetImageNormalizeCacheForTests();
+    calls.length = 0;
+    try {
+      const real = (await vi.importActual<typeof import('sharp')>('sharp')).default;
+      const raw = Buffer.alloc(3000 * 100 * 3);
+      for (let i = 0; i < raw.length; i++) raw[i] = Math.floor(Math.random() * 256);
+      const png = await real(raw, { raw: { width: 3000, height: 100, channels: 3 } }).png().toBuffer();
+      const url = `data:image/png;base64,${png.toString('base64')}`;
+      const messages: ChatMessage[] = [{ role: 'user', content: [{ type: 'image_url', image_url: { url } }] } as any];
+
+      const summary = await normalizeMessageImages(messages, { thresholdBytes: 0 });
+
+      expect(summary.normalized).toBe(1);
+      const outUrl = (messages[0].content as any[])[0].image_url.url as string;
+      const outBuf = Buffer.from(outUrl.split(',')[1]!, 'base64');
+      const meta = await real(outBuf).metadata();
+      expect(meta.width).toBe(2048);
+    } finally {
+      if (prev === undefined) delete process.env.IMAGE_NORMALIZE_MAX_DIMENSION;
+      else process.env.IMAGE_NORMALIZE_MAX_DIMENSION = prev;
+    }
   });
 });

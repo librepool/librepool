@@ -51,25 +51,40 @@ export interface DegradationStatus extends HealthSnapshot {
 // (the router does the same for skip/fallback decisions).
 const HEALTHY_STATUSES = new Set(['healthy', 'unknown']);
 
-function positiveEnv(raw: string | undefined, fallback: number): number {
+function positiveEnv(raw: string | undefined, fallback: number, max?: number): number {
   if (raw !== undefined && raw.trim() !== '') {
     const n = Number(raw);
-    if (Number.isFinite(n) && n > 0) return n;
+    if (Number.isFinite(n) && n > 0 && (max === undefined || n <= max)) return n;
+  }
+  return fallback;
+}
+
+// Sane ceilings so a typo cannot silently disable degraded mode: ratio must
+// be a real fraction in [1%, 100%], min-providers cannot exceed the provider
+// catalog by an order of magnitude, and graces are capped at 24 hours.
+const MIN_DEGRADED_HEALTHY_RATIO = 0.01;
+const MAX_DEGRADED_MIN_PROVIDERS = 1000;
+const MAX_DEGRADED_GRACE_MS = 24 * 60 * 60 * 1000;
+
+function ratioEnv(raw: string | undefined, fallback: number): number {
+  if (raw !== undefined && raw.trim() !== '') {
+    const n = Number(raw);
+    if (Number.isFinite(n) && n >= MIN_DEGRADED_HEALTHY_RATIO && n <= 1) return n;
   }
   return fallback;
 }
 
 // Fraction of providers that must remain healthy to stay out of degraded mode.
-const DEGRADED_HEALTHY_RATIO = positiveEnv(process.env.DEGRADED_HEALTHY_RATIO, 0.5);
+const DEGRADED_HEALTHY_RATIO = ratioEnv(process.env.DEGRADED_HEALTHY_RATIO, 0.5);
 // Only meaningful when there are at least this many enabled providers — a
 // single-provider deployment shouldn't flap degraded mode every outage.
-const DEGRADED_MIN_PROVIDERS = positiveEnv(process.env.DEGRADED_MIN_PROVIDERS, 3);
+const DEGRADED_MIN_PROVIDERS = positiveEnv(process.env.DEGRADED_MIN_PROVIDERS, 3, MAX_DEGRADED_MIN_PROVIDERS);
 // How long the ratio must stay below the threshold before entering degraded
 // mode, so a transient bad pass doesn't flip the gateway.
-const DEGRADED_ENTRY_GRACE_MS = positiveEnv(process.env.DEGRADED_ENTRY_GRACE_MS, 60_000);
+const DEGRADED_ENTRY_GRACE_MS = positiveEnv(process.env.DEGRADED_ENTRY_GRACE_MS, 60_000, MAX_DEGRADED_GRACE_MS);
 // How long the ratio must stay at/above the threshold before exiting degraded
 // mode. Longer than the entry grace: exiting prematurely re-enters quickly.
-const DEGRADED_EXIT_GRACE_MS = positiveEnv(process.env.DEGRADED_EXIT_GRACE_MS, 120_000);
+const DEGRADED_EXIT_GRACE_MS = positiveEnv(process.env.DEGRADED_EXIT_GRACE_MS, 120_000, MAX_DEGRADED_GRACE_MS);
 
 interface State {
   state: DegradationState;

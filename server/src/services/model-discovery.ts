@@ -23,10 +23,14 @@ import { truncateUnits } from '../lib/truncate.js';
  *  configurable via CUSTOM_MODEL_CATALOG_MAX_MB. */
 export const DEFAULT_MAX_CATALOG_BYTES = 10 * 1024 * 1024;
 export const MAX_CATALOG_BYTES = DEFAULT_MAX_CATALOG_BYTES;
+// Generous but finite ceiling for CUSTOM_MODEL_CATALOG_MAX_MB (100x default):
+// an operator typo with extra zeros falls back to the default cap instead of
+// silently disabling the bounded reader.
+export const MAX_CATALOG_MB = 1024;
 
 export function getMaxCatalogBytes(): number {
   const envVal = Number(process.env.CUSTOM_MODEL_CATALOG_MAX_MB);
-  if (Number.isFinite(envVal) && envVal > 0) {
+  if (Number.isFinite(envVal) && envVal > 0 && envVal <= MAX_CATALOG_MB) {
     return Math.round(envVal * 1024 * 1024);
   }
   return DEFAULT_MAX_CATALOG_BYTES;
