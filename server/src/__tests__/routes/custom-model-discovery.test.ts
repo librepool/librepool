@@ -376,6 +376,48 @@ describe('median seeding for custom models (#488)', () => {
     expect(isOnCooldown('custom', 'relay-a', keyId)).toBe(false);
   });
 
+  // #620: a successful probe is a real upstream completion — it must feed
+  // the rate-limit windows and the durable analytics aggregates, not just
+  // leave a raw requests row.
+  it('probe counts toward rate-limit usage, hourly and lifetime aggregates (#620)', async () => {
+    await post(app, '/api/keys/custom', { baseUrl: ENDPOINT, model: 'relay-a', apiKey: 'relay-secret' });
+    const keyId = customKeyIds()[0]!;
+    const db = getDb();
+    const totals = () => db.prepare(
+      "SELECT COALESCE(SUM(total_requests),0) AS n, COALESCE(SUM(input_tokens),0) AS inp, COALESCE(SUM(output_tokens),0) AS outp FROM request_hourly",
+    ).get() as { n: number; inp: number; outp: number };
+    const setting = (k: string) => Number((db.prepare('SELECT value FROM settings WHERE key = ?').get(k) as { value: string } | undefined)?.value ?? 0);
+    const before = { hourly: totals(), total: setting('total_requests'), inp: setting('total_input_tokens'), outp: setting('total_output_tokens') };
+
+    globalThis.fetch = vi.fn(async () => jsonResponse({
+      id: 'chatcmpl-probe', object: 'chat.completion', created: 0, model: 'relay-a',
+      choices: [{ index: 0, message: { role: 'assistant', content: 'pong' }, finish_reason: 'stop' }],
+      usage: { prompt_tokens: 3, completion_tokens: 1, total_tokens: 4 },
+    })) as any;
+    const { status } = await post(app, '/api/keys/custom/probe', { keyId });
+    expect(status).toBe(200);
+
+    const usage = db.prepare(
+      'SELECT kind, tokens FROM rate_limit_usage WHERE platform = ? AND model_id = ? AND key_id = ? ORDER BY kind',
+    ).all('custom', 'relay-a', keyId) as Array<{ kind: string; tokens: number }>;
+    expect(usage).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: 'request' }),
+      expect.objectContaining({ kind: 'tokens', tokens: 4 }),
+    ]));
+    const after = totals();
+    expect(after.n - before.hourly.n).toBe(1);
+    expect(after.inp - before.hourly.inp).toBe(3);
+    expect(after.outp - before.hourly.outp).toBe(1);
+    expect(setting('total_requests') - before.total).toBe(1);
+    expect(setting('total_input_tokens') - before.inp).toBe(3);
+    expect(setting('total_output_tokens') - before.outp).toBe(1);
+    const logged = db.prepare(
+      "SELECT key_id, caller FROM requests WHERE platform = 'custom' AND model_id = 'relay-a' ORDER BY id DESC LIMIT 1",
+    ).get() as { key_id: number; caller: string | null };
+    expect(logged.key_id).toBe(keyId);
+    expect(logged.caller).toBeTruthy();
+  });
+
   it('probe marks the key healthy after success and leaves status untouched on failure (#565)', async () => {
     await post(app, '/api/keys/custom', { baseUrl: ENDPOINT, model: 'relay-a', apiKey: 'relay-secret' });
     const keyId = customKeyIds()[0]!;
