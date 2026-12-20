@@ -212,6 +212,47 @@ describe('readSseFrames data: prefix (issue #1087)', () => {
     expect(chunks.some(c => c.choices?.[0]?.finish_reason === 'stop')).toBe(true);
   });
 
+  it('streams consecutive data: frames before EOF (#706)', async () => {
+    const encoder = new TextEncoder();
+    let controller!: ReadableStreamDefaultController<Uint8Array>;
+    const body = new ReadableStream<Uint8Array>({
+      start(c) { controller = c; },
+    });
+    const provider = makeProvider();
+    vi.spyOn(global, 'fetch').mockResolvedValue(new Response(body, {
+      status: 200,
+      headers: { 'content-type': 'text/event-stream' },
+    }));
+
+    const gen = provider.streamChatCompletion('k', MESSAGES, 'm');
+    const first = Promise.race([
+      gen.next(),
+      new Promise<null>(resolve => setTimeout(() => resolve(null), 250)),
+    ]);
+    controller.enqueue(encoder.encode(`data: ${CONTENT_CHUNK}\ndata: ${FINISH_CHUNK}\n`));
+    const early = await first;
+    if (early === null) {
+      controller.close();
+    }
+    expect(early).not.toBeNull();
+    expect((early as IteratorResult<ChatCompletionChunk>).value?.choices?.[0]?.delta?.content).toBe('hello');
+
+    controller.enqueue(encoder.encode('data: [DONE]\n'));
+    controller.close();
+    const rest: ChatCompletionChunk[] = [];
+    for await (const chunk of gen) rest.push(chunk);
+    expect(rest.some(c => c.choices?.[0]?.finish_reason === 'stop')).toBe(true);
+  });
+
+  it('rejects an event whose data lines exceed the per-event cap (#706)', async () => {
+    const big = 'a'.repeat(700_000);
+    const body = `data: ${big}\ndata: ${big}\ndata: ${big}\ndata: ${big}\n`;
+    const provider = makeProvider();
+    vi.spyOn(global, 'fetch').mockResolvedValue(sseResponse(body));
+
+    await expect(collect(provider.streamChatCompletion('k', MESSAGES, 'm'))).rejects.toThrow(/Oversized SSE event/);
+  });
+
   it('throws when the stream ends without [DONE] or finish_reason', async () => {
     const body = `data: ${CONTENT_CHUNK}\n\n`;
     const provider = makeProvider();

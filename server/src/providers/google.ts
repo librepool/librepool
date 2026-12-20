@@ -820,6 +820,7 @@ export class GoogleProvider extends BaseProvider {
     // blank line or EOF), falling back to direct concatenation for upstreams
     // that hard-wrap a JSON payload mid-token.
     let dataLines: string[] = [];
+    let dataLineChars = 0;
     const eventCandidates = (lines: string[]): string[] => [
       lines.join('\n'),
       ...(lines.length > 1 ? [lines.join('')] : []),
@@ -840,6 +841,7 @@ export class GoogleProvider extends BaseProvider {
       if (dataLines.length === 0) return [];
       const lines = dataLines;
       dataLines = [];
+      dataLineChars = 0;
       return [lines];
     };
     // Dispatch only on a blank line or EOF: flushing when the next data: line
@@ -852,7 +854,20 @@ export class GoogleProvider extends BaseProvider {
       if (!trimmed || trimmed.startsWith(':')) return [];
       if (trimmed.startsWith('data:')) {
         const data = trimmed.slice(5).replace(/^ /, '');
+        // Consecutive complete Gemini frames without a blank-line separator
+        // stream as they arrive: on a second complete payload, dispatch the
+        // first as its own frame. Incomplete next lines stay batched so a
+        // malformed multi-line event still emits no prefix.
+        if (dataLines.length === 1 && isCompletePayload(dataLines[0]!) && isCompletePayload(data)) {
+          const flushed = takeEvent();
+          dataLines.push(data);
+          dataLineChars = data.length;
+          if (dataLineChars > MAX_SSE_LINE_CHARS) throw new Error('Oversized Google stream event');
+          return flushed;
+        }
         dataLines.push(data);
+        dataLineChars += data.length;
+        if (dataLineChars > MAX_SSE_LINE_CHARS) throw new Error('Oversized Google stream event');
       }
       return [];
     };

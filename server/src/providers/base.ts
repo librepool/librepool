@@ -31,6 +31,7 @@ export interface ProviderHttpError extends Error {
  *  forever, since the value feeds the cooldown expiry directly. A day is longer
  *  than any real free-tier reset window, so clamping cannot mask a genuine hint. */
 const MAX_RETRY_AFTER_MS = 24 * 60 * 60 * 1000;
+const MAX_SSE_EVENT_CHARS = 2_000_000;
 
 /** Parse an HTTP `Retry-After` header (delta-seconds or an HTTP-date) into a
  *  millisecond delay, clamped to MAX_RETRY_AFTER_MS. Returns undefined when
@@ -598,6 +599,7 @@ export abstract class BaseProvider {
     // malformed event is skipped, exactly like a single malformed data: line
     // was before.
     let dataLines: string[] = [];
+    let dataLineChars = 0;
     const parseData = (data: string, commit = true): ChatCompletionChunk | 'done' | null => {
       if (data === '[DONE]') return 'done';
       try {
@@ -613,10 +615,12 @@ export abstract class BaseProvider {
       if (lines.length > 1) candidates.push(lines.join(''));
       return candidates;
     };
+    const isCompleteData = (data: string): boolean => parseData(data, false) !== null;
     const flushEvent = (): Array<ChatCompletionChunk | 'done'> => {
       if (dataLines.length === 0) return [];
       const lines = dataLines;
       dataLines = [];
+      dataLineChars = 0;
       for (const data of eventCandidates(lines)) {
         const parsed = parseData(data);
         if (parsed !== null) return [parsed];
@@ -646,7 +650,20 @@ export abstract class BaseProvider {
       if (!trimmed || trimmed.startsWith(':')) return [];
       if (trimmed.startsWith('data:')) {
         const data = trimmed.slice(5).replace(/^ /, '');
+        // Upstreams that send consecutive complete data: frames with no blank
+        // line separator still stream: once a second complete payload arrives,
+        // the first is safely its own frame. Keep the batch when the next line
+        // is incomplete so malformed multi-line events still emit no prefix.
+        if (dataLines.length === 1 && isCompleteData(dataLines[0]!) && isCompleteData(data)) {
+          const flushed = flushEvent();
+          dataLines.push(data);
+          dataLineChars = data.length;
+          if (dataLineChars > MAX_SSE_EVENT_CHARS) throw new Error('Oversized SSE event');
+          return flushed;
+        }
         dataLines.push(data);
+        dataLineChars += data.length;
+        if (dataLineChars > MAX_SSE_EVENT_CHARS) throw new Error('Oversized SSE event');
         return [];
       }
       return [];
