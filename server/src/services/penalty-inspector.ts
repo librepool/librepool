@@ -168,7 +168,8 @@ export function getPenaltyInspector(): PenaltyInspectorSnapshot {
       LEFT JOIN api_keys ak ON ak.id = c.key_id
       LEFT JOIN models m ON m.platform = c.platform AND m.model_id = c.model_id
         AND m.endpoint_scope = CASE
-          WHEN c.platform = 'custom' THEN rtrim(trim(COALESCE(ak.base_url, '')), '/')
+          WHEN c.platform = 'custom' AND c.key_id IS NOT NULL
+            THEN rtrim(trim(COALESCE(ak.base_url, '')), '/')
           ELSE ''
         END
       LEFT JOIN fallback_config fc ON fc.model_db_id = m.id
@@ -221,11 +222,8 @@ export function getPenaltyInspector(): PenaltyInspectorSnapshot {
           OR (
             r.model_db_id IS NULL
             AND m.endpoint_scope = CASE
-              WHEN r.platform = 'custom' THEN
-                CASE WHEN r.key_id IS NOT NULL
-                  THEN rtrim(trim(COALESCE(ak.base_url, '')), '/')
-                  ELSE NULL
-                END
+              WHEN r.platform = 'custom' AND r.key_id IS NOT NULL
+                THEN rtrim(trim(COALESCE(ak.base_url, '')), '/')
               ELSE ''
             END
           )

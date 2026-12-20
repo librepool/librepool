@@ -73,4 +73,28 @@ describe('penalty inspector custom endpoint attribution (#263)', () => {
     expect(a.reasons).toContain('recent_errors');
     expect(b).toBeUndefined();
   });
+
+  it('falls back to the unscoped custom row when key_id is NULL (#263 review)', async () => {
+    const db = getDb();
+    const addModel = db.prepare(`
+      INSERT INTO models (platform, model_id, display_name, intelligence_rank, speed_rank, endpoint_scope)
+      VALUES ('custom', ?, ?, 1, 1, ?)
+    `);
+    const legacy = Number(addModel.run('legacy-model', 'Unscoped legacy', '').lastInsertRowid);
+    const scoped = Number(addModel.run('legacy-model', 'Scoped sibling', 'https://relay-a.example.com/v1').lastInsertRowid);
+
+    db.prepare(`
+      INSERT INTO requests (platform, model_id, key_id, status, latency_ms, error, model_db_id)
+      VALUES ('custom', 'legacy-model', NULL, 'error', 333, 'legacy keyless failure', NULL)
+    `).run();
+
+    const { status, body } = await request(app, 'GET', '/api/fallback/penalty-inspector');
+    expect(status).toBe(200);
+    const unscoped = body.rows.find((r: any) => r.modelDbId === legacy);
+    const sibling = body.rows.find((r: any) => r.modelDbId === scoped);
+    expect(unscoped).toBeDefined();
+    expect(unscoped.recentErrorCount).toBe(1);
+    expect(unscoped.reasons).toContain('recent_errors');
+    expect(sibling).toBeUndefined();
+  });
 });
