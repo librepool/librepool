@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { parseRouteId } from '../lib/route-params.js';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { getDb } from '../db/index.js';
@@ -191,8 +192,8 @@ mediaRouter.post('/custom', (req: Request, res: Response) => {
 const updateSchema = z.object({ enabled: z.boolean() });
 
 mediaRouter.put('/:id', (req: Request, res: Response) => {
-  const id = Number(req.params.id);
-  if (!Number.isInteger(id)) {
+  const id = parseRouteId(req.params.id);
+  if (id === null) {
     res.status(400).json({ error: { message: 'Invalid id' } });
     return;
   }
@@ -210,8 +211,8 @@ mediaRouter.put('/:id', (req: Request, res: Response) => {
 });
 
 mediaRouter.delete('/custom/:id', (req: Request, res: Response) => {
-  const id = Number(req.params.id);
-  if (!Number.isInteger(id)) {
+  const id = parseRouteId(req.params.id);
+  if (id === null) {
     res.status(400).json({ error: { message: 'Invalid id' } });
     return;
   }

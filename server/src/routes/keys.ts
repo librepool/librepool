@@ -1,4 +1,5 @@
 import { specialistKeyError } from '../providers/cloudinary-nyckel.js';
+import { parseRouteId } from '../lib/route-params.js';
 import { speechFlowCredentials } from '../providers/speechflow.js';
 import { jamaiHeaders } from '../providers/jamai.js';
 import { Router } from 'express';
@@ -624,8 +625,8 @@ keysRouter.get('/', (_req: Request, res: Response) => {
 // for up to 24h from a single bad window; once the operator has fixed the cause
 // there is otherwise no way back short of restarting and waiting it out.
 keysRouter.delete('/:id/cooldowns', (req: Request, res: Response) => {
-  const id = Number(req.params.id);
-  if (!Number.isInteger(id)) {
+  const id = parseRouteId(req.params.id);
+  if (id === null) {
     res.status(400).json({ error: 'Invalid key id' });
     return;
   }
@@ -644,8 +645,8 @@ keysRouter.delete('/:id/cooldowns', (req: Request, res: Response) => {
 // Resume APINex after a manual website check-in without clearing unrelated
 // credit, tier, or rate-limit cooldowns on the same key.
 keysRouter.delete('/:id/cooldowns/checkin', (req: Request, res: Response) => {
-  const id = Number(req.params.id);
-  if (!Number.isInteger(id)) {
+  const id = parseRouteId(req.params.id);
+  if (id === null) {
     res.status(400).json({ error: 'Invalid key id' });
     return;
   }

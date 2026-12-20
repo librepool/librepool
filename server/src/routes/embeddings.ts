@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { parseRouteId } from '../lib/route-params.js';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { QUOTA_LABEL_MAX, sanitizeLabel } from '../lib/label.js';
@@ -292,8 +293,8 @@ embeddingsRouter.put('/', (req: Request, res: Response) => {
 });
 
 embeddingsRouter.delete('/custom/:id', (req: Request, res: Response) => {
-  const id = Number(req.params.id);
-  if (!Number.isInteger(id)) {
+  const id = parseRouteId(req.params.id);
+  if (id === null) {
     res.status(400).json({ error: { message: 'Invalid id' } });
     return;
   }
