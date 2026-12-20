@@ -419,10 +419,10 @@ function convertRequest(input: AnthropicRequest): ConvertedRequest {
     }
 
     if (typeof message.content === 'string') {
-      // Keep an explicit empty assistant string only as the final prefill
-      // turn; drop empty user strings and empty mid-conversation assistant
-      // turns (strict upstreams reject both, and the array form is dropped).
-      if (message.content.length > 0 || (message.role === 'assistant' && messageIndex === input.messages.length - 1)) {
+      // Drop empty user strings. An explicit empty assistant string may be a
+      // client prefill; whether it really is final is decided after the loop,
+      // once we know which input turns actually produced output.
+      if (message.content.length > 0 || message.role === 'assistant') {
         messages.push({ role: message.role, content: message.content });
       }
       continue;
@@ -553,6 +553,15 @@ function convertRequest(input: AnthropicRequest): ConvertedRequest {
       } else if (text.length > 0) {
         messages.push({ role: 'user', content: text });
       }
+    }
+  }
+
+  // An empty assistant string is only a valid prefill when it is the last
+  // message actually dispatched; drop any that ended up mid-conversation
+  // (strict upstreams reject empty assistant turns).
+  for (let i = messages.length - 2; i >= 0; i--) {
+    if (messages[i].role === 'assistant' && messages[i].content === '') {
+      messages.splice(i, 1);
     }
   }
 

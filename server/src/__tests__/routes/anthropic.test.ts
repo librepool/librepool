@@ -587,6 +587,55 @@ describe('Anthropic-compatible /v1/messages', () => {
     ]);
   });
 
+  it('drops an empty assistant string when a trailing system turn is dispatched (#665)', async () => {
+    const captured = mockJson(textCompletion('ok'));
+    const { status } = await request(app, '/v1/messages', {
+      model: 'claude-sonnet-4-5', max_tokens: 32,
+      messages: [
+        { role: 'user', content: 'a' },
+        { role: 'assistant', content: '' },
+        { role: 'system', content: 'note' },
+      ],
+    }, anthropicHeaders());
+    expect(status).toBe(200);
+    expect(captured.body.messages).not.toContainEqual({ role: 'assistant', content: '' });
+  });
+
+  it('keeps an empty assistant string as prefill when trailing turns convert to nothing (#665)', async () => {
+    const captured = mockJson(textCompletion('ok'));
+    const { status } = await request(app, '/v1/messages', {
+      model: 'claude-sonnet-4-5', max_tokens: 32,
+      messages: [
+        { role: 'user', content: 'a' },
+        { role: 'assistant', content: '' },
+        { role: 'user', content: [{ type: 'thinking', thinking: 'hidden' }] },
+      ],
+    }, anthropicHeaders());
+    expect(status).toBe(200);
+    expect(captured.body.messages[captured.body.messages.length - 1]).toEqual({ role: 'assistant', content: '' });
+  });
+
+  it('pairs a tool_result with its assistant tool_calls across an inlined system turn (#665)', async () => {
+    const captured = mockJson(textCompletion('ok'));
+    const { status } = await request(app, '/v1/messages', {
+      model: 'claude-sonnet-4-5', max_tokens: 32,
+      messages: [
+        { role: 'user', content: 'run it' },
+        { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_1', name: 'get_weather', input: {} }] },
+        { role: 'system', content: 'note' },
+        { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: 'sunny' }] },
+      ],
+      tools: [{ name: 'get_weather', input_schema: { type: 'object', properties: {} } }],
+    }, anthropicHeaders());
+    expect(status).toBe(200);
+    const roles = captured.body.messages.map((m: any) => m.role);
+    expect(roles).toContain('tool');
+    const toolIdx = roles.indexOf('tool');
+    const assistantIdx = roles.lastIndexOf('assistant', toolIdx);
+    expect(captured.body.messages[assistantIdx].tool_calls?.[0]?.id).toBe('toolu_1');
+    expect(captured.body.messages[toolIdx]).toMatchObject({ role: 'tool', tool_call_id: 'toolu_1', content: 'sunny' });
+  });
+
   it('keeps images attached to a stray tool_result on the user turn (#665)', async () => {
     const captured = mockJson(textCompletion('ok'));
     const { status } = await request(app, '/v1/messages', {
