@@ -5,7 +5,7 @@
 export type ThemeChoice = 'dark' | 'light' | 'system';
 
 export function resolveBootThemeChoice(envRaw: unknown, configRaw: unknown): ThemeChoice {
-  if (envRaw !== undefined && envRaw !== null && envRaw !== '') {
+  if (envRaw !== undefined && envRaw !== null) {
     if (envRaw === 'dark' || envRaw === 'light' || envRaw === 'system') return envRaw;
     return 'system';
   }
