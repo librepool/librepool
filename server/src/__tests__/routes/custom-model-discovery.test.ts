@@ -398,12 +398,12 @@ describe('median seeding for custom models (#488)', () => {
     expect(status).toBe(200);
 
     const usage = db.prepare(
-      'SELECT kind, tokens FROM rate_limit_usage WHERE platform = ? AND model_id = ? AND key_id = ? ORDER BY kind',
-    ).all('custom', 'relay-a', keyId) as Array<{ kind: string; tokens: number }>;
-    expect(usage).toEqual(expect.arrayContaining([
-      expect.objectContaining({ kind: 'request' }),
-      expect.objectContaining({ kind: 'tokens', tokens: 4 }),
-    ]));
+      'SELECT kind, COUNT(*) AS count, COALESCE(SUM(tokens), 0) AS tokens FROM rate_limit_usage WHERE platform = ? AND model_id = ? AND key_id = ? GROUP BY kind ORDER BY kind',
+    ).all('custom', 'relay-a', keyId) as Array<{ kind: string; count: number; tokens: number }>;
+    expect(usage).toEqual([
+      { kind: 'request', count: 1, tokens: 0 },
+      { kind: 'tokens', count: 1, tokens: 4 },
+    ]);
     const after = totals();
     expect(after.n - before.hourly.n).toBe(1);
     expect(after.inp - before.hourly.inp).toBe(3);
@@ -412,10 +412,11 @@ describe('median seeding for custom models (#488)', () => {
     expect(setting('total_input_tokens') - before.inp).toBe(3);
     expect(setting('total_output_tokens') - before.outp).toBe(1);
     const logged = db.prepare(
-      "SELECT key_id, caller FROM requests WHERE platform = 'custom' AND model_id = 'relay-a' ORDER BY id DESC LIMIT 1",
-    ).get() as { key_id: number; caller: string | null };
+      "SELECT key_id, caller, model_db_id FROM requests WHERE platform = 'custom' AND model_id = 'relay-a' ORDER BY id DESC LIMIT 1",
+    ).get() as { key_id: number; caller: string | null; model_db_id: number | null };
     expect(logged.key_id).toBe(keyId);
     expect(logged.caller).toBeTruthy();
+    expect(logged.model_db_id).not.toBeNull();
   });
 
   it('probe marks the key healthy after success and leaves status untouched on failure (#565)', async () => {
