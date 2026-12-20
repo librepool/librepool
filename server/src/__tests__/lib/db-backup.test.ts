@@ -56,6 +56,43 @@ describe('encrypted SQLite backup', () => {
     restored.close();
   });
 
+  it('captures committed WAL frames when another reader blocks a checkpoint (#310)', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'librepool-db-backup-wal-'));
+    const dbPath = path.join(dir, 'librepool.db');
+    const backupPath = path.join(dir, 'backup.bin');
+    process.env.ENCRYPTION_KEY = 'a'.repeat(64);
+    process.env.LIBREPOOL_DB_BACKUP_PATH = backupPath;
+
+    const db = new Database(dbPath);
+    db.pragma('journal_mode = WAL');
+    db.exec("CREATE TABLE items (name TEXT NOT NULL); INSERT INTO items (name) VALUES ('old')");
+    db.pragma('wal_checkpoint(TRUNCATE)');
+
+    // Hold an older read snapshot so TRUNCATE cannot move the latest commit's
+    // frame into the main database file.
+    const reader = new Database(dbPath);
+    reader.exec('BEGIN');
+    reader.prepare('SELECT * FROM items').all();
+    db.exec("INSERT INTO items (name) VALUES ('latest')");
+    db.pragma('busy_timeout = 50');
+    const checkpoint = db.pragma('wal_checkpoint(TRUNCATE)') as Array<{ busy: number }>;
+    expect(checkpoint[0]?.busy).toBe(1);
+
+    const backup = await backupDbNow(db, dbPath);
+    reader.exec('ROLLBACK');
+    reader.close();
+    db.close();
+
+    expect(backup.ok).toBe(true);
+    fs.rmSync(dbPath);
+    expect((await restoreDbBackupIfNeeded(dbPath)).restored).toBe(true);
+    const restored = new Database(dbPath);
+    const names = (restored.prepare('SELECT name FROM items ORDER BY name').all() as { name: string }[]).map(r => r.name);
+    restored.close();
+    expect(names).toEqual(['latest', 'old']);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
   it('never overwrites a backup that appears after a boot that found none', async () => {
     // The NAS holding the backup is mounted after the server starts: at boot
     // the path is missing, so the server starts on an empty database. When the

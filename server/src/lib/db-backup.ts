@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { gzipSync, gunzipSync } from 'zlib';
 import type { Db } from '../db/types.js';
@@ -329,12 +330,6 @@ export async function backupDbNow(db: Db, dbPath = getDefaultDbPath()): Promise<
   if (dbPath === ':memory:') return { ok: true, target, skipped: 'memory database' };
   if (!fs.existsSync(dbPath)) return { ok: false, target, skipped: 'database file missing' };
 
-  try {
-    db.pragma('wal_checkpoint(TRUNCATE)');
-  } catch {
-    // Best effort: reading the main DB still works for rollback-journal or quiet WAL DBs.
-  }
-
   if (bootedWithoutBackup) {
     const existing = await readTarget(target);
     if (existing && existing.length > 0 && sha256(existing) !== lastUploadedSha256) {
@@ -343,7 +338,36 @@ export async function backupDbNow(db: Db, dbPath = getDefaultDbPath()): Promise<
     }
   }
 
-  const plain = fs.readFileSync(dbPath);
+  // Snapshot through SQLite's online backup API when the driver exposes it:
+  // copying the main file after a best-effort checkpoint loses commits still
+  // in the WAL when a reader keeps the checkpoint busy (#310). Adapters
+  // without backup() keep the checkpoint path but fail loudly on a busy result
+  // instead of silently uploading a stale main file.
+  let plain: Buffer;
+  if (typeof db.backup === 'function') {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'librepool-backup-'));
+    const snapshotPath = path.join(tmpDir, 'snapshot.db');
+    try {
+      await Promise.resolve(db.backup(snapshotPath));
+      restrictToOwner(snapshotPath);
+      plain = fs.readFileSync(snapshotPath);
+    } finally {
+      try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch { /* best effort */ }
+    }
+  } else {
+    let checkpoint: unknown;
+    try {
+      checkpoint = db.pragma('wal_checkpoint(TRUNCATE)');
+    } catch (err) {
+      throw new Error(`could not checkpoint WAL for backup: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    const row = Array.isArray(checkpoint) ? checkpoint[0] : checkpoint;
+    if (row && typeof row === 'object' && 'busy' in row && Number((row as { busy?: unknown }).busy) !== 0) {
+      throw new Error('could not checkpoint WAL for backup: database is busy');
+    }
+    plain = fs.readFileSync(dbPath);
+  }
+
   const payload = encryptBackup(gzipSync(plain));
   await writeTarget(target, payload);
   lastUploadedSha256 = sha256(payload);
