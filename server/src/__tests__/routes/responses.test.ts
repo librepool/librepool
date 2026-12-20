@@ -781,10 +781,10 @@ describe('POST /v1/responses model routing priority (#579)', () => {
   it.each([
     ['unknown', 'no-such-model-anywhere'],
     ['disabled', 'disabled-responses-model'],
-  ])('returns 400 model_not_found for an %s explicit model', async (_flavor, model) => {
+  ])('returns 404 model_not_found for an %s explicit model (#86)', async (_flavor, model) => {
     void disabledId;
     const { status, text } = await post(app, '/v1/responses', { model, input: 'hi' }, key);
-    expect(status).toBe(400);
+    expect(status).toBe(404);
     const body = JSON.parse(text);
     expect(body.error.code).toBe('model_not_found');
     expect(body.error.type).toBe('invalid_request_error');
