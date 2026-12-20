@@ -135,6 +135,40 @@ describe('fusion Idempotency-Key (#669)', () => {
     expect(calls.length).toBeGreaterThan(firstCalls);
   });
 
+  it('conflicts when the raw fusion request changes but resolves to the same effective config (#669 review)', async () => {
+    const addKey = await request('POST', '/api/keys', { platform: 'groq', key: 'gsk_fusion_idem_raw', label: 'fusion-raw' });
+    expect(addKey.status).toBe(201);
+    const model = getDb().prepare("SELECT model_id FROM models WHERE platform = 'groq' AND enabled = 1 ORDER BY id LIMIT 1").get() as { model_id: string };
+    const db = getDb();
+    // Saved default matches the explicit strategy/expose_panel below so the
+    // omitted and explicit raw fusion objects resolve identically.
+    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('fusion_config', ?)").run(JSON.stringify({
+      mode: 'auto', models: [], judge: null, k: 2, strategy: 'synthesize', expose_panel: true,
+    }));
+
+    const calls = mockUpstreams({ 'api.groq.com': 'panel answer' });
+    const headers = { ...authHeaders(), 'Idempotency-Key': 'fusion-idem-raw-1' };
+    const base = {
+      model: 'fusion',
+      stream: false,
+      messages: [{ role: 'user', content: 'raw fusion question' }],
+    };
+    const first = await request('POST', '/v1/chat/completions', {
+      ...base,
+      fusion: { models: [model.model_id], expose_panel: true },
+    }, headers);
+    expect(first.status).toBe(200);
+    const firstCalls = calls.length;
+
+    const conflict = await request('POST', '/v1/chat/completions', {
+      ...base,
+      fusion: { models: [model.model_id], strategy: 'synthesize', expose_panel: true },
+    }, headers);
+    expect(conflict.status).toBe(409);
+    expect(conflict.body.error.message).toBe('idempotency_key_conflict');
+    expect(calls.length).toBe(firstCalls);
+  });
+
   it('deduplicates concurrent identical fusion requests sharing an Idempotency-Key', async () => {
     // Review fix: lookup/store race allowed two concurrent identical fusion
     // requests to both dispatch a full panel+judge run. The second must wait
