@@ -355,6 +355,30 @@ describe('Backups API', () => {
     }
   });
 
+  it('validates a dangling data-directory symlink before creating through it (#262)', async () => {
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'librepool-backups-root-'));
+    const missingRoot = path.join(outside, 'data-link');
+    const victim = path.join(outside, 'victim');
+    fs.symlinkSync(victim, missingRoot);
+    const prevDbPath = process.env.LIBREPOOL_DB_PATH;
+    process.env.LIBREPOOL_DB_PATH = path.join(missingRoot, 'librepool.db');
+    try {
+      const put = await request(app, 'PUT', '/api/backups/schedule', {
+        enabled: false,
+        time: '03:00',
+        intervalDays: 1,
+        backupPath: 'nested',
+      });
+      expect(put.status).toBe(400);
+      expect(fs.existsSync(victim)).toBe(false);
+    } finally {
+      if (prevDbPath === undefined) delete process.env.LIBREPOOL_DB_PATH;
+      else process.env.LIBREPOOL_DB_PATH = prevDbPath;
+      fs.unlinkSync(missingRoot);
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
   it('takes only an integer id on the download route', async () => {
     const bad = await request(app, 'GET', '/api/backups/12abc/download');
     expect(bad.status).toBe(400);

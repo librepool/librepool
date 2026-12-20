@@ -148,33 +148,43 @@ export function resolveBackupDir(db: Db, override?: string): string {
   // Walk the existing prefix of `dir` before creating or chmodding anything:
   // a symlink planted inside the data directory must be rejected while it has
   // had no side effects, rather than after mkdir/chmod already hit its target.
-  const realRootBefore = fsExists(root) ? fs.realpathSync(root) : null;
-  if (realRootBefore) {
-    const rel = path.relative(root, dir);
-    let current = root;
-    for (const part of rel ? rel.split(path.sep) : []) {
-      current = path.join(current, part);
-      let stat: fs.Stats;
+  // Always resolve a real boundary: if the database directory exists, use its
+  // real path (a dangling symlink there is refused); if it does not exist yet,
+  // use its lexical path so the walk still runs and the root can be created.
+  let realRootBefore: string;
+  if (fsExists(root)) {
+    try {
+      realRootBefore = fs.realpathSync(root);
+    } catch {
+      throw httpError(`backupPath resolves outside the database directory (${root})`, 400);
+    }
+  } else {
+    realRootBefore = path.resolve(root);
+  }
+  const rel = path.relative(root, dir);
+  let current = root;
+  for (const part of rel ? rel.split(path.sep) : []) {
+    current = path.join(current, part);
+    let stat: fs.Stats;
+    try {
+      stat = fs.lstatSync(current);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') break;
+      throw err;
+    }
+    let resolved: string;
+    if (stat.isSymbolicLink()) {
       try {
-        stat = fs.lstatSync(current);
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException).code === 'ENOENT') break;
-        throw err;
-      }
-      let resolved: string;
-      if (stat.isSymbolicLink()) {
-        try {
-          resolved = fs.realpathSync(current);
-        } catch {
-          // Dangling symlink: refuse rather than create through it.
-          throw httpError(`backupPath resolves outside the database directory (${realRootBefore})`, 400);
-        }
-      } else {
         resolved = fs.realpathSync(current);
-      }
-      if (!isInside(realRootBefore, resolved)) {
+      } catch {
+        // Dangling symlink: refuse rather than create through it.
         throw httpError(`backupPath resolves outside the database directory (${realRootBefore})`, 400);
       }
+    } else {
+      resolved = fs.realpathSync(current);
+    }
+    if (!isInside(realRootBefore, resolved)) {
+      throw httpError(`backupPath resolves outside the database directory (${realRootBefore})`, 400);
     }
   }
 
