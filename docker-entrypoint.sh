@@ -37,7 +37,9 @@ ensure_owned() {
   IFS=/
   set -- $resolved
   IFS=$old_ifs
-  if [ "$#" -lt 3 ]; then
+  # Refuse fewer than two components (e.g. /srv): a single top-level
+  # directory is far more likely to be a mistaken dirname result than app data.
+  if [ "$#" -lt 2 ]; then
     echo "docker-entrypoint: refusing to chown $resolved; continuing" >&2
     return 0
   fi
