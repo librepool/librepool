@@ -33,6 +33,7 @@ import { discoverEndpointModels, probeEndpointModel, classifyModelId, ModelDisco
 import { probeEmbeddingDimensions, registerCustomEmbeddingModel, repairDefaultEmbeddingFamily } from '../services/embeddings.js';
 import { endpointScopeForBaseUrl, normalizeBaseUrl } from '../lib/endpoint-scope.js';
 import { recordCustomModelTombstone } from '../services/custom-model-tombstone.js';
+import { pruneUnavailableSavedFusionConfig } from '../services/fusion.js';
 import {
   builtinDiscoveryEligibility,
   builtinDiscoveryMode,
@@ -1985,6 +1986,9 @@ keysRouter.delete('/:id', (req: Request, res: Response) => {
     repairDefaultEmbeddingFamily();
   });
   remove();
+  // Model rows are gone: a saved explicit Fusion panel/judge must not keep
+  // naming deleted models (#638). Same prune DELETE /api/models/:id runs.
+  pruneUnavailableSavedFusionConfig();
 
   res.json({ success: true });
 });
