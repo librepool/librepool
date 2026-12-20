@@ -528,12 +528,17 @@ export default function PlaygroundPage() {
   // Titles per conversation id, so a save bound to an older conversation
   // never reads the title of whatever conversation is open when it lands.
   const titlesByIdRef = useRef(new Map<number, string>())
+  // Last title the server confirmed per conversation id (adopt, save success,
+  // rename success). A failed rename rolls back to THIS, never to another
+  // rename's unconfirmed optimistic value (#303).
   // In-flight rename PUTs by conversation id: transcript saves wait for the
   // rename to settle before choosing a title, so an optimistic rename can
   // never be sent to the server while the rename itself is failing (#303).
   const renamePromisesRef = useRef(new Map<number, Promise<void>>())
+  const confirmedTitlesByIdRef = useRef(new Map<number, string>())
   const adoptConversation = (id: number, title: string) => {
     titlesByIdRef.current.set(id, title)
+    confirmedTitlesByIdRef.current.set(id, title)
     conversationIdRef.current = id
     titleRef.current = title
     setConversationId(id)
@@ -614,6 +619,7 @@ export default function PlaygroundPage() {
       // The server now stores this turn's images; later saves send references.
       rememberStoredImages(msgs, saved.messages)
       titlesByIdRef.current.set(id, saved.title)
+      confirmedTitlesByIdRef.current.set(id, saved.title)
       if (conversationIdRef.current === id) titleRef.current = saved.title
       refreshConversations()
     } catch (err) {
@@ -683,7 +689,9 @@ export default function PlaygroundPage() {
   const handleRenameConversation = (id: number, title: string) => {
     // Title only: a rename must not race the transcript of an in-flight answer
     // away, which is exactly what re-sending messages here would risk.
-    const previousTitle = titlesByIdRef.current.get(id)
+    // Roll back to the last server-confirmed title, not whatever an earlier
+    // overlapping rename optimistically wrote into the map.
+    const previousTitle = confirmedTitlesByIdRef.current.get(id)
     titlesByIdRef.current.set(id, title)
     const renamePromise: Promise<void> = updateConversation(id, { title })
       .then(saved => {
@@ -691,6 +699,7 @@ export default function PlaygroundPage() {
         // resurrect this superseded title (#303).
         if (renamePromisesRef.current.get(id) !== renamePromise) return
         titlesByIdRef.current.set(id, saved.title)
+        confirmedTitlesByIdRef.current.set(id, saved.title)
         if (conversationIdRef.current === id) titleRef.current = saved.title
         refreshConversations()
       })
