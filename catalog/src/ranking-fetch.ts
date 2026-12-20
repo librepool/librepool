@@ -1083,7 +1083,12 @@ export async function fetchAa(
     }
     allData.push(...payload.data);
     const pg = isRecord(payload.pagination) ? payload.pagination : undefined;
-    if (!pg?.has_more || page >= (typeof pg.total_pages === 'number' ? pg.total_pages : 1)) break;
+    // #630: only trust a usable numeric total_pages; when it is missing or
+    // not a number, keep paging while has_more is true (the budget cap and
+    // the T46 page cap still bound the loop). The loop below never ends with
+    // has_more still true: every other exit records the result partial.
+    if (!pg?.has_more) break;
+    if (typeof pg.total_pages === 'number' && Number.isFinite(pg.total_pages) && page >= pg.total_pages) break;
   }
   const payload = {
     intelligence_index_version: version,
