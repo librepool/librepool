@@ -244,9 +244,10 @@ export function updatePassword(userId: number, currentPassword: string, newPassw
   return true;
 }
 
-/** The single account's email, or null before first-run setup. */
+/** The single account's email, or null before first-run setup. The lowest-id
+ *  row is "the" account, matching desktopSessionToken's selection (#280). */
 export function accountEmail(): string | null {
-  const row = getDb().prepare('SELECT email FROM users LIMIT 1').get() as { email: string } | undefined;
+  const row = getDb().prepare('SELECT email FROM users ORDER BY id ASC LIMIT 1').get() as { email: string } | undefined;
   return row?.email ?? null;
 }
 
@@ -258,7 +259,9 @@ export function accountEmail(): string | null {
  */
 export function resetUserPassword(newPassword: string): SessionUser | null {
   const db = getDb();
-  const row = db.prepare('SELECT id, email FROM users LIMIT 1').get() as { id: number; email: string } | undefined;
+  // Deterministic target: the install's lowest-id account, matching
+  // desktopSessionToken and accountEmail (#280).
+  const row = db.prepare('SELECT id, email FROM users ORDER BY id ASC LIMIT 1').get() as { id: number; email: string } | undefined;
   if (!row) return null;
   db.prepare('UPDATE users SET password_hash = ?, has_local_password = 1 WHERE id = ?')
     .run(hashPassword(newPassword), row.id);

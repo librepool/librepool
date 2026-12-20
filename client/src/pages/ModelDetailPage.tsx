@@ -16,6 +16,7 @@ import { CopyButton } from '@/components/copy-button'
 import { TableSkeleton } from '@/components/ui/skeleton'
 import { Tooltip } from '@/components/tooltip'
 import { PageHeader } from '@/components/page-header'
+import { QueryError } from '@/components/query-error'
 import { ModelsTabs } from '@/components/models-tabs'
 import { ModelTableHead, RateLimitBadge, RowContent } from '@/components/model-table'
 import {
@@ -74,7 +75,14 @@ export default function ModelDetailPage() {
     queryFn: () => apiFetch('/api/profiles/active'),
   })
   const activeProfileId = active?.activeProfileId ?? null
-  const { data: entries = [], isLoading: entriesLoading } = useQuery<FallbackEntry[]>({
+  const {
+    data: entries = [],
+    isLoading: entriesLoading,
+    isError: entriesFailed,
+    error: entriesError,
+    refetch: refetchEntries,
+    isFetching: entriesFetching,
+  } = useQuery<FallbackEntry[]>({
     queryKey: ['fallback', 'chain', activeProfileId],
     queryFn: () => apiFetch(activeProfileId != null ? `/api/fallback?profile=${activeProfileId}` : '/api/fallback'),
     enabled: !activePending,
@@ -280,7 +288,9 @@ export default function ModelDetailPage() {
           <ChevronLeft className="size-4" />{t('models.backToModels')}
         </Link>
 
-        {isLoading ? (
+        {entriesFailed ? (
+          <QueryError error={entriesError} onRetry={() => refetchEntries()} retrying={entriesFetching} />
+        ) : isLoading ? (
           <TableSkeleton rows={3} />
         ) : members.length === 0 ? (
           <div className="rounded-3xl border border-dashed p-8 text-center">

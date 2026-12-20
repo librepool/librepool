@@ -1,3 +1,4 @@
+import { createHash } from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
@@ -49,11 +50,14 @@ export async function runMigrations(
   const records = getMigrationRecords(options);
 
   if (direction === 'up') {
+    verifyAppliedMigrationChecksums(db, options);
     await runPendingMigrations(db, records, options);
+    backfillMigrationChecksums(db, options);
     return;
   }
 
   if (direction === 'down') {
+    verifyAppliedMigrationChecksums(db, options);
     await runLatestDownMigration(db, records, options);
     return;
   }
@@ -67,13 +71,17 @@ export function runMigrationsSync(
 ): void {
   initializeMigrationTracking(db);
   const records = getDefaultMigrationRecords();
+  const options: MigrationRunnerOptions = {};
 
   if (direction === 'up') {
+    verifyAppliedMigrationChecksums(db, options);
     runPendingMigrationsSync(db, records);
+    backfillMigrationChecksums(db, options);
     return;
   }
 
   if (direction === 'down') {
+    verifyAppliedMigrationChecksums(db, options);
     runLatestDownMigrationSync(db, records);
     return;
   }
@@ -116,7 +124,7 @@ async function runPendingMigrations(
     const migration = await loadMigrationModule(record, options);
     const applyMigration = db.transaction(() => {
       migration.up(db);
-      db.prepare('INSERT INTO migrations (filename) VALUES (?)').run(record.filename);
+      recordAppliedMigration(db, record.filename, options);
     });
 
     applyMigration();
@@ -162,7 +170,7 @@ function runPendingMigrationsSync(
 
     const applyMigration = db.transaction(() => {
       record.module!.up(db);
-      db.prepare('INSERT INTO migrations (filename) VALUES (?)').run(record.filename);
+      recordAppliedMigration(db, record.filename, {});
     });
 
     applyMigration();
@@ -202,6 +210,99 @@ function getAppliedMigrations(db: Db): Map<string, string> {
   `).all() as AppliedMigrationRow[];
 
   return new Map(rows.map(row => [row.filename, row.applied_at]));
+}
+
+function recordAppliedMigration(
+  db: Db,
+  filename: string,
+  options: MigrationRunnerOptions,
+): void {
+  if (hasChecksumColumn(db)) {
+    const checksum = getMigrationFileChecksum(filename, options);
+    db.prepare('INSERT INTO migrations (filename, checksum) VALUES (?, ?)').run(filename, checksum);
+    return;
+  }
+
+  db.prepare('INSERT INTO migrations (filename) VALUES (?)').run(filename);
+}
+
+function verifyAppliedMigrationChecksums(
+  db: Db,
+  options: MigrationRunnerOptions,
+): void {
+  if (!hasChecksumColumn(db)) return;
+
+  const rows = db.prepare(`
+    SELECT filename, checksum
+      FROM migrations
+     WHERE checksum IS NOT NULL
+     ORDER BY filename ASC
+  `).all() as { filename: string; checksum: string }[];
+
+  for (const row of rows) {
+    const checksum = getMigrationFileChecksum(row.filename, options);
+    if (checksum === null) continue;
+    if (checksum !== row.checksum) {
+      throw new Error(`migration ${row.filename} was edited after being applied to this database`);
+    }
+  }
+}
+
+function backfillMigrationChecksums(
+  db: Db,
+  options: MigrationRunnerOptions,
+): void {
+  if (!hasChecksumColumn(db)) return;
+
+  const rows = db.prepare(`
+    SELECT filename
+      FROM migrations
+     WHERE checksum IS NULL
+     ORDER BY filename ASC
+  `).all() as { filename: string }[];
+  if (rows.length === 0) return;
+
+  const update = db.prepare('UPDATE migrations SET checksum = ? WHERE filename = ? AND checksum IS NULL');
+  const backfill = db.transaction(() => {
+    for (const row of rows) {
+      const checksum = getMigrationFileChecksum(row.filename, options);
+      if (checksum !== null) update.run(checksum, row.filename);
+    }
+  });
+  backfill();
+}
+
+function hasChecksumColumn(db: Db): boolean {
+  const columns = db.prepare('PRAGMA table_info(migrations)').all() as { name: string }[];
+  return columns.some(column => column.name === 'checksum');
+}
+
+function getMigrationFileChecksum(
+  filename: string,
+  options: MigrationRunnerOptions,
+): string | null {
+  const migrationPath = resolveMigrationFilePath(filename, options);
+  if (!migrationPath) return null;
+
+  try {
+    return createHash('sha256').update(fs.readFileSync(migrationPath)).digest('hex');
+  } catch {
+    return null;
+  }
+}
+
+function resolveMigrationFilePath(
+  filename: string,
+  options: MigrationRunnerOptions,
+): string | null {
+  // Hash only the exact registered source file. Compiled builds load the
+  // imported module without the .ts source on disk; falling back to a
+  // generated .js sibling would hash build output instead, which differs from
+  // source-run checksums and can change with a rebuild, causing false
+  // "edited after being applied" errors. Unreadable files degrade to
+  // unverified, matching bundled desktop builds.
+  const migrationPath = path.join(getMigrationsDir(options), filename);
+  return fs.existsSync(migrationPath) ? migrationPath : null;
 }
 
 function getMigrationRecords(options: MigrationRunnerOptions): MigrationRecord[] {

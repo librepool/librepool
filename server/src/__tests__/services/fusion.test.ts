@@ -1,7 +1,8 @@
 import { describe, it, expect, beforeAll, beforeEach } from 'vitest';
 import { initDb, getDb } from '../../db/index.js';
 import { encrypt } from '../../lib/crypto.js';
-import { resolveFusionCandidate, setRoutingStrategy } from '../../services/router.js';
+import { resolveFusionCandidate, setRoutingStrategy, type RouteResult } from '../../services/router.js';
+import { runModelCall } from '../../services/fusion.js';
 
 // A fusion unit-test fixture: seed the standard catalog, then add one healthy
 // key per platform so the auto-panel chain has servable members (the seed ships
@@ -108,5 +109,103 @@ describe('fusion vision judge', () => {
       Array.isArray(m.content) && m.content.some((b: any) => b?.type === 'image_url' || b?.type === 'image'),
     );
     expect(hasImage).toBe(true);
+  });
+});
+
+describe('runModelCall usage normalization (#289)', () => {
+  beforeAll(() => {
+    process.env.ENCRYPTION_KEY = '0'.repeat(64);
+    initDb(':memory:');
+  });
+
+  beforeEach(() => {
+    getDb().prepare('DELETE FROM requests').run();
+    getDb().prepare('DELETE FROM rate_limit_usage').run();
+  });
+
+  function fakeRoute(modelId: string, response: any): RouteResult {
+    return {
+      provider: {
+        chatCompletion: async () => response,
+      } as any,
+      modelId,
+      modelDbId: 990001,
+      apiKey: 'test-key',
+      keyId: 770001,
+      platform: 'fakefusion',
+      displayName: 'Fake Fusion Model',
+      rpdLimit: null,
+      tpdLimit: null,
+    } as RouteResult;
+  }
+
+  const MESSAGES = [{ role: 'user' as const, content: 'hi' }];
+
+  it('estimates non-zero usage when the provider omits usage, and persists it', async () => {
+    const modelId = 'fakefusion-no-usage';
+    const route = fakeRoute(modelId, {
+      choices: [{ index: 0, message: { role: 'assistant', content: 'hello world' }, finish_reason: 'stop' }],
+    });
+
+    const outcome = await runModelCall(() => route, MESSAGES, {} as any, 17, 1);
+
+    expect(outcome.ok).toBe(true);
+    expect(outcome.usage).toMatchObject({ prompt_tokens: 17, completion_tokens: 3, total_tokens: 20 });
+    const logged = getDb().prepare(
+      'SELECT input_tokens, output_tokens FROM requests WHERE model_id = ? ORDER BY id DESC LIMIT 1',
+    ).get(modelId) as { input_tokens: number; output_tokens: number };
+    expect(logged).toEqual({ input_tokens: 17, output_tokens: 3 });
+    const usageRows = getDb().prepare(
+      "SELECT kind, tokens FROM rate_limit_usage WHERE platform = 'fakefusion' AND model_id = ? ORDER BY id",
+    ).all(modelId) as Array<{ kind: string; tokens: number }>;
+    expect(usageRows).toEqual([
+      { kind: 'request', tokens: 0 },
+      { kind: 'tokens', tokens: 20 },
+    ]);
+  });
+
+  it('includes reasoning and tool-argument chars in the omitted-usage completion estimate', async () => {
+    const modelId = 'fakefusion-reasoning-tools';
+    const route = fakeRoute(modelId, {
+      choices: [{
+        index: 0,
+        message: {
+          role: 'assistant',
+          content: 'hi',
+          reasoning_content: 'abcd',
+          tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'f', arguments: '{"x":1}' } }],
+        },
+        finish_reason: 'tool_calls',
+      }],
+    });
+
+    const outcome = await runModelCall(() => route, MESSAGES, {} as any, 10, 1);
+
+    // (2 text + 4 reasoning + 7 arguments) / 4 = 3.25 -> 4
+    expect(outcome.usage).toMatchObject({ prompt_tokens: 10, completion_tokens: 4, total_tokens: 14 });
+    const tokens = getDb().prepare(
+      "SELECT tokens FROM rate_limit_usage WHERE platform = 'fakefusion' AND model_id = ? AND kind = 'tokens'",
+    ).get(modelId) as { tokens: number };
+    expect(tokens.tokens).toBe(14);
+  });
+
+  it('derives total_tokens from prompt + completion when a partial usage omits total_tokens', async () => {
+    const modelId = 'fakefusion-partial-usage';
+    const route = fakeRoute(modelId, {
+      choices: [{ index: 0, message: { role: 'assistant', content: 'answer' }, finish_reason: 'stop' }],
+      usage: { prompt_tokens: 100, completion_tokens: 50 },
+    });
+
+    const outcome = await runModelCall(() => route, MESSAGES, {} as any, 17, 1);
+
+    expect(outcome.usage).toMatchObject({ prompt_tokens: 100, completion_tokens: 50, total_tokens: 150 });
+    const logged = getDb().prepare(
+      'SELECT input_tokens, output_tokens FROM requests WHERE model_id = ? ORDER BY id DESC LIMIT 1',
+    ).get(modelId) as { input_tokens: number; output_tokens: number };
+    expect(logged).toEqual({ input_tokens: 100, output_tokens: 50 });
+    const tokens = getDb().prepare(
+      "SELECT tokens FROM rate_limit_usage WHERE platform = 'fakefusion' AND model_id = ? AND kind = 'tokens'",
+    ).get(modelId) as { tokens: number };
+    expect(tokens.tokens).toBe(150);
   });
 });

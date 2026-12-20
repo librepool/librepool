@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import Database from 'better-sqlite3';
 import fs from 'fs';
 import os from 'os';
@@ -18,7 +18,7 @@ const ORIGINAL_ENCRYPTION_KEY = process.env.ENCRYPTION_KEY;
 const openDbs: Database.Database[] = [];
 const tempDirs: string[] = [];
 
-function fileDb(withApiKeys = true): { db: Database.Database; keyFile: string; dir: string } {
+function fileDb(withApiKeys = true, withProfiles = false): { db: Database.Database; keyFile: string; dir: string } {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'librepool-selfcheck-'));
   tempDirs.push(dir);
   const db = new Database(path.join(dir, 'librepool.db'));
@@ -34,8 +34,32 @@ function fileDb(withApiKeys = true): { db: Database.Database; keyFile: string; d
       )
     `);
   }
+  if (withProfiles) {
+    db.exec(`
+      CREATE TABLE client_profiles (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        encrypted_key TEXT NOT NULL,
+        iv TEXT NOT NULL,
+        auth_tag TEXT NOT NULL
+      )
+    `);
+  }
   openDbs.push(db);
   return { db, keyFile: path.join(dir, '.encryption-key'), dir };
+}
+
+function insertProfileSecret(db: Database.Database, value = 'sk-profile'): void {
+  const secret = encrypt(value);
+  db.prepare('INSERT INTO client_profiles (encrypted_key, iv, auth_tag) VALUES (?, ?, ?)')
+    .run(secret.encrypted, secret.iv, secret.authTag);
+}
+
+const KEY_A = '1'.repeat(64);
+const KEY_B = '2'.repeat(64);
+
+function loadEnvKey(db: Database.Database, hex: string): void {
+  process.env.ENCRYPTION_KEY = hex;
+  initEncryptionKey(db);
 }
 
 function insertSecret(db: Database.Database, value = 'sk-test'): void {
@@ -93,6 +117,77 @@ describe('probeStoredSecrets', () => {
     const { db } = fileDb(false);
     initEncryptionKey(db);
 
+    expect(probeStoredSecrets(db)).toBeNull();
+  });
+
+  it('returns true when a good row precedes a bad row (#279)', () => {
+    const { db } = fileDb();
+    loadEnvKey(db, KEY_A);
+    insertSecret(db, 'sk-good');
+    loadEnvKey(db, KEY_B);
+    insertSecret(db, 'sk-bad');
+    loadEnvKey(db, KEY_A);
+
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      expect(probeStoredSecrets(db)).toBe(true);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('1 of 2'));
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('returns true when a bad row precedes a good row (#279)', () => {
+    const { db } = fileDb();
+    loadEnvKey(db, KEY_B);
+    insertSecret(db, 'sk-bad');
+    loadEnvKey(db, KEY_A);
+    insertSecret(db, 'sk-good');
+    loadEnvKey(db, KEY_A);
+
+    expect(probeStoredSecrets(db)).toBe(true);
+  });
+
+  it('returns false when every sampled row fails', () => {
+    const { db } = fileDb();
+    loadEnvKey(db, KEY_B);
+    insertSecret(db);
+    loadEnvKey(db, KEY_A);
+
+    expect(probeStoredSecrets(db)).toBe(false);
+  });
+
+  it('samples client_profiles when api_keys is absent or empty (#279)', () => {
+    const { db } = fileDb(false, true);
+    loadEnvKey(db, KEY_A);
+    insertProfileSecret(db, 'sk-profile');
+    loadEnvKey(db, KEY_B);
+    expect(probeStoredSecrets(db)).toBe(false);
+    loadEnvKey(db, KEY_A);
+    expect(probeStoredSecrets(db)).toBe(true);
+
+    const emptyApiKeys = fileDb(true, true).db;
+    loadEnvKey(emptyApiKeys, KEY_A);
+    insertProfileSecret(emptyApiKeys, 'sk-profile');
+    loadEnvKey(emptyApiKeys, KEY_B);
+    expect(probeStoredSecrets(emptyApiKeys)).toBe(false);
+  });
+
+  it('returns true when a corrupt api_keys row is mixed with a good profile secret', () => {
+    const { db } = fileDb(true, true);
+    loadEnvKey(db, KEY_A);
+    insertSecret(db, 'sk-good');
+    const bad = encrypt('sk-bad');
+    db.prepare('INSERT INTO client_profiles (encrypted_key, iv, auth_tag) VALUES (?, ?, ?)')
+      .run('abcd', bad.iv, bad.authTag);
+
+    expect(probeStoredSecrets(db)).toBe(true);
+  });
+
+  it('returns null when both tables exist but hold no stored secret', () => {
+    const { db } = fileDb(true, true);
+    initEncryptionKey(db);
+    db.prepare("INSERT INTO api_keys (platform, encrypted_key, iv, auth_tag) VALUES ('groq', '', '', '')").run();
     expect(probeStoredSecrets(db)).toBeNull();
   });
 });

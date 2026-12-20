@@ -93,7 +93,16 @@ export function DiscoverModelsDialog({
     mutationFn: () => builtin
       ? apiFetch('/api/keys/discovered-models', {
         method: 'POST',
-        body: JSON.stringify({ keyId: endpoint.keyId, models: [...selected] }),
+        body: JSON.stringify({
+          keyId: endpoint.keyId,
+          models: [...selected].map(id => {
+            const discovered = models.find(m => m.id === id)
+            const entry: Record<string, unknown> = { model: id }
+            if (discovered?.contextWindow !== undefined && discovered.contextWindow > 0) entry.contextWindow = discovered.contextWindow
+            if (discovered?.vision !== undefined) entry.vision = discovered.vision
+            return Object.keys(entry).length > 1 ? entry : id
+          }),
+        }),
       })
       : apiFetch('/api/keys/custom', {
         method: 'POST',
@@ -106,7 +115,11 @@ export function DiscoverModelsDialog({
           // instead of re-classifying by id and dropping them to chat.
           models: [...selected].map(id => {
             const discovered = models.find(m => m.id === id)
-            return discovered?.kind ? { model: id, kind: discovered.kind } : id
+            const entry: Record<string, unknown> = { model: id }
+            if (discovered?.kind) entry.kind = discovered.kind
+            if (discovered?.contextWindow !== undefined && discovered.contextWindow > 0) entry.contextWindow = discovered.contextWindow
+            if (!discovered?.kind && discovered?.vision !== undefined) entry.supportsVision = discovered.vision
+            return Object.keys(entry).length > 1 ? entry : id
           }),
         }),
       }),

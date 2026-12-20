@@ -218,32 +218,53 @@ export function decrypt(encrypted: string, iv: string, authTag: string): string 
  * disaster: every `api_keys` row fails GCM authentication, so the health checks
  * report one platform at a time as broken with "Unsupported state or unable to
  * authenticate data", and the router ends up with no usable key. Nothing in that
- * output says the key file is the problem. Probing one row at boot turns the
- * whole class into a single accurate diagnosis.
+ * output says the key file is the problem. Probing stored secrets at boot turns
+ * the whole class into a single accurate diagnosis.
  *
- * The mismatch is easy to reach: appdata is portable, so copying a database
- * between installs while keeping the older `.encryption-key` (or restoring from
- * a backup that carries its own) produces exactly this state.
+ * Sampling is deterministic and bounded (up to PROBE_SAMPLE_LIMIT rows per
+ * table ordered by id) across both `api_keys` and `client_profiles`: one
+ * corrupt/legacy/imported row must not flip the global diagnosis to mismatch,
+ * and a lucky first row must not mask a store encrypted under another key
+ * (#279). Per-row corruption is already surfaced by key health checks.
  *
- * Returns null when there is nothing to check: no key init yet, no `api_keys`
- * table, or no stored secret.
+ * Returns true when at least one sampled secret decrypts, false only when every
+ * sampled secret fails, and null when no stored secret exists in either table.
  */
+const PROBE_SAMPLE_LIMIT = 25;
+
 export function probeStoredSecrets(db: Db): boolean | null {
-  let row: { encrypted: string; iv: string; auth_tag: string } | undefined;
-  try {
-    row = db.prepare(
-      'SELECT encrypted_key AS encrypted, iv, auth_tag FROM api_keys WHERE length(encrypted_key) > 0 LIMIT 1',
-    ).get() as typeof row;
-  } catch {
-    return null;
+  type SecretRow = { encrypted: string; iv: string; auth_tag: string };
+  const samples: SecretRow[] = [];
+  for (const table of ['api_keys', 'client_profiles']) {
+    try {
+      const rows = db.prepare(
+        `SELECT encrypted_key AS encrypted, iv, auth_tag FROM ${table}
+          WHERE length(encrypted_key) > 0 ORDER BY id LIMIT ?`,
+      ).all(PROBE_SAMPLE_LIMIT) as SecretRow[];
+      samples.push(...rows);
+    } catch {
+      // Older/minimal databases may not have one of the tables yet.
+    }
   }
-  if (!row) return null;
-  try {
-    decrypt(row.encrypted, row.iv, row.auth_tag);
-    return true;
-  } catch {
-    return false;
+  if (samples.length === 0) return null;
+  let decryptable = 0;
+  let failed = 0;
+  for (const row of samples) {
+    try {
+      decrypt(row.encrypted, row.iv, row.auth_tag);
+      decryptable += 1;
+    } catch {
+      failed += 1;
+    }
   }
+  if (decryptable === 0) return false;
+  if (failed > 0) {
+    console.warn(
+      `[crypto] Keystore probe: ${failed} of ${samples.length} sampled stored secrets could not be decrypted ` +
+      'with the loaded encryption key (corrupt, legacy, or from another install).',
+    );
+  }
+  return true;
 }
 
 // A masked key is display-only — it feeds the `maskedKey` field every key,

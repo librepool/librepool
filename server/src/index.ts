@@ -1,12 +1,12 @@
 import './env.js';
 import { createApp } from './app.js';
 import { initDb, getDb } from './db/index.js';
-import { startHealthChecker, checkAllKeys } from './services/health.js';
+import { startHealthChecker, stopHealthChecker, checkAllKeys } from './services/health.js';
 import { restoreProxySettings, flushProxyCache } from './lib/proxy.js';
-import { startWakeDetect } from './lib/wake-detect.js';
-import { startCatalogSync } from './services/catalog-sync.js';
-import { startCooldownProbe } from './services/cooldown-probe.js';
-import { startModelProbe } from './services/model-probe.js';
+import { startWakeDetect, stopWakeDetect } from './lib/wake-detect.js';
+import { startCatalogSync, stopCatalogSync } from './services/catalog-sync.js';
+import { startCooldownProbe, stopCooldownProbe } from './services/cooldown-probe.js';
+import { startModelProbe, stopModelProbe } from './services/model-probe.js';
 import { startCustomModelSync } from './services/custom-model-sync.js';
 import { startBuiltinModelDiscovery } from './services/builtin-model-discovery.js';
 import { installProcessSafetyNet } from './lib/process-safety-net.js';
@@ -85,11 +85,17 @@ async function main() {
   restoreProxySettings();
 
   const app = createApp(config);
+  // Handles returned by schedulers that don't expose a module-level stop().
+  const jobStops: Array<() => void> = [];
+  let shuttingDown = false;
 
   // Express 5 calls this when listening fails too, with the error. The 'error'
   // handler below deals with that, so nothing here may run.
   const onReady = (host: string) => (error?: Error) => {
     if (error) return;
+    // A signal received before the listen callback must not let this callback
+    // arm background timers after shutdown has already stopped them.
+    if (shuttingDown) return;
     const display = host.includes(':') ? `[${host}]` : host;
     console.log(`Server running on http://${display}:${PORT}`);
     console.log(`Proxy endpoint: http://${display}:${PORT}/v1/chat/completions`);
@@ -97,14 +103,15 @@ async function main() {
     startCatalogSync(scheduler);
     startCooldownProbe(scheduler);
     startModelProbe(scheduler);
-    startDbBackupPump(getDb(), scheduler, config.dbPath ?? undefined);
-    startBackupScheduler(scheduler);
-    startCustomModelSync(getDb(), scheduler);
-    startBuiltinModelDiscovery(getDb(), scheduler);
+    const pushStop = (stop: (() => void) | null) => { if (stop) jobStops.push(stop); };
+    pushStop(startDbBackupPump(getDb(), scheduler, config.dbPath ?? undefined));
+    pushStop(startBackupScheduler(scheduler));
+    pushStop(startCustomModelSync(getDb(), scheduler));
+    pushStop(startBuiltinModelDiscovery(getDb(), scheduler));
     // Log and analytics retention also runs on a timer, not only after a
     // logged request, so an idle server still prunes (server_logs, quota
     // observations and the other bounded logs).
-    startRetentionSweep(scheduler);
+    pushStop(startRetentionSweep(scheduler));
 
     // Post-sleep recovery: while the host was suspended (laptop lid, VM
     // pause) timers and keep-alive sockets froze, so the first requests after
@@ -143,7 +150,20 @@ async function main() {
   const server = app.listen(PORT, HOST, onReady(HOST));
   tuneKeepAlive(server);
   const servers = [server];
-  installGracefulShutdown({ servers: () => servers.filter(s => s.listening), closeDb: () => getDb().close?.() });
+  installGracefulShutdown({
+    servers: () => servers.filter(s => s.listening),
+    beforeCloseDb: () => {
+      shuttingDown = true;
+      scheduler.stop();
+      stopHealthChecker();
+      stopCatalogSync();
+      stopCooldownProbe();
+      stopModelProbe();
+      stopWakeDetect();
+      for (const stop of jobStops.splice(0)) stop();
+    },
+    closeDb: () => getDb().close?.(),
+  });
   server.on('error', (err: NodeJS.ErrnoException) => {
     // The default '::' bind fails where IPv6 is disabled (kernel
     // ipv6.disable=1 and the like) — retry IPv4-only rather than dying.
