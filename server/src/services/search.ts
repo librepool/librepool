@@ -857,16 +857,24 @@ const FREE_LAG_MS = 15 * 24 * 60 * 60 * 1000;
 export function listSearchEngines(): SearchEngineView[] {
   const db = getDb();
   const keyRows = db.prepare(`
-    SELECT id, platform, enabled, status FROM api_keys
+    SELECT id, platform, enabled, status, base_url FROM api_keys
      WHERE platform = 'custom' OR platform IN (${[...SEARCH_ENGINE_PLATFORMS].map(() => '?').join(', ')})
-  `).all(...SEARCH_ENGINE_PLATFORMS) as { id: number; platform: string; enabled: number; status: string }[];
+  `).all(...SEARCH_ENGINE_PLATFORMS) as { id: number; platform: string; enabled: number; status: string; base_url: string | null }[];
   const healthy = (k: { enabled: number; status: string }) => k.enabled === 1 && (k.status === 'healthy' || k.status === 'unknown');
+  const keyBaseUrl = new Map(keyRows.map(k => [k.id, (k.base_url ?? '').trim().replace(/\/+$/, '')]));
+  // Custom search relays sharing a model id are distinct endpoints; group usage
+  // by the serving key's normalized base_url so each card shows its own count (#326).
   const monthCounts = new Map(
     (db.prepare(`
-      SELECT platform, engine_id, COUNT(*) AS n FROM search_requests
-       WHERE status = 'ok' AND created_at >= datetime('now', 'start of month')
-       GROUP BY platform, engine_id
-    `).all() as { platform: string; engine_id: string; n: number }[]).map(r => [`${r.platform}:${r.engine_id}`, r.n]),
+      SELECT r.platform, r.engine_id,
+             COALESCE(rtrim(trim(k.base_url), '/'), '') AS endpoint_scope,
+             COUNT(*) AS n
+        FROM search_requests r
+        LEFT JOIN api_keys k ON k.id = r.key_id
+       WHERE r.status = 'ok' AND r.created_at >= datetime('now', 'start of month')
+       GROUP BY r.platform, r.engine_id, endpoint_scope
+    `).all() as { platform: string; engine_id: string; endpoint_scope: string; n: number }[])
+      .map(r => [`${r.platform}:${r.engine_id}\u0000${r.endpoint_scope}`, r.n]),
   );
 
   return orderedEngines().map(row => {
@@ -892,7 +900,7 @@ export function listSearchEngines(): SearchEngineView[] {
       endpointScope: row.platform === 'custom' ? row.endpoint_scope : '',
       keyCount: keys.length,
       healthyKeyCount: keys.filter(healthy).length,
-      searchesThisMonth: monthCounts.get(engineKey(row)) ?? 0,
+      searchesThisMonth: monthCounts.get(`${row.platform}:${row.model_id}\u0000${row.platform === 'custom' ? (row.endpoint_scope || keyBaseUrl.get(row.key_id ?? -1) || '') : ''}`) ?? 0,
     };
   });
 }
@@ -928,8 +936,8 @@ export interface SearchAnalytics {
   today: number;
   successRate: number;
   avgLatencyMs: number;
-  byEngine: Array<{ engineId: string; displayName: string; count: number }>;
-  series: Array<{ date: string; engineId: string; count: number }>;
+  byEngine: Array<{ engineId: string; displayName: string; endpointScope: string; count: number }>;
+  series: Array<{ date: string; engineId: string; endpointScope: string; count: number }>;
 }
 
 function rangeSince(range: SearchAnalyticsRange): string | null {
@@ -958,19 +966,39 @@ export function searchAnalytics(range: SearchAnalyticsRange): SearchAnalytics {
     SELECT COUNT(*) AS n FROM search_requests WHERE status = 'ok' AND created_at >= datetime('now', 'start of day')
   `).get() as { n: number }).n;
 
-  const names = new Map(allEngineRows().map(r => [r.model_id, r.display_name]));
+  const rows = allEngineRows();
+  const names = new Map(rows.map(r => [`${r.platform}:${r.model_id}\u0000${r.platform === 'custom' ? r.endpoint_scope : ''}`, r.display_name]));
+  const fallbackName = new Map(rows.map(r => [r.model_id, r.display_name]));
   const byEngine = (db.prepare(`
-    SELECT engine_id, COUNT(*) AS n FROM search_requests
-     ${where ? `${where} AND` : 'WHERE'} status = 'ok'
-     GROUP BY engine_id ORDER BY n DESC, engine_id
-  `).all(...args) as { engine_id: string; n: number }[])
-    .map(r => ({ engineId: r.engine_id, displayName: names.get(r.engine_id) ?? r.engine_id, count: r.n }));
+    SELECT r.platform, r.engine_id,
+           CASE WHEN r.platform = 'custom'
+             THEN COALESCE(rtrim(trim(k.base_url), '/'), '')
+             ELSE '' END AS endpoint_scope,
+           COUNT(*) AS n
+      FROM search_requests r
+      LEFT JOIN api_keys k ON k.id = r.key_id
+     ${where ? `${where.replace('WHERE', 'WHERE r.')} AND` : 'WHERE'} r.status = 'ok'
+     GROUP BY r.platform, r.engine_id, endpoint_scope
+     ORDER BY n DESC, r.engine_id, endpoint_scope
+  `).all(...args) as { platform: string; engine_id: string; endpoint_scope: string; n: number }[])
+    .map(r => ({
+      engineId: r.engine_id,
+      displayName: names.get(`${r.platform}:${r.engine_id}\u0000${r.endpoint_scope}`) ?? fallbackName.get(r.engine_id) ?? r.engine_id,
+      endpointScope: r.endpoint_scope,
+      count: r.n,
+    }));
   const series = (db.prepare(`
-    SELECT date(created_at) AS day, engine_id, COUNT(*) AS n FROM search_requests
-     ${where ? `${where} AND` : 'WHERE'} status = 'ok'
-     GROUP BY day, engine_id ORDER BY day, engine_id
-  `).all(...args) as { day: string; engine_id: string; n: number }[])
-    .map(r => ({ date: r.day, engineId: r.engine_id, count: r.n }));
+    SELECT date(r.created_at) AS day, r.platform, r.engine_id,
+           CASE WHEN r.platform = 'custom'
+             THEN COALESCE(rtrim(trim(k.base_url), '/'), '')
+             ELSE '' END AS endpoint_scope,
+           COUNT(*) AS n
+      FROM search_requests r
+      LEFT JOIN api_keys k ON k.id = r.key_id
+     ${where ? `${where.replace('WHERE', 'WHERE r.')} AND` : 'WHERE'} r.status = 'ok'
+     GROUP BY day, r.platform, r.engine_id, endpoint_scope ORDER BY day, r.engine_id, endpoint_scope
+  `).all(...args) as { day: string; platform: string; engine_id: string; endpoint_scope: string; n: number }[])
+    .map(r => ({ date: r.day, engineId: r.engine_id, endpointScope: r.endpoint_scope, count: r.n }));
 
   return {
     total: totals.ok,
