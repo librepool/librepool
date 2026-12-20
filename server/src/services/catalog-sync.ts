@@ -21,6 +21,7 @@ import {
 import { ensureAllModelsInProfiles } from './profile-models.js';
 import { applyKeylessDefaults } from './keyless-defaults.js';
 import { resolveCatalogCapabilities } from '../lib/model-capabilities.js';
+import { pruneUnavailableSavedFusionConfig } from './fusion.js';
 
 // Generative-media modalities are routed into the separate media_models table
 // (see services/media.ts), never into the chat `models` table.
@@ -537,7 +538,11 @@ export function applyCatalog(db: Db, catalog: Catalog): NonNullable<SyncResult['
   // own commit + fsync executed on the event loop. On slow storage that made
   // the 12-hourly sync freeze every in-flight request — including the 3-query
   // profile-activate POST — for minutes.
-  return db.transaction(() => applyCatalogInner(db, catalog))();
+  const counts = db.transaction(() => applyCatalogInner(db, catalog))();
+  // #638: models removed/retired/tombstoned by this apply must not linger in
+  // a saved explicit Fusion panel or judge.
+  pruneUnavailableSavedFusionConfig();
+  return counts;
 }
 
 /**

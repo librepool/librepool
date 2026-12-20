@@ -6,6 +6,8 @@ import { mintDashboardToken } from '../helpers/auth.js';
 import {
   RING_CAPACITY,
   clearLogs,
+  levelCounts,
+  queryLogs,
   currentMaxId,
   initServerLogs,
   providerLog,
@@ -193,6 +195,17 @@ describe('server log viewer', () => {
     const secret = filler(40);
     providerLog('error', `[Health] key rejected: sk-${secret}`, { provider: 'openrouter' });
     expect(ringSnapshot().at(-1)!.message).not.toContain(secret);
+  });
+
+
+  // #607: levelCounts() folds trace into the debug badge, so filtering to
+  // levels=debug must return trace records too or they are unreachable.
+  it('returns trace entries when filtering on levels=debug and counts them as debug (#607)', async () => {
+    recordLogEntry({ level: 'trace', message: 'deep trace line' });
+    const debugOnly = queryLogs({ levels: ['debug'] });
+    expect(debugOnly.some(e => e.level === 'trace' && e.message === 'deep trace line')).toBe(true);
+    const counts = levelCounts();
+    expect(counts.debug).toBeGreaterThanOrEqual(1);
   });
 
   // ── Storage ────────────────────────────────────────────────────────────────

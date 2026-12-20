@@ -541,6 +541,33 @@ describe('Anthropic-compatible /v1/messages', () => {
     expect(captured.body).toBeTruthy();
   });
 
+  it('hides Claude family aliases that collide with a listed model id (#641)', async () => {
+    const db = getDb();
+    try {
+      // A real catalog row whose unified id (display-name slug) equals a
+      // Claude family alias id.
+      db.prepare(`
+        INSERT INTO models (platform, model_id, display_name, intelligence_rank, speed_rank, size_label, enabled, source)
+        VALUES ('groq', 'real-sonnet-row', 'Claude Sonnet 4 5', 50, 50, 'Medium', 1, 'user')
+      `).run();
+
+      const anth = await send(app, 'GET', '/v1/models', undefined, anthropicHeaders());
+      const sonnet = anth.body.data.filter((m: any) => m.id === 'claude-sonnet-4-5');
+      expect(sonnet).toHaveLength(1);
+      expect(sonnet[0].display_name).toBe('Claude Sonnet 4 5');
+      // Non-colliding family aliases are still listed.
+      expect(anth.body.data.some((m: any) => m.id === 'claude-opus-4-5')).toBe(true);
+      // No duplicate ids at all in the Anthropic listing.
+      const ids = anth.body.data.map((m: any) => m.id);
+      expect(new Set(ids).size).toBe(ids.length);
+
+      const openai = await send(app, 'GET', '/v1/models', undefined, { Authorization: `Bearer ${getUnifiedApiKey()}` });
+      expect(openai.body.data.filter((m: any) => m.id === 'claude-sonnet-4-5')).toHaveLength(1);
+    } finally {
+      db.prepare("DELETE FROM models WHERE platform = 'groq' AND model_id = 'real-sonnet-row'").run();
+    }
+  });
+
   it('gates Claude Code discovery aliases and routes a selected alias', async () => {
     const hidden = await send(app, 'GET', '/v1/models', undefined, anthropicHeaders());
     expect(hidden.body.data.some((model: any) => model.id.startsWith('claude/'))).toBe(false);

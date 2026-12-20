@@ -12,7 +12,7 @@ import { CatalogStore, loadSeed } from './catalog-store.ts';
 import { LicenseStore } from './license-store.ts';
 import { startFeedService } from './server.ts';
 import { loadPrivateKey, publicKeyPem } from './signing.ts';
-import { loadStripeConfig, stripeIsConfigured } from './stripe.ts';
+import { loadStripeConfig, stripeCheckoutConfigured, stripeIsConfigured, stripePortalConfigured, stripeWebhookConfigured } from './stripe.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CATALOG_ROOT = path.resolve(__dirname, '..');
@@ -48,7 +48,7 @@ function main(): void {
   const host = process.env.CATALOG_HOST ?? '127.0.0.1';
   console.log(`[catalog] signing public key:\n${publicKeyPem(privateKey).trim()}`);
   console.log(`[catalog] seed: ${seedPath} (v${catalogStore.version}), licenses: ${licenseStore.size} key(s) in store`);
-  console.log(`[catalog] stripe: ${stripeIsConfigured(stripeConfig) ? 'configured' : 'NOT configured (checkout/portal/webhook return not_configured)'}`);
+  console.log(`[catalog] stripe: ${stripeIsConfigured(stripeConfig) ? 'configured' : `checkout=${stripeCheckoutConfigured(stripeConfig) ? 'yes' : 'no'}/portal=${stripePortalConfigured(stripeConfig) ? 'yes' : 'no'}/webhook=${stripeWebhookConfigured(stripeConfig) ? 'yes' : 'no'} (NOT fully configured)`}`);
   startFeedService({ catalogStore, licenseStore, privateKey, stripeConfig }, port, host);
 }
 

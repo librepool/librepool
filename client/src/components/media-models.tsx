@@ -2,6 +2,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { AudioLines, Clapperboard, Image as ImageIcon, Mic } from 'lucide-react'
 import { apiFetch } from '@/lib/api'
+import { invalidateCustomModelDeletedQueries } from '@/lib/keys'
 import { Switch } from '@/components/ui/switch'
 import { ConfirmButton } from '@/components/confirm-button'
 import { EmptyState } from '@/components/empty-state'
@@ -169,7 +170,9 @@ export function MediaModelsView({ modality }: { modality: 'image' | 'video' | 'a
 
   const deleteCustom = useMutation({
     mutationFn: (id: number) => apiFetch(`/api/media/custom/${id}`, { method: 'DELETE' }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['media'] }),
+    // #610: deleting the last custom model of an endpoint deletes its key
+    // row server-side — invalidate the key-set queries too (includes media).
+    onSuccess: () => invalidateCustomModelDeletedQueries(queryClient),
   })
 
   const models = data?.models ?? []

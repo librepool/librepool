@@ -365,6 +365,19 @@ test('ScraperStateStore: round-trips per-platform state; missing/corrupt file st
   assert.equal(new ScraperStateStore(file).get('nous'), null); // corrupt → empty, no throw
 });
 
+test('ScraperStateStore creates missing parent directories on save (#643)', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scraper-state-nested-'));
+  const file = path.join(dir, 'not-yet', 'deep', 'state.json');
+  const store = new ScraperStateStore(file);
+  store.set('nous', { lastHash: 'h', lastCheckedAt: '2026-11-08T00:00:00.000Z', lastModelIds: ['x:free'] });
+  store.save();
+  assert.equal(fs.existsSync(file), true);
+  assert.deepEqual(new ScraperStateStore(file).get('nous'), {
+    lastHash: 'h', lastCheckedAt: '2026-11-08T00:00:00.000Z', lastModelIds: ['x:free'],
+  });
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
 // ---------- runScraper ----------
 
 function fakeScraper(outcome: { change?: { listHash: string; added: string[]; removed: string[] } | null; error?: Error }): CatalogScraper {

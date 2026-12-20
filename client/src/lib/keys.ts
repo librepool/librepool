@@ -21,3 +21,10 @@ const CUSTOM_MODEL_QUERIES = ['keys', 'health', 'fallback', 'models', 'embedding
 export function invalidateCustomModelQueries(client: QueryClient): void {
   for (const queryKey of CUSTOM_MODEL_QUERIES) void client.invalidateQueries({ queryKey: [queryKey] })
 }
+/** After deleting a custom model: deleting an endpoint's LAST model makes
+ *  the server delete its api_keys row too (#610), so the key-set queries are
+ *  stale as well as the custom-model ones. invalidateKeyQueries is a
+ *  superset of CUSTOM_MODEL_QUERIES (plus keyless-available and search). */
+export function invalidateCustomModelDeletedQueries(client: QueryClient): void {
+  invalidateKeyQueries(client)
+}

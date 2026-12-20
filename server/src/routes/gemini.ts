@@ -259,8 +259,15 @@ async function handleGenerate(req: Request, res: Response, stream: boolean): Pro
     ),
     stream,
     // Gemini CLI never sends maxOutputTokens; the shared 1024-token default
-    // would truncate every response, so match Gemini's own model default.
-    maxTokens: generation?.maxOutputTokens ?? 8192,
+    // would truncate every response, so match Gemini's own model default via
+    // defaultMaxTokens (#573): passing the 8192 fallback as maxTokens made the
+    // token-budget guardrail reject every request over a small budget.
+    maxTokens: typeof generation?.maxOutputTokens === 'number'
+      && Number.isFinite(generation.maxOutputTokens)
+      && generation.maxOutputTokens > 0
+      ? Math.floor(generation.maxOutputTokens)
+      : undefined,
+    defaultMaxTokens: 8192,
     temperature: generation?.temperature,
     topP: generation?.topP,
     topK: generation?.topK,

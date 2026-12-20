@@ -1667,6 +1667,9 @@ anthropicRouter.get('/models', (req: Request, res: Response, next: NextFunction)
   // Claude Desktop discover the gateway through them.
   const readyNow = wantsReadyOnlyListing(req.query) ? readyNowFilter() : null;
   const listed = readyNow ? available.filter(readyNow.isReady) : available;
+  // A listed catalog/custom model whose id collides with a Claude family alias
+  // (or an exposed `claude/<id>` alias) wins — never emit a duplicate id (#641).
+  const listedIds = new Set(listed.map(m => m.id));
   let autoListed = true;
   if (readyNow) {
     try {
@@ -1687,21 +1690,25 @@ anthropicRouter.get('/models', (req: Request, res: Response, next: NextFunction)
     // Only when something can actually serve them: advertising a Sonnet slot
     // backed by an empty pool would trade "0 models" for a model that 503s.
     ...(available.length > 0
-      ? claudeFamilyDiscoveryEntries().map(a => ({
-        type: 'model' as const,
-        id: a.id,
-        display_name: a.displayName,
-        created_at: MODEL_CREATED_AT,
-      }))
+      ? claudeFamilyDiscoveryEntries()
+        .filter(a => !listedIds.has(a.id))
+        .map(a => ({
+          type: 'model' as const,
+          id: a.id,
+          display_name: a.displayName,
+          created_at: MODEL_CREATED_AT,
+        }))
       : []),
     ...listed.map(m => ({ type: 'model' as const, id: m.id, display_name: m.name, created_at: MODEL_CREATED_AT })),
     ...(aliasesEnabled
-      ? listed.map(m => ({
-        type: 'model' as const,
-        id: `claude/${m.id}`,
-        display_name: `${m.name} (Claude Code)`,
-        created_at: MODEL_CREATED_AT,
-      }))
+      ? listed
+        .filter(m => !listedIds.has(`claude/${m.id}`))
+        .map(m => ({
+          type: 'model' as const,
+          id: `claude/${m.id}`,
+          display_name: `${m.name} (Claude Code)`,
+          created_at: MODEL_CREATED_AT,
+        }))
       : []),
   ];
   res.json({ data, has_more: false, first_id: data[0]?.id ?? null, last_id: data[data.length - 1]?.id ?? null });

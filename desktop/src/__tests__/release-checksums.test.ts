@@ -77,6 +77,8 @@ describe('release-checksums.mjs', () => {
     expect(first).toContain('## SHA-256 checksums');
     expect(first).toContain(`${sha256('v1')}  LibrePool-Setup-1.0.0.exe`);
     expect(first).toContain('Get-FileHash');
+    expect(first).toContain('https://github.com/librepool/librepool/blob/main/docs/en/install/04-windows-warnings.md');
+    expect(first).not.toContain('tashfeenahmed/freellmapi');
     expect(first).not.toContain('—');
 
     const updated = [{ fileName: 'LibrePool-Setup-1.0.0.exe', sha256: sha256('v2') }];

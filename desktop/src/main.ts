@@ -164,7 +164,7 @@ if (!app.requestSingleInstanceLock()) {
     const { getPopoverWindow } = await import('./popover.js');
     getPopoverWindow()?.webContents.send('librepool:refresh');
   });
-  ipcMain.on('librepool:locale-changed', async (_e, raw: string) => {
+  ipcMain.on('librepool:locale-changed', async (_e, raw: unknown) => {
     const next = normalizeLocale(raw);
     if (next === locale) return;
     locale = next;

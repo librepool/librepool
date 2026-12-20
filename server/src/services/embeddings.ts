@@ -837,8 +837,10 @@ export async function runEmbeddings(model: string | undefined, inputs: string[],
     const limits = { rpm: row.rpm_limit, rpd: row.rpd_limit, tpm: row.tpm_limit, tpd: row.tpd_limit };
     const ledgerModelId = embeddingRateLimitModelId(row.model_id);
     let retryKey = false;
+    let retrySameModel = false;
     do {
       retryKey = false;
+      retrySameModel = false;
       const { credential, budgetBlocked, cooldownBlocked, cooldownRetryAfterMs, providerMinuteBlocked } =
         // providerMinuteCap: the provider ACCOUNT's per-minute budget is shared
         // with chat (NVIDIA NIM meters ~40 requests/minute across the whole
@@ -937,12 +939,16 @@ export async function runEmbeddings(model: string | undefined, inputs: string[],
         lastError = e;
         hints.record(e.status, e.retryAfterMs);
         if (![401, 402, 403, 429].includes(e.status)) break;
-        // fall through to the next provider in the family
+        // A sibling key of the same model may still be healthy: loop the model
+        // before giving up on this row (#654). reserveProviderCredential skips
+        // keys in `tried` and the failing key was benched above, so the next
+        // iteration picks a fresh credential or falls out when none is left.
+        retrySameModel = true;
       } finally {
         releaseLease(leaseId);
         credential.release();
       }
-    } while (retryKey || row.platform === 'custom');
+    } while (retryKey || retrySameModel || row.platform === 'custom');
   }
 
   // Every candidate that could have served was skipped by OUR OWN windows and

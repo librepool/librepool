@@ -906,8 +906,10 @@ async function queuedImage(platform:'aihorde'|'xkiro',model:string,key:string|nu
       bytes=Buffer.from(g.img,'base64');
     }else{
       if(['pending','processing','queued'].includes(info.status??''))continue;
-      if(info.status!=='succeeded'||info.model!==model||!info.data?.[0]?.url)throw new MediaError('xKiro image job did not produce the requested model',502);
-      const url=new URL(info.data[0].url);
+      const rawUrl=info.data?.[0]?.url;
+      if(info.status!=='succeeded'||info.model!==model||typeof rawUrl!=='string'||!rawUrl)throw new MediaError('xKiro image job did not produce the requested model',502);
+      let url:URL;
+      try{url=new URL(rawUrl);}catch{throw new MediaError('xKiro returned an invalid image URL',502);}
       if(url.origin!=='https://cdn.xkiro.com'||url.username||url.password||!(await assessProviderUrl(url.href)).allowed)throw new MediaError('Invalid image download origin',502);
       const r=await mediaFetch(url.href,platform,'image',{redirect:'error'},remaining());
       if(!r.body)throw new MediaError('Missing image body',502);
@@ -1660,6 +1662,7 @@ export async function runImageGeneration(
     throwIfClientGone(clientSignal);
     const tried = new Set<number>();
     let hordeAnonymousRetry = false;
+    let retrySameModel = false;
     do {
       // Use a configured AI Horde key for its normal queue priority. Always
       // query by platform (never by a foreign bound key); keep the existing
@@ -1667,6 +1670,7 @@ export async function runImageGeneration(
       const horde = row.platform === 'aihorde' && !hordeAnonymousRetry
         ? reserveProviderCredential({ ...row, key_id: null }, 0, id => isOnCooldown('aihorde', row.model_id, id))
         : null;
+      retrySameModel = false;
       const { credential, budgetBlocked, cooldownBlocked, cooldownRetryAfterMs } = horde?.credential ? horde : KEYLESS_CAPABLE.has(row.platform)
         ? { credential: { id: null, key: null, baseUrl: null, release: () => {} }, budgetBlocked: false, cooldownBlocked: false, cooldownRetryAfterMs: undefined }
         // Custom rows check cooldowns inside reserveProviderCredential; every
@@ -1712,10 +1716,16 @@ export async function runImageGeneration(
           if (e.status !== 401 || credential.id == null || hordeAnonymousRetry) break;
           hordeAnonymousRetry = true;
         } else if (![401, 402, 403, 429].includes(e.status)) break;
+        // A sibling key of the same model may still be healthy: loop the
+        // model before moving on to the next provider row (#654). Keyless
+        // rows synthesize a credential with id=null on every iteration: they
+        // have no sibling key to try, so retrying would loop forever on 429
+        // and hammer the upstream.
+        retrySameModel = credential.id != null;
       } finally {
         credential.release();
       }
-    } while (row.platform === 'custom' || hordeAnonymousRetry);
+    } while (row.platform === 'custom' || hordeAnonymousRetry || retrySameModel);
   }
   if (params.image?.length && !lastError) {
     throw new MediaError('No image provider that can edit a source image (Cloudflare FLUX.2 or AI Horde) has a usable key.', 503);
@@ -2212,7 +2222,9 @@ export async function runTranscription(model: string | undefined, p: Transcripti
   const hints = new RetryHintTracker();
   for (const m of usable) {
     const tried = new Set<number>();
+    let retrySameModel = false;
     do {
+      retrySameModel = false;
       const { credential, budgetBlocked, cooldownBlocked, cooldownRetryAfterMs } = m.platform === 'ovh'
         ? { credential: { id: null, key: null, baseUrl: null, release: () => {} }, budgetBlocked: false, cooldownBlocked: false, cooldownRetryAfterMs: undefined }
         : reserveProviderCredential({ platform: m.platform, key_id: m.keyId, model_id: m.modelId }, 0,
@@ -2247,10 +2259,13 @@ export async function runTranscription(model: string | undefined, p: Transcripti
         lastError = e;
         hints.record(e.status, e.retryAfterMs);
         if (![401, 402, 403, 429].includes(e.status)) break;
+        // A sibling key of the same model may still be healthy; keyless rows
+        // (id=null) have none, so never retry them (#654).
+        retrySameModel = credential.id != null;
       } finally {
         credential.release();
       }
-    } while (m.platform === 'custom');
+    } while (m.platform === 'custom' || retrySameModel);
   }
   throw chainError('transcription', lastError, hints);
 }
@@ -2265,7 +2280,9 @@ export async function runSpeech(model: string | undefined, params: SpeechParams)
     const tried = new Set<number>();
     const cooldownHints = new RetryHintTracker();
     let cooling = false;
+    let retrySameModel = false;
     do {
+      retrySameModel = false;
       const { credential, budgetBlocked, cooldownBlocked, cooldownRetryAfterMs } = KEYLESS_CAPABLE.has(row.platform) || row.platform === 'ovh'
         ? { credential: { id: null, key: null, baseUrl: null, release: () => {} }, budgetBlocked: false, cooldownBlocked: false, cooldownRetryAfterMs: undefined }
         : reserveProviderCredential(row, 0, keyId => {
@@ -2312,10 +2329,13 @@ export async function runSpeech(model: string | undefined, params: SpeechParams)
         lastError = e;
         hints.record(e.status, e.retryAfterMs);
         if (![401, 402, 403, 429].includes(e.status)) break;
+        // A sibling key of the same model may still be healthy; keyless rows
+        // (id=null) have none, so never retry them (#654).
+        retrySameModel = credential.id != null;
       } finally {
         credential.release();
       }
-    } while (row.platform === 'custom');
+    } while (row.platform === 'custom' || retrySameModel);
   }
   throw chainError('audio', lastError, hints);
 }

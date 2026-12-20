@@ -167,7 +167,7 @@ describe('proxy stream turn-integrity', () => {
     // ...a structured call does, with the correct terminal reason.
     const tcFrame = fs.find(f => f.choices?.[0]?.delta?.tool_calls);
     expect(tcFrame.choices[0].delta.tool_calls[0].function.name).toBe('Read');
-    expect(tcFrame.choices[0].delta.tool_calls[0].id).toBe('call_rescued_1');
+    expect(tcFrame.choices[0].delta.tool_calls[0].id).toMatch(/^call_rescued_[0-9a-f]{24}$/);
     expect(fs.map(f => f.choices?.[0]?.finish_reason).filter(Boolean)).toEqual(['tool_calls']);
   });
 
@@ -448,16 +448,22 @@ describe('proxy stream turn-integrity', () => {
         usage: { prompt_tokens: 5, completion_tokens: 9, total_tokens: 14 },
       }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     });
-    const r = await request(app, '/v1/chat/completions', {
+    const call = () => request(app, '/v1/chat/completions', {
       stream: false, tools: TOOLS, messages: [{ role: 'user', content: 'non-stream dialect rescue test' }],
     });
+    const r = await call();
     expect(r.status).toBe(200);
     const msg = r.body.choices[0].message;
     expect(msg.tool_calls).toHaveLength(1);
     expect(msg.tool_calls[0].function.name).toBe('Read');
-    expect(msg.tool_calls[0].id).toBe('call_rescued_1');
+    expect(msg.tool_calls[0].id).toMatch(/^call_rescued_[0-9a-f]{24}$/);
     expect(msg.content).toBeNull();
     expect(r.body.choices[0].finish_reason).toBe('tool_calls');
+
+    // #626: a second rescued turn must not reuse the first turn's tool_call_id.
+    const second = await call();
+    expect(second.status).toBe(200);
+    expect(second.body.choices[0].message.tool_calls[0].id).not.toBe(msg.tool_calls[0].id);
   });
 
   it('records ttfb on the first reasoning_content token, not the first visible text (#764)', async () => {
