@@ -73,6 +73,13 @@ function getId(req: Request): number {
   return parseInt(req.params.id as string);
 }
 
+function isUniqueProfileNameError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  const code = (error as { code?: string }).code;
+  return (code === 'SQLITE_CONSTRAINT_UNIQUE' || code === 'SQLITE_CONSTRAINT')
+    && /profiles/i.test(error.message);
+}
+
 /**
  * GET /api/profiles
  * Fetches all available profiles. 
@@ -161,51 +168,67 @@ profilesRouter.post('/', (req: Request, res: Response) => {
   const db = getDb();
   const { name, emoji, color, sourceProfileId, empty } = parsed.data;
 
-  // Check for case-insensitive duplicate profile names
-  const duplicate = db.prepare('SELECT id FROM profiles WHERE LOWER(name) = LOWER(?)').get(name) as any;
-  if (duplicate) {
+  // The pre-check gives the common case a friendly 409, but the unique
+  // LOWER(name) index is the actual race-safe guard (#293): a concurrent
+  // create on another connection surfaces as a constraint error here.
+  const createProfile = db.transaction(() => {
+    const duplicate = db.prepare('SELECT id FROM profiles WHERE LOWER(name) = LOWER(?)').get(name) as any;
+    if (duplicate) return null;
+
+    const maxOrder = (db.prepare('SELECT COALESCE(MAX(sort_order), 0) AS mx FROM profiles').get() as { mx: number }).mx;
+
+    let layoutConfig: string | null = null;
+    let autoSort: string | null = null;
+    if (sourceProfileId) {
+      const source = db.prepare('SELECT layout_config, auto_sort FROM profiles WHERE id = ?').get(sourceProfileId) as any;
+      if (source) {
+        layoutConfig = source.layout_config;
+        autoSort = source.auto_sort;
+      }
+    }
+
+    const result = db.prepare(
+      'INSERT INTO profiles (name, emoji, color, type, sort_order, layout_config, auto_sort, auto_include_new_models) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run(name, emoji, color, 'custom', maxOrder + 1, layoutConfig, autoSort, empty ? 0 : 1);
+
+    const profileId = result.lastInsertRowid as number;
+
+    // `empty` wins over `sourceProfileId`: it is the more specific of the two
+    // requests, and copying a source chain in would defeat the point of it.
+    if (!empty) {
+      const source = sourceProfileId
+        ? db.prepare('SELECT id FROM profiles WHERE id = ?').get(sourceProfileId) as any
+        : null;
+      if (source) {
+        db.prepare(`
+          INSERT INTO profile_models (profile_id, model_db_id, priority, enabled, disabled_by_retirement)
+          SELECT ?, model_db_id, priority, enabled, disabled_by_retirement
+          FROM profile_models
+          WHERE profile_id = ?
+          ORDER BY priority ASC
+        `).run(profileId, sourceProfileId);
+      } else {
+        copyFromDefault(db, profileId);
+      }
+    }
+
+    return db.prepare('SELECT id, name, emoji, color, type, is_favorite, sort_order, auto_sort, routing_strategy, layout_config, auto_include_new_models, include_keywords, exclude_keywords, created_at FROM profiles WHERE id = ?').get(profileId);
+  });
+
+  let created: unknown;
+  try {
+    created = createProfile();
+  } catch (error) {
+    if (isUniqueProfileNameError(error)) {
+      res.status(409).json({ error: { message: `Profile with name '${name}' already exists` } });
+      return;
+    }
+    throw error;
+  }
+  if (!created) {
     res.status(409).json({ error: { message: `Profile with name '${name}' already exists` } });
     return;
   }
-
-  const maxOrder = (db.prepare('SELECT COALESCE(MAX(sort_order), 0) AS mx FROM profiles').get() as { mx: number }).mx;
-
-  let layoutConfig: string | null = null;
-  let autoSort: string | null = null;
-  if (sourceProfileId) {
-    const source = db.prepare('SELECT layout_config, auto_sort FROM profiles WHERE id = ?').get(sourceProfileId) as any;
-    if (source) {
-      layoutConfig = source.layout_config;
-      autoSort = source.auto_sort;
-    }
-  }
-
-  const result = db.prepare(
-    'INSERT INTO profiles (name, emoji, color, type, sort_order, layout_config, auto_sort, auto_include_new_models) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-  ).run(name, emoji, color, 'custom', maxOrder + 1, layoutConfig, autoSort, empty ? 0 : 1);
-
-  const profileId = result.lastInsertRowid as number;
-
-  // `empty` wins over `sourceProfileId`: it is the more specific of the two
-  // requests, and copying a source chain in would defeat the point of it.
-  if (!empty) {
-    const source = sourceProfileId
-      ? db.prepare('SELECT id FROM profiles WHERE id = ?').get(sourceProfileId) as any
-      : null;
-    if (source) {
-      db.prepare(`
-        INSERT INTO profile_models (profile_id, model_db_id, priority, enabled, disabled_by_retirement)
-        SELECT ?, model_db_id, priority, enabled, disabled_by_retirement
-        FROM profile_models
-        WHERE profile_id = ?
-        ORDER BY priority ASC
-      `).run(profileId, sourceProfileId);
-    } else {
-      copyFromDefault(db, profileId);
-    }
-  }
-
-  const created = db.prepare('SELECT id, name, emoji, color, type, is_favorite, sort_order, auto_sort, routing_strategy, layout_config, auto_include_new_models, include_keywords, exclude_keywords, created_at FROM profiles WHERE id = ?').get(profileId);
   res.status(201).json(created);
 });
 
@@ -285,7 +308,15 @@ profilesRouter.put('/:id', (req: Request, res: Response) => {
 
   if (updates.length > 0) {
     values.push(profileId);
-    db.prepare(`UPDATE profiles SET ${updates.join(', ')} WHERE id = ?`).run(...values);
+    try {
+      db.prepare(`UPDATE profiles SET ${updates.join(', ')} WHERE id = ?`).run(...values);
+    } catch (error) {
+      if (isUniqueProfileNameError(error)) {
+        res.status(409).json({ error: { message: `Profile with name '${parsed.data.name ?? profile.name}' already exists` } });
+        return;
+      }
+      throw error;
+    }
   }
 
   // A saved rule applies to the catalog as it is now, not only to models a
@@ -406,19 +437,23 @@ profilesRouter.delete('/:id', (req: Request, res: Response) => {
     return;
   }
 
-  // If the deleted profile is the currently active one, switch to Default
-  const activeRow = db.prepare(`SELECT value FROM settings WHERE key = 'active_profile_id'`).get() as { value: string } | undefined;
-  const activeId = activeRow ? parseInt(activeRow.value) : null;
+  // Deleting the chain and repairing active_profile_id must be one unit: a
+  // failure between them would leave the setting pointing at a missing row.
+  const transaction = db.transaction(() => {
+    const activeRow = db.prepare(`SELECT value FROM settings WHERE key = 'active_profile_id'`).get() as { value: string } | undefined;
+    const activeId = activeRow ? parseInt(activeRow.value) : null;
 
-  db.prepare('DELETE FROM profiles WHERE id = ?').run(profileId);
+    db.prepare('DELETE FROM profiles WHERE id = ?').run(profileId);
 
-  if (activeId === profileId) {
-    const defaultProf = db.prepare("SELECT id FROM profiles WHERE type = 'default' OR type = 'builtin' ORDER BY id ASC LIMIT 1").get() as { id: number } | undefined;
-    const fallbackId = defaultProf?.id ?? (db.prepare('SELECT id FROM profiles ORDER BY sort_order ASC LIMIT 1').get() as { id: number })?.id;
-    if (fallbackId) {
-      db.prepare(`INSERT INTO settings (key, value) VALUES ('active_profile_id', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run(String(fallbackId));
+    if (activeId === profileId) {
+      const defaultProf = db.prepare("SELECT id FROM profiles WHERE type = 'default' OR type = 'builtin' ORDER BY id ASC LIMIT 1").get() as { id: number } | undefined;
+      const fallbackId = defaultProf?.id ?? (db.prepare('SELECT id FROM profiles ORDER BY sort_order ASC LIMIT 1').get() as { id: number })?.id;
+      if (fallbackId) {
+        db.prepare(`INSERT INTO settings (key, value) VALUES ('active_profile_id', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run(String(fallbackId));
+      }
     }
-  }
+  });
+  transaction();
 
   res.json({ success: true });
 });

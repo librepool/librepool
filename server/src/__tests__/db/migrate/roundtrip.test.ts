@@ -69,6 +69,7 @@ const MODEL_EGRESS_FILENAME = '20261209_000002_model_egress.ts';
 const PLAYGROUND_ATTACHMENTS_FILENAME = '20261211_000001_playground_attachments.ts';
 const RATE_LIMIT_USAGE_KEY_INDEX_FILENAME = '20261213_000001_rate_limit_usage_key_index.ts';
 const MODEL_MONTHLY_USAGE_SUCCESS_ONLY_FILENAME = '20261219_000001_model_monthly_usage_success_only.ts';
+const PROFILE_NAME_UNIQUENESS_FILENAME = '20261220_000002_profile_name_uniqueness.ts';
 
 interface SchemaRow {
   type: string;
@@ -185,6 +186,7 @@ describe('migration round trip', () => {
         PLAYGROUND_ATTACHMENTS_FILENAME,
         RATE_LIMIT_USAGE_KEY_INDEX_FILENAME,
         MODEL_MONTHLY_USAGE_SUCCESS_ONLY_FILENAME,
+        PROFILE_NAME_UNIQUENESS_FILENAME,
       ]);
     } finally {
       db.close();
