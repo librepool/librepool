@@ -531,7 +531,20 @@ export default function PlaygroundPage() {
 
   // Adopt a conversation the server just handed back as the one this page is
   // writing to, and remember it for the next reload.
+  // Titles per conversation id, so a save bound to an older conversation
+  // never reads the title of whatever conversation is open when it lands.
+  const titlesByIdRef = useRef(new Map<number, string>())
+  // Last title the server confirmed per conversation id (adopt, save success,
+  // rename success). A failed rename rolls back to THIS, never to another
+  // rename's unconfirmed optimistic value (#303).
+  // In-flight rename PUTs by conversation id: transcript saves wait for the
+  // rename to settle before choosing a title, so an optimistic rename can
+  // never be sent to the server while the rename itself is failing (#303).
+  const renamePromisesRef = useRef(new Map<number, Promise<void>>())
+  const confirmedTitlesByIdRef = useRef(new Map<number, string>())
   const adoptConversation = (id: number, title: string) => {
+    titlesByIdRef.current.set(id, title)
+    confirmedTitlesByIdRef.current.set(id, title)
     conversationIdRef.current = id
     titleRef.current = title
     setConversationId(id)
@@ -586,20 +599,33 @@ export default function PlaygroundPage() {
   //
   // `target` is the row a send was bound to when it STARTED. A reply always
   // saves there, never into whatever conversation is open by the time it lands.
-  const persistConversation = async (msgs: ChatMessage[], target?: Promise<number | null>) => {
+  const persistConversation = async (msgs: ChatMessage[], target?: Promise<number | null>, titleSnapshot?: string) => {
     const id = await (target ?? conversationIdFor(msgs))
     if (id === null) return
+    // Don't read the optimistic title entry until its rename PUT settles.
+    for (let pending = renamePromisesRef.current.get(id); pending; pending = renamePromisesRef.current.get(id)) {
+      await pending
+    }
     try {
+      // Prefer this conversation's tracked title (updates on rename), then the
+      // snapshot captured before an async boundary, then the current titleRef.
+      // Never read a titleRef that reset/switch has cleared or replaced (#303).
+      const trackedTitle = titlesByIdRef.current.get(id)
+      const title = trackedTitle ?? titleSnapshot ?? titleRef.current
       const saved = await updateConversation(id, {
         // Auto-title once, from the opening question; a rename makes the title
-        // non-empty for good, so it is never recomputed over.
-        title: titleRef.current || autoTitle(msgs),
+        // non-empty for good, so it is never recomputed over. A title snapshot
+        // keeps a rename from being lost when a flush races resetConversationState
+        // clearing titleRef (#303).
+        title: title || autoTitle(msgs),
         messages: toStoredMessages(msgs),
         model: selectedModel,
         systemPrompt: systemPrompt.trim() || null,
       })
       // The server now stores this turn's images; later saves send references.
       rememberStoredImages(msgs, saved.messages)
+      titlesByIdRef.current.set(id, saved.title)
+      confirmedTitlesByIdRef.current.set(id, saved.title)
       if (conversationIdRef.current === id) titleRef.current = saved.title
       refreshConversations()
     } catch (err) {
@@ -626,7 +652,10 @@ export default function PlaygroundPage() {
   // mid-stream should keep the part that had already arrived. The last
   // completed exchange saved itself; this only ever adds to that.
   const flushCurrentConversation = () => {
-    if (messages.length > 0) void persistConversation(messages)
+    // Capture the title before the async save boundary: the caller resets the
+    // conversation right after this returns, which clears titleRef (#303).
+    const title = titleRef.current
+    if (messages.length > 0) void persistConversation(messages, undefined, title)
   }
 
   // Switch to a saved conversation: transcript, model and system prompt all
@@ -666,15 +695,44 @@ export default function PlaygroundPage() {
   const handleRenameConversation = (id: number, title: string) => {
     // Title only: a rename must not race the transcript of an in-flight answer
     // away, which is exactly what re-sending messages here would risk.
-    updateConversation(id, { title })
+    titlesByIdRef.current.set(id, title)
+    const renamePromise: Promise<void> = updateConversation(id, { title })
       .then(saved => {
+        // The server confirmed this title even if a newer rename superseded
+        // it: remember it so a later failed rename rolls back to THIS, not to
+        // the title from before the successful PUT (#303).
+        confirmedTitlesByIdRef.current.set(id, saved.title)
+        const pending = renamePromisesRef.current.get(id)
+        if (pending !== undefined && pending !== renamePromise) {
+          // A newer rename still owns the optimistic map entry; do not
+          // resurrect this superseded title before that one settles (#303).
+          return
+        }
+        // Current rename, or a superseded success that landed after the newer
+        // rename already failed/cleared: repair the tracked title.
+        titlesByIdRef.current.set(id, saved.title)
         if (conversationIdRef.current === id) titleRef.current = saved.title
         refreshConversations()
       })
       .catch(err => {
+        // Roll back only if no newer rename superseded this one; otherwise a
+        // late failure would revert the newer optimistic/saved title (#303).
+        if (renamePromisesRef.current.get(id) !== renamePromise) return
+        // Roll back to the live server-confirmed title (a superseded older
+        // rename may have succeeded while this one was pending), not a
+        // snapshot taken when this rename started (#303).
+        const confirmedTitle = confirmedTitlesByIdRef.current.get(id)
+        if (confirmedTitle === undefined) titlesByIdRef.current.delete(id)
+        else titlesByIdRef.current.set(id, confirmedTitle)
         console.error('[playground] could not rename the conversation', err)
         toast.error(t('playgroundSessions.renameFailed'))
       })
+      .finally(() => {
+        if (renamePromisesRef.current.get(id) === renamePromise) {
+          renamePromisesRef.current.delete(id)
+        }
+      })
+    renamePromisesRef.current.set(id, renamePromise)
   }
 
   const handleDeleteConversation = (id: number) => {
@@ -943,7 +1001,8 @@ export default function PlaygroundPage() {
     // below waits on the same promise. It is captured now, so the reply saves
     // into THIS conversation even if the user opens another one meanwhile.
     const target = conversationIdFor(newMessages)
-    const save = (msgs: ChatMessage[]) => persistConversation(msgs, target)
+    const titleSnapshot = titleRef.current
+    const save = (msgs: ChatMessage[]) => persistConversation(msgs, target, titleSnapshot)
 
     // One controller for the whole send, web search included, so leaving the
     // conversation (or clearing it) cancels the search as well as the answer.
