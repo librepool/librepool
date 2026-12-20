@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll } from 'vitest';
 import type { Express } from 'express';
 import { createApp } from '../../app.js';
-import { initDb } from '../../db/index.js';
+import { initDb, getDb } from '../../db/index.js';
 import { parseRouteId } from '../../lib/route-params.js';
 import { mintDashboardToken } from '../helpers/auth.js';
 
@@ -24,7 +24,7 @@ async function request(method: string, path: string, body?: unknown) {
     await res.text();
     return res.status;
   } finally {
-    server.close();
+    await new Promise<void>(resolve => server.close(() => resolve()));
   }
 }
 
@@ -68,6 +68,19 @@ describe('strict route id parsing (#345)', () => {
     for (const [method, path, body] of cases) {
       expect(await request(method, path, body), `${method} ${path}`).toBe(400);
     }
+  });
+
+  it('rejects malformed ids without mutating the targeted row', async () => {
+    const db = getDb();
+    db.prepare(
+      "INSERT INTO playground_conversations (id, title, messages_json, created_at_ms, updated_at_ms) VALUES (1000, 'keep', '[]', 1, 1)",
+    ).run();
+    expect(await request('DELETE', '/api/conversations/1e3')).toBe(400);
+    expect(await request('DELETE', '/api/conversations/0x10')).toBe(400);
+    expect(await request('DELETE', '/api/conversations/1000abc')).toBe(400);
+    const row = db.prepare('SELECT title FROM playground_conversations WHERE id = 1000').get() as { title: string } | undefined;
+    expect(row?.title).toBe('keep');
+    db.prepare('DELETE FROM playground_conversations WHERE id = 1000').run();
   });
 
   it('still parses a plain decimal id (misses as 404, not 400)', async () => {
