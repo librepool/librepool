@@ -39,16 +39,22 @@ describe('malformed JSON bodies return the normalized 400 (#237)', () => {
   });
 
   it('normalizes malformed bodies on /v1 inference surfaces', async () => {
+    const prevKey = process.env.ENCRYPTION_KEY;
     process.env.ENCRYPTION_KEY = '0'.repeat(64);
-    initDb(':memory:');
-    const app = createApp();
+    try {
+      initDb(':memory:');
+      const app = createApp();
 
-    for (const path of ['/v1/chat/completions', '/v1/embeddings']) {
-      const { status, body } = await post(app, path, '{"input":');
-      expect(status, path).toBe(400);
-      expect(body?.error?.message, path).toBe('Request body is not valid JSON');
-      expect(body?.error?.type, path).toBe('invalid_request_error');
-      expect(body?.error?.code, path).toBe('invalid_json');
+      for (const path of ['/v1/chat/completions', '/v1/embeddings']) {
+        const { status, body } = await post(app, path, '{"input":');
+        expect(status, path).toBe(400);
+        expect(body?.error?.message, path).toBe('Request body is not valid JSON');
+        expect(body?.error?.type, path).toBe('invalid_request_error');
+        expect(body?.error?.code, path).toBe('invalid_json');
+      }
+    } finally {
+      if (prevKey === undefined) delete process.env.ENCRYPTION_KEY;
+      else process.env.ENCRYPTION_KEY = prevKey;
     }
   });
 
