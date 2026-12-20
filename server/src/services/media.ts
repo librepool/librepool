@@ -20,7 +20,7 @@ import { speechFlowCredentials } from '../providers/speechflow.js';
 import { proxyFetch } from '../lib/proxy.js';
 import { bearerAuthHeader } from '../lib/credential.js';
 import { assessProviderUrl } from '../lib/url-guard.js';
-import { isOnCooldown, setCooldown } from './ratelimit.js';
+import { getActiveCooldownsForKeys, isOnCooldown, setCooldown } from './ratelimit.js';
 import { markKeyHealthyFromRequest } from './health.js';
 import { SPEECHIFY_BASE_URL, SPEECHIFY_VERSION } from '../providers/speechify.js';
 import { TYPHOON_BASE_URL } from '../providers/typhoon.js';
@@ -2263,18 +2263,32 @@ export async function runSpeech(model: string | undefined, params: SpeechParams)
   const hints = new RetryHintTracker();
   for (const row of chain) {
     const tried = new Set<number>();
+    const cooldownHints = new RetryHintTracker();
+    let cooling = false;
     do {
       const { credential, budgetBlocked, cooldownBlocked, cooldownRetryAfterMs } = KEYLESS_CAPABLE.has(row.platform) || row.platform === 'ovh'
         ? { credential: { id: null, key: null, baseUrl: null, release: () => {} }, budgetBlocked: false, cooldownBlocked: false, cooldownRetryAfterMs: undefined }
-        : reserveProviderCredential(row, 0, keyId => tried.has(keyId));
+        : reserveProviderCredential(row, 0, keyId => {
+          if (tried.has(keyId)) return true;
+          // A 429 benched this (platform, model, key) on an earlier request
+          // (#636): skip it like every other media chain does. Custom rows
+          // check cooldowns inside reserveProviderCredential already.
+          if (row.platform !== 'custom' && isOnCooldown(row.platform, row.model_id, keyId)) {
+            cooling = true;
+            cooldownHints.record(429, getActiveCooldownsForKeys([keyId]).get(keyId)
+              ?.find(c => c.platform === row.platform && c.modelId === row.model_id)?.remainingMs);
+            return true;
+          }
+          return false;
+        });
       if (!credential) {
         if (budgetBlocked) {
           lastError = new MediaError('Monthly key budget exhausted', 429, 'quota_exceeded');
           hints.record(429, secondsUntilNextMonth() * 1000);
         }
-        if (cooldownBlocked) {
+        if (cooldownBlocked || cooling) {
           lastError ??= new MediaError('Provider keys are cooling down', 429);
-          hints.record(429, cooldownRetryAfterMs);
+          hints.record(429, cooldownRetryAfterMs ?? cooldownHints.retryAfterMs());
         }
         break;
       }
@@ -2288,7 +2302,10 @@ export async function runSpeech(model: string | undefined, params: SpeechParams)
       } catch (err: any) {
         const e = err instanceof MediaError ? err : new MediaError(String(err?.message ?? err), 502);
         logMedia(row, credential.id, 'error', Date.now() - started, e.message.slice(0, 300));
-        if (['custom', 'freetts', 'typecast', 'cartesia'].includes(row.platform) && e.status === 429 && credential.id != null) {
+        // Every keyed speech platform benches a 429 like the other media
+        // chains do (#636) — the old four-platform allowlist left groq, rime,
+        // speechify, cloudflare and friends re-picking a rate-limited key.
+        if (e.status === 429 && credential.id != null) {
           setCooldown(row.platform, row.model_id, credential.id, e.retryAfterMs);
         }
         if (row.platform === 'cloudflare') benchCloudflareAccountForDailyQuota(credential.key, e);
