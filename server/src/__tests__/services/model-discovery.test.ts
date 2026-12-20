@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseModelCatalog, readCappedBody, MAX_CATALOG_BYTES, MAX_DISCOVERED_MODELS, ModelDiscoveryError } from '../../services/model-discovery.js';
+import { parseModelCatalog, readCappedBody, getMaxCatalogBytes, DEFAULT_MAX_CATALOG_BYTES, MAX_CATALOG_BYTES, MAX_DISCOVERED_MODELS, ModelDiscoveryError } from '../../services/model-discovery.js';
 
 // #488: relays that speak "OpenAI-compatible" agree on the chat route and then
 // each invent their own /models envelope. Parsing has to be tolerant or the
@@ -265,6 +265,19 @@ describe('readCappedBody (#488)', () => {
     const res = new Response(largeBody, { headers: { 'content-type': 'application/json' } });
     const text = await readCappedBody(res);
     expect(text.startsWith('{"data":[{"id":"local-large-catalog"}]}')).toBe(true);
+  });
+
+  it('rejects a huge CUSTOM_MODEL_CATALOG_MAX_MB and keeps the default cap (#191)', () => {
+    const prev = process.env.CUSTOM_MODEL_CATALOG_MAX_MB;
+    try {
+      process.env.CUSTOM_MODEL_CATALOG_MAX_MB = '999999';
+      expect(getMaxCatalogBytes()).toBe(DEFAULT_MAX_CATALOG_BYTES);
+      process.env.CUSTOM_MODEL_CATALOG_MAX_MB = '50';
+      expect(getMaxCatalogBytes()).toBe(50 * 1024 * 1024);
+    } finally {
+      if (prev === undefined) delete process.env.CUSTOM_MODEL_CATALOG_MAX_MB;
+      else process.env.CUSTOM_MODEL_CATALOG_MAX_MB = prev;
+    }
   });
 
   it('respects CUSTOM_MODEL_CATALOG_MAX_MB environment variable override (#1975)', async () => {
