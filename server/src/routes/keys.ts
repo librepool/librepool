@@ -1008,6 +1008,7 @@ const modelEntrySchema = z.union([
     supportsVision: z.boolean().optional(),
     monthlyTokenBudget: budgetInputSchema.optional(),
     tpdLimit: z.number().int().positive().nullable().optional(),
+    contextWindow: z.number().int().positive().nullable().optional(),
     // #1506: a kind forwarded from discovery metadata (the endpoint's own
     // `type`/metadata) so an id with no media keyword still routes to the
     // table that can serve it. Absent, the handler falls back to the
@@ -1339,7 +1340,14 @@ async function discoverForBuiltinKey(key: BuiltinKeyRow, apiKey: string | undefi
 
 const registerDiscoveredSchema = z.object({
   keyId: z.number().int().positive(),
-  models: z.array(z.string().trim().min(1).max(256)).min(1).max(500),
+  models: z.array(z.union([
+    z.string().trim().min(1).max(256),
+    z.object({
+      model: z.string().trim().min(1).max(256),
+      contextWindow: z.number().int().positive().nullable().optional(),
+      vision: z.boolean().optional(),
+    }),
+  ])).min(1).max(500),
 });
 
 // Register the models the operator ticked in Fetch models for a built-in key.
@@ -1363,10 +1371,22 @@ keysRouter.post('/discovered-models', (req: Request, res: Response) => {
     return;
   }
 
-  const ids = [...new Set(parsed.data.models)];
-  const nonChat = ids.filter(id => classifyModelId(id) !== undefined);
-  const chat = ids.filter(id => classifyModelId(id) === undefined);
-  const result = registerDiscoveredModels(db, key.platform, chat.map(modelId => ({ modelId })), { explicit: true });
+  const picked = new Map<string, { modelId: string; contextWindow?: number; vision?: boolean }>();
+  for (const m of parsed.data.models) {
+    if (typeof m === 'string') {
+      if (!picked.has(m)) picked.set(m, { modelId: m });
+    } else if (!picked.has(m.model)) {
+      picked.set(m.model, {
+        modelId: m.model,
+        ...(m.contextWindow != null && m.contextWindow > 0 ? { contextWindow: m.contextWindow } : {}),
+        ...(m.vision !== undefined ? { vision: m.vision } : {}),
+      });
+    }
+  }
+  const entries = [...picked.values()];
+  const nonChat = entries.filter(e => classifyModelId(e.modelId) !== undefined).map(e => e.modelId);
+  const chat = entries.filter(e => classifyModelId(e.modelId) === undefined);
+  const result = registerDiscoveredModels(db, key.platform, chat, { explicit: true });
   res.json({
     platform: key.platform,
     created: result.created.length,
@@ -1521,9 +1541,9 @@ keysRouter.post('/custom', async (req: Request, res: Response) => {
   const topVision = parsed.data.supportsVision;
   const topMonthlyTokenBudget = parsed.data.monthlyTokenBudget?.trim() || undefined;
   const topTpdLimit = parsed.data.tpdLimit;
-  const entries: { modelId: string; displayName: string | null; supportsTools?: boolean; supportsVision?: boolean; monthlyTokenBudget?: string; tpdLimit?: number | null; kind?: DiscoveredModelKind }[] = [];
+  const entries: { modelId: string; displayName: string | null; supportsTools?: boolean; supportsVision?: boolean; monthlyTokenBudget?: string; tpdLimit?: number | null; contextWindow?: number | null; kind?: DiscoveredModelKind }[] = [];
   const seen = new Set<string>();
-  const addEntry = (rawId: string, rawDisplay?: string, tools?: boolean, vision?: boolean, kind?: DiscoveredModelKind, monthlyTokenBudget?: string, tpdLimit?: number | null) => {
+  const addEntry = (rawId: string, rawDisplay?: string, tools?: boolean, vision?: boolean, kind?: DiscoveredModelKind, monthlyTokenBudget?: string, tpdLimit?: number | null, contextWindow?: number | null) => {
     const modelId = rawId.trim();
     if (!modelId || seen.has(modelId)) return;
     seen.add(modelId);
@@ -1534,13 +1554,14 @@ keysRouter.post('/custom', async (req: Request, res: Response) => {
       supportsVision: vision ?? topVision,
       monthlyTokenBudget: monthlyTokenBudget?.trim() || topMonthlyTokenBudget,
       tpdLimit: tpdLimit !== undefined ? tpdLimit : topTpdLimit,
+      contextWindow,
       kind,
     });
   };
   if (parsed.data.model?.trim()) addEntry(parsed.data.model, parsed.data.displayName);
   for (const m of parsed.data.models ?? []) {
     if (typeof m === 'string') addEntry(m);
-    else addEntry(m.model, m.displayName, m.supportsTools, m.supportsVision, m.kind, m.monthlyTokenBudget, m.tpdLimit);
+    else addEntry(m.model, m.displayName, m.supportsTools, m.supportsVision, m.kind, m.monthlyTokenBudget, m.tpdLimit, m.contextWindow);
   }
   // A lone model submitted through the plural `models` also carries its name in
   // the top-level `displayName` — that is exactly what the dashboard's custom
