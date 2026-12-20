@@ -78,6 +78,7 @@ describe('fusion Idempotency-Key (#669)', () => {
     db.prepare('DELETE FROM rate_limit_usage').run();
     db.prepare('DELETE FROM rate_limit_cooldowns').run();
     db.prepare('DELETE FROM idempotency_claims').run();
+    db.prepare("DELETE FROM settings WHERE key = 'fusion_config'").run();
   });
 
   afterEach(() => {
@@ -185,5 +186,36 @@ describe('fusion Idempotency-Key (#669)', () => {
     expect(calls.length).toBe(1);
     expect(second.headers.get('x-routed-via')).toBe('idempotency');
     expect(second.body.choices[0].message.content).toBe(first.body.choices[0].message.content);
+  
+  it('conflicts when a saved dashboard fusion default changes between requests (#669 review)', async () => {
+    const addKey = await request('POST', '/api/keys', { platform: 'groq', key: 'gsk_fusion_idem_saved', label: 'fusion-saved' });
+    expect(addKey.status).toBe(201);
+    const model = getDb().prepare("SELECT model_id FROM models WHERE platform = 'groq' AND enabled = 1 ORDER BY id LIMIT 1").get() as { model_id: string };
+    const db = getDb();
+    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('fusion_config', ?)").run(JSON.stringify({
+      mode: 'explicit', models: [model.model_id], judge: null, k: 1, strategy: 'best_of', expose_panel: false,
+    }));
+
+    const calls = mockUpstreams({ 'api.groq.com': 'panel answer' });
+    const body = {
+      model: 'fusion',
+      stream: false,
+      messages: [{ role: 'user', content: 'saved default question' }],
+    };
+    const headers = { ...authHeaders(), 'Idempotency-Key': 'fusion-idem-saved-1' };
+    const first = await request('POST', '/v1/chat/completions', body, headers);
+    expect(first.status).toBe(200);
+    const firstCalls = calls.length;
+
+    // Same key + same request body, but the dashboard default now resolves to
+    // a different effective fusion config -> conflict, not a stale replay.
+    db.prepare("UPDATE settings SET value = ? WHERE key = 'fusion_config'").run(JSON.stringify({
+      mode: 'explicit', models: [model.model_id], judge: null, k: 1, strategy: 'synthesize', expose_panel: false,
+    }));
+    const conflict = await request('POST', '/v1/chat/completions', body, headers);
+    expect(conflict.status).toBe(409);
+    expect(conflict.body.error.message).toBe('idempotency_key_conflict');
+    expect(calls.length).toBe(firstCalls);
   });
+});
 

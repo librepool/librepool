@@ -2298,86 +2298,6 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
     const fusionOptions = { temperature, max_tokens, top_p, stop, tools, tool_choice, parallel_tool_calls, ...samplingParams, signal: clientAbort.signal };
     const fusionConfig = parsed.data.fusion ?? {};
 
-    // Idempotency-Key for non-streaming fusion (#669). Fusion returns before
-    // the normal chat idempotency block below, so claim/replay here. The
-    // fingerprint includes the fusion config (panel/judge/strategy/expose_panel)
-    // so the same key with a different panel or prompt conflicts instead of
-    // replaying a wrong answer. Streaming bypasses idempotency, same as the
-    // normal path.
-    const fusionIdemRaw = req.headers['idempotency-key'] ?? req.headers['Idempotency-Key'];
-    const fusionIdemKey = !stream ? normalizeIdempotencyKey(fusionIdemRaw) : null;
-    const fusionIdemFingerprint = fusionIdemKey
-      ? computeIdempotencyFingerprint({
-          model: requestedModel,
-          messages,
-          temperature,
-          top_p,
-          max_tokens,
-          tools,
-          tool_choice,
-          generationOptions: {
-            stream,
-            stop,
-            parallel_tool_calls,
-            ...samplingParams,
-            // Effective config: inline fields merged over saved defaults, so
-            // a key cannot replay across a changed panel/judge/strategy or a
-            // dashboard default change that alters the run.
-            fusion: resolveEffectiveConfig(fusionConfig),
-          },
-        })
-      : null;
-    let fusionIdemPending: { fingerprint: string; settled: Promise<void>; release: () => void } | null = null;
-    let fusionIdemKeyHash: string | null = null;
-    if (fusionIdemKey && fusionIdemFingerprint) {
-      const keyHash = hashIdempotencyKey(fusionIdemKey);
-      fusionIdemKeyHash = keyHash;
-      for (;;) {
-        const claim = lookupIdempotencyReplay(keyHash, fusionIdemFingerprint);
-        if (claim.kind === 'replay') {
-          res.setHeader('X-Routed-Via', 'idempotency');
-          res.status(claim.status).json(withExecutionId(claim.body, requestGroupId));
-          return;
-        }
-        if (claim.kind === 'conflict') {
-          res.status(409).json({
-            error: { message: 'idempotency_key_conflict', type: 'invalid_request_error' },
-            execution_id: requestGroupId,
-          });
-          return;
-        }
-        const pending = fusionIdemInFlight.get(keyHash);
-        if (!pending) break;
-        if (pending.fingerprint !== fusionIdemFingerprint) {
-          res.status(409).json({
-            error: { message: 'idempotency_key_conflict', type: 'invalid_request_error' },
-            execution_id: requestGroupId,
-          });
-          return;
-        }
-        // Identical request already running: wait for it to settle, then
-        // re-check the stored result (or become the runner if it failed).
-        // Stop waiting if this caller disconnects: the waiter owns no claim,
-        // so returning here leaves nothing to release.
-        if (clientAbort.signal.aborted) return;
-        let onAbort: (() => void) | undefined;
-        const disconnected = new Promise<'disconnected'>(resolve => {
-          onAbort = () => resolve('disconnected');
-          clientAbort.signal.addEventListener('abort', onAbort, { once: true });
-        });
-        try {
-          const outcome = await Promise.race([pending.settled.then(() => 'settled' as const), disconnected]);
-          if (outcome === 'disconnected') return;
-        } finally {
-          if (onAbort) clientAbort.signal.removeEventListener('abort', onAbort);
-        }
-      }
-      let release!: () => void;
-      const settled = new Promise<void>((resolve) => { release = resolve; });
-      fusionIdemPending = { fingerprint: fusionIdemFingerprint, settled, release };
-      fusionIdemInFlight.set(keyHash, fusionIdemPending);
-    }
-
     if (stream) {
       // Streaming fusion: open the SSE response immediately and emit additive
       // `_fusion` frames (no `choices`, so standard OpenAI clients skip them) as
@@ -2463,10 +2383,91 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
       return;
     }
 
+    // Idempotency-Key for non-streaming fusion (#669). Streaming returned above
+    // and bypasses idempotency, same as the normal chat path. The fingerprint
+    // uses the effective fusion config (inline fields merged over saved
+    // dashboard defaults) and the same generation options as the normal chat
+    // fingerprint, so the same key with a different panel, prompt or default
+    // conflicts instead of replaying a wrong answer.
+    const effectiveFusionConfig = resolveEffectiveConfig(fusionConfig);
+    const fusionIdemRaw = req.headers['idempotency-key'] ?? req.headers['Idempotency-Key'];
+    const fusionIdemKey = normalizeIdempotencyKey(fusionIdemRaw);
+    const fusionIdemFingerprint = fusionIdemKey
+      ? computeIdempotencyFingerprint({
+          model: requestedModel,
+          messages,
+          temperature,
+          top_p,
+          max_tokens,
+          tools,
+          tool_choice,
+          generationOptions: {
+            stop,
+            parallel_tool_calls,
+            ...samplingParams,
+            fusion: effectiveFusionConfig,
+          },
+        })
+      : null;
+    let fusionIdemPending: { fingerprint: string; settled: Promise<void>; release: () => void } | null = null;
+    const fusionIdemKeyHash = fusionIdemKey && fusionIdemFingerprint
+      ? hashIdempotencyKey(fusionIdemKey)
+      : null;
+    if (fusionIdemKeyHash && fusionIdemFingerprint) {
+      const keyHash = fusionIdemKeyHash;
+      for (;;) {
+        const claim = lookupIdempotencyReplay(keyHash, fusionIdemFingerprint);
+        if (claim.kind === 'replay') {
+          res.setHeader('X-Routed-Via', 'idempotency');
+          res.status(claim.status).json(withExecutionId(claim.body, requestGroupId));
+          return;
+        }
+        if (claim.kind === 'conflict') {
+          res.status(409).json({
+            error: { message: 'idempotency_key_conflict', type: 'invalid_request_error' },
+            execution_id: requestGroupId,
+          });
+          return;
+        }
+        const pending = fusionIdemInFlight.get(keyHash);
+        if (!pending) break;
+        if (pending.fingerprint !== fusionIdemFingerprint) {
+          res.status(409).json({
+            error: { message: 'idempotency_key_conflict', type: 'invalid_request_error' },
+            execution_id: requestGroupId,
+          });
+          return;
+        }
+        // Identical request already running: wait for it to settle, then
+        // re-check the stored result (or become the runner if it failed).
+        // Stop waiting if this caller disconnects: the waiter owns no claim,
+        // so returning here leaves nothing to release.
+        if (clientAbort.signal.aborted) return;
+        let onAbort: (() => void) | undefined;
+        const disconnected = new Promise<'disconnected'>(resolve => {
+          onAbort = () => resolve('disconnected');
+          clientAbort.signal.addEventListener('abort', onAbort, { once: true });
+        });
+        try {
+          const outcome = await Promise.race([pending.settled.then(() => 'settled' as const), disconnected]);
+          if (outcome === 'disconnected') return;
+        } finally {
+          if (onAbort) clientAbort.signal.removeEventListener('abort', onAbort);
+        }
+      }
+    }
     try {
+      // Register the in-flight claim inside the try so the finally below always
+      // deletes it and releases waiters, no matter where the fused run fails.
+      if (fusionIdemKeyHash && fusionIdemFingerprint) {
+        let release!: () => void;
+        const settled = new Promise<void>((resolve) => { release = resolve; });
+        fusionIdemPending = { fingerprint: fusionIdemFingerprint, settled, release };
+        fusionIdemInFlight.set(fusionIdemKeyHash, fusionIdemPending);
+      }
       const { response, routedVia } = await runFusion({
         messages,
-        config: fusionConfig,
+        config: effectiveFusionConfig,
         options: fusionOptions,
         estimatedTokens: estimatedTotal,
         vision: hasImage,
