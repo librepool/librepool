@@ -2,7 +2,9 @@ import fs from 'fs';
 import { z } from 'zod';
 import type { Db } from '../db/types.js';
 import { getDb, getSetting } from '../db/index.js';
-import { encrypt } from '../lib/crypto.js';
+import { decrypt, encrypt } from '../lib/crypto.js';
+import { clearCooldownsForKey } from './ratelimit.js';
+import { clearKeyHealthFailures } from './health.js';
 import { resolveProvider } from '../providers/index.js';
 import { setCustomWeights, setRoutingStrategy, setKeySelectionStrategy } from './router.js';
 import { ensureModelInProfiles } from './profile-models.js';
@@ -207,6 +209,24 @@ function encryptedKey(raw: string) {
   return { encrypted, iv, authTag };
 }
 
+/** #624: a rotated credential must not inherit the old secret's verification
+ *  trail or cooldowns. Only called when the secret actually changed —
+ *  re-applying the same secret keeps its health evidence. */
+function clearRotatedCredentialTrail(db: Db, id: number): void {
+  db.prepare(`
+    UPDATE api_keys
+       SET last_checked_at = NULL, last_health_error = NULL,
+           last_healthy_at = NULL, verification_basis = NULL
+     WHERE id = ?
+  `).run(id);
+  clearCooldownsForKey(id);
+  clearKeyHealthFailures(id);
+}
+
+function plaintextOf(encryptedKey: string, iv: string, authTag: string): string | null {
+  try { return decrypt(encryptedKey, iv, authTag); } catch { return null; }
+}
+
 // Boot-time skip guard for `keys` entries (#600). When a platform stops being
 // keyless (pollinations lost `keyless: true` in #573), a legacy declarative
 // config still carries an entry with no `key` — applyDeclarativeConfigFromEnv()
@@ -245,14 +265,17 @@ function upsertApiKey(db: Db, input: z.infer<typeof keySchema>): number {
   if (!keyToStore) throw new Error(`key is required for ${platform}`);
   const key = encryptedKey(keyToStore);
 
-  const existing = db.prepare('SELECT id FROM api_keys WHERE platform = ? AND label = ? AND base_url IS NULL LIMIT 1')
-    .get(platform, label) as { id: number } | undefined;
+  const existing = db.prepare('SELECT id, encrypted_key, iv, auth_tag FROM api_keys WHERE platform = ? AND label = ? AND base_url IS NULL LIMIT 1')
+    .get(platform, label) as { id: number; encrypted_key: string; iv: string; auth_tag: string } | undefined;
   if (existing) {
     db.prepare(`
       UPDATE api_keys
          SET encrypted_key = ?, iv = ?, auth_tag = ?, enabled = ?, status = 'unknown'
        WHERE id = ?
     `).run(key.encrypted, key.iv, key.authTag, enabled, existing.id);
+    if (plaintextOf(existing.encrypted_key, existing.iv, existing.auth_tag) !== keyToStore) {
+      clearRotatedCredentialTrail(db, existing.id);
+    }
     return existing.id;
   }
   const inserted = db.prepare(`
@@ -298,6 +321,9 @@ function upsertCustomEndpointKey(
          SET label = ?, encrypted_key = ?, iv = ?, auth_tag = ?, enabled = ?, status = 'unknown'
        WHERE id = ?
     `).run(label, key.encrypted, key.iv, key.authTag, enabled, target.id);
+    if (target.secret !== (providedKey ?? NO_KEY)) {
+      clearRotatedCredentialTrail(db, target.id);
+    }
     return target.id;
   }
   const inserted = db.prepare(`
