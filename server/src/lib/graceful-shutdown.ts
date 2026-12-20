@@ -9,6 +9,9 @@ import type { Server } from 'node:http';
  */
 export function installGracefulShutdown(options: {
   servers: () => Server[];
+  /** Stop background timers/schedulers as soon as a signal arrives, so no new
+   *  pass starts during the grace window or after the database closes. */
+  beforeCloseDb?: () => void;
   closeDb: () => void;
   graceMs?: number;
   proc?: Pick<NodeJS.Process, 'once' | 'exit'>;
@@ -23,6 +26,11 @@ export function installGracefulShutdown(options: {
     if (stopping) return;
     stopping = true;
     logger.log(`[server] ${signal} received — finishing in-flight requests and shutting down`);
+    try {
+      options.beforeCloseDb?.();
+    } catch (err) {
+      logger.error(`[server] stopping background jobs failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
     const force = setTimeout(() => {
       logger.error(`[server] still busy after ${graceMs} ms — exiting anyway`);
       proc.exit(1);
