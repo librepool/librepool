@@ -55,6 +55,26 @@ describe('profile name uniqueness migration (#293)', () => {
     expect(index).toBeDefined();
   });
 
+  it('folds only ASCII like the LOWER() index and preserves non-ASCII case variants', () => {
+    const db = new Database(':memory:');
+    opened.push(db);
+    db.exec('CREATE TABLE profiles (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL)');
+    const insert = db.prepare('INSERT INTO profiles (name) VALUES (?)');
+    insert.run('Étude');
+    insert.run('étude');
+
+    up(db);
+
+    const rows = db.prepare('SELECT id, name FROM profiles ORDER BY id ASC').all() as {
+      id: number;
+      name: string;
+    }[];
+    expect(rows.map(row => row.name)).toEqual(['Étude', 'étude']);
+    expect(() => db.prepare('INSERT INTO profiles (name) VALUES (?)').run('étude')).toThrow(/UNIQUE constraint failed/);
+    expect(() => db.prepare('INSERT INTO profiles (name) VALUES (?)').run('work')).not.toThrow();
+    expect(() => db.prepare('INSERT INTO profiles (name) VALUES (?)').run('WORK')).toThrow(/UNIQUE constraint failed/);
+  });
+
   it('drops the unique index on down so the migration can be rolled back', () => {
     const db = seededDb();
     up(db);
