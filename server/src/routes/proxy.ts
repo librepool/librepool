@@ -457,6 +457,7 @@ function buildCatalogEntries(filters: {
                AND EXISTS (
                  SELECT 1 FROM api_keys k
                  WHERE k.platform = m.platform AND k.enabled = 1
+                   AND k.status IN ('healthy', 'unknown')
                    AND (m.key_id IS NULL OR k.id = m.key_id)
                )
            ) AS usable,

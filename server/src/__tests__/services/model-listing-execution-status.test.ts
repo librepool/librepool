@@ -116,4 +116,38 @@ describe('buildModelListing execution_status (#1100)', () => {
     seedKey('groq', 'healthy', 1, ['scoped-in-model']);
     expect(statusFor('scoped-in-model')).toBe('ready');
   });
+
+  // #639: only keys the router would pick (healthy/unknown) make a model
+  // available. An invalid/error-only key previously reported available=1 —
+  // listing the model under ?available=true and inflating the auto context
+  // window — while executionStatus correctly said exhausted.
+  it('marks a model with an invalid-only key available=0 and excludes it from the auto window (#639)', () => {
+    seedModel('groq', 'alive-key-model');
+    getDb().prepare("UPDATE models SET context_window = 1000 WHERE model_id = 'alive-key-model'").run();
+    seedKey('groq', 'healthy');
+    const baseline = buildModelListing().autoContextWindow;
+
+    // A different platform, so the healthy groq key cannot serve the dead one.
+    seedModel('cerebras', 'dead-key-model');
+    getDb().prepare("UPDATE models SET context_window = 999999 WHERE model_id = 'dead-key-model'").run();
+    seedKey('cerebras', 'invalid');
+
+    const listing = buildModelListing();
+    const dead = listing.models.find(m => m.id === 'dead-key-model');
+    expect(dead).toMatchObject({ available: 0, executionStatus: 'exhausted' });
+    const alive = listing.models.find(m => m.id === 'alive-key-model');
+    expect(alive).toMatchObject({ available: 1, executionStatus: 'ready' });
+    // The dead model's 999999 window must not raise the advertised auto window.
+    expect(listing.autoContextWindow).toBe(baseline);
+  });
+
+  it('keeps a model available when a healthy key sits beside an invalid one (#639)', () => {
+    seedModel('groq', 'mixed-status-model');
+    seedKey('groq', 'invalid');
+    seedKey('groq', 'healthy');
+    expect(buildModelListing().models.find(m => m.id === 'mixed-status-model')).toMatchObject({
+      available: 1,
+      executionStatus: 'ready',
+    });
+  });
 });
