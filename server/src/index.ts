@@ -11,7 +11,7 @@ import { startCustomModelSync } from './services/custom-model-sync.js';
 import { startBuiltinModelDiscovery } from './services/builtin-model-discovery.js';
 import { installProcessSafetyNet } from './lib/process-safety-net.js';
 import { NodeScheduler } from './lib/scheduler.js';
-import { loadConfig } from './lib/config.js';
+import { loadConfig, parseListenPort } from './lib/config.js';
 import { applyDeclarativeConfigFromEnv } from './services/declarative-config.js';
 import { restoreDbBackupIfNeeded, startDbBackupPump } from './lib/db-backup.js';
 import { startBackupScheduler } from './services/backups.js';
@@ -32,7 +32,14 @@ installLogRedaction();
 
 async function main() {
   const config = loadConfig();
-  const { port: PORT, host: HOST } = config;
+  const { port: rawPort, host: HOST } = config;
+  let PORT: number;
+  try {
+    PORT = parseListenPort(rawPort, 3001, 'PORT');
+  } catch (err: any) {
+    console.error(`[server] ${err?.message ?? err}`);
+    process.exit(1);
+  }
   warnOnEnvDrift();
 
   // Install first so a late provider socket reset (undici HTTP/2 error with no
@@ -133,7 +140,7 @@ async function main() {
     s.headersTimeout = 76_000;
   };
 
-  const server = app.listen(Number(PORT), HOST, onReady(HOST));
+  const server = app.listen(PORT, HOST, onReady(HOST));
   tuneKeepAlive(server);
   const servers = [server];
   installGracefulShutdown({ servers: () => servers.filter(s => s.listening), closeDb: () => getDb().close?.() });
@@ -144,7 +151,7 @@ async function main() {
     // fail-fast posture documented in main().catch below.
     if (!process.env.HOST && (err.code === 'EAFNOSUPPORT' || err.code === 'EADDRNOTAVAIL')) {
       console.warn('[server] IPv6 unavailable on this host — falling back to 0.0.0.0 (IPv4-only)');
-      const fallback = app.listen(Number(PORT), '0.0.0.0', onReady('0.0.0.0'));
+      const fallback = app.listen(PORT, '0.0.0.0', onReady('0.0.0.0'));
       tuneKeepAlive(fallback);
       servers.push(fallback);
       return;
