@@ -1747,33 +1747,46 @@ export async function runVideoGeneration(
   const hints = new RetryHintTracker();
   for (const row of chain) {
     throwIfClientGone(clientSignal);
-    const { credential, budgetBlocked } = reserveProviderCredential(row, 0,
-      keyId => isOnCooldown(row.platform, row.model_id, keyId));
-    if (!credential) {
-      if (budgetBlocked) {
-        lastError = new MediaError('Monthly key budget exhausted', 429, 'quota_exceeded');
-        hints.record(429, secondsUntilNextMonth() * 1000);
+    const tried = new Set<number>();
+    let retrySameModel = false;
+    do {
+      retrySameModel = false;
+      const { credential, budgetBlocked, cooldownBlocked, cooldownRetryAfterMs } = reserveProviderCredential(row, 0,
+        keyId => tried.has(keyId) || isOnCooldown(row.platform, row.model_id, keyId));
+      if (!credential) {
+        if (budgetBlocked) {
+          lastError = new MediaError('Monthly key budget exhausted', 429, 'quota_exceeded');
+          hints.record(429, secondsUntilNextMonth() * 1000);
+        }
+        if (cooldownBlocked) {
+          lastError ??= new MediaError('Provider keys are cooling down', 429);
+          hints.record(429, cooldownRetryAfterMs);
+        }
+        break;
       }
-      continue;
-    }
-    const started = Date.now();
-    try {
-      const out = await callVideoProvider(row, credential, params, clientSignal);
-      if (!out.video.length) throw new MediaError('upstream returned no video', 502);
-      logMedia(row, credential.id, 'success', Date.now() - started, null);
-      return { platform: row.platform, modelId: row.model_id, ...out };
-    } catch (err: any) {
-      const e = err instanceof MediaError ? err : new MediaError(String(err?.message ?? err), 502);
-      logMedia(row, credential.id, 'error', Date.now() - started, e.message.slice(0, 300));
-      if (e.status === 429 && credential.id != null) setCooldown(row.platform, row.model_id, credential.id, e.retryAfterMs);
-      if (row.platform === 'cloudflare') benchCloudflareAccountForDailyQuota(credential.key, e);
-      lastError = e;
-      hints.record(e.status, e.retryAfterMs);
-      // A caller that hung up gets no second generation charged to its account.
-      throwIfClientGone(clientSignal);
-    } finally {
-      credential.release();
-    }
+      if (credential.id != null) tried.add(credential.id);
+      const started = Date.now();
+      try {
+        const out = await callVideoProvider(row, credential, params, clientSignal);
+        if (!out.video.length) throw new MediaError('upstream returned no video', 502);
+        logMedia(row, credential.id, 'success', Date.now() - started, null);
+        return { platform: row.platform, modelId: row.model_id, ...out };
+      } catch (err: any) {
+        const e = err instanceof MediaError ? err : new MediaError(String(err?.message ?? err), 502);
+        logMedia(row, credential.id, 'error', Date.now() - started, e.message.slice(0, 300));
+        if (e.status === 429 && credential.id != null) setCooldown(row.platform, row.model_id, credential.id, e.retryAfterMs);
+        if (row.platform === 'cloudflare') benchCloudflareAccountForDailyQuota(credential.key, e);
+        lastError = e;
+        hints.record(e.status, e.retryAfterMs);
+        // A caller that hung up gets no second generation charged to its account.
+        throwIfClientGone(clientSignal);
+        // A sibling key of the same model may still be healthy (#637): loop
+        // the row before moving to the next video provider.
+        if ([401, 402, 403, 429].includes(e.status) && credential.id != null) retrySameModel = true;
+      } finally {
+        credential.release();
+      }
+    } while (retrySameModel);
   }
   throw chainError('video', lastError, hints);
 }
