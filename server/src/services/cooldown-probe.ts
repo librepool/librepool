@@ -35,7 +35,8 @@ import {
   type ProbeableCooldown,
 } from './ratelimit.js';
 import { probeKeyValidity, type KeyProbeOutcome } from './health.js';
-import { providerLog } from '../lib/server-logs.js';
+import { formatLogArgs, providerLog } from '../lib/server-logs.js';
+import { logger } from '../lib/logger.js';
 
 // How often the scanner wakes up to look at the cooldown table. Scanning is one
 // cheap indexed SELECT; actual probes are gated far harder below.
@@ -201,14 +202,14 @@ let cancelProbeJob: (() => void) | null = null;
 export function startCooldownProbe(scheduler: Scheduler): void {
   if (cancelProbeJob) return;
   if (process.env.COOLDOWN_PROBE_DISABLED === '1') {
-    console.log('[CooldownProbe] disabled via COOLDOWN_PROBE_DISABLED=1');
+    logger.info('[CooldownProbe] disabled via COOLDOWN_PROBE_DISABLED=1');
     return;
   }
-  console.log(`[CooldownProbe] starting cooldown-probe recovery (scan every ${SCAN_INTERVAL_MS / 1000}s)`);
+  logger.info(`[CooldownProbe] starting cooldown-probe recovery (scan every ${SCAN_INTERVAL_MS / 1000}s)`);
   cancelProbeJob = scheduler.every(
     SCAN_INTERVAL_MS,
     async () => {
-      await runGuardedPass().catch(err => console.error('[CooldownProbe] pass failed:', err));
+      await runGuardedPass().catch(err => logger.error(`[CooldownProbe] pass failed: ${formatLogArgs([err])}`, { event: 'cooldown_probe_error' }));
     },
     { name: 'cooldown-probe' },
   );
