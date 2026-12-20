@@ -64,8 +64,16 @@ describe('Solaria live transcription', () => {
     expect(socket.send.mock.calls[0][0]).toEqual(Buffer.alloc(320)); expect(socket.close).toHaveBeenCalled();
   });
 
-  it('accepts a session URL with an explicit port on the same host (#635)', async () => {
-    const url = 'wss://' + host + ':443/session/test';
+  it('rejects a session URL on a non-default port (#635)', async () => {
+    const url = 'wss://' + host + ':9999/session/test';
+    vi.spyOn(proxy, 'proxyFetch').mockResolvedValue(Response.json({ id:'id', url }));
+    const open = vi.spyOn(proxy, 'openProviderWebSocket');
+    await expect(solariaTranscription(params)).rejects.toThrow('invalid transcription session');
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it('accepts a session URL with a trailing-dot host (#635)', async () => {
+    const url = 'wss://' + host + './session/test';
     vi.spyOn(proxy, 'proxyFetch').mockResolvedValue(Response.json({ id:'id', url }));
     const socket = Object.assign(new EventTarget(), { bufferedAmount: 0, close: vi.fn(), send: vi.fn() });
     const open = vi.spyOn(proxy, 'openProviderWebSocket').mockResolvedValue(socket as never);

@@ -25,7 +25,7 @@ export async function solariaTranscription(p: TranscriptionParams) {
     const session = await response.json() as { url?: unknown; id?: unknown };
     if (typeof session?.url !== 'string' || typeof session.id !== 'string' || !session.id) throw Error();
     target = new URL(session.url);
-    if (target.protocol !== 'wss:' || normalizeHostname(target.hostname) !== normalizeHostname(host) || target.username || target.password || target.hash) throw Error();
+    if (target.protocol !== 'wss:' || normalizeHostname(target.hostname) !== normalizeHostname(host) || target.port !== new URL('wss://' + host).port || target.username || target.password || target.hash) throw Error();
   } catch { throw new AudioError('OVH returned an invalid transcription session', 502); }
   // Session URLs contain ephemeral credentials. Never report them on errors.
   const socket = await openProviderWebSocket(target.href, 'ovh').catch(() => { throw new AudioError('OVH transcription socket unavailable', 502); });
