@@ -19,6 +19,31 @@ ensure_owned() {
   fi
   [ -d "$dir" ] || return 0
 
+  # Normalize and refuse sensitive targets: an env-supplied /x.db or data.db
+  # makes dirname resolve to / or the workdir, and recursively chowning those
+  # would touch far more than app data.
+  resolved="$(cd "$dir" 2>/dev/null && pwd -P)" || return 0
+  case "$resolved" in
+    /)
+      echo "docker-entrypoint: refusing to chown $resolved; continuing" >&2
+      return 0
+      ;;
+  esac
+  if [ "$resolved" = "$(pwd -P)" ]; then
+    echo "docker-entrypoint: refusing to chown $resolved; continuing" >&2
+    return 0
+  fi
+  old_ifs=$IFS
+  IFS=/
+  set -- $resolved
+  IFS=$old_ifs
+  # Refuse fewer than two components (e.g. /srv): a single top-level
+  # directory is far more likely to be a mistaken dirname result than app data.
+  if [ "$#" -lt 2 ]; then
+    echo "docker-entrypoint: refusing to chown $resolved; continuing" >&2
+    return 0
+  fi
+
   # Skip the recursive walk when the tree is already node-owned: on a large
   # data dir that is the whole boot cost of this entrypoint.
   if [ "$(stat -c %u "$dir" 2>/dev/null)" = "$NODE_UID" ]; then
