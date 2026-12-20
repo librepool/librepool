@@ -77,6 +77,27 @@ const SETTING_APPLIED_JSON = 'catalog_applied_json';
 const SETTING_LAST_SYNC_MS = 'catalog_last_sync_ms';
 const SETTING_LAST_ERROR = 'catalog_last_error';
 
+// Catalog versions are dotted numeric components (e.g. 2026.06.07), but an
+// unpadded component like 2099.1.2 must compare numerically — not as strings,
+// where '2099.01.10' would wrongly sort below '2099.1.2'.
+function compareCatalogVersions(a: string, b: string): number {
+  const as = a.split('.');
+  const bs = b.split('.');
+  const len = Math.max(as.length, bs.length);
+  for (let i = 0; i < len; i++) {
+    // Missing components compare as zero so 1.0 == 1.0.0.
+    const av = as[i] ?? '0';
+    const bv = bs[i] ?? '0';
+    if (/^\d+$/.test(av) && /^\d+$/.test(bv)) {
+      const diff = Number(av) - Number(bv);
+      if (diff !== 0) return diff < 0 ? -1 : 1;
+    } else if (av !== bv) {
+      return av < bv ? -1 : 1;
+    }
+  }
+  return 0;
+}
+
 export function catalogBaseUrl(): string {
   return (process.env.CATALOG_BASE_URL ?? DEFAULT_BASE_URL).replace(/\/$/, '');
 }
@@ -1176,8 +1197,58 @@ function applyCatalogInner(db: Db, catalog: Catalog): NonNullable<SyncResult['co
  * Fetch the catalog, verify its signature, and apply it if it moves us forward.
  * `force` skips the `since` short-circuit — used right after a license key is
  * added or removed, where the tier can change without the version changing.
+ *
+ * Single-flight (#671): only one pass runs per process. Non-forced callers
+ * join the running pass; a `force` caller arriving mid-pass queues exactly one
+ * follow-up forced pass (and shares it with other forced callers), because the
+ * running pass may have been started before the license key/tier changed.
+ * Writers also refuse to stamp a catalog older than the version already
+ * applied, so a slower stale response cannot regress the DB.
  */
-export async function syncCatalog(force = false): Promise<SyncResult> {
+export function syncCatalog(force = false): Promise<SyncResult> {
+  if (!activeSync) return launchSync(force);
+  if (!force) return activeSync;
+  if (queuedForce) return queuedForce.promise;
+  let resolve!: (result: SyncResult) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<SyncResult>((res, rej) => { resolve = res; reject = rej; });
+  queuedForce = { promise, resolve, reject };
+  return promise;
+}
+
+interface QueuedForce {
+  promise: Promise<SyncResult>;
+  resolve: (result: SyncResult) => void;
+  reject: (error: unknown) => void;
+}
+
+let activeSync: Promise<SyncResult> | null = null;
+let queuedForce: QueuedForce | null = null;
+
+function launchSync(force: boolean): Promise<SyncResult> {
+  const pass = runSyncPass(force);
+  activeSync = pass;
+  const settle = () => {
+    if (activeSync !== pass) return;
+    // Start a pending forced follow-up inside this same continuation that
+    // clears the finished pass, so no observer can see activeSync === null
+    // while a follow-up is owed (which would let a new force caller start a
+    // concurrent second pass and defeat single-flight).
+    const pending = queuedForce;
+    if (pending) {
+      queuedForce = null;
+      const follow = launchSync(true);
+      activeSync = follow;
+      follow.then(pending.resolve, pending.reject);
+    } else {
+      activeSync = null;
+    }
+  };
+  pass.then(settle, settle);
+  return pass;
+}
+
+async function runSyncPass(force: boolean): Promise<SyncResult> {
   const db = getDb();
   const key = getSetting(SETTING_LICENSE_KEY);
   const applied = getSetting(SETTING_APPLIED_VERSION);
@@ -1219,7 +1290,7 @@ export async function syncCatalog(force = false): Promise<SyncResult> {
       console.warn(`[keyless] could not enable no-key providers: ${(err as Error).message}`);
     }
 
-    if (catalog.version < MIN_CATALOG_VERSION) {
+    if (compareCatalogVersions(catalog.version, MIN_CATALOG_VERSION) < 0) {
       // Older than the bundled baseline (e.g. monthly snapshot lagging a fresh
       // app release) — applying it would roll back migrations. Wait it out.
       setSetting(SETTING_LAST_SYNC_MS, String(Date.now()));
@@ -1227,8 +1298,24 @@ export async function syncCatalog(force = false): Promise<SyncResult> {
       return { ok: true, action: 'skipped_older', version: catalog.version, tier: catalog.tier };
     }
 
-    const sameAsApplied = applied === catalog.version && getSetting(SETTING_APPLIED_TIER) === catalog.tier;
-    if (!sameAsApplied) {
+    // Compare and write the applied stamp in one transaction (#671): another
+    // pass may have applied a newer catalog while this fetch was in flight.
+    return db.transaction((): SyncResult => {
+      const currentVersion = getSetting(SETTING_APPLIED_VERSION) ?? '';
+      const currentTier = getSetting(SETTING_APPLIED_TIER);
+      if (currentVersion && compareCatalogVersions(catalog.version, currentVersion) < 0) {
+        setSetting(SETTING_LAST_SYNC_MS, String(Date.now()));
+        setSetting(SETTING_LAST_ERROR, '');
+        return { ok: true, action: 'skipped_older', version: catalog.version, tier: catalog.tier };
+      }
+      const sameAsApplied = currentVersion !== '' &&
+        compareCatalogVersions(catalog.version, currentVersion) === 0 &&
+        currentTier === catalog.tier;
+      if (sameAsApplied) {
+        setSetting(SETTING_LAST_SYNC_MS, String(Date.now()));
+        setSetting(SETTING_LAST_ERROR, '');
+        return { ok: true, action: 'up_to_date', version: catalog.version, tier: catalog.tier };
+      }
       const counts = applyCatalog(db, catalog);
       setSetting(SETTING_APPLIED_VERSION, catalog.version);
       setSetting(SETTING_APPLIED_TIER, catalog.tier);
@@ -1246,11 +1333,7 @@ export async function syncCatalog(force = false): Promise<SyncResult> {
       setSetting(SETTING_LAST_SYNC_MS, String(Date.now()));
       setSetting(SETTING_LAST_ERROR, '');
       return { ok: true, action: 'applied', version: catalog.version, tier: catalog.tier, counts };
-    }
-
-    setSetting(SETTING_LAST_SYNC_MS, String(Date.now()));
-    setSetting(SETTING_LAST_ERROR, '');
-    return { ok: true, action: 'up_to_date', version: catalog.version, tier: catalog.tier };
+    })();
   } catch (err) {
     // describeFetchError adds the network cause (ECONNRESET, ENOTFOUND, ...)
     // so "Last sync problem" says more than a bare "fetch failed".
