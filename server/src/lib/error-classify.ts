@@ -3,6 +3,8 @@
 // no I/O — so they live in a neutral lib module that any of those can import
 // without forming an import cycle (fusion ↔ proxy in particular).
 
+const STATED_STATUS = /\bapi error (\d{3})\b|\(http (\d{3})\)/;
+
 export function isRetryableError(err: any): boolean {
   const msg = (err.message ?? '').toLowerCase();
   if (err?.status === 400 && (err?.providerRejection === 'upstream' || err?.providerRejection === 'request' || err?.providerRejection === 'model')) return true;
@@ -29,7 +31,17 @@ export function isRetryableError(err: any): boolean {
   // the dead entrance and the client got a 502.
   if (isMethodNotAllowedError(err)) return true;
   if (status === 404 || status === 408 || status === 409 || status === 410 || status === 413 || status === 422 || status === 429 || status >= 500) return true;
+  // Status-less errors that still state an HTTP status in their text get the
+  // same treatment as the structured branch (#290): a relay that rethrows
+  // `new Error(err.message)` strips `err.status` but keeps "API error 502:".
   const codeInMessage = status === 0 && /\b(?:404|410|413|429|500|503)\b/.test(msg);
+  if (status === 0) {
+    const stated = msg.match(STATED_STATUS);
+    if (stated) {
+      const statedStatus = Number(stated[1] ?? stated[2]);
+      if (statedStatus === 404 || statedStatus === 408 || statedStatus === 409 || statedStatus === 410 || statedStatus === 413 || statedStatus === 422 || statedStatus === 429 || statedStatus >= 500) return true;
+    }
+  }
   return codeInMessage || msg.includes('rate limit') || msg.includes('too many requests')
     || msg.includes('quota') || msg.includes('resource_exhausted')
     || msg.includes('aborted') || msg.includes('timeout') || msg.includes('etimedout')
@@ -652,7 +664,6 @@ export function isContextTooLargeError(err: any): boolean {
 // of the platform for a day (#1239), one unlucky number took a whole provider
 // out. So: an error that states another status is never a 402 by its digits,
 // and otherwise 402 has to stand alone rather than sit inside a longer number.
-const STATED_STATUS = /\bapi error (\d{3})\b|\(http (\d{3})\)/;
 const STANDALONE_402 = /(?<![\w.])402(?![\w.])/;
 
 export function isPaymentRequiredError(err: any): boolean {
