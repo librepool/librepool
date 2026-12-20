@@ -88,11 +88,13 @@ export class ModelScopeProvider extends OpenAICompatProvider {
     // only delays proactive detection.
     const cacheMs = modelscopeValidateCacheMs();
     const fingerprint = createHash('sha256').update(apiKey).digest('hex');
+    const now = Date.now();
     if (cacheMs > 0) {
       const last = this.lastValidatedAt.get(fingerprint);
-      if (last !== undefined && Date.now() - last < cacheMs) {
+      if (last !== undefined && now - last < cacheMs) {
         return true;
       }
+      if (last !== undefined) this.lastValidatedAt.delete(fingerprint);
     }
 
     // Transport errors (DNS / timeout / TLS) propagate — health.ts marks
@@ -146,7 +148,13 @@ export class ModelScopeProvider extends OpenAICompatProvider {
     // authenticated and returns true.
     const result = await this.validationResult(res);
     if (result === true && cacheMs > 0) {
-      this.lastValidatedAt.set(fingerprint, Date.now());
+      const stampedAt = Date.now();
+      // Sweep stamps older than the cache window so every token ever
+      // validated does not stay in memory for process life (#668).
+      for (const [key, at] of this.lastValidatedAt) {
+        if (stampedAt - at >= cacheMs) this.lastValidatedAt.delete(key);
+      }
+      this.lastValidatedAt.set(fingerprint, stampedAt);
     }
     return result;
   }

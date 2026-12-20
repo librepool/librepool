@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { OpenAICompatProvider } from './openai-compat.js';
 import { providerHttpError, type KeyValidationResult, type ProviderFetchOptions } from './base.js';
 import type { QuotaObservationContext } from '../services/provider-quota.js';
@@ -22,12 +23,18 @@ const GLOBAL_BASE_URL = 'https://api.z.ai/api/paas/v4';
  */
 export class ZhipuProvider extends OpenAICompatProvider {
   /**
-   * Keys proven to belong to the global console. Deliberately in-memory: it is
-   * a cache of something validateKey can always re-derive, and health checks
-   * re-run validateKey, so a restart costs one extra probe per global key and
-   * nothing else. Everything absent from this set uses the domestic host.
+   * SHA-256 fingerprints of keys proven to belong to the global console.
+   * Deliberately in-memory: it is a cache of something validateKey can always
+   * re-derive, and health checks re-run validateKey, so a restart costs one
+   * extra probe per global key and nothing else. Everything absent from this
+   * set uses the domestic host. Hashing keeps the raw key out of process
+   * memory once the DB row is deleted or rotated (#668).
    */
   private readonly globalKeys = new Set<string>();
+
+  private static fingerprint(apiKey: string): string {
+    return createHash('sha256').update(apiKey).digest('hex');
+  }
 
   constructor(opts: { timeoutMs?: number } = {}) {
     super({
@@ -39,7 +46,7 @@ export class ZhipuProvider extends OpenAICompatProvider {
   }
 
   override getApiBaseUrl(apiKey?: string): string {
-    return apiKey && this.globalKeys.has(apiKey) ? GLOBAL_BASE_URL : DOMESTIC_BASE_URL;
+    return apiKey && this.globalKeys.has(ZhipuProvider.fingerprint(apiKey)) ? GLOBAL_BASE_URL : DOMESTIC_BASE_URL;
   }
 
   /**
@@ -64,7 +71,7 @@ export class ZhipuProvider extends OpenAICompatProvider {
   private resolveUrl(url: string, init: RequestInit): string {
     if (!url.startsWith(DOMESTIC_BASE_URL)) return url;
     const apiKey = ZhipuProvider.apiKeyOf(init);
-    if (!apiKey || !this.globalKeys.has(apiKey)) return url;
+    if (!apiKey || !this.globalKeys.has(ZhipuProvider.fingerprint(apiKey))) return url;
     return GLOBAL_BASE_URL + url.slice(DOMESTIC_BASE_URL.length);
   }
 
@@ -81,7 +88,8 @@ export class ZhipuProvider extends OpenAICompatProvider {
     // Drop any earlier verdict first: a re-check must start from the domestic
     // default (a key can be replaced in place), and it keeps resolveUrl from
     // rewriting the domestic probe below.
-    this.globalKeys.delete(apiKey);
+    const fingerprint = ZhipuProvider.fingerprint(apiKey);
+    this.globalKeys.delete(fingerprint);
 
     const domesticRes = await this.fetchCatalogEndpoint(`${DOMESTIC_BASE_URL}/models`, apiKey, quotaContext);
     if (domesticRes.status !== 401 && domesticRes.status !== 403) {
@@ -102,7 +110,7 @@ export class ZhipuProvider extends OpenAICompatProvider {
     }
 
     if (globalRes.ok) {
-      this.globalKeys.add(apiKey);
+      this.globalKeys.add(fingerprint);
       return this.validationResult(globalRes);
     }
 

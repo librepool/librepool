@@ -196,6 +196,21 @@ describe('ZhipuProvider console autodetect', () => {
     expect(urls[0]).toBe(`${DOMESTIC}/models`);
   });
 
+  it('stores only a hashed fingerprint of global-console keys (#668)', async () => {
+    const { createHash } = await import('node:crypto');
+    const provider = new ZhipuProvider();
+    mockHosts([
+      [DOMESTIC, () => catalogRes(401)],
+      [GLOBAL, () => catalogRes(200)],
+    ]);
+    await provider.validateKey('zai-secret-key');
+
+    const keys = (provider as unknown as { globalKeys: Set<string> }).globalKeys;
+    expect(keys.has('zai-secret-key')).toBe(false);
+    expect(keys.has(createHash('sha256').update('zai-secret-key').digest('hex'))).toBe(true);
+    expect(provider.getApiBaseUrl('zai-secret-key')).toBe(GLOBAL);
+  });
+
   it('registers under the zhipu platform with the Zhipu AI display name', () => {
     const provider = new ZhipuProvider({ timeoutMs: 60_000 });
     expect(provider.platform).toBe('zhipu');
