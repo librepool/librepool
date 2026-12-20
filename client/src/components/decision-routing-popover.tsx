@@ -5,6 +5,7 @@ import { KeyRound, SlidersHorizontal } from 'lucide-react'
 import { useI18n } from '@/i18n'
 import { apiFetch } from '@/lib/api'
 import { Button } from '@/components/ui/button'
+import { QueryError } from '@/components/query-error'
 import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover'
 import { PLATFORMS } from '@/components/keys/shared'
 import type { DecisionModel } from '@/lib/decision'
@@ -34,7 +35,13 @@ export function DecisionRoutingPopover({ status, onSave, saving }: {
   const [minPercent, setMinPercent] = useState(Math.round(status.minProbability * 100))
   const [dirty, setDirty] = useState(false)
 
-  const { data: models = [] } = useQuery<DecisionModel[]>({
+  const {
+    data: models = [],
+    isError: modelsError,
+    error: modelsErrorDetail,
+    refetch: refetchModels,
+    isFetching: modelsFetching,
+  } = useQuery<DecisionModel[]>({
     queryKey: ['decision-models'],
     queryFn: () => apiFetch('/api/decisions/models'),
   })
@@ -69,20 +76,25 @@ export function DecisionRoutingPopover({ status, onSave, saving }: {
             </div>
           )}
 
-          <label className="block text-xs">
+          <div className="text-xs">
             <span className="mb-1 block">{t('strategies.decisionModel')}</span>
-            <select
-              value={model}
-              onChange={e => { setModel(e.target.value); setDirty(true) }}
-              className="w-full rounded-md border bg-background px-2 py-1.5 text-xs"
-            >
-              <option value={AUTO}>{t('strategies.decisionModelAuto')}</option>
-              {choices.map(m => (
-                <option key={m.id} value={m.modelId}>{m.displayName}</option>
-              ))}
-              {model !== AUTO && !choices.some(m => m.modelId === model) && <option value={model}>{model}</option>}
-            </select>
-          </label>
+            {modelsError && models.length === 0 ? (
+              <QueryError compact error={modelsErrorDetail} onRetry={() => refetchModels()} retrying={modelsFetching} />
+            ) : (
+              <select
+                aria-label={t('strategies.decisionModel')}
+                value={model}
+                onChange={e => { setModel(e.target.value); setDirty(true) }}
+                className="w-full rounded-md border bg-background px-2 py-1.5 text-xs"
+              >
+                <option value={AUTO}>{t('strategies.decisionModelAuto')}</option>
+                {choices.map(m => (
+                  <option key={m.id} value={m.modelId}>{m.displayName}</option>
+                ))}
+                {model !== AUTO && !choices.some(m => m.modelId === model) && <option value={model}>{model}</option>}
+              </select>
+            )}
+          </div>
 
           <div>
             <div className="mb-1 flex items-baseline justify-between text-xs">
