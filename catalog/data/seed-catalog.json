@@ -5579,26 +5579,6 @@
     },
     {
       "contextWindow": null,
-      "displayName": "DeepSeek V4 Flash 0731 (free)",
-      "enabled": true,
-      "intelligenceRank": 500,
-      "limits": {
-        "rpd": null,
-        "rpm": null,
-        "tpd": null,
-        "tpm": null
-      },
-      "modelId": "deepseek/deepseek-v4-flash-0731free:free",
-      "monthlyTokenBudget": null,
-      "platform": "bazaarlink",
-      "premiumSince": "2026-11-09T00:00:00.000Z",
-      "sizeLabel": "Medium",
-      "speedRank": 5,
-      "supportsTools": true,
-      "supportsVision": false
-    },
-    {
-      "contextWindow": null,
       "displayName": "Auto Router (free)",
       "enabled": true,
       "intelligenceRank": 500,
@@ -11366,26 +11346,6 @@
       },
       "modelId": "z-ai/glm-5.3:free",
       "monthlyTokenBudget": null,
-      "platform": "kilo",
-      "premiumSince": "2026-12-14T00:00:00.000Z",
-      "sizeLabel": "Medium",
-      "speedRank": 5,
-      "supportsTools": true,
-      "supportsVision": false
-    },
-    {
-      "contextWindow": null,
-      "displayName": "Z.ai: GLM 5.3 (free)",
-      "enabled": true,
-      "intelligenceRank": 500,
-      "limits": {
-        "rpd": null,
-        "rpm": null,
-        "tpd": null,
-        "tpm": null
-      },
-      "modelId": "z-ai/glm-5.3:free",
-      "monthlyTokenBudget": null,
       "platform": "openrouter",
       "premiumSince": "2026-12-14T00:00:00.000Z",
       "sizeLabel": "Medium",
@@ -11754,26 +11714,6 @@
       "supportsVision": false
     },
     {
-      "contextWindow": 1048576,
-      "displayName": "Z.ai: GLM Latest (free)",
-      "enabled": true,
-      "intelligenceRank": 500,
-      "limits": {
-        "rpd": null,
-        "rpm": null,
-        "tpd": null,
-        "tpm": null
-      },
-      "modelId": "~z-ai/glm-latest:free",
-      "monthlyTokenBudget": null,
-      "platform": "kilo",
-      "premiumSince": "2026-12-17T00:00:00.000Z",
-      "sizeLabel": "Medium",
-      "speedRank": 5,
-      "supportsTools": true,
-      "supportsVision": false
-    },
-    {
       "contextWindow": 262144,
       "displayName": "LiquidAI: LFM3-1.7B (free)",
       "enabled": true,
@@ -11929,7 +11869,7 @@
       "priority": 4
     }
   ],
-  "version": "2026.12.19.142500",
+  "version": "2026.12.20.142500",
   "videoModels": [
     {
       "displayName": "Seedance 1 Pro",
