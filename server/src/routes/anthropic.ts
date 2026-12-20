@@ -505,6 +505,10 @@ function convertRequest(input: AnthropicRequest): ConvertedRequest {
         });
       } else if (text.length > 0) {
         messages.push({ role: 'assistant', content: text });
+      } else {
+        // Empty / thinking-only assistant turn: keep a placeholder prefill;
+        // the sweep below removes it unless it is the last non-system turn.
+        messages.push({ role: 'assistant', content: '' });
       }
     } else {
       // User turn. Anthropic carries tool results inside a user message; split
@@ -556,11 +560,16 @@ function convertRequest(input: AnthropicRequest): ConvertedRequest {
     }
   }
 
-  // An empty assistant string is only a valid prefill when it is the last
-  // message actually dispatched; drop any that ended up mid-conversation
-  // (strict upstreams reject empty assistant turns).
-  for (let i = messages.length - 2; i >= 0; i--) {
-    if (messages[i].role === 'assistant' && messages[i].content === '') {
+  // An empty assistant placeholder is only a valid prefill when it is the last
+  // non-system message actually dispatched; drop any that ended up mid-
+  // conversation (strict upstreams reject empty assistant turns). Ignore
+  // trailing system turns when deciding which message is the final turn.
+  let lastConversational = -1;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i].role !== 'system') { lastConversational = i; break; }
+  }
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (i !== lastConversational && messages[i].role === 'assistant' && messages[i].content === '') {
       messages.splice(i, 1);
     }
   }

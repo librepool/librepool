@@ -587,7 +587,7 @@ describe('Anthropic-compatible /v1/messages', () => {
     ]);
   });
 
-  it('drops an empty assistant string when a trailing system turn is dispatched (#665)', async () => {
+  it('keeps an empty assistant prefill when only a trailing system turn follows (#665)', async () => {
     const captured = mockJson(textCompletion('ok'));
     const { status } = await request(app, '/v1/messages', {
       model: 'claude-sonnet-4-5', max_tokens: 32,
@@ -598,7 +598,20 @@ describe('Anthropic-compatible /v1/messages', () => {
       ],
     }, anthropicHeaders());
     expect(status).toBe(200);
-    expect(captured.body.messages).not.toContainEqual({ role: 'assistant', content: '' });
+    expect(captured.body.messages).toContainEqual({ role: 'assistant', content: '' });
+  });
+
+  it('keeps a final empty assistant array turn as a prefill (#665)', async () => {
+    const captured = mockJson(textCompletion('ok'));
+    const { status } = await request(app, '/v1/messages', {
+      model: 'claude-sonnet-4-5', max_tokens: 32,
+      messages: [
+        { role: 'user', content: 'a' },
+        { role: 'assistant', content: [] },
+      ],
+    }, anthropicHeaders());
+    expect(status).toBe(200);
+    expect(captured.body.messages[captured.body.messages.length - 1]).toEqual({ role: 'assistant', content: '' });
   });
 
   it('keeps an empty assistant string as prefill when trailing turns convert to nothing (#665)', async () => {
