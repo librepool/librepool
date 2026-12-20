@@ -113,8 +113,15 @@ describe('readSseFrames data: prefix (issue #1087)', () => {
     const provider = makeProvider();
     vi.spyOn(global, 'fetch').mockResolvedValue(sseResponse(body));
 
-    const chunks = await collect(provider.streamChatCompletion('k', MESSAGES, 'm'));
+    const chunks: ChatCompletionChunk[] = [];
+    let thrown: unknown;
+    try {
+      for await (const chunk of provider.streamChatCompletion('k', MESSAGES, 'm')) chunks.push(chunk);
+    } catch (err) {
+      thrown = err;
+    }
     expect(chunks).toHaveLength(0);
+    expect(String(thrown)).toMatch(/stream ended unexpectedly/);
   });
 
   it('does not emit a valid first line when a later line in the same event fails to parse (#706)', async () => {
