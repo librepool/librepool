@@ -461,6 +461,12 @@ function upsertModel(db: Db, input: z.infer<typeof modelSchema>): void {
   const existing = resolveDeclaredModel(db, platform, modelId, input.endpoint);
 
   if (!existing) {
+    if (platform === 'custom') {
+      throw new DeclarativeEntryError(
+        `${platform}/${modelId}: no custom model exists to edit. ` +
+        'A "models" entry edits a model that already exists — register it under "customProviders" first.',
+      );
+    }
     // A declaratively-created model is user-owned: catalog sync must never
     // update or prune it (see applyCatalog). Patching an EXISTING catalog row
     // below does NOT flip ownership — the row's existence is still catalog-
