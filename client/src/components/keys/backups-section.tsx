@@ -109,7 +109,12 @@ function BackupsPanel() {
     queryFn: () => apiFetch(`/api/backups?page=${page}&pageSize=${pageSize}`),
   })
 
-  const { data: schedule } = useQuery<{ schedule: BackupSchedule }>({
+  const {
+    data: schedule,
+    isPending: schedulePending,
+    isError: scheduleError,
+    refetch: refetchSchedule,
+  } = useQuery<{ schedule: BackupSchedule }>({
     queryKey: ['backup-schedule'],
     queryFn: () => apiFetch('/api/backups/schedule'),
   })
@@ -287,13 +292,27 @@ function BackupsPanel() {
         )}
       </div>
 
-      {/* Keyed on the stored schedule so the form re-seeds when it loads or
-          changes, rather than copying props into state from an effect. */}
-      <AutoBackupForm
-        key={JSON.stringify(schedule?.schedule ?? null)}
-        schedule={schedule?.schedule ?? null}
-        onSaved={invalidate}
-      />
+      {/* The form must never render fabricated defaults: without the stored
+          schedule, Save would overwrite it wholesale. Wait for the query and
+          show a retry on failure instead. */}
+      {scheduleError ? (
+        <div role="alert" className="flex items-center justify-between gap-3 rounded-2xl border border-destructive/40 px-3 py-3 text-xs">
+          <span className="text-destructive">{t('common.error')}</span>
+          <Button variant="outline" size="sm" onClick={() => void refetchSchedule()}>
+            {t('errors.tryAgain')}
+          </Button>
+        </div>
+      ) : schedulePending || !schedule ? (
+        <p className="text-xs text-muted-foreground">{t('common.loading')}</p>
+      ) : (
+        /* Keyed on the stored schedule so the form re-seeds when it loads or
+           changes, rather than copying props into state from an effect. */
+        <AutoBackupForm
+          key={JSON.stringify(schedule.schedule)}
+          schedule={schedule.schedule}
+          onSaved={invalidate}
+        />
+      )}
     </div>
   )
 }
