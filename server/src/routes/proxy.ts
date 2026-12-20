@@ -2405,7 +2405,6 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
             stop,
             parallel_tool_calls,
             ...samplingParams,
-            fusion: fusionConfig,
             fusionEffective: effectiveFusionConfig,
           },
         })
@@ -2502,7 +2501,7 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
           hashIdempotencyKey(fusionIdemKey),
           fusionIdemFingerprint,
           200,
-          structuredClone(fusionBody),
+          fusionBody,
           requestGroupId,
         );
       }

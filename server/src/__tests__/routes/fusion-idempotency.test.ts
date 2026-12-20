@@ -135,7 +135,7 @@ describe('fusion Idempotency-Key (#669)', () => {
     expect(calls.length).toBeGreaterThan(firstCalls);
   });
 
-  it('conflicts when the raw fusion request changes but resolves to the same effective config (#669 review)', async () => {
+  it('replays when the raw fusion request changes but resolves to the same effective config (#669 review)', async () => {
     const addKey = await request('POST', '/api/keys', { platform: 'groq', key: 'gsk_fusion_idem_raw', label: 'fusion-raw' });
     expect(addKey.status).toBe(201);
     const model = getDb().prepare("SELECT model_id FROM models WHERE platform = 'groq' AND enabled = 1 ORDER BY id LIMIT 1").get() as { model_id: string };
@@ -160,12 +160,13 @@ describe('fusion Idempotency-Key (#669)', () => {
     expect(first.status).toBe(200);
     const firstCalls = calls.length;
 
-    const conflict = await request('POST', '/v1/chat/completions', {
+    const replay = await request('POST', '/v1/chat/completions', {
       ...base,
       fusion: { models: [model.model_id], strategy: 'synthesize', expose_panel: true },
     }, headers);
-    expect(conflict.status).toBe(409);
-    expect(conflict.body.error.message).toBe('idempotency_key_conflict');
+    expect(replay.status).toBe(200);
+    expect(replay.headers.get('x-routed-via')).toBe('idempotency');
+    expect(replay.body.choices[0].message.content).toBe(first.body.choices[0].message.content);
     expect(calls.length).toBe(firstCalls);
   });
 
