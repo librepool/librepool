@@ -40,10 +40,13 @@ export function _setCheckTimeoutMsForTests(ms: number): void {
 
 /** Reject with a timeout error after `ms`, leaving the underlying promise
  *  running (electron-updater cannot be cancelled from outside; its late
- *  result is simply ignored because `inFlight` has already been cleared). */
-function withCheckTimeout<T>(p: Promise<T>, what: string): Promise<T> {
+ *  events/result are ignored by the check-token guard below). */
+function withCheckTimeout<T>(p: Promise<T>, what: string, onTimeout?: () => void): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`${what} timed out after ${Math.round(CHECK_TIMEOUT_MS / 1000)}s`)), CHECK_TIMEOUT_MS);
+    const timer = setTimeout(() => {
+      onTimeout?.();
+      reject(new Error(`${what} timed out after ${Math.round(CHECK_TIMEOUT_MS / 1000)}s`));
+    }, CHECK_TIMEOUT_MS);
     p.then(
       (v) => { clearTimeout(timer); resolve(v); },
       (e) => { clearTimeout(timer); reject(e); },
@@ -68,6 +71,19 @@ export interface UpdaterHooks {
 let state: UpdateState = { phase: 'idle' };
 let hooks: UpdaterHooks | null = null;
 let inFlight: Promise<UpdateState> | null = null;
+// Each retry is a new generation. A timed-out check may still emit late
+// electron-updater events (checking / available / not-available / error);
+// events are only accepted while the current check is live and no older
+// timed-out check is still running underneath.
+let checkSeq = 0;
+let latestCheckToken = 0;
+let activeCheckToken: number | null = null;
+const staleCheckTokens = new Set<number>();
+const staleRawChecks = new Map<number, Promise<unknown>>();
+
+function checkEventIsCurrent(): boolean {
+  return activeCheckToken !== null && staleCheckTokens.size === 0;
+}
 // Set while a check runs in the background, so a found update is downloaded
 // straight away instead of waiting for a click nobody is there to make.
 let backgroundCheck = false;
@@ -129,6 +145,14 @@ function readyBody(locale: NativeLocale): string {
 
 export function initUpdater(options: UpdaterHooks): void {
   hooks = options;
+  // A fresh initialisation starts with no check history (tests re-init the
+  // module between cases; a real app calls this once before any check runs).
+  checkSeq = 0;
+  latestCheckToken = 0;
+  activeCheckToken = null;
+  staleCheckTokens.clear();
+  staleRawChecks.clear();
+  inFlight = null;
   const unsupported = updateSupport({
     isPackaged: app.isPackaged,
     platform: process.platform,
@@ -157,9 +181,16 @@ export function initUpdater(options: UpdaterHooks): void {
   // could not stop it. There only the Restart button installs.
   autoUpdater.autoInstallOnAppQuit = process.platform !== 'darwin';
 
-  autoUpdater.on('checking-for-update', () => setState({ phase: 'checking' }));
-  autoUpdater.on('update-not-available', () => setState({ phase: 'current', checkedAt: new Date().toISOString() }));
+  autoUpdater.on('checking-for-update', () => {
+    if (!checkEventIsCurrent()) return;
+    setState({ phase: 'checking' });
+  });
+  autoUpdater.on('update-not-available', () => {
+    if (!checkEventIsCurrent()) return;
+    setState({ phase: 'current', checkedAt: new Date().toISOString() });
+  });
   autoUpdater.on('update-available', (info) => {
+    if (!checkEventIsCurrent()) return;
     setState({ phase: 'available', version: info.version });
     if (backgroundCheck) void downloadUpdate();
   });
@@ -185,7 +216,12 @@ export function initUpdater(options: UpdaterHooks): void {
     // No arguments cancels the challenge, which Chromium reports as a 407.
     else (callback as () => void)();
   });
-  autoUpdater.on('error', (err) => setState({ phase: 'error', during: stage, message: message(err) }));
+  autoUpdater.on('error', (err) => {
+    // A check-stage error from a timed-out check must not overwrite a newer
+    // check's state. Download/install errors belong to their own stages.
+    if (stage === 'check' && !checkEventIsCurrent()) return;
+    setState({ phase: 'error', during: stage, message: message(err) });
+  });
 
   // A downloaded update also installs on an ordinary quit (autoInstallOnAppQuit);
   // that path must get the same backup the Restart button takes.
@@ -216,25 +252,60 @@ export function checkForUpdates(): Promise<UpdateState> {
   if (state.phase === 'unsupported' || state.phase === 'downloading' || state.phase === 'ready') {
     return Promise.resolve(state);
   }
-  if (!inFlight) stage = 'check';
+  if (inFlight) return inFlight;
+  stage = 'check';
+  const token = ++checkSeq;
+  latestCheckToken = token;
+  activeCheckToken = token;
+  // Set the spinner immediately: a retried check may share an older, already
+  // timed-out check that is still running inside electron-updater, and that
+  // old check's events are ignored until it settles.
+  setState({ phase: 'checking' });
   // Both the proxy setup and the feed request are bounded: a stalled proxy or
   // an unreachable feed used to leave this pending forever (#1666).
-  inFlight ??= withCheckTimeout(useAppProxy(), 'applying the update proxy')
-    .then(() => withCheckTimeout(autoUpdater.checkForUpdates(), 'checking for updates'))
+  let attempt: Promise<UpdateState>;
+  attempt = withCheckTimeout(useAppProxy(), 'applying the update proxy', () => {
+    if (activeCheckToken === token) activeCheckToken = null;
+  })
+    .then(() => {
+      const raw = autoUpdater.checkForUpdates();
+      // If electron-updater hands back the same in-flight check (it dedupes
+      // concurrent calls), that check is now the active one too.
+      for (const [staleToken, staleRaw] of staleRawChecks) {
+        if (staleRaw === raw) {
+          staleRawChecks.delete(staleToken);
+          staleCheckTokens.delete(staleToken);
+        }
+      }
+      const settleRaw = () => { staleCheckTokens.delete(token); staleRawChecks.delete(token); };
+      raw.then(settleRaw, settleRaw);
+      return withCheckTimeout(raw, 'checking for updates', () => {
+        if (activeCheckToken !== token) return;
+        activeCheckToken = null;
+        staleCheckTokens.add(token);
+        staleRawChecks.set(token, raw);
+      });
+    })
     .then(() => {
       // Every surface shows 'idle' and 'checking' as a spinner, so a settled
       // check must not leave the state there (#2168). electron-updater resolves
       // with null and no event at all when it counts itself inactive.
-      if (state.phase === 'idle' || state.phase === 'checking') {
+      if (token === latestCheckToken && (state.phase === 'idle' || state.phase === 'checking')) {
         setState({ phase: 'error', during: 'check', message: 'The update check ended without an answer' });
       }
       return state;
     })
     .catch((err) => {
-      setState({ phase: 'error', during: 'check', message: message(err) });
+      if (token === latestCheckToken) {
+        setState({ phase: 'error', during: 'check', message: message(err) });
+      }
       return state;
     })
-    .finally(() => { inFlight = null; });
+    .finally(() => {
+      if (activeCheckToken === token) activeCheckToken = null;
+      if (inFlight === attempt) inFlight = null;
+    });
+  inFlight = attempt;
   return inFlight;
 }
 

@@ -86,6 +86,73 @@ describe('updater check timeout (#1666)', () => {
     if (after.phase === 'error') expect(after.message).toContain('applying the update proxy');
   });
 
+  it('ignores late events from a timed-out check and keeps the error', async () => {
+    autoUpdater.netSession = { setProxy: vi.fn(async () => {}) };
+    let resolveCheck!: (value: unknown) => void;
+    const pending = new Promise((resolve) => { resolveCheck = resolve; });
+    autoUpdater.checkForUpdates.mockReturnValue(pending);
+
+    const result = checkForUpdates();
+    const settled = vi.fn();
+    result.then(settled, settled);
+    await vi.advanceTimersByTimeAsync(60);
+    const timedOut = getUpdateState();
+    expect(timedOut.phase).toBe('error');
+
+    events.get('update-not-available')?.();
+    events.get('update-available')?.({ version: '9.9.9' });
+    events.get('error')?.(new Error('late check failure'));
+    events.get('checking-for-update')?.();
+    expect(getUpdateState()).toEqual(timedOut);
+
+    // The old promise finally settling must not run a stale completion path.
+    resolveCheck(null);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(getUpdateState()).toEqual(timedOut);
+  });
+
+  it('does not let a timed-out check overwrite a retry check', async () => {
+    autoUpdater.netSession = { setProxy: vi.fn(async () => {}) };
+    let resolveOld!: (value: unknown) => void;
+    const oldCheck = new Promise((resolve) => { resolveOld = resolve; });
+    autoUpdater.checkForUpdates.mockReturnValueOnce(oldCheck);
+
+    const first = checkForUpdates();
+    const firstSettled = vi.fn();
+    first.then(firstSettled, firstSettled);
+    await vi.advanceTimersByTimeAsync(60);
+    expect(getUpdateState().phase).toBe('error');
+
+    let resolveRetry!: (value: unknown) => void;
+    const retryCheck = new Promise((resolve) => { resolveRetry = resolve; });
+    autoUpdater.checkForUpdates.mockImplementationOnce(() => {
+      events.get('checking-for-update')?.();
+      return retryCheck;
+    });
+    const retry = checkForUpdates();
+    const retrySettled = vi.fn();
+    retry.then(retrySettled, retrySettled);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(getUpdateState().phase).toBe('checking');
+
+    // Late events from the timed-out check must not end the retry's spinner
+    // or replace its state with error/available/current.
+    events.get('update-not-available')?.();
+    events.get('error')?.(new Error('late old check failure'));
+    events.get('update-available')?.({ version: '9.9.9' });
+    expect(getUpdateState().phase).toBe('checking');
+
+    resolveOld({});
+    await vi.advanceTimersByTimeAsync(0);
+    expect(getUpdateState().phase).toBe('checking');
+    expect(retrySettled).not.toHaveBeenCalled();
+
+    // Let the retry settle so its in-flight promise does not leak into the
+    // next test in this module.
+    resolveRetry({});
+    await vi.advanceTimersByTimeAsync(0);
+  });
+
   it('still succeeds when the check resolves inside the deadline', async () => {
     autoUpdater.netSession = { setProxy: vi.fn(async () => {}) };
     // electron-updater emits its closing event before the promise resolves.
