@@ -94,6 +94,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseEnv } from 'node:util';
+import { writeTextFileAtomic } from './atomic-write.ts';
 import type { BenchmarkInputs, SeedCatalog } from './types.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -444,9 +445,8 @@ export function loadBudget(budgetPath: string, nowMs: number = Date.now()): Budg
 }
 
 export function saveBudget(budgetPath: string, state: BudgetState): void {
-  fs.mkdirSync(path.dirname(budgetPath), { recursive: true });
   const toWrite: BudgetState = { ...state, updatedAt: new Date().toISOString() };
-  fs.writeFileSync(budgetPath, JSON.stringify(toWrite, null, 2) + '\n');
+  writeTextFileAtomic(budgetPath, JSON.stringify(toWrite, null, 2) + '\n');
 }
 
 function utcMonth(nowMs: number): string {
@@ -993,8 +993,7 @@ function loadBudgetHandle(source: 'aa' | 'benchlm', opts: FetchOptions): BudgetH
 function writeCache(cachePath: string | undefined, payload: unknown): void {
   if (!cachePath) return;
   try {
-    fs.mkdirSync(path.dirname(cachePath), { recursive: true });
-    fs.writeFileSync(cachePath, JSON.stringify(payload, null, 2) + '\n');
+    writeTextFileAtomic(cachePath, JSON.stringify(payload, null, 2) + '\n');
   } catch (err) {
     // A failed cache write must not fail the fetch — the in-memory result
     // is still valid; the operator just loses the offline fallback.

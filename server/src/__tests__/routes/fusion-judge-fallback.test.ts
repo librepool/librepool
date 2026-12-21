@@ -7,6 +7,7 @@ import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vite
 import type { Express } from 'express';
 import { createApp } from '../../app.js';
 import { initDb, getDb, getUnifiedApiKey, setSetting } from '../../db/index.js';
+import { clearAllPenalties, getAllPenalties, recordRateLimitHit } from '../../services/router.js';
 import { mintDashboardToken, isGatedApiPath } from '../helpers/auth.js';
 
 let dashToken = '';
@@ -70,8 +71,9 @@ function jsonAnswer(content: string) {
 }
 
 interface JudgeCall { url: string; model: string; stream: boolean; n: number }
-// 'hang' never answers; 'partial:<text>' streams <text> and then stalls.
-type JudgeBehavior = (call: JudgeCall) => 'hang' | string;
+// 'hang' never answers; 'partial:<text>' streams <text> and then stalls;
+// 'throw' fails before yielding any text.
+type JudgeBehavior = (call: JudgeCall) => 'hang' | 'throw' | string;
 
 const PANEL_SHORT = 'short panel answer';
 const PANEL_LONG = 'the longer panel answer, which best-of must pick';
@@ -95,6 +97,9 @@ function mockUpstreams(judge: JudgeBehavior) {
     const call: JudgeCall = { url: u, model: body.model, stream: body.stream === true, n: judgeCalls.length };
     judgeCalls.push(call);
     const outcome = judge(call);
+    if (outcome === 'throw') {
+      throw Object.assign(new Error('upstream reset'), { status: 503 });
+    }
     if (call.stream) {
       const sse = outcome === 'hang'
         ? stalledSseBody()
@@ -165,6 +170,7 @@ describe('fusion judge fallback (slow or failed judge)', () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+    clearAllPenalties();
     const del = getDb().prepare('DELETE FROM settings WHERE key = ?');
     for (const key of JUDGE_SETTINGS) del.run(key);
   });
@@ -246,6 +252,72 @@ describe('fusion judge fallback (slow or failed judge)', () => {
     expect(judgeCalls).toHaveLength(1);
     expect(chatFrames(text).some(f => f.choices?.[0]?.finish_reason === 'stop')).toBe(true);
     expect(elapsedMs).toBeLessThan(2500);
+  });
+
+  it('a judge that stalls after streaming text books success usage, request counts, and a success reward', async () => {
+    const db = getDb();
+    db.prepare('DELETE FROM rate_limit_usage').run();
+    clearAllPenalties();
+    const judgeDbId = (db.prepare(
+      "SELECT id FROM models WHERE platform = 'openrouter' AND model_id = ?",
+    ).get(openrouterModel) as { id: number }).id;
+    recordRateLimitHit(judgeDbId);
+    mockUpstreams(() => 'partial:PARTIAL JUDGE TEXT');
+
+    const { status, text } = await request(app, 'POST', '/v1/chat/completions', {
+      model: 'fusion',
+      stream: true,
+      messages: [{ role: 'user', content: 'q' }],
+      fusion: { models: panel(), judge: openrouterModel },
+    }, openAiHeaders());
+
+    expect(status).toBe(200);
+    expect(chatStreamContent(text)).toBe('PARTIAL JUDGE TEXT');
+    const rows = db.prepare(
+      'SELECT status, model_id, input_tokens, output_tokens, error FROM requests ORDER BY id',
+    ).all() as Array<{ status: string; model_id: string; input_tokens: number; output_tokens: number; error: string | null }>;
+    expect(rows.filter(row => row.status === 'error')).toEqual([]);
+    const judgeRow = rows.at(-1)!;
+    expect(judgeRow).toMatchObject({
+      status: 'success',
+      model_id: openrouterModel,
+      output_tokens: Math.ceil('PARTIAL JUDGE TEXT'.length / 4),
+      error: null,
+    });
+    expect(judgeRow.input_tokens).toBeGreaterThan(0);
+    const usageRows = db.prepare(
+      "SELECT kind, tokens FROM rate_limit_usage WHERE platform = 'openrouter' AND model_id = ? ORDER BY id",
+    ).all(openrouterModel) as Array<{ kind: string; tokens: number }>;
+    expect(usageRows).toEqual([
+      { kind: 'request', tokens: 0 },
+      { kind: 'tokens', tokens: judgeRow.input_tokens + judgeRow.output_tokens },
+    ]);
+    expect(getAllPenalties().find(penalty => penalty.modelDbId === judgeDbId)?.penalty).toBe(2);
+  });
+
+  it('a judge stream error before any text still logs an error row and fails over', async () => {
+    const { judgeCalls } = mockUpstreams(call => (call.n === 0 ? 'throw' : 'SECOND STREAMED ANSWER'));
+    const { status, text } = await request(app, 'POST', '/v1/chat/completions', {
+      model: 'fusion',
+      stream: true,
+      messages: [{ role: 'user', content: 'q' }],
+      fusion: { models: panel() },
+    }, openAiHeaders());
+
+    expect(status).toBe(200);
+    expect(chatStreamContent(text)).toBe('SECOND STREAMED ANSWER');
+    expect(judgeCalls).toHaveLength(2);
+    const errorRows = getDb().prepare(
+      "SELECT model_id, status, input_tokens, output_tokens, error FROM requests WHERE status = 'error'",
+    ).all() as Array<{ model_id: string; status: string; input_tokens: number; output_tokens: number; error: string | null }>;
+    expect(errorRows).toHaveLength(1);
+    expect(errorRows[0]).toMatchObject({
+      model_id: judgeCalls[0].model,
+      status: 'error',
+      input_tokens: 0,
+      output_tokens: 0,
+    });
+    expect(errorRows[0].error).not.toBeNull();
   });
 
   it('auto judge (buffered): first model hangs -> the second answers', async () => {

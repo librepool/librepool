@@ -300,6 +300,9 @@ function makeHttpFakeStripe(opts: {
       subscriptions: {
         retrieve: async (id: string) => ({ id, customer: 'cus_http_2', status: 'active', items: { data: [{ current_period_end: 1893456000 }] }, cancel_at_period_end: false }),
       },
+      customers: {
+        retrieve: async (id: string) => ({ id, email: 'buyer@example.com' }),
+      },
       billingPortal: {
         sessions: {
           create: async (params) => {
@@ -539,6 +542,7 @@ test('POST /v1/stripe/webhook checkout.session.completed issues a license and em
         customer: 'cus_http_2',
         customer_details: { email: 'buyer@example.com' },
         customer_email: null,
+        payment_status: 'paid',
       },
     },
   };

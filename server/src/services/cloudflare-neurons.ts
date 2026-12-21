@@ -1,5 +1,6 @@
 import { getDb } from '../db/index.js';
 import { cloudflareAccountId, benchCloudflareAccountId, msUntilUtcMidnight } from './cloudflare-daily-quota.js';
+import { proxyFetch } from '../lib/proxy.js';
 
 // Cloudflare Workers AI: keep the free neurons free.
 //
@@ -430,6 +431,11 @@ function remoteAnalyticsEnabled(): boolean {
 
 function maybeRefreshRemote(apiKey: string, account: string, now: number): void {
   if (!remoteAnalyticsEnabled() || remoteInFlight.has(account)) return;
+  // Expired timers are dead weight; drop them so accounts whose keys are gone
+  // do not accumulate for the process lifetime (#193).
+  for (const [acct, next] of remoteNextCheck) {
+    if (next <= now) remoteNextCheck.delete(acct);
+  }
   if ((remoteNextCheck.get(account) ?? 0) > now) return;
   remoteNextCheck.set(account, now + REMOTE_REFRESH_MS);
   remoteInFlight.add(account);
@@ -449,7 +455,7 @@ export async function refreshRemoteNeurons(apiKey: string, now = Date.now()): Pr
   if (!account || !token) return null;
   const day = utcDay(now);
   try {
-    const res = await fetch('https://api.cloudflare.com/client/v4/graphql', {
+    const res = await proxyFetch('https://api.cloudflare.com/client/v4/graphql', {
       method: 'POST',
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -457,7 +463,7 @@ export async function refreshRemoteNeurons(apiKey: string, now = Date.now()): Pr
         variables: { a: account, d: day },
       }),
       signal: AbortSignal.timeout(10_000),
-    });
+    }, 'cloudflare', 'unknown', 10_000);
     const json = await res.json().catch(() => null) as {
       data?: { viewer?: { accounts?: { aiInferenceAdaptiveGroups?: { sum?: { totalNeurons?: number } }[] }[] } };
       errors?: unknown[] | null;
@@ -480,6 +486,11 @@ export async function refreshRemoteNeurons(apiKey: string, now = Date.now()): Pr
     remoteNextCheck.set(account, now + REMOTE_REFRESH_MS);
     return null;
   }
+}
+
+/** Drop one account's remote-analytics timer (key deletion path, #193). */
+export function forgetCloudflareRemoteCheck(account: string): void {
+  remoteNextCheck.delete(account.toLowerCase());
 }
 
 /** Test hook: forget remote-check timers. */

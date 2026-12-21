@@ -50,6 +50,30 @@ export function estimateInputTokens(messages: ChatMessage[], tools?: readonly un
   return messageTokens + toolTokens;
 }
 
+// Flat per-image token cost used everywhere images are budgeted, routed, or
+// counted in a provider-omitted-usage fallback. Content-string estimates see
+// text only (image payloads are base64, not prompt text), so image blocks are
+// counted separately at this estimate.
+export const IMAGE_TOKEN_ESTIMATE = 1000;
+
+/** Number of image content blocks across all messages. */
+export function countMessageImages(messages: ChatMessage[]): number {
+  return messages.reduce((n, m) => {
+    if (!Array.isArray(m.content)) return n;
+    return n + m.content.filter((block) => {
+      const type = (block as { type?: string })?.type;
+      return type === 'image_url' || type === 'image';
+    }).length;
+  }, 0);
+}
+
+/** Input-token estimate including the flat per-image cost. Use this for every
+ *  routing, budget, context-window, fallback-usage, and log-accounting path;
+ *  provider-reported `usage.prompt_tokens` remains authoritative when present. */
+export function estimatePromptTokens(messages: ChatMessage[], tools?: readonly unknown[]): number {
+  return estimateInputTokens(messages, tools) + countMessageImages(messages) * IMAGE_TOKEN_ESTIMATE;
+}
+
 export function flattenMessageContent(messages: ChatMessage[]): ChatMessage[] {
   return messages.map((m) => ({
     ...m,
