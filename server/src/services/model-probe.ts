@@ -383,11 +383,21 @@ export function recordProbeResult(db: Db, candidate: ProbeCandidate, outcome: Pr
   if (outcome.status === 'error') {
     // Inconclusive: do not overwrite the last real verdict, but keep the
     // diagnostic and refresh the timestamp so pacing/backoff can see it.
-    // The graded score, sample count and score timestamp are untouched too.
+    // A first-ever error has no row to update, so insert an 'unknown' row:
+    // otherwise the pair stays "never probed" forever and crowds stale models
+    // out of every pass (#156). The graded score, sample count and score
+    // timestamp are untouched on both insert (NULL/0) and conflict.
     db.prepare(`
-      UPDATE model_probe_status SET last_error = ?, last_probed_at = ?
-       WHERE platform = ? AND model_id = ? AND endpoint_scope = ? AND key_id = ?
-    `).run(outcome.error ?? 'probe error', probedAt.toISOString(), candidate.platform, candidate.modelId, candidate.endpointScope, candidate.keyId);
+      INSERT INTO model_probe_status
+        (platform, model_id, endpoint_scope, key_id, status, last_probed_at, last_error, health_samples)
+      VALUES (?, ?, ?, ?, 'unknown', ?, ?, 0)
+      ON CONFLICT(platform, model_id, endpoint_scope, key_id) DO UPDATE SET
+        last_error = excluded.last_error,
+        last_probed_at = excluded.last_probed_at
+    `).run(
+      candidate.platform, candidate.modelId, candidate.endpointScope, candidate.keyId,
+      probedAt.toISOString(), outcome.error ?? 'probe error',
+    );
     return;
   }
   const prev = db.prepare(`
@@ -474,15 +484,25 @@ export async function runModelProbePass(opts: ProbePassOptions = {}): Promise<Pr
     const outcome = await probeModel(candidate, opts);
     outcomes.push({ ...candidate, outcome });
 
-    if (outcome.status === 'unavailable') {
+    if (outcome.status === 'unavailable' || outcome.status === 'error') {
       state.failures++;
       const backoff = Math.min(PROBE_BACKOFF_BASE_MS * 2 ** (state.failures - 1), PROBE_BACKOFF_MAX_MS);
       state.nextProbeAtMs = now + backoff;
-      providerLog(
-        'warn',
-        `[ModelProbe] ${candidate.platform}/${candidate.modelId} (key ${candidate.keyId}) unavailable: ${outcome.error ?? 'unknown error'}`,
-        { provider: candidate.platform, event: 'model_probe_unavailable' },
-      );
+      if (outcome.status === 'unavailable') {
+        providerLog(
+          'warn',
+          `[ModelProbe] ${candidate.platform}/${candidate.modelId} (key ${candidate.keyId}) unavailable: ${outcome.error ?? 'unknown error'}`,
+          { provider: candidate.platform, event: 'model_probe_unavailable' },
+        );
+      } else {
+        // An inconclusive transport error is not evidence the model answered;
+        // back off like unavailable instead of resetting pacing as if working.
+        providerLog(
+          'warn',
+          `[ModelProbe] ${candidate.platform}/${candidate.modelId} (key ${candidate.keyId}) probe error: ${outcome.error ?? 'unknown error'}`,
+          { provider: candidate.platform, event: 'model_probe_error' },
+        );
+      }
     } else {
       // A model that answered is healthy, so its pacing resets: re-probing a
       // working model harder would only burn the free quota the probe exists
