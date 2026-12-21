@@ -6,21 +6,16 @@ import type {
   ChatToolDefinition,
 } from '@librepool/shared/types.js';
 import { isLoopbackRequest } from '../lib/loopback.js';
-import { getSetting, getUnifiedApiKey } from '../db/index.js';
+import { getSetting } from '../db/index.js';
 import { buildModelListing } from '../services/model-listing.js';
-import { extractApiToken, timingSafeStringEqual } from './proxy.js';
-import type { ResolvedAuth } from '../lib/system-prompt.js';
+import { extractApiToken } from './proxy.js';
+import { invalidApiKeyMessage, prependSystemPrompt, resolveAuth, type ResolvedAuth } from '../lib/system-prompt.js';
 import { maybeInjectSystemDate } from '../lib/system-date.js';
 import { runInboundChat, type InboundChatResult, type InboundChatWire } from '../lib/inbound-chat.js';
 import { runEmbeddings, embeddingsRetryAfterSec, EmbeddingsError } from '../services/embeddings.js';
 import { validateSession } from '../services/auth.js';
 
 export const ollamaRouter = Router();
-
-// Ollama emulation only admits the unified inference key (or loopback/url
-// token on the local-only paths), so every inbound request maps to the unified
-// caller for sticky-session scoping (#246).
-const OLLAMA_CALLER_AUTH: ResolvedAuth = { kind: 'unified', systemPrompt: null };
 
 export type OllamaEmulationMode = 'off' | 'open-loopback' | 'key-required';
 
@@ -63,28 +58,32 @@ function ollamaTopK(value: unknown): number | undefined {
   return finiteOption(value) && Number.isInteger(value) && value > 0 ? value : undefined;
 }
 
-function authorize(req: Request, res: Response): boolean {
+function authorize(req: Request, res: Response): ResolvedAuth | null {
   if ((req as Request & { urlTokenAuthenticated?: boolean }).urlTokenAuthenticated) {
-    return true;
+    return { kind: 'unified', systemPrompt: null };
   }
   const mode = getOllamaEmulationMode();
   if (mode === 'off') {
     res.status(404).json({ error: 'Ollama emulation is disabled' });
-    return false;
+    return null;
   }
   if (mode === 'open-loopback') {
-    if (isLoopback(req)) return true;
+    if (isLoopback(req)) return { kind: 'unified', systemPrompt: null };
     res.status(403).json({
       error: 'Ollama open-loopback mode only accepts connections from this machine',
     });
-    return false;
+    return null;
   }
+  // Every other inference surface resolves both credential kinds (#411):
+  // the unified key and an enabled client-profile key (sk-cp-…), which may
+  // carry a server-enforced system prompt.
   const token = extractApiToken(req);
-  if (!token || !timingSafeStringEqual(token, getUnifiedApiKey())) {
-    res.status(401).json({ error: 'Invalid API key' });
-    return false;
+  const auth = resolveAuth(token);
+  if (!auth) {
+    res.status(401).json({ error: invalidApiKeyMessage(token) });
+    return null;
   }
-  return true;
+  return auth;
 }
 
 // Ollama clients routinely configure `name:latest`; catalog ids carry no tag.
@@ -428,7 +427,8 @@ function ollamaWire(model: string): InboundChatWire {
 // safety net classifies as fatal for anything that is not a transport error,
 // so one failing request exited the whole gateway instead of answering 500.
 ollamaRouter.post('/api/chat', (req, res) => {
-  if (!authorize(req, res)) return;
+  const auth = authorize(req, res);
+  if (!auth) return;
   const parsed = chatSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: `invalid request: ${parsed.error.message}` });
@@ -455,7 +455,12 @@ ollamaRouter.post('/api/chat', (req, res) => {
   const tools = ollamaTools(body.tools);
   return runInboundChat(req, res, {
     model,
-    messages: maybeInjectSystemDate(ollamaMessages(body.messages), { tools }),
+    // Opt-in system date + server-enforced client-profile prompt (#411, #563):
+    // enforced prompt FIRST so the caller's messages follow it.
+    messages: prependSystemPrompt(
+      maybeInjectSystemDate(ollamaMessages(body.messages), { tools }),
+      auth.systemPrompt,
+    ),
     stream: body.stream !== false,
     maxTokens: ollamaMaxTokens(options?.num_predict),
     defaultMaxTokens: OLLAMA_DEFAULT_MAX_TOKENS,
@@ -472,7 +477,7 @@ ollamaRouter.post('/api/chat', (req, res) => {
         : { type: 'json_schema', json_schema: { name: 'ollama_response', schema: body.format } })
       : undefined,
     sessionId,
-    auth: OLLAMA_CALLER_AUTH,
+    auth,
     endpoint: 'ollama/chat',
   }, ollamaWire(model));
 });
@@ -548,7 +553,8 @@ function generateWire(model: string): InboundChatWire {
 }
 
 ollamaRouter.post('/api/generate', (req, res) => {
-  if (!authorize(req, res)) return;
+  const auth = authorize(req, res);
+  if (!auth) return;
   const parsed = generateSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: `invalid request: ${parsed.error.message}` });
@@ -581,7 +587,9 @@ ollamaRouter.post('/api/generate', (req, res) => {
   }]));
   return runInboundChat(req, res, {
     model,
-    messages: maybeInjectSystemDate(messages),
+    // Enforced profile prompt FIRST, ahead of any caller-supplied system
+    // message and the opt-in system date (#411, #563).
+    messages: prependSystemPrompt(maybeInjectSystemDate(messages), auth.systemPrompt),
     stream: body.stream !== false,
     maxTokens: ollamaMaxTokens(options?.num_predict),
     defaultMaxTokens: OLLAMA_DEFAULT_MAX_TOKENS,
@@ -596,7 +604,7 @@ ollamaRouter.post('/api/generate', (req, res) => {
         ? { type: 'json_object' }
         : { type: 'json_schema', json_schema: { name: 'ollama_response', schema: body.format } })
       : undefined,
-    auth: OLLAMA_CALLER_AUTH,
+    auth,
     endpoint: 'ollama/generate',
   }, generateWire(model));
 });
