@@ -810,6 +810,81 @@ describe('Keys API', () => {
       expect(malformed.body.error.message).toBe('Invalid JSON format');
     });
 
+    it('skips duplicate keys on repeated and within-file /import uploads (#244)', async () => {
+      const exportFile = JSON.stringify({
+        version: 1,
+        exportedAt: '2026-08-02T00:00:00Z',
+        source: 'librepool',
+        keys: [
+          { platform: 'groq', key: 'gsk_same_secret', label: 'Groq copy' },
+          { platform: 'mistral', key: 'gsk_same_secret', label: 'Mistral copy' },
+          { platform: 'groq', key: 'gsk_same_secret', label: 'Groq again' },
+        ],
+      });
+      const first = await multipartRequest(app, '/api/keys/import', 'file', [
+        { filename: 'librepool-keys.json', content: exportFile },
+      ]);
+      expect(first.status).toBe(200);
+      expect(first.body.imported).toBe(2);
+      expect(first.body.errors).toEqual([
+        { key: 'Groq again', error: 'Duplicate key — already exists' },
+      ]);
+      expect(getDb().prepare('SELECT COUNT(*) AS n FROM api_keys').get()).toEqual({ n: 2 });
+
+      const second = await multipartRequest(app, '/api/keys/import', 'file', [
+        { filename: 'librepool-keys.json', content: JSON.stringify({
+          version: 1,
+          exportedAt: '2026-08-02T00:00:00Z',
+          source: 'librepool',
+          keys: [
+            { platform: 'groq', key: 'gsk_same_secret', label: 'Groq copy' },
+            { platform: 'mistral', key: 'gsk_same_secret', label: 'Mistral copy' },
+          ],
+        }) },
+      ]);
+      expect(second.status).toBe(200);
+      expect(second.body.imported).toBe(0);
+      expect(second.body.errors).toEqual([
+        { key: 'Groq copy', error: 'Duplicate key — already exists' },
+        { key: 'Mistral copy', error: 'Duplicate key — already exists' },
+      ]);
+      expect(getDb().prepare('SELECT COUNT(*) AS n FROM api_keys').get()).toEqual({ n: 2 });
+    });
+
+    it('sanitizes imported labels on both /import and /import-selected (#244)', async () => {
+      const rawLabel = `  bad\nGOOGLE_KEY=injected\u0000${'x'.repeat(300)}  `;
+      const exportFile = JSON.stringify({
+        version: 1,
+        exportedAt: '2026-08-02T00:00:00Z',
+        source: 'librepool',
+        keys: [{ platform: 'groq', key: 'gsk_import_label', label: rawLabel }],
+      });
+      const uploaded = await multipartRequest(app, '/api/keys/import', 'file', [
+        { filename: 'librepool-keys.json', content: exportFile },
+      ]);
+      expect(uploaded.status).toBe(200);
+      expect(uploaded.body.imported).toBe(1);
+
+      const selected = await request(app, 'POST', '/api/keys/import-selected', {
+        keys: [{
+          keyName: rawLabel,
+          keyValue: 'gsk_selected_label',
+          platform: 'groq',
+        }],
+      });
+      expect(selected.status).toBe(200);
+      expect(selected.body.imported).toBe(1);
+
+      const rows = getDb().prepare('SELECT label FROM api_keys ORDER BY id').all() as Array<{ label: string }>;
+      expect(rows).toHaveLength(2);
+      for (const { label } of rows) {
+        expect(label).not.toBe(rawLabel);
+        expect([...label].every(ch => { const code = ch.charCodeAt(0); return code > 0x1f && code !== 0x7f; })).toBe(true);
+        expect(label.length).toBeLessThanOrEqual(200);
+        expect(label.startsWith('bad GOOGLE_KEY=injected ')).toBe(true);
+      }
+    });
+
     // path.extname('.env') is '' (a leading dot belongs to the basename), so a
     // file literally named `.env` — the name the docs tell operators to use —
     // failed the extension gate even though the parser handles it (#657).

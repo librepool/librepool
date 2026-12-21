@@ -516,7 +516,7 @@ function insertImportedKey(
        monthly_request_cap, monthly_token_cap)
     VALUES (?, ?, ?, ?, ?, 'unknown', 1, ?, ?, ?, ?, ?, ?)
   `).run(
-    platform, keyName, encrypted, iv, authTag,
+    platform, sanitizeLabel(keyName), encrypted, iv, authTag,
     proxy.encrypted, proxy.iv, proxy.authTag,
     scopeJson ?? null,
     meta.monthlyRequestCap ?? 0,
@@ -2042,9 +2042,12 @@ keysRouter.post('/import', (req: Request, res: Response, next: NextFunction) => 
       // One SSRF verdict per endpoint, not per key: a pooled endpoint (#619)
       // brings several keys to the same URL and each check costs a DNS lookup.
       const urlVerdicts = new Map<string, { allowed: boolean; reason?: string }>();
+      const db = getDb();
+      const existingKeys = existingKeyIdentities(db);
 
       for (const parsedKey of result.keys) {
-        const { keyName, keyValue } = splitParsedKey(parsedKey);
+        const { keyName: rawKeyName, keyValue } = splitParsedKey(parsedKey);
+        const keyName = sanitizeLabel(rawKeyName);
         if (!parsedKey.platform) {
           skipped.push(keyName);
           continue;
@@ -2081,7 +2084,6 @@ keysRouter.post('/import', (req: Request, res: Response, next: NextFunction) => 
             // instead of treating 'no-key' as a real secret.
             const secret = keyValue.trim() === 'no-key' ? undefined : keyValue.trim() || undefined;
             validateImportedProxyUrl(parsedKey.proxyUrl);
-            const db = getDb();
             const resolved = resolveCustomEndpointKey(db, baseUrl, secret, keyName);
             applyCustomImportMetadata(db, resolved.keyId, parsedKey);
             imported.push({ keyName, platform: 'custom' });
@@ -2101,9 +2103,16 @@ keysRouter.post('/import', (req: Request, res: Response, next: NextFunction) => 
           continue;
         }
 
+        const identity = keyDuplicateIdentity(platformParse.data, null, keyValue)!;
+        if (existingKeys.has(identity)) {
+          errors.push({ key: keyName, error: 'Duplicate key — already exists' });
+          continue;
+        }
+
         try {
           insertImportedKey(platformParse.data, keyName, keyValue, parsedKey);
           imported.push({ keyName, platform: platformParse.data });
+          existingKeys.add(identity);
         } catch (insertErr) {
           errors.push({ key: keyName, error: (insertErr as Error).message });
         }
@@ -2206,7 +2215,7 @@ keysRouter.post('/import-selected', async (req: Request, res: Response) => {
   const urlVerdicts = new Map<string, { allowed: boolean; reason?: string }>();
 
   for (const key of parsed.data.keys) {
-    const keyName = key.keyName?.trim() || key.platform;
+    const keyName = sanitizeLabel(key.keyName?.trim() || key.platform) || key.platform;
     // This is the route the dashboard actually uses (preview → import-selected),
     // so a custom endpoint could not be restored from its own export file until
     // it handled one — /import alone was never reachable from the UI (#687).
