@@ -631,6 +631,30 @@ describe('response cache', () => {
     const rowCount = (): number =>
       (getDb().prepare('SELECT COUNT(*) AS n FROM response_cache').get() as { n: number }).n;
 
+    it('skips a JSON body above the per-entry byte cap in memory and SQLite (#176)', () => {
+      const overhead = JSON.stringify(sampleBody('')).length;
+      const over = 'x'.repeat(STREAM_CACHE_MAX_BYTES - overhead + 1);
+      expect(JSON.stringify(sampleBody(over)).length).toBe(STREAM_CACHE_MAX_BYTES + 1);
+      const key = computeCacheKey({ callerScope: 'unified', model: 'auto', messages: [msg('user', 'json-over')] });
+      store(key, over);
+      __flushPersistenceForTests();
+      expect(getCachedResponse(key)).toBeNull();
+      expect(getCacheStats().entries).toBe(0);
+      expect(rowCount()).toBe(0);
+    });
+
+    it('accepts a JSON body exactly at the per-entry byte cap (#176)', () => {
+      const overhead = JSON.stringify(sampleBody('')).length;
+      const exact = 'x'.repeat(STREAM_CACHE_MAX_BYTES - overhead);
+      expect(JSON.stringify(sampleBody(exact)).length).toBe(STREAM_CACHE_MAX_BYTES);
+      const key = computeCacheKey({ callerScope: 'unified', model: 'auto', messages: [msg('user', 'json-cap')] });
+      store(key, exact);
+      __flushPersistenceForTests();
+      expect(getCachedResponse(key)).not.toBeNull();
+      expect(getCacheStats().entries).toBe(1);
+      expect(rowCount()).toBe(1);
+    });
+
     it('survives a restart: store -> reload from DB -> hit', () => {
       const key = computeCacheKey({ callerScope: 'unified', model: 'auto', messages: [msg('user', 'persisted')] });
       store(key, 'persisted answer');
