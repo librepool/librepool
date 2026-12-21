@@ -112,13 +112,23 @@ export function installFileLogger(dir: string = logsDir()): void {
   console.log(`[desktop] writing logs to ${path.join(dir, LOG_NAME)}`);
 }
 
+function openPathSafely(dir: string, label: string): void {
+  void shell.openPath(dir)
+    .then(error => {
+      if (error) console.warn(`[desktop] could not open the ${label}:`, error);
+    })
+    .catch(err => {
+      console.warn(`[desktop] could not open the ${label}:`, err);
+    });
+}
+
 // Tray → "Open Logs Folder". Create the directory first so the reveal works
 // even before anything has been written.
 export function openLogsFolder(): void {
   try {
     const dir = logsDir();
     fs.mkdirSync(dir, { recursive: true });
-    void shell.openPath(dir);
+    openPathSafely(dir, 'logs folder');
   } catch (err) {
     console.warn('[desktop] could not open the logs folder:', err);
   }
@@ -133,7 +143,7 @@ export function openBackupsFolder(): void {
   try {
     const dir = path.join(app.getPath('userData'), 'backups');
     fs.mkdirSync(dir, { recursive: true });
-    void shell.openPath(dir);
+    openPathSafely(dir, 'backups folder');
   } catch (err) {
     console.warn('[desktop] could not open the backups folder:', err);
   }

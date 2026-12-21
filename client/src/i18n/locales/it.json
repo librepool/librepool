@@ -1319,7 +1319,19 @@
       "intro": "Collega gli strumenti di coding a un unico gateway di modelli gratuiti con configurazione generata e sicura per il backup.",
       "all": "Agenti",
       "find": "Search",
-      "cursor": "L'editor pensato per l'IA; passa dal cloud di Cursor, quindi serve un URL pubblico."
+      "cursor": "L'editor pensato per l'IA; passa dal cloud di Cursor, quindi serve un URL pubblico.",
+      "surfaces": {
+        "editor": "Editor",
+        "api": "API",
+        "editorCli": "Editor / CLI",
+        "cliDesktop": "CLI / Desktop",
+        "desktopCli": "Desktop / CLI",
+        "agent": "Agente",
+        "desktop": "Desktop",
+        "terminal": "Terminal"
+      },
+      "cursorSteps": "Impostazioni Cursor → Modelli → Sostituisci URL di base OpenAI",
+      "rooImport": "Impostazioni Roo → Importa"
     },
     "descriptions": {
       "claude": "L'agente da terminale di Anthropic: pianifica, modifica file ed esegue comandi nel tuo repository.",

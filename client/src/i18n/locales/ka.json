@@ -1319,7 +1319,19 @@
       "intro": "დააკავშირეთ კოდირების ხელსაწყოები ერთ უფასო მოდელების გეითვეისთან გენერირებული, სარეზერვო ასლისთვის უსაფრთხო კონფიგურაციით.",
       "all": "აგენტები",
       "find": "Search",
-      "cursor": "The AI-first editor; it calls through Cursor's cloud, so it needs a public URL."
+      "cursor": "The AI-first editor; it calls through Cursor's cloud, so it needs a public URL.",
+      "surfaces": {
+        "editor": "რედაქტორი",
+        "api": "API",
+        "editorCli": "რედაქტორი / CLI",
+        "cliDesktop": "CLI / სამუშაო მაგიდა",
+        "desktopCli": "სამუშაო მაგიდა / CLI",
+        "agent": "აგენტი",
+        "desktop": "სამუშაო მაგიდა",
+        "terminal": "ტერმინალი"
+      },
+      "cursorSteps": "Cursor-ის პარამეტრები → მოდელები → OpenAI-ის საბაზისო URL-ის გადაფარვა",
+      "rooImport": "Roo-ის პარამეტრები → იმპორტი"
     },
     "descriptions": {
       "claude": "Anthropic's terminal agent: it plans, edits files, and runs commands in your repo.",

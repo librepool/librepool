@@ -34,16 +34,23 @@ interface EmbeddingsData { defaultFamily: string; families: Family[] }
 export default function EmbeddingDetailPage() {
   const { t } = useI18n()
   const { id } = useParams<{ id: string }>()
-  const family = id ? decodeURIComponent(id) : ''
+  const family = id ?? ''
 
   const { data, isLoading, isError, error, refetch, isFetching } = useQuery<EmbeddingsData>({
     queryKey: ['embeddings'],
     queryFn: () => apiFetch('/api/embeddings'),
   })
-  const { data: keyData } = useQuery<{ apiKey: string }>({
+  const {
+    data: keyData,
+    isError: keyError,
+    error: keyErrorDetail,
+    refetch: refetchKey,
+    isFetching: keyFetching,
+  } = useQuery<{ apiKey: string }>({
     queryKey: ['unified-key'],
     queryFn: () => apiFetch('/api/settings/api-key'),
   })
+  const keyUnavailable = keyError && keyData === undefined
 
   const fam = (data?.families ?? []).find(f => f.family === family)
   const base = apiBaseUrl()
@@ -97,7 +104,11 @@ export default function EmbeddingDetailPage() {
               </div>
             </div>
 
-            <ApiUsageBlock snippet={snippet} />
+            {keyUnavailable ? (
+              <QueryError compact error={keyErrorDetail} onRetry={() => refetchKey()} retrying={keyFetching} />
+            ) : (
+              <ApiUsageBlock snippet={snippet} />
+            )}
           </>
         )}
       </div>

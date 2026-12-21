@@ -60,6 +60,9 @@ describe('CLI arguments and launchers', () => {
     // exactly the quiet no-op this command exists to catch.
     expect(() => parseArgs(['doctor', '--timeout', '5s'])).toThrow('positive number of milliseconds');
     expect(() => parseArgs(['doctor', '--timeout', '0'])).toThrow('positive number of milliseconds');
+    expect(parseArgs(['doctor', '--timeout', '2147483647']).options.timeoutMs).toBe(2147483647);
+    expect(() => parseArgs(['doctor', '--timeout', '3000000000']))
+      .toThrow('--timeout must be a positive integer of at most 2147483647 milliseconds');
   });
 
   it('still rejects a stray positional for commands that take none', async () => {
@@ -400,6 +403,33 @@ describe('CLI arguments and launchers', () => {
     }
     expect(calls).toBeGreaterThan(0);
     expect(writes.join('')).toContain('model_context_window = 32000');
+  });
+
+  it('caps the catalog response body and reports a contextual gateway error (#189)', async () => {
+    let pulls = 0;
+    let cancelled = false;
+    const chunk = new Uint8Array(1024 * 1024).fill(120);
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (pulls >= 20) { controller.close(); return; }
+        pulls += 1;
+        controller.enqueue(chunk);
+      },
+      cancel() { cancelled = true; },
+    });
+    const previousFetch = globalThis.fetch;
+    globalThis.fetch = async () => new Response(stream, {
+      headers: { 'Content-Type': 'application/json' },
+    });
+    try {
+      await expect(main([
+        'setup-codex', '--url', 'http://127.0.0.1:3001', '--api-key', 'test-key', '--dry-run',
+      ])).rejects.toThrow(/LibrePool gateway at http:\/\/127\.0\.0\.1:3001.*--url/);
+    } finally {
+      globalThis.fetch = previousFetch;
+    }
+    expect(cancelled).toBe(true);
+    expect(pulls).toBeLessThan(15);
   });
 
   it.skipIf(!sqlite)('keeps the default OpenCode key in its database when setting up a named profile', async () => {

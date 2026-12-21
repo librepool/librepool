@@ -18,7 +18,7 @@ import { recordQuotaObservation, recordQuotaObservationsFromResponse, type Quota
 import type { QuotaMetric } from '@librepool/shared/types.js';
 import { providerTimeoutMs } from '../lib/provider-timeout.js';
 import { isAbortLikeError } from '../lib/error-classify.js';
-import { readCappedJsonOrNull } from '../lib/capped-body.js';
+import { readCappedJsonOrNull, readCappedText } from '../lib/capped-body.js';
 import { contentToString } from '../lib/content.js';
 import { bearerAuthHeader, isAnonymousCredential } from '../lib/credential.js';
 import { normalizeHostname } from '../lib/url-guard.js';
@@ -27,6 +27,9 @@ import { createHash } from 'node:crypto';
 // Shared with the media/embeddings custom-endpoint paths; re-exported so
 // existing imports keep working (#1331).
 export { isAnonymousCredential } from '../lib/credential.js';
+
+/** Key-validation bodies only need enough bytes to see the status shape. */
+const MAX_KEY_VALIDATION_BODY_BYTES = 16 * 1024;
 
 /** Hosts that ARE Moonshot's OpenAI-compatible API (api.moonshot.ai,
  * api.moonshot.cn, api.kimi.com and their subdomains). */
@@ -976,7 +979,9 @@ export class OpenAICompatProvider extends BaseProvider {
     // healthy (#1557). Thrown, so health records an error without counting it
     // toward auto-disable. Provider-specific validate URLs keep their own shape.
     if (res.ok && !this.validateUrl && typeof res.text === 'function') {
-      const text = await res.text().catch(() => '');
+      const text = await readCappedText(res, MAX_KEY_VALIDATION_BODY_BYTES, () =>
+        providerHttpError(res, `${this.name} /models did not answer JSON (response body exceeded ${Math.round(MAX_KEY_VALIDATION_BODY_BYTES / 1024)} KB); the service may be retired or down`),
+      );
       try {
         JSON.parse(text);
       } catch {

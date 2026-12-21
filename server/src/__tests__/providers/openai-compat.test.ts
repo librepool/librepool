@@ -441,6 +441,26 @@ describe('OpenAICompatProvider', () => {
     await expect(provider.validateKey('any')).rejects.toThrow(/did not answer JSON/);
   });
 
+  it('validateKey caps the /models body and classifies overflow as not JSON (#189)', async () => {
+    let pulls = 0;
+    let cancelled = false;
+    const chunk = new Uint8Array(8 * 1024).fill(120);
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (pulls >= 20) { controller.close(); return; }
+        pulls += 1;
+        controller.enqueue(chunk);
+      },
+      cancel() { cancelled = true; },
+    });
+    vi.spyOn(global, 'fetch').mockResolvedValueOnce(
+      new Response(stream, { status: 200, headers: { 'content-type': 'application/json' } }),
+    );
+    await expect(provider.validateKey('any')).rejects.toThrow(/did not answer JSON/);
+    expect(cancelled).toBe(true);
+    expect(pulls).toBeLessThan(10);
+  });
+
   it('validateKey accepts a JSON model list', async () => {
     vi.spyOn(global, 'fetch').mockResolvedValueOnce({
       ok: true,

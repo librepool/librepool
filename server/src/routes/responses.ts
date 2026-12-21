@@ -14,7 +14,7 @@ import { getDb } from '../db/index.js';
 import { resolveAuth, prependSystemPrompt, invalidApiKeyMessage } from '../lib/system-prompt.js';
 import { maybeInjectSystemDate } from '../lib/system-date.js';
 import { isUnifyEnabled, getModelGroups, resolveRequestedIdForDispatch } from '../services/model-groups.js';
-import { contentToString, estimateInputTokens, messageHasImage } from '../lib/content.js';
+import { contentToString, estimatePromptTokens, messageHasImage } from '../lib/content.js';
 import { checkVisionCapacity } from '../lib/vision-gate.js';
 import { routeOutputBudget } from '../lib/output-cap.js';
 import { resolveTaskType } from '../lib/task-type.js';
@@ -869,14 +869,15 @@ export async function handleResponses(req: Request, res: Response): Promise<void
   // bytes (see lib/image-normalize.ts). Mutates the image blocks in place.
   await normalizeMessageImages(messages);
 
-  const estimatedInputTokens = estimateInputTokens(messages, tools);
+  // Includes the shared flat per-image estimate so routing, budgets, context
+  // budget, and provider-omitted-usage accounting all agree.
+  const estimatedInputTokens = estimatePromptTokens(messages, tools);
 
   // Image requests must route to a vision-capable model (mirrors
   // /chat/completions, proxy.ts). Reject up front with a clear message when
   // none is enabled; when vision models are available, requireVision routing
   // skips text-only models — including a pinned/sticky one — and falls back to
-  // a vision-capable peer (#118, #125). A rough per-image token cost keeps
-  // budget routing from being skewed by content the text heuristic can't see.
+  // a vision-capable peer (#118, #125).
   const hasImage = messageHasImage(messages);
   const noVisionMessage = hasImage ? checkVisionCapacity(messages, 'responses', requestGroupId) : null;
   if (noVisionMessage) {
@@ -889,20 +890,17 @@ export async function handleResponses(req: Request, res: Response): Promise<void
     });
     return;
   }
-  const IMAGE_TOKEN_ESTIMATE = 1000;
-  const imageCount = messages.reduce((n, m) =>
-    n + (Array.isArray(m.content) ? m.content.filter(b => (b as { type?: string })?.type === 'image_url' || (b as { type?: string })?.type === 'image').length : 0), 0);
   // Capped output reserve so a large max_output_tokens can't falsely exclude the
-  // model pool (#470); input counts in full. Threaded to the router separately:
-  // it is exact and must not be inflated by the context-window safety margin
-  // (#956 review).
+  // model pool (#470); input (incl. images) counts in full. Threaded to the
+  // router separately: it is exact and must not be inflated by the
+  // context-window safety margin (#956 review).
   const outputReserve = routingReserveTokens(reqData.max_output_tokens);
-  const estimatedTotal = estimatedInputTokens + imageCount * IMAGE_TOKEN_ESTIMATE + outputReserve;
+  const estimatedTotal = estimatedInputTokens + outputReserve;
 
   // Guardrail: per-request token budget (request_max_tokens_budget, default
   // off). A request with no max_output_tokens gets its output capped to the
   // budget remainder instead of a rejection.
-  const budgetCheck = applyTokenBudget(estimatedInputTokens + imageCount * IMAGE_TOKEN_ESTIMATE, completionOpts.max_tokens);
+  const budgetCheck = applyTokenBudget(estimatedInputTokens, completionOpts.max_tokens);
   if (budgetCheck.rejection) {
     res.status(413).json({
       error: { message: tokenBudgetMessage(budgetCheck.rejection), type: 'invalid_request_error', code: 'request_token_budget' },
@@ -987,7 +985,7 @@ export async function handleResponses(req: Request, res: Response): Promise<void
     // Strict over the tier's pool; an empty tier falls through to plain auto.
     groupChain = aliasTierChain;
     stickyStrategyKey = `tier:${aliasTierChain[0]!.model_db_id}`;
-    const sticky = getStickyModel(sessionMessages, sessionIdHeader, stickyStrategyKey);
+    const sticky = getStickyModel(auth, sessionMessages, sessionIdHeader, stickyStrategyKey);
     preferredModel = (sticky != null && groupChain.some(r => r.model_db_id === sticky)) ? sticky : undefined;
   } else if (isAutoModel(routedModel)) {
     try {
@@ -1003,7 +1001,7 @@ export async function handleResponses(req: Request, res: Response): Promise<void
     }
     stickyStrategyKey = resolvedChain.strategyKey === 'auto' ? undefined : resolvedChain.strategyKey;
     preferredModel = resolveStickyPreference(
-      getStickyModel(sessionMessages, sessionIdHeader, stickyStrategyKey),
+      getStickyModel(auth, sessionMessages, sessionIdHeader, stickyStrategyKey),
       resolvedChain.chain,
     );
   } else if (isFusionModel(routedModel)) {
@@ -1032,7 +1030,7 @@ export async function handleResponses(req: Request, res: Response): Promise<void
       // Read and write the group's sticky member under the same key; the
       // success path saves under stickyStrategyKey, as on /v1/chat/completions.
       stickyStrategyKey = routedModel;
-      const sticky = getStickyModel(sessionMessages, sessionIdHeader, stickyStrategyKey);
+      const sticky = getStickyModel(auth, sessionMessages, sessionIdHeader, stickyStrategyKey);
       preferredModel = (sticky != null && groupChain.some(r => r.model_db_id === sticky)) ? sticky : undefined;
     } else {
       const enabled = db.prepare('SELECT id FROM models WHERE model_id = ? AND enabled = 1').get(routedModel) as { id: number } | undefined;
@@ -1468,7 +1466,9 @@ export async function handleResponses(req: Request, res: Response): Promise<void
         // a null speed for every /v1/responses turn.
         let ttfbMs: number | null = null;
 
-        const inline = new InlineToolCallStream(completionOpts);
+        // Structured output must remain uncommitted until JSON validation,
+        // same as /v1/chat/completions (#548, #933).
+        const inline = new InlineToolCallStream(completionOpts, !!completionOpts.response_format);
         let upstreamFinish: string | null = null;
         let upstreamUsage: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number; completion_tokens_details?: { reasoning_tokens?: number } } | undefined;
 
@@ -1651,7 +1651,24 @@ export async function handleResponses(req: Request, res: Response): Promise<void
                 });
               }
             } else {
-              emitText(heldText);
+              let finalText = heldText;
+              // Structured-output enforcement for streams (#548): hold the
+              // whole answer in json mode, then check/heal/fail over before any
+              // bytes of a prose answer are committed, mirroring /v1/chat/completions.
+              if (completionOpts.response_format && toolAcc.size === 0) {
+                const enforced = enforceJsonContent(finalText);
+                if (!enforced.ok) {
+                  const truncated = upstreamFinish === 'length';
+                  throw Object.assign(
+                    new Error(truncated
+                      ? `truncated JSON from ${route.displayName} (finish_reason=length — raise max_tokens for this ${completionOpts.response_format.type} request)`
+                      : `${route.displayName} ignored response_format (returned non-JSON despite ${completionOpts.response_format.type})`),
+                    { skipBench: true, skipModelForRequest: true },
+                  );
+                }
+                if (enforced.healed) finalText = enforced.content;
+              }
+              emitText(finalText);
             }
           }
 
@@ -1726,7 +1743,7 @@ export async function handleResponses(req: Request, res: Response): Promise<void
           res.end();
 
           recordUpstreamSuccess(route, upstreamUsage?.total_tokens ?? inputTokens + outputTokens, state);
-          setStickyModel(sessionMessages, route.modelDbId, sessionIdHeader, stickyStrategyKey);
+          setStickyModel(auth, sessionMessages, route.modelDbId, sessionIdHeader, stickyStrategyKey);
           traceRouteEvent('Responses', {
             event: 'ok',
             requestId: requestGroupId,
@@ -1860,7 +1877,7 @@ export async function handleResponses(req: Request, res: Response): Promise<void
       // tokens against the rate-limit ledger; promptTokens/completionTokens
       // above already carry the chars/4 estimate.
       recordUpstreamSuccess(route, result.usage?.total_tokens ?? (promptTokens + completionTokens), state);
-      setStickyModel(sessionMessages, route.modelDbId, sessionIdHeader, stickyStrategyKey);
+      setStickyModel(auth, sessionMessages, route.modelDbId, sessionIdHeader, stickyStrategyKey);
 
       res.setHeader('X-Routed-Via', routedViaValue(route.platform, route.modelId));
       setFallbackHeaders(res, attempt, attemptLog);

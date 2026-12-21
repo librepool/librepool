@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { ChatCompletionChunk, ChatCompletionResponse, ChatMessage } from '@librepool/shared/types.js';
 import { BaseProvider, providerHttpError, type CompletionOptions, type ProviderHttpError } from './base.js';
 import { readCappedText } from '../lib/capped-body.js';
+import { resolveMaxTokens } from '../lib/sampling-params.js';
 
 // Wire IDs only. No route is discovered or enabled without the signed catalog.
 const pinned: Record<string,string> = {
@@ -129,7 +130,7 @@ export class PuterProvider extends BaseProvider {
     if(opts.tools?.length || opts.tool_choice)throw new Error('Puter tool calls are not supported');
     const r=await this.fetchWithTimeout(origin+'/drivers/call',{method:'POST',redirect:'error',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},
       body:JSON.stringify({interface:'puter-chat-completion',driver:'ai-chat',method:'complete',args:{model:pinned[model],messages,stream,normalize:true,refusalFallback:false,
-        max_tokens:opts.max_tokens,temperature:opts.temperature,top_p:opts.top_p,stop:opts.stop}})},chatTimeoutMs(opts),
+        max_tokens:resolveMaxTokens(this.platform,opts.max_tokens,opts.contextBudget),temperature:opts.temperature,top_p:opts.top_p,stop:opts.stop}})},chatTimeoutMs(opts),
       // A stream outlives any fixed deadline: its body is bounded by the stall watchdog instead (#2271).
       {signal:opts.signal,timeoutBounds:stream?'headers':'request'});
     if(!r.ok){await r.body?.cancel();throw providerHttpError(r,'Puter native request returned HTTP '+r.status);}

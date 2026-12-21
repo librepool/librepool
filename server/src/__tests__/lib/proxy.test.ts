@@ -224,6 +224,39 @@ describe('proxyFetch dispatcher selection for SOCKS schemes (#630)', () => {
   }
 });
 
+// #226: socksFetch forced `host: url.hostname`, dropping a non-default port
+// that Node's own Host header (and URL.host) includes.
+describe('SOCKS Host header keeps a non-default port (#226)', () => {
+  const hostOf = (spy: ReturnType<typeof stubHttpRequest>): unknown =>
+    (spy.mock.calls[0][0] as any).headers.host;
+
+  beforeEach(() => {
+    applyProxyUrl('socks5://127.0.0.1:1080');
+  });
+
+  it('sends host:port for an http destination on a non-default port', async () => {
+    const reqSpy = stubHttpRequest();
+    await proxyFetch('http://api.example.com:8080/v1/chat/completions', { method: 'POST' }, 'groq');
+    expect(hostOf(reqSpy)).toBe('api.example.com:8080');
+    expect((reqSpy.mock.calls[0][0] as any).hostname).toBe('api.example.com');
+    expect(Number((reqSpy.mock.calls[0][0] as any).port)).toBe(8080);
+  });
+
+  it('sends host:port for an https destination on a non-default port', async () => {
+    const reqSpy = stubHttpsRequest();
+    await proxyFetch('https://api.example.com:8443/v1', { method: 'POST' }, 'groq');
+    expect(hostOf(reqSpy)).toBe('api.example.com:8443');
+    expect((reqSpy.mock.calls[0][0] as any).hostname).toBe('api.example.com');
+    expect((reqSpy.mock.calls[0][0] as any).servername).toBe('api.example.com');
+  });
+
+  it('keeps the bare hostname for default ports', async () => {
+    const reqSpy = stubHttpsRequest();
+    await proxyFetch('https://api.example.com/v1', { method: 'POST' }, 'groq');
+    expect(hostOf(reqSpy)).toBe('api.example.com');
+  });
+});
+
 // #666: the SOCKS fallback hardcoded a 120s socket timeout, so a user with
 // PROVIDER_TIMEOUT_CUSTOM=600000 still lost the request at 120s. The fix only
 // ever RAISES that guard — it never lowers it to the caller's timeout, because
