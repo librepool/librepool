@@ -37,7 +37,7 @@ import { routedViaValue } from './header-value.js';
 import { applyTokenBudget, tokenBudgetMessage } from './guardrails.js';
 import {
   contentToString,
-  estimateInputTokens,
+  estimatePromptTokens,
   messageHasImage,
 } from './content.js';
 import { routeOutputBudget } from './output-cap.js';
@@ -211,7 +211,9 @@ export async function runInboundChat(
   // token budgets, payload limits, and upstream transfers all see the shrunk
   // bytes (see lib/image-normalize.ts). Mutates the image blocks in place.
   await normalizeMessageImages(input.messages);
-  const estimatedInputTokens = estimateInputTokens(input.messages, input.tools);
+  // Includes the shared flat per-image estimate so budgets, routing, context
+  // budget, and provider-omitted-usage accounting all agree.
+  const estimatedInputTokens = estimatePromptTokens(input.messages, input.tools);
   const budget = applyTokenBudget(estimatedInputTokens, input.maxTokens);
   if (budget.rejection) {
     wire.sendError(res, 413, tokenBudgetMessage(budget.rejection), 'request_token_budget');

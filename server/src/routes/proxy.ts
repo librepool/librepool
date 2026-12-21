@@ -19,7 +19,7 @@ import { retiredUpstreamSwitchedOffSql } from '../services/model-state.js';
 import { getActiveProfileId } from '../services/profile-models.js';
 import { resolveAuth, prependSystemPrompt, invalidApiKeyMessage, type ResolvedAuth } from '../lib/system-prompt.js';
 import { maybeInjectSystemDate } from '../lib/system-date.js';
-import { contentToString, estimateInputTokens, messageHasImage, normalizeOutboundContent, sanitizeResponse } from '../lib/content.js';
+import { contentToString, estimatePromptTokens, messageHasImage, normalizeOutboundContent, sanitizeResponse } from '../lib/content.js';
 import { checkVisionCapacity } from '../lib/vision-gate.js';
 import { routeOutputBudget } from '../lib/output-cap.js';
 import { resolveTaskType } from '../lib/task-type.js';
@@ -2200,14 +2200,13 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
   // streaming bookkeeping where the provider doesn't echo a final usage count.
   // Non-streaming requests reconcile against the provider's real `usage` block;
   // streaming does the same when stream_options.include_usage produces a final
-  // usage frame, and otherwise falls back to this estimate.
-  const estimatedInputTokens = estimateInputTokens(messages, tools);
+  // usage frame, and otherwise falls back to this estimate. Images count at
+  // the shared flat per-image estimate.
+  const estimatedInputTokens = estimatePromptTokens(messages, tools);
 
   // Image requests must route to a vision-capable model. Reject up front with a
   // clear message when none is enabled, rather than silently dropping the image
-  // or surfacing the generic "all models exhausted" error (#118, #125). Add a
-  // rough per-image token cost so budget routing isn't skewed by content the
-  // heuristic above (text-only) can't see.
+  // or surfacing the generic "all models exhausted" error (#118, #125).
   // The gate scans EVERY message, so an image re-sent in history on a
   // follow-up turn is caught too, and it counts only vision models that have a
   // usable key: "enabled" alone let a keyless default install through to a
@@ -2225,15 +2224,12 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
     });
     return;
   }
-  const IMAGE_TOKEN_ESTIMATE = 1000;
-  const imageCount = messages.reduce((n, m) =>
-    n + (Array.isArray(m.content) ? m.content.filter(b => (b as { type?: string })?.type === 'image_url' || (b as { type?: string })?.type === 'image').length : 0), 0);
   // The reserved output is capped (routingReserveTokens, #470) so an oversized
-  // client max_tokens can't starve routing; input + images count in full. The
-  // reserve is threaded to the router separately: it is exact and must not be
-  // inflated by the context-window safety margin (#956 review).
+  // client max_tokens can't starve routing; input (incl. images) counts in
+  // full. The reserve is threaded to the router separately: it is exact and
+  // must not be inflated by the context-window safety margin (#956 review).
   const outputReserve = routingReserveTokens(max_tokens);
-  const estimatedTotal = estimatedInputTokens + imageCount * IMAGE_TOKEN_ESTIMATE + outputReserve;
+  const estimatedTotal = estimatedInputTokens + outputReserve;
 
   // Tool-bearing requests must route to a model that emits STRUCTURED
   // tool_calls. A model without real function-calling support serializes the
@@ -2258,7 +2254,7 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
   // ceiling; a request with no max_tokens gets its output capped to the
   // remainder instead. Sits before the Fusion branch so fan-out inherits the
   // capped max_tokens too.
-  const budgetCheck = applyTokenBudget(estimatedInputTokens + imageCount * IMAGE_TOKEN_ESTIMATE, max_tokens);
+  const budgetCheck = applyTokenBudget(estimatedInputTokens, max_tokens);
   if (budgetCheck.rejection) {
     res.status(413).json({
       error: { message: tokenBudgetMessage(budgetCheck.rejection), type: 'invalid_request_error', code: 'request_token_budget' },
@@ -2908,7 +2904,6 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
       return routeRequest(routingEstimate, state.skipKeys.size > 0 ? state.skipKeys : undefined, preferredModel, hasImage, wantsTools, state.skipModels.size > 0 ? state.skipModels : undefined, groupChain ?? resolvedChain?.chain, samplingParams.response_format !== undefined, state.skipPlatforms.size > 0 ? state.skipPlatforms : undefined, outputReserve, taskType, resolvedChain?.strategyOverride);
     },
     dispatch: async (route, attempt, ctx) => {
-    const contextBudget = routeOutputBudget(route, estimatedInputTokens);
     const modelKey = `${route.platform}:${route.modelId}`;
     traceRouteEvent('Proxy', {
       event: attempt === 0 ? 'start' : 'next',
@@ -2924,9 +2919,9 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
     // can have it restored (see restore block above).
     let streamReasoning = '';
     // Extra input tokens the injected handoff adds on this turn (0 when not
-    // injected). Folded into the streaming success accounting, where token
-    // counts are estimated; the non-stream path uses the provider's usage,
-    // which already counts the injected message.
+    // injected). Folded into the streaming and non-stream fallback accounting
+    // and into the per-route context budget; provider-reported `usage`
+    // already counts the injected message when present.
     let injectedHandoffTokens = 0;
     if (handoffMode !== 'off' && sessionKey) {
       const handoff = maybeInjectContextHandoff({ mode: handoffMode, sessionKey, messages, selectedModelKey: modelKey });
@@ -2934,6 +2929,9 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
       outboundMessages = handoff.messages;
       injectedHandoffTokens = handoff.injectedTokens;
     }
+    // Computed after handoff injection so the output budget subtracts the
+    // actual prompt (images + injected handoff) this attempt will send.
+    const contextBudget = routeOutputBudget(route, estimatedInputTokens + injectedHandoffTokens);
 
     // #797: restore the thinking trace this proxy emitted last turn, for THIS
     // model, when the client dropped it on replay. Scoped to the outbound copy
@@ -3274,9 +3272,8 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
           // One prompt-token estimate for both the injected usage frame below
           // and the accounting fallback after it, so a client that reads the
           // frame and the row this request writes can never disagree. Images
-          // are billed at the same flat per-image estimate the routing budget
-          // uses (the chars/4 pass sees text only).
-          const estimatedPromptTokens = estimatedInputTokens + injectedHandoffTokens + imageCount * IMAGE_TOKEN_ESTIMATE;
+          // are already included in the shared input estimate.
+          const estimatedPromptTokens = estimatedInputTokens + injectedHandoffTokens;
           if (usageChunk) {
             writeChunk(usageChunk);
           } else {
@@ -3522,7 +3519,7 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
         // reasoning tokens included too, so thinking models aren't
         // undercounted — #764).
         const respToolArgChars = (respMsg?.tool_calls ?? []).reduce((n, tc) => n + (tc?.function?.arguments?.length ?? 0), 0);
-        const promptTokens = result.usage?.prompt_tokens ?? estimatedInputTokens;
+        const promptTokens = result.usage?.prompt_tokens ?? estimatedInputTokens + injectedHandoffTokens;
         const completionTokens = result.usage?.completion_tokens
           ?? Math.ceil((contentToString(respMsg?.content ?? '').length + completionReasoningText(result).length + respToolArgChars) / 4);
         const totalTokens = result.usage?.total_tokens ?? (promptTokens + completionTokens);
