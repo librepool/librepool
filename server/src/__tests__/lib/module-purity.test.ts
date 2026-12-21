@@ -37,6 +37,8 @@ const PURE_MODULES = [
   'budget.ts',
   // Shared by the provider, media and embeddings request paths (#1331).
   'credential.ts',
+  // Shared credential regexes for log and error redaction (#213); plain data, no imports.
+  'credential-patterns.ts',
   'error-classify.ts',
   // Signal handling for the container's PID 1; the server, DB and process are injected.
   'graceful-shutdown.ts',
