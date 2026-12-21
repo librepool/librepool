@@ -15,6 +15,7 @@ import {
   isRetryableError, isRateLimitSignal, isPaymentRequiredError, isKeyAuthError,
   isModelNotFoundError, isModelAccessForbiddenError, isKeyScopedFailure,
   isContextTooLargeError, isDailyQuotaExhaustedError, isClientAbortError,
+  isUpstreamClassificationOutput,
 } from '../lib/error-classify.js';
 import { contentToString, stripImagesFromMessages } from '../lib/content.js';
 import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
@@ -347,6 +348,27 @@ function noteContextTooLarge(route: RouteResult, err: any, skipModels: Set<numbe
   skipModels.add(route.modelDbId);
 }
 
+// While a judge stream is still short, its text may yet turn into an upstream
+// classification verdict ('safe'/'unsafe' on kilo) or an in-band quota notice
+// (any relay). Hold those leading deltas back so a rejected turn never reaches
+// the client before the failover; flush as soon as the text can no longer be
+// one of those notices.
+function couldBeUpstreamClassificationOutput(text: string, platform: string): boolean {
+  const trimmed = text.trim();
+  if (trimmed.length === 0) return true;
+  // Already a complete match: keep holding in case later text turns it into a
+  // real answer (e.g. "safe and sound").
+  if (isUpstreamClassificationOutput(trimmed, platform)) return true;
+  const lower = trimmed.toLowerCase();
+  if (platform.toLowerCase() === 'kilo' && ('safe'.startsWith(lower) || 'unsafe'.startsWith(lower))) return true;
+  const noticePrefixes = ['to prevent abuse of free resources', 'accounts that have not been recharged'];
+  const sorryMatch = lower.match(/^sorry[\s,.!:;-]*/);
+  if (!sorryMatch && 'sorry'.startsWith(lower)) return true;
+  const rest = sorryMatch ? lower.slice(sorryMatch[0].length) : lower;
+  if (rest.length === 0) return true;
+  return noticePrefixes.some((prefix) => prefix.startsWith(rest));
+}
+
 const ZERO_USAGE: TokenUsage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
 
 function addUsage(a: TokenUsage, b: TokenUsage | undefined): TokenUsage {
@@ -439,13 +461,17 @@ export async function runModelCall(
       const toolCalls = choice?.message?.tool_calls;
       const hasToolCalls = Array.isArray(toolCalls) && toolCalls.length > 0;
 
-      if (!text && !hasToolCalls) {
-        // Empty completion — fail over like the main proxy path does.
-        logRequest(route.platform, route.modelId, route.keyId, 'error', 0, 0, Date.now() - startedAt, 'empty completion (fusion)', null, FUSION_TAG, null, 'http');
+      const classified = isUpstreamClassificationOutput(text, route.platform);
+      if ((!text && !hasToolCalls) || (classified && !hasToolCalls)) {
+        // Empty completion — or an upstream classification / in-band quota
+        // notice (#571), which is a dead turn just like on the proxy surfaces —
+        // fail over like the main proxy path does.
+        const classificationSuffix = classified ? ' (upstream classification output)' : '';
+        logRequest(route.platform, route.modelId, route.keyId, 'error', 0, 0, Date.now() - startedAt, `empty completion (fusion)${classificationSuffix}`, null, FUSION_TAG, null, 'http');
         skipKeys.add(`${route.platform}:${route.modelId}:${route.keyId}`);
         setCooldown(route.platform, route.modelId, route.keyId, getCooldownDurationForLimit(route.platform, route.modelId, route.keyId, { rpd: route.rpdLimit, tpd: route.tpdLimit }));
         recordRateLimitHit(route.modelDbId);
-        lastError = `empty completion from ${route.displayName}`;
+        lastError = `empty completion from ${route.displayName}${classificationSuffix}`;
         failure = mergeCallFailure(failure, 'error');
         continue;
       }
@@ -633,20 +659,36 @@ async function runJudgeStreaming(
           if (step.done) { finished = true; break; }
           const delta = (step.value as any)?.choices?.[0]?.delta?.content;
           if (typeof delta === 'string' && delta.length > 0) {
-            if (!started) { started = true; cb.onStart?.({ platform: route.platform, model: route.modelId }); }
             text += delta;
-            cb.onDelta?.(delta);
+            if (!started) {
+              if (!couldBeUpstreamClassificationOutput(text, route.platform)) {
+                started = true;
+                cb.onStart?.({ platform: route.platform, model: route.modelId });
+                cb.onDelta?.(text);
+              }
+            } else {
+              cb.onDelta?.(delta);
+            }
           }
           // Any chunk (reasoning included) shows the model is alive.
           armWatchdog();
         }
-        if (!text) {
-          logRequest(route.platform, route.modelId, route.keyId, 'error', 0, 0, Date.now() - startedAt, 'empty completion (fusion judge)', null, FUSION_TAG, null, 'http');
+        const classified = isUpstreamClassificationOutput(text, route.platform);
+        if (!text || classified) {
+          const classificationSuffix = classified ? ' (upstream classification output)' : '';
+          logRequest(route.platform, route.modelId, route.keyId, 'error', 0, 0, Date.now() - startedAt, `empty completion (fusion judge)${classificationSuffix}`, null, FUSION_TAG, null, 'http');
           skipKeys.add(`${route.platform}:${route.modelId}:${route.keyId}`);
           setCooldown(route.platform, route.modelId, route.keyId, getCooldownDurationForLimit(route.platform, route.modelId, route.keyId, { rpd: route.rpdLimit, tpd: route.tpdLimit }));
           recordRateLimitHit(route.modelDbId);
-          lastError = `empty judge completion from ${route.displayName}`;
+          lastError = `empty judge completion from ${route.displayName}${classificationSuffix}`;
           return { emptyAttempt: true };
+        }
+        // Text was held only while it could still be a classification notice;
+        // it turned out to be a real (short) answer, so release it now.
+        if (!started) {
+          started = true;
+          cb.onStart?.({ platform: route.platform, model: route.modelId });
+          cb.onDelta?.(text);
         }
         const out = Math.ceil(text.length / 4);
         const usage: TokenUsage = { prompt_tokens: estimatedTokens, completion_tokens: out, total_tokens: estimatedTokens + out };
