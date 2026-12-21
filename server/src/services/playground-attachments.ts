@@ -39,12 +39,23 @@ export function toRef(sha: string): string {
   return `${ATTACHMENT_REF_PREFIX}${sha}`;
 }
 
+/** Decoded byte count implied by a base64 payload, without decoding it. */
+function base64DecodedLength(payload: string): number {
+  const padding = payload.endsWith('==') ? 2 : payload.endsWith('=') ? 1 : 0;
+  return Math.max(0, Math.floor((payload.length * 3) / 4) - padding);
+}
+
 /** Split a base64 data URI into its mime type and bytes; null when it is not one. */
 export function parseDataUri(value: string): { mime: string; bytes: Buffer } | null {
   if (!value.startsWith('data:')) return null;
   const match = DATA_URI_PATTERN.exec(value);
   if (!match) return null;
-  return { mime: match[1].toLowerCase(), bytes: Buffer.from(match[2], 'base64') };
+  // Check the implied decoded size before allocating the buffer; the
+  // post-decode check in externaliseImages stays as belt-and-braces.
+  const payload = match[2];
+  const decodedLength = base64DecodedLength(payload);
+  if (decodedLength > MAX_ATTACHMENT_BYTES) throw attachmentTooLargeError(decodedLength);
+  return { mime: match[1].toLowerCase(), bytes: Buffer.from(payload, 'base64') };
 }
 
 export function sha256(bytes: Buffer): string {
@@ -78,6 +89,13 @@ export class AttachmentError extends Error {
   }
 }
 
+function attachmentTooLargeError(decodedBytes: number): AttachmentError {
+  return new AttachmentError(
+    `Image is too large (${Math.round(decodedBytes / 1000)} KB; the limit is ${MAX_ATTACHMENT_BYTES / 1000} KB)`,
+    413,
+  );
+}
+
 interface MessageWithImages {
   images?: string[];
 }
@@ -104,10 +122,7 @@ export function externaliseImages<T extends MessageWithImages>(db: Db, messages:
         throw new AttachmentError('Images must be PNG, JPEG, WebP or GIF data URIs, or stored attachment references');
       }
       if (parsed.bytes.length > MAX_ATTACHMENT_BYTES) {
-        throw new AttachmentError(
-          `Image is too large (${Math.round(parsed.bytes.length / 1000)} KB; the limit is ${MAX_ATTACHMENT_BYTES / 1000} KB)`,
-          413,
-        );
+        throw attachmentTooLargeError(parsed.bytes.length);
       }
       return toRef(storeAttachment(db, parsed.mime, parsed.bytes, now));
     });
