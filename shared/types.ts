@@ -11,9 +11,20 @@ export interface ImportModelEntry {
   id: string;
   supportsTools?: boolean;
   supportsVision?: boolean;
+  /** Explicit kind for a non-chat custom model carried by an export (#564). */
+  kind?: 'embedding' | 'image' | 'audio' | 'transcription';
 }
 
-export interface PreviewKey {
+/** Per-key settings carried by an export and restored on import (#564). */
+export interface ImportedKeyOptions {
+  proxyUrl?: string;
+  modelScope?: string[];
+  groupLabel?: string;
+  monthlyRequestCap?: number;
+  monthlyTokenCap?: number;
+}
+
+export interface PreviewKey extends ImportedKeyOptions {
   keyName: string;
   keyValue: string;
   detectedPlatform: string | null;
@@ -25,7 +36,7 @@ export interface PreviewKey {
   isDuplicate?: boolean;
 }
 
-export interface ImportKey {
+export interface ImportKey extends ImportedKeyOptions {
   keyName: string;
   keyValue: string;
   platform: string;
