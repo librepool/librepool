@@ -18,7 +18,7 @@ const identity = (permissions: string[] = []) => ({
     canReadGatedRepos:false, global:[], scoped:[{permissions}],
   }}},
 });
-function setup(ep:string, ext:string, settings:{foreign?:boolean;pro?:boolean;quota?:boolean;anonymous?:boolean}={}) {
+function setup(ep:string, ext:string, settings:{foreign?:boolean;pro?:boolean;quota?:boolean;anonymous?:boolean; bad?:"identity"|"submit"|"complete"|"complete-non-array"|"complete-truncated"}={}) {
   const media=Buffer.alloc(64);
   if(ext==='png')Buffer.from([137,80,78,71,13,10,26,10]).copy(media);
   if(ext==='webp'){media.write('RIFF');media.write('WEBP',8);}
@@ -29,14 +29,17 @@ function setup(ep:string, ext:string, settings:{foreign?:boolean;pro?:boolean;qu
     if(u.hostname==='huggingface.co'){
       expect(header).toBe('Bearer unit-test');
       expect(settings.anonymous).not.toBe(true);
-      expect(u.pathname).toBe('/api/whoami-v2');return Response.json({...identity(),isPro:!!settings.pro});
+      expect(u.pathname).toBe('/api/whoami-v2');if(settings.bad==='identity')return new Response('<html>login</html>',{status:200});return Response.json({...identity(),isPro:!!settings.pro});
     }
     const hosts:Record<string,string>={image:'black-forest-labs-flux-3-image-klein.hf.space',generate:'tongyi-mai-z-image-turbo.hf.space',infer:'black-forest-labs-flux-2-klein-4b.hf.space',text_to_video:'lightricks-ltx-video-distilled.hf.space'};
     expect(u.origin).toBe('https://'+hosts[ep]);expect(u.search).toBe('');
     expect(header).toBe(u.pathname.startsWith('/gradio_api/call/')&&!settings.anonymous?'Bearer unit-test':null);
-    if(u.pathname==='/gradio_api/call/'+ep){expect(JSON.parse(String(init?.body)).data[0]).toBe(prompt);return Response.json({event_id:'test123'});}
+    if(u.pathname==='/gradio_api/call/'+ep){expect(JSON.parse(String(init?.body)).data[0]).toBe(prompt);if(settings.bad==='submit')return new Response('{"event_id":',{status:200});return Response.json({event_id:'test123'});}
     if(u.pathname==='/gradio_api/call/'+ep+'/test123'){
       if(settings.quota)return new Response('event: error\ndata: "GPU quota exhausted"\n\n');
+      if(settings.bad==='complete')return new Response('event: complete\ndata: 42\n\n');
+      if(settings.bad==='complete-non-array')return new Response('event: complete\ndata: "42"\n\n');
+      if(settings.bad==='complete-truncated')return new Response('event: complete\ndata: [{"url":\n\n');
       const file={url:(settings.foreign?'https://elsewhere.invalid':u.origin)+'/gradio_api/file=/tmp/gradio/abc123/output.'+ext};
       const data=ep==='generate'?[[{image:file}]]:ext==='mp4'?[{video:file}]:[file];
       return new Response('event: heartbeat\ndata: null\n\nevent: complete\ndata: '+JSON.stringify(data)+'\n\n');
@@ -72,5 +75,26 @@ describe('Hugging Face Spaces public media routes',()=>{
   it('rejects unknown spaces and unsupported video settings before calling upstream',async()=>{
     await expect(spacesImage('arbitrary/id','no-key',{prompt})).rejects.toMatchObject({status:400});
     await expect(spacesVideo(routes[2][0],'no-key',{prompt,duration:20})).rejects.toMatchObject({status:400});expect(transport).not.toHaveBeenCalled();
+  });
+});
+
+describe('Hugging Face Spaces malformed 200 responses',()=>{
+  beforeEach(()=>{transport.mockReset();});
+  it.each([
+    ['identity','login'],
+    ['submit','event_id'],
+    ['complete-truncated','url'],
+  ] as const)('classifies a non-JSON 200 (%s) as a typed 502 naming Spaces',async(bad,leak)=>{
+    setup('infer','webp',{bad});
+    const err=await spacesImage(routes[1][0],'unit-test',{prompt}).catch(e=>e);
+    expect(err.status).toBe(502);
+    expect(err.message).toMatch(/Spaces/i);
+    expect(err.message).not.toContain(leak);
+  });
+  it.each(['complete','complete-non-array'] as const)('rejects a complete payload that is valid JSON but not an array (%s)',async bad=>{
+    setup('infer','webp',{bad});
+    const err=await spacesImage(routes[1][0],'unit-test',{prompt}).catch(e=>e);
+    expect(err.status).toBe(502);
+    expect(err.message).toMatch(/Invalid Space output/);
   });
 });

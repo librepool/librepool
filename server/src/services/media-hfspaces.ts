@@ -13,6 +13,10 @@ const routes = new Map<string, Route>([
     inputs: p => [p,'worst quality, inconsistent motion, blurry, jittery, distorted',null,null,512,704,'text-to-video',2,9,42,true,1,false]}],
 ]);
 const fail = (message: string, status = 502): never => { throw new MediaError(message, status); };
+function parseJson(body: Buffer, route: Route, what: string): unknown {
+  try { return JSON.parse(body.toString('utf8')); }
+  catch { return fail(`Spaces (${route.host}) returned invalid JSON for ${what}`, 502); }
+}
 async function bounded(r: Response, max: number) {
   if (!r.body || Number(r.headers.get('content-length')) > max) { await r.body?.cancel(); return fail('Invalid Spaces response size'); }
   const reader = r.body.getReader(), chunks: Buffer[] = []; let n = 0;
@@ -33,20 +37,21 @@ async function generate(route: Route, key: string|null, prompt: string, caller?:
   const queueHeaders = new Headers();
   if(key && key!=='no-key'){
     const headers={Authorization:'Bearer '+key};
-    const user=JSON.parse((await request(new URL('https://huggingface.co/api/whoami-v2'),{headers},128*1024)).toString());
+    const user=parseJson(await request(new URL('https://huggingface.co/api/whoami-v2'),{headers},128*1024),route,'identity');
     if(!eligibleSpacesIdentity(user))return fail(SPACES_KEY_HINT,403);
     queueHeaders.set('Authorization',headers.Authorization);
   }
   // The documented HTTP API attributes quota via Bearer on submit and poll, not __sign.
   // Both requests use pinned hosts and paths; downloads receive no credentials.
   const submitHeaders=new Headers(queueHeaders);submitHeaders.set('Content-Type','application/json');
-  const submitted=JSON.parse((await request(new URL(origin+path),{method:'POST',headers:submitHeaders,body:JSON.stringify({data:route.inputs(prompt)})},32768)).toString());
+  const submitted=parseJson(await request(new URL(origin+path),{method:'POST',headers:submitHeaders,body:JSON.stringify({data:route.inputs(prompt)})},32768),route,'submit') as {event_id?:unknown};
   if(typeof submitted.event_id!=='string'||!/^[-\w]{1,100}$/.test(submitted.event_id))return fail('Invalid Spaces event ID');
   const pollHeaders=new Headers(queueHeaders);pollHeaders.set('Accept','text/event-stream');
   const stream=(await request(new URL(origin+path+'/'+submitted.event_id),{headers:pollHeaders},512*1024)).toString();
   const event=stream.match(/^event: complete\r?\ndata: ([^\r\n]+)$/m);
   if(!event){if(/quota|rate.limit/i.test(stream))return fail('Spaces daily allowance exhausted',429);return fail('Space did not complete generation');}
-  const result=JSON.parse(event[1])?.[0];
+  const completed=parseJson(Buffer.from(event[1],'utf8'),route,'result');
+  const result=Array.isArray(completed)?completed[0]:undefined;
   const file=route.kind==='video'?result?.video:route.endpoint==='generate'?result?.[0]?.image:result;
   const url=typeof file?.url==='string'&&URL.canParse(file.url)?new URL(file.url):null;
   // Follow only a Gradio-generated file on this exact Space. Never follow redirects or forward upstream query strings.

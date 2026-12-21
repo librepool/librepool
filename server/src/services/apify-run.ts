@@ -36,7 +36,12 @@ export function apifyClient(key: string, kind: 'video' | 'image' | 'embedding', 
     return r;
   }
   async function json<T>(path: string, body?: object, limit = 512 * 1024): Promise<T> {
-    return JSON.parse((await bytes(await call(path, body), limit)).toString('utf8')) as T;
+    const bodyBytes = await bytes(await call(path, body), limit);
+    try {
+      return JSON.parse(bodyBytes.toString('utf8')) as T;
+    } catch {
+      return fail('Apify returned an invalid JSON response');
+    }
   }
   async function requireFreeCredit(chargeCap: number) {
     const [me, limits] = await Promise.all([
