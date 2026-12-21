@@ -92,10 +92,17 @@ export default function ModelDetailPage() {
     queryKey: ['fallback', 'routing'],
     queryFn: () => apiFetch('/api/fallback/routing'),
   })
-  const { data: keyData } = useQuery<{ apiKey: string }>({
+  const {
+    data: keyData,
+    isError: keyError,
+    error: keyErrorDetail,
+    refetch: refetchKey,
+    isFetching: keyFetching,
+  } = useQuery<{ apiKey: string }>({
     queryKey: ['unified-key'],
     queryFn: () => apiFetch('/api/settings/api-key'),
   })
+  const keyUnavailable = keyError && keyData === undefined
   const { data: unify, isSuccess: unifyLoaded, isError: unifyFailed } = useQuery<{ enabled: boolean; overrides: UnifyOverrides }>({
     queryKey: ['unify'],
     queryFn: () => apiFetch('/api/settings/unify'),
@@ -415,13 +422,17 @@ export default function ModelDetailPage() {
             </div>
 
             {/* Ready-to-run snippet that references this model by its unified id. */}
-            <div className="overflow-hidden rounded-2xl border bg-card">
-              <div className="flex items-center gap-2 border-b px-3 py-2">
-                <CopyButton text={snippet} className="size-7 shrink-0" label={t('common.copy')} />
-                <span className="text-xs font-medium">{t('models.codeSnippetHeading')}</span>
+            {keyUnavailable ? (
+              <QueryError compact error={keyErrorDetail} onRetry={() => refetchKey()} retrying={keyFetching} />
+            ) : (
+              <div className="overflow-hidden rounded-2xl border bg-card">
+                <div className="flex items-center gap-2 border-b px-3 py-2">
+                  <CopyButton text={snippet} className="size-7 shrink-0" label={t('common.copy')} />
+                  <span className="text-xs font-medium">{t('models.codeSnippetHeading')}</span>
+                </div>
+                <pre className="overflow-x-auto px-4 py-3 text-[11px] leading-relaxed"><code className="font-mono">{snippet}</code></pre>
               </div>
-              <pre className="overflow-x-auto px-4 py-3 text-[11px] leading-relaxed"><code className="font-mono">{snippet}</code></pre>
-            </div>
+            )}
           </>
         )}
       </div>
