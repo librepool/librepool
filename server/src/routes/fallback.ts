@@ -22,6 +22,7 @@ import { parseModelScope, scopeAllows } from '../lib/model-scope.js';
 import { getQuotaOutlook } from '../services/quota-outlook.js';
 import { getDecisionRoutingStatus, setDecisionRoutingSettings, validateDecisionRoutingSettings } from '../services/routing-decision.js';
 import { reasoningControlFor } from '../lib/reasoning-control.js';
+import { parseRouteId } from '../lib/route-params.js';
 
 export const fallbackRouter = Router();
 
@@ -273,8 +274,8 @@ fallbackRouter.get('/', (req: Request, res: Response) => {
   let activeProfileId = getActiveProfileId(db);
   const requestedRaw = req.query.profile;
   if (requestedRaw !== undefined) {
-    const requested = Number.parseInt(String(requestedRaw), 10);
-    if (!Number.isInteger(requested) || requested <= 0
+    const requested = parseRouteId(requestedRaw);
+    if (requested === null || requested <= 0
       || !db.prepare('SELECT 1 FROM profiles WHERE id = ?').get(requested)) {
       res.status(404).json({ error: { message: `no such profile: ${String(requestedRaw)}` } });
       return;
@@ -421,8 +422,8 @@ fallbackRouter.put('/', (req: Request, res: Response) => {
   // the click was made on, not "whichever is active by now".
   const requestedRaw = req.query.profile;
   if (requestedRaw !== undefined) {
-    const requested = Number.parseInt(String(requestedRaw), 10);
-    if (!Number.isInteger(requested) || requested <= 0
+    const requested = parseRouteId(requestedRaw);
+    if (requested === null || requested <= 0
       || !db.prepare('SELECT 1 FROM profiles WHERE id = ?').get(requested)) {
       res.status(404).json({ error: { message: `no such profile: ${String(requestedRaw)}` } });
       return;
