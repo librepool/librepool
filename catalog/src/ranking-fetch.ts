@@ -95,6 +95,12 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseEnv } from 'node:util';
 import { writeTextFileAtomic } from './atomic-write.ts';
+import {
+  MAX_RANKING_ERROR_BODY_BYTES,
+  MAX_RANKING_RESPONSE_BYTES,
+  readCappedJson,
+  readCappedTextPrefix,
+} from './capped-body.ts';
 import type { BenchmarkInputs, SeedCatalog } from './types.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -596,7 +602,7 @@ function parseServerRemaining(res: MinimalResponse): number | undefined {
 
 async function readErrorBody(res: MinimalResponse): Promise<string> {
   try {
-    const text = await res.text();
+    const text = await readCappedTextPrefix(res, MAX_RANKING_ERROR_BODY_BYTES);
     return text.slice(0, 500);
   } catch {
     return '';
@@ -1026,7 +1032,11 @@ async function fetchJson(
   }
   let payload: unknown;
   try {
-    payload = await res.json();
+    payload = await readCappedJson(
+      res,
+      MAX_RANKING_RESPONSE_BYTES,
+      () => new Error(`response body exceeded ${MAX_RANKING_RESPONSE_BYTES} byte cap`),
+    );
   } catch (err) {
     throw new RankingFetchError(source, 'malformed_payload', `${source}: response is not valid JSON: ${(err as Error).message}`);
   }

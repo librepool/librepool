@@ -12,11 +12,11 @@ export const MAX_UPSTREAM_ERROR_BODY_BYTES = 16 * 1024;
  * upstream, not a SyntaxError or OOM. Abort errors from the reader propagate
  * untouched.
  */
-export async function readCappedText(
+export async function readCappedBytes(
   res: Response,
   maxBytes: number,
   tooLarge: () => Error,
-): Promise<string> {
+): Promise<Buffer> {
   const declared = Number(res.headers?.get?.('content-length') ?? '');
   if (Number.isFinite(declared) && declared > maxBytes) {
     await res.body?.cancel().catch(() => {});
@@ -26,8 +26,9 @@ export async function readCappedText(
   const body = res.body;
   if (!body || typeof body.getReader !== 'function') {
     const text = await res.text();
-    if (Buffer.byteLength(text, 'utf8') > maxBytes) throw tooLarge();
-    return text;
+    const bytes = Buffer.from(text, 'utf8');
+    if (bytes.byteLength > maxBytes) throw tooLarge();
+    return bytes;
   }
 
   const reader = body.getReader();
@@ -45,7 +46,16 @@ export async function readCappedText(
   } finally {
     await reader.cancel().catch(() => {});
   }
-  return Buffer.concat(chunks.map(c => Buffer.from(c))).toString('utf8');
+  return Buffer.concat(chunks.map(c => Buffer.from(c)));
+}
+
+export async function readCappedText(
+  res: Response,
+  maxBytes: number,
+  tooLarge: () => Error,
+): Promise<string> {
+  const bytes = await readCappedBytes(res, maxBytes, tooLarge);
+  return bytes.toString('utf8');
 }
 
 /**
@@ -132,6 +142,12 @@ export async function readCappedErrorJson<T = Record<string, unknown>>(
  *  `res.json().catch(() => null)` probe classification. */
 export async function readCappedJsonOrNull(res: Response, maxBytes: number): Promise<unknown | null> {
   try {
+    const body = res.body;
+    if (!body || typeof body.getReader !== 'function') {
+      if (typeof (res as { json?: unknown }).json === 'function') {
+        return await (res as Response).json() as unknown;
+      }
+    }
     const text = await readCappedText(res, maxBytes, () => new Error('Response body exceeded byte cap'));
     return JSON.parse(text) as unknown;
   } catch {

@@ -6,6 +6,7 @@ import { providerIdFor, providerDisplayName } from '../lib/provider-identity.js'
 import { normalizeBaseUrl } from '../lib/endpoint-scope.js';
 import { searchAnalytics, type SearchAnalyticsRange } from '../services/search.js';
 import { proxyFetch } from '../lib/proxy.js';
+import { readCappedJsonOrNull } from '../lib/capped-body.js';
 import { parseRouteId } from '../lib/route-params.js';
 
 import { randomUUID } from 'node:crypto';
@@ -19,6 +20,9 @@ import {
 } from '../lib/wrapped-video.js';
 
 export const analyticsRouter = Router();
+
+/** Wrapped-service JSON payloads are small; cap them before buffering. */
+const MAX_WRAPPED_RESPONSE_BYTES = 1024 * 1024;
 
 // The endpoint identity of a request, in SQL: the serving key's base_url, ''
 // when the key is gone or carries none (every catalog key). Custom endpoints
@@ -1088,7 +1092,7 @@ analyticsRouter.post('/wrapped/video', async (req: Request, res: Response) => {
     res.status(502).json({ error: 'unreachable' });
     return;
   }
-  const body = await upstream.json().catch(() => null) as Record<string, unknown> | null;
+  const body = await readCappedJsonOrNull(upstream, MAX_WRAPPED_RESPONSE_BYTES) as Record<string, unknown> | null;
   if (upstream.status === 429) {
     res.status(429).json({ error: 'rate_limited' });
     return;
@@ -1135,7 +1139,7 @@ analyticsRouter.get('/wrapped/video/status', async (_req: Request, res: Response
       res.json({ video: publicVideo(v), status: 'gone' });
       return;
     }
-    const body = await upstream.json().catch(() => null) as Record<string, unknown> | null;
+    const body = await readCappedJsonOrNull(upstream, MAX_WRAPPED_RESPONSE_BYTES) as Record<string, unknown> | null;
     if (!upstream.ok || !body) {
       res.json({ video: publicVideo(v), status: 'unknown' });
       return;

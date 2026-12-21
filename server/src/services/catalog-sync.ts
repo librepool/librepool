@@ -22,7 +22,7 @@ import { ensureAllModelsInProfiles } from './profile-models.js';
 import { applyKeylessDefaults } from './keyless-defaults.js';
 import { resolveCatalogCapabilities } from '../lib/model-capabilities.js';
 import { pruneUnavailableSavedFusionConfig } from './fusion.js';
-import { readCappedText } from '../lib/capped-body.js';
+import { readCappedBytes, readCappedText } from '../lib/capped-body.js';
 import { proxyFetch } from '../lib/proxy.js';
 import { forgetLearnedOutputCap } from '../lib/output-cap.js';
 import { forgetToolCapability, toolCapabilityKey } from '../lib/tool-capability.js';
@@ -75,6 +75,9 @@ const NETWORK_RETRY_DELAY_MS = 1000;
 // 15 min, 30 min, 1h, 2h, 4h, then the regular interval takes over.
 const FAILED_SYNC_RETRY_MS = [15, 30, 60, 120, 240].map((m) => m * 60 * 1000);
 const FETCH_TIMEOUT_MS = 20 * 1000;
+// Legit catalogs are ~2.2MB; cap the pre-signature document generously so a
+// hostile catalog endpoint cannot stream unbounded bytes before verification.
+const MAX_CATALOG_DOCUMENT_BYTES = 32 * 1024 * 1024;
 
 // settings table keys
 export const SETTING_LICENSE_KEY = 'premium_license_key';
@@ -1344,7 +1347,11 @@ async function runSyncPass(force: boolean): Promise<SyncResult> {
 
     const signature = res.headers.get('x-catalog-signature');
     if (!signature) throw new Error('catalog response missing signature');
-    const bytes = Buffer.from(await res.arrayBuffer());
+    const bytes = await readCappedBytes(
+      res,
+      MAX_CATALOG_DOCUMENT_BYTES,
+      () => new Error(`catalog document exceeded ${MAX_CATALOG_DOCUMENT_BYTES} byte cap`),
+    );
     const verified = crypto.verify(null, bytes, catalogPublicKey(), Buffer.from(signature, 'base64'));
     if (!verified) throw new Error('catalog signature verification FAILED — discarding response');
 
