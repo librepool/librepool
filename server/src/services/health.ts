@@ -202,6 +202,35 @@ export function clearAllKeyHealthState(): void {
   lastHealthyStampedAt.clear();
 }
 
+/** Drop all five per-key health books for a deleted key (#118). Unlike resets
+ *  for a still-live key, every entry keyed by the id must go so a reused id
+ *  cannot inherit a stale failure streak, park counter, log dedupe, 429 mark
+ *  or stamp throttle. */
+export function forgetKeyHealthState(keyId: number): void {
+  failureCount.delete(keyId);
+  transportFailures.delete(keyId);
+  lastTransportErrorLog.delete(keyId);
+  validationRateLimitedAt.delete(keyId);
+  lastHealthyStampedAt.delete(keyId);
+}
+
+/** Test seam: which per-key health books still hold an entry for this id. */
+export function keyHealthStatePresenceForTests(keyId: number): {
+  failureCount: boolean;
+  transportFailures: boolean;
+  lastTransportErrorLog: boolean;
+  validationRateLimitedAt: boolean;
+  lastHealthyStampedAt: boolean;
+} {
+  return {
+    failureCount: failureCount.has(keyId),
+    transportFailures: transportFailures.has(keyId),
+    lastTransportErrorLog: lastTransportErrorLog.has(keyId),
+    validationRateLimitedAt: validationRateLimitedAt.has(keyId),
+    lastHealthyStampedAt: lastHealthyStampedAt.has(keyId),
+  };
+}
+
 /** Reset health failure streaks when an operator re-enables a key or replaces
  *  its credential, so the next auto-disable needs a full fresh streak. */
 export function clearKeyHealthFailures(keyId: number): void {
@@ -618,11 +647,6 @@ const LAST_HEALTHY_STAMP_INTERVAL_MS = 60_000;
 /** Test seam: drop the stamp throttle so a test can observe consecutive writes. */
 export function clearLastHealthyStampState(): void {
   lastHealthyStampedAt.clear();
-}
-
-/** Drop one key's stamp throttle entry when the key is deleted. */
-export function forgetLastHealthyStamp(keyId: number): void {
-  lastHealthyStampedAt.delete(keyId);
 }
 
 /**
