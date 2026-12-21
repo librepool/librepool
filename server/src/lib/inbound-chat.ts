@@ -50,6 +50,7 @@ import { newClientAbortError, isUpstreamClassificationOutput } from './error-cla
 import { logRequest } from './request-log.js';
 import { startStreamKeepalive, streamKeepaliveMs } from './stream-keepalive.js';
 import { getStickyModel, setStickyModel } from '../routes/proxy.js';
+import type { ResolvedAuth } from './system-prompt.js';
 import type { CompletionOptions } from '../providers/base.js';
 import { ToolCallAccumulator, type ToolCallAcc } from './tool-call-accumulator.js';
 import { enforceJsonContent } from './structured-output.js';
@@ -71,6 +72,8 @@ export interface InboundChatRequest {
   responseFormat?: CompletionOptions['response_format'];
   reasoningEffort?: CompletionOptions['reasoning_effort'];
   sessionId?: string;
+  /** Authenticated caller credential; scopes sticky-session routing (#246). */
+  auth: ResolvedAuth;
   endpoint: string;
 }
 
@@ -111,7 +114,7 @@ interface ResolvedPin {
   strategyOverride?: import('../services/router.js').ResolvedChain['strategyOverride'];
 }
 
-function resolvePin(model: string | undefined, messages: ChatMessage[], sessionId?: string): ResolvedPin {
+function resolvePin(auth: ResolvedAuth, model: string | undefined, messages: ChatMessage[], sessionId?: string): ResolvedPin {
   const requested = model?.trim();
   const auto = !requested || requested.toLowerCase() === 'auto' || requested.toLowerCase().startsWith('auto:');
   if (auto) {
@@ -123,7 +126,7 @@ function resolvePin(model: string | undefined, messages: ChatMessage[], sessionI
     const resolvedChain = resolveRoutingChain(requested);
     const strategyKey = resolvedChain.strategyKey === 'auto' ? undefined : resolvedChain.strategyKey;
     return {
-      preferredModel: resolveStickyPreference(getStickyModel(messages, sessionId, strategyKey), resolvedChain.chain),
+      preferredModel: resolveStickyPreference(getStickyModel(auth, messages, sessionId, strategyKey), resolvedChain.chain),
       strictChain: resolvedChain.chain,
       pinnedLabel: null,
       stickyKey: strategyKey,
@@ -154,7 +157,7 @@ function resolvePin(model: string | undefined, messages: ChatMessage[], sessionI
       err.code = 'no_providers_configured';
       throw err;
     }
-    const sticky = getStickyModel(messages, sessionId, requested);
+    const sticky = getStickyModel(auth, messages, sessionId, requested);
     return {
       preferredModel: sticky != null && strictChain.some(row => row.model_db_id === sticky)
         ? sticky
@@ -225,7 +228,7 @@ export async function runInboundChat(
 
   let pin: ResolvedPin;
   try {
-    pin = resolvePin(input.model, input.messages, input.sessionId);
+    pin = resolvePin(input.auth, input.model, input.messages, input.sessionId);
   } catch (error: any) {
     wire.sendError(res, error.status ?? 404, error.message, error.code ?? 'model_not_found');
     return;
@@ -425,7 +428,7 @@ export async function runInboundChat(
           completionTokens,
         };
         recordUpstreamSuccess(route, result.usage?.total_tokens ?? promptTokens + completionTokens, state);
-        if (pin.pinnedLabel == null || pin.stickyKey) setStickyModel(input.messages, route.modelDbId, input.sessionId, pin.stickyKey);
+        if (pin.pinnedLabel == null || pin.stickyKey) setStickyModel(input.auth, input.messages, route.modelDbId, input.sessionId, pin.stickyKey);
         res.setHeader('X-Routed-Via', routedViaValue(route.platform, route.modelId));
         setFallbackHeaders(res, attempt, attemptLog);
         logRequest(
@@ -641,7 +644,7 @@ export async function runInboundChat(
         };
         wire.finishStream(res, normalized);
         recordUpstreamSuccess(route, upstreamUsage?.total_tokens ?? promptTokens + completionTokens, state);
-        if (pin.pinnedLabel == null || pin.stickyKey) setStickyModel(input.messages, route.modelDbId, input.sessionId, pin.stickyKey);
+        if (pin.pinnedLabel == null || pin.stickyKey) setStickyModel(input.auth, input.messages, route.modelDbId, input.sessionId, pin.stickyKey);
         logRequest(
           route.platform,
           route.modelId,

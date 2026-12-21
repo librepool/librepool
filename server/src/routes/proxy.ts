@@ -322,11 +322,11 @@ function callerScopedSessionKey(auth: ResolvedAuth, sessionKey: string): string 
   return auth.kind === 'profile' ? `profile:${auth.profileId}:${sessionKey}` : `unified:${sessionKey}`;
 }
 
-export function getStickyModel(messages: ChatMessage[], sessionIdHeader?: string, strategyKey?: string): number | undefined {
+export function getStickyModel(auth: ResolvedAuth, messages: ChatMessage[], sessionIdHeader?: string, strategyKey?: string): number | undefined {
   const hasAssistant = messages.some(m => m.role === 'assistant');
   if (!hasAssistant) return undefined;
 
-  const key = getSessionKey(messages, sessionIdHeader, strategyKey);
+  const key = callerScopedSessionKey(auth, getSessionKey(messages, sessionIdHeader, strategyKey));
   if (!key) return undefined;
 
   const entry = stickySessionMap.get(key);
@@ -339,8 +339,8 @@ export function getStickyModel(messages: ChatMessage[], sessionIdHeader?: string
   return entry.modelDbId;
 }
 
-export function setStickyModel(messages: ChatMessage[], modelDbId: number, sessionIdHeader?: string, strategyKey?: string) {
-  const key = getSessionKey(messages, sessionIdHeader, strategyKey);
+export function setStickyModel(auth: ResolvedAuth, messages: ChatMessage[], modelDbId: number, sessionIdHeader?: string, strategyKey?: string) {
+  const key = callerScopedSessionKey(auth, getSessionKey(messages, sessionIdHeader, strategyKey));
   if (!key) return;
   stickySessionMap.set(key, { modelDbId, lastUsed: Date.now() });
 
@@ -2766,10 +2766,10 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
     // empty tier falls through to plain auto, as on /v1/messages.
     groupChain = aliasTierChain;
     stickyStrategyKey = `tier:${aliasTierChain[0]!.model_db_id}`;
-    const sticky = getStickyModel(sessionMessages, sessionIdHeader, stickyStrategyKey);
+    const sticky = getStickyModel(auth, sessionMessages, sessionIdHeader, stickyStrategyKey);
     preferredModel = (sticky != null && groupChain.some(r => r.model_db_id === sticky)) ? sticky : undefined;
   } else if (isAutoModel(requestedModel)) {
-    preferredModel = resolveStickyPreference(getStickyModel(sessionMessages, sessionIdHeader, strategyKey), resolvedChain?.chain);
+    preferredModel = resolveStickyPreference(getStickyModel(auth, sessionMessages, sessionIdHeader, strategyKey), resolvedChain?.chain);
   } else if (requestedModel) {
     const db = getDb();
     // Unify ON: a requested id (canonical slug OR any provider's model_id) maps
@@ -2809,7 +2809,7 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
       }
       stickyStrategyKey = requestedModel;
       strictPinnedModel = requestedModel;
-      const sticky = getStickyModel(sessionMessages, sessionIdHeader, stickyStrategyKey);
+      const sticky = getStickyModel(auth, sessionMessages, sessionIdHeader, stickyStrategyKey);
       // Only prefer the sticky member if it's actually IN this group — passing a
       // non-member as preferredModelDbId would make routeRequest inject an
       // off-group model and break strict pinning.
@@ -2834,7 +2834,7 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
       }
     }
   } else {
-    preferredModel = resolveStickyPreference(getStickyModel(sessionMessages, sessionIdHeader, strategyKey), resolvedChain?.chain);
+    preferredModel = resolveStickyPreference(getStickyModel(auth, sessionMessages, sessionIdHeader, strategyKey), resolvedChain?.chain);
   }
 
   // For analytics: the model id the client pinned, null when auto-routed
@@ -3352,7 +3352,7 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
             });
           }
 
-          setStickyModel(sessionMessages, route.modelDbId, sessionIdHeader, stickyStrategyKey);
+          setStickyModel(auth, sessionMessages, route.modelDbId, sessionIdHeader, stickyStrategyKey);
           if (handoffMode !== 'off' && sessionKey) recordSuccessfulModel({ sessionKey, modelKey });
           // #797: remember this turn's thinking trace so the next request from
           // the same session can restore it (clients strip it on replay).
@@ -3554,7 +3554,7 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
         // from (set to the requested model id at the top of the loop). Matches the
         // streaming success path; without it, "prefer last successful provider"
         // is lost for non-streaming group-pinned sessions. (#341 review)
-        setStickyModel(sessionMessages, route.modelDbId, sessionIdHeader, stickyStrategyKey);
+        setStickyModel(auth, sessionMessages, route.modelDbId, sessionIdHeader, stickyStrategyKey);
         if (handoffMode !== 'off' && sessionKey) recordSuccessfulModel({ sessionKey, modelKey });
 
         res.setHeader('X-Routed-Via', routedViaValue(route.platform, route.modelId));
