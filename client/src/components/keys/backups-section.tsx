@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { apiFetch, getToken } from '@/lib/api'
+import { apiFetch, apiFetchBlob } from '@/lib/api'
 import { toast } from '@/lib/toast'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -36,20 +36,17 @@ export function formatBytes(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`
 }
 
-// The dump is a file download, not JSON, so it goes through fetch directly
-// rather than apiFetch — with the same bearer token the rest of /api uses.
+// The dump is a file download, not JSON, so it uses apiFetchBlob — sharing the
+// bearer token, session-401 handling, and timeout with the rest of /api.
 export async function downloadBackupFile(id: number, filename: string): Promise<void> {
-  const token = getToken()
-  const base = import.meta.env.BASE_URL.replace(/\/$/, '')
-  const res = await fetch(`${base}/api/backups/${id}/download`, {
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
-  })
-  if (!res.ok) {
-    const body = await res.json().catch(() => null)
-    toast.error(body?.error?.message ?? `HTTP ${res.status}`)
+  let blob: Blob
+  try {
+    blob = await apiFetchBlob(`/api/backups/${id}/download`)
+  } catch (err) {
+    toast.error(err instanceof Error ? err.message : String(err))
     return
   }
-  const url = URL.createObjectURL(await res.blob())
+  const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url
   a.download = filename

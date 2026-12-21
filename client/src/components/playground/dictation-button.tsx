@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button'
 import { useI18n } from '@/i18n'
 import { toast } from '@/lib/toast'
 import { DICTATION_MAX_RECORDING_BYTES, pickRecordingMimeType, recordingFilename } from '@/lib/transcription'
+import { apiFetch } from '@/lib/api'
 
 // The mic in the composer. One click records, the next stops and sends the
 // clip to /v1/audio/transcriptions — the gateway's own speech-to-text route,
@@ -42,6 +43,7 @@ export function DictationButton({ onUnavailable, model, apiKey, disabled, onText
   const chunksRef = useRef<BlobPart[]>([])
   const recordedBytesRef = useRef(0)
   const limitReachedRef = useRef(false)
+  const transcribeAbortRef = useRef<AbortController | null>(null)
   const setPhase = (next: DictationPhase) => { setPhaseState(next); onPhaseChange?.(next) }
 
   // Never leave a microphone open behind an unmounted button, including a
@@ -51,6 +53,8 @@ export function DictationButton({ onUnavailable, model, apiKey, disabled, onText
     return () => {
       mountedRef.current = false
       startingRef.current = false
+      transcribeAbortRef.current?.abort()
+      transcribeAbortRef.current = null
       const rec = recorderRef.current
       if (rec && rec.state !== 'inactive') rec.stop()
       recorderRef.current = null
@@ -66,6 +70,9 @@ export function DictationButton({ onUnavailable, model, apiKey, disabled, onText
       return
     }
     if (startingRef.current) return
+    // A new recording supersedes any in-flight transcription.
+    transcribeAbortRef.current?.abort()
+    transcribeAbortRef.current = null
     if (typeof MediaRecorder === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
       toast.error(t('playground.dictationFailed', { reason: 'MediaRecorder is not supported in this browser' }))
       return
@@ -139,6 +146,10 @@ export function DictationButton({ onUnavailable, model, apiKey, disabled, onText
 
   async function transcribe(blob: Blob) {
     if (!mountedRef.current) return
+    transcribeAbortRef.current?.abort()
+    const controller = new AbortController()
+    transcribeAbortRef.current = controller
+    const isCurrent = () => transcribeAbortRef.current === controller && !controller.signal.aborted
     setPhase('transcribing')
     try {
       if (blob.size === 0) throw new Error('nothing was recorded')
@@ -148,18 +159,23 @@ export function DictationButton({ onUnavailable, model, apiKey, disabled, onText
       form.append('response_format', 'json')
       const headers: Record<string, string> = {}
       if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`
-      const base = import.meta.env.BASE_URL.replace(/\/$/, '')
-      const res = await fetch(`${base}/v1/audio/transcriptions`, { method: 'POST', headers, body: form })
-      if (!res.ok) {
-        const body = await res.json().catch(() => null) as { error?: { message?: string } } | null
-        throw new Error(body?.error?.message || `HTTP ${res.status}`)
-      }
-      const data = await res.json() as { text?: string }
-      if (mountedRef.current) onText(data.text ?? '')
+      // The /v1 route uses the unified API key, not the dashboard session (#96).
+      const data = await apiFetch<{ text?: string }>('/v1/audio/transcriptions', {
+        method: 'POST',
+        headers,
+        body: form,
+        sessionAuth: false,
+        signal: controller.signal,
+      })
+      if (mountedRef.current && isCurrent()) onText(data.text ?? '')
     } catch (err: unknown) {
-      if (mountedRef.current) toast.error(t('playground.dictationFailed', { reason: err instanceof Error ? err.message : String(err) }))
+      if (mountedRef.current && isCurrent()) {
+        toast.error(t('playground.dictationFailed', { reason: err instanceof Error ? err.message : String(err) }))
+      }
     } finally {
-      if (mountedRef.current) setPhase('idle')
+      const current = transcribeAbortRef.current === controller
+      if (current) transcribeAbortRef.current = null
+      if (mountedRef.current && current) setPhase('idle')
     }
   }
 

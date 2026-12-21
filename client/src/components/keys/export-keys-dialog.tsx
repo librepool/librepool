@@ -9,7 +9,7 @@ import { Input } from '@/components/ui/input'
 import { FieldError } from '@/components/ui/field-error'
 import { QueryError } from '@/components/query-error'
 import { useI18n } from '@/i18n'
-import { apiFetch, getToken, type ApiError } from '@/lib/api'
+import { apiFetch, apiFetchBlob, type ApiError } from '@/lib/api'
 import { toast } from '@/lib/toast'
 import type { AuthStatus } from '@/components/auth-gate'
 import type { ApiKey } from '../../../../shared/types'
@@ -25,7 +25,6 @@ const FORMAT_OPTIONS: { value: ExportFormat; label: string; ext: string }[] = [
   { value: 'csv', label: 'CSV', ext: 'csv' },
 ]
 
-const BASE = import.meta.env.BASE_URL.replace(/\/$/, '');
 
 // #786: the desktop build has no user-set password to re-enter, and its server
 // skips re-auth for local requests, so the password step is skipped here too.
@@ -35,21 +34,11 @@ const isDesktopApp = typeof window !== 'undefined'
   && (window as Window & { __LIBREPOOL_DESKTOP__?: boolean }).__LIBREPOOL_DESKTOP__ === true
 
 export async function downloadExport(format: ExportFormat, healthyOnly: boolean, password: string) {
-  const token = getToken()
   const params = new URLSearchParams({ format })
   if (healthyOnly) params.set('healthy', 'true')
   const headers: Record<string, string> = {}
-  if (token) headers.Authorization = `Bearer ${token}`
   if (password) headers['x-reauth-password'] = password
-  const res = await fetch(`${BASE}/api/keys/export?${params}`, { headers })
-  if (!res.ok) {
-    const body = await res.json().catch(() => ({ error: { message: res.statusText } }))
-    const err = new Error(body.error?.message ?? `HTTP ${res.status}`) as ApiError
-    err.status = res.status
-    err.code = body.error?.type
-    throw err
-  }
-  const blob = await res.blob()
+  const blob = await apiFetchBlob(`/api/keys/export?${params}`, { headers })
   const ext = FORMAT_OPTIONS.find(f => f.value === format)?.ext ?? format
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')

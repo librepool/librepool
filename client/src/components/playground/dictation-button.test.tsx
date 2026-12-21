@@ -92,6 +92,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root?.unmount())
   container?.remove()
+  vi.useRealTimers()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
@@ -198,4 +199,73 @@ it('does not call parent callbacks or transcribe when unmounted while recording 
   expect(onStreamChange).not.toHaveBeenCalled()
   expect(fetchSpy).not.toHaveBeenCalled()
   expect(onText).not.toHaveBeenCalled()
+})
+
+it('aborts an in-flight transcription on unmount without onText or a toast', async () => {
+  getUserMedia.mockResolvedValue(stream())
+  const { Recorder } = fakeRecorderClass()
+  vi.stubGlobal('MediaRecorder', Recorder)
+  let seenSignal: AbortSignal | undefined
+  const fetchSpy = vi.fn((_url: string, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+    seenSignal = init?.signal ?? undefined
+    const fail = () => reject(seenSignal?.reason ?? new DOMException('Aborted', 'AbortError'))
+    if (!seenSignal) return
+    if (seenSignal.aborted) fail()
+    else seenSignal.addEventListener('abort', fail, { once: true })
+  }))
+  vi.stubGlobal('fetch', fetchSpy)
+  const { button, onText } = await mount()
+
+  await act(async () => { button.click() })
+  await act(async () => { button.click() })
+  expect(fetchSpy).toHaveBeenCalledTimes(1)
+  expect(button.dataset.phase).toBe('transcribing')
+  expect(seenSignal?.aborted).toBe(false)
+
+  act(() => root.unmount())
+  expect(seenSignal?.aborted).toBe(true)
+  await act(async () => { await Promise.resolve() })
+  expect(onText).not.toHaveBeenCalled()
+  expect(toast.error).not.toHaveBeenCalled()
+})
+
+it('times out a wedged transcription, reports it, and returns to idle', async () => {
+  vi.useFakeTimers()
+  getUserMedia.mockResolvedValue(stream())
+  const { Recorder } = fakeRecorderClass()
+  vi.stubGlobal('MediaRecorder', Recorder)
+  vi.stubGlobal('fetch', vi.fn((_url: string, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+    const signal = init?.signal
+    const fail = () => reject(signal?.reason ?? new DOMException('Aborted', 'AbortError'))
+    if (!signal) return
+    if (signal.aborted) fail()
+    else signal.addEventListener('abort', fail, { once: true })
+  })))
+  const { button, onText } = await mount()
+
+  await act(async () => { button.click() })
+  await act(async () => { button.click() })
+  expect(button.dataset.phase).toBe('transcribing')
+
+  await act(async () => { await vi.advanceTimersByTimeAsync(60_000) })
+  expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('timed out'))
+  expect(button.dataset.phase).toBe('idle')
+  expect(onText).not.toHaveBeenCalled()
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('sends the unified gateway key and never the dashboard session token', async () => {
+  localStorage.setItem('librepool_dashboard_token', 'dashboard-session')
+  getUserMedia.mockResolvedValue(stream())
+  const { Recorder } = fakeRecorderClass()
+  vi.stubGlobal('MediaRecorder', Recorder)
+  const fetchSpy = vi.fn().mockResolvedValue(Response.json({ text: 'hello' }))
+  vi.stubGlobal('fetch', fetchSpy)
+  const { button, onText } = await mount()
+
+  await act(async () => { button.click() })
+  await act(async () => { button.click() })
+  const [, init] = fetchSpy.mock.calls[0]
+  expect((init as RequestInit).headers).toEqual({ Authorization: 'Bearer gateway-key' })
+  expect(onText).toHaveBeenCalledWith('hello')
 })
