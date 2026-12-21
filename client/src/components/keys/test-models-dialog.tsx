@@ -162,7 +162,7 @@ export function TestModelsDialog({ platform, keyId, endpointScope, label, onAddP
           pausedKeyCount?: number
           retryAtMs?: number
           allReturnSameMinute?: boolean
-        }>(`/api/models/${item.id}/test`, { method: 'POST' })
+        }>(`/api/models/${item.id}/test`, { method: 'POST', timeoutMs: null })
         success = res.success
         latencyMs = res.latencyMs
         error = res.error
