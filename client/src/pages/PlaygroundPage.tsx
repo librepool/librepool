@@ -2,6 +2,7 @@ import { useState, useRef, useEffect, useMemo, useCallback, type ReactNode } fro
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronRight, CircleAlert, FileText, Globe, X } from 'lucide-react'
 import { apiFetch } from '@/lib/api'
+import { storageGet, storageSet } from '@/lib/safe-storage'
 import { buildModelOptions } from '@/lib/model-groups'
 import type { Chain } from '@/components/chain-manager'
 import { Markdown } from '@/components/markdown'
@@ -251,7 +252,7 @@ const SETTINGS_OPEN_KEY = 'playground.settingsOpen'
 function initialRailOpen(key: string): boolean {
   if (typeof window === 'undefined') return true
   if (!window.matchMedia('(min-width: 1024px)').matches) return false
-  return localStorage.getItem(key) !== 'false'
+  return storageGet(key) !== 'false'
 }
 
 function systemDictationHintKey(models: TranscriptionModelRow[] | undefined) {
@@ -269,11 +270,11 @@ export default function PlaygroundPage() {
   // when set, it's prepended as a `system` message to the request. Persisted
   // to localStorage so it survives reloads.
   const [systemPrompt, setSystemPrompt] = useState<string>(
-    () => localStorage.getItem('playground.systemPrompt') ?? '',
+    () => storageGet('playground.systemPrompt') ?? '',
   )
   const updateSystemPrompt = (v: string) => {
     setSystemPrompt(v)
-    localStorage.setItem('playground.systemPrompt', v)
+    storageSet('playground.systemPrompt', v)
   }
   // Sampling knobs (temperature / top_p / max_tokens), edited in the settings
   // rail. Every one is opt-in, so an untouched rail composes exactly the
@@ -292,16 +293,16 @@ export default function PlaygroundPage() {
   // and hand the model numbered sources to cite. A preference like the
   // sampling knobs, so it is remembered here rather than per conversation.
   const [webSearch, setWebSearch] = useState<boolean>(
-    () => localStorage.getItem('playground.webSearch') === '1',
+    () => storageGet('playground.webSearch') === '1',
   )
   const updateWebSearch = (enabled: boolean) => {
     setWebSearch(enabled)
-    localStorage.setItem('playground.webSearch', enabled ? '1' : '0')
+    storageSet('playground.webSearch', enabled ? '1' : '0')
   }
   const [input, setInput] = useState('')
   const [loading, setLoading] = useState(false)
   const [selectedModel, setSelectedModel] = useState<string>(
-    () => localStorage.getItem('playground.model') ?? 'auto',
+    () => storageGet('playground.model') ?? 'auto',
   )
   // Files staged for the NEXT message: images already downscaled to a data URI,
   // text-like files already decoded. Cleared on send. (#325)
@@ -373,11 +374,11 @@ export default function PlaygroundPage() {
   const shortcutHintKey = systemDictationHintKey(mediaData?.models)
   const dictationUnavailableHint = transcriptionAvailable ? undefined : t(shortcutHintKey ?? 'playground.dictationUnavailable')
   const [dictationChoice, setDictationChoice] = useState<string>(
-    () => localStorage.getItem(DICTATION_MODEL_STORAGE_KEY) ?? DICTATION_AUTO,
+    () => storageGet(DICTATION_MODEL_STORAGE_KEY) ?? DICTATION_AUTO,
   )
   const pickDictationModel = (v: string) => {
     setDictationChoice(v)
-    localStorage.setItem(DICTATION_MODEL_STORAGE_KEY, v)
+    storageSet(DICTATION_MODEL_STORAGE_KEY, v)
   }
   const dictationOptions = transcriptionOptions(mediaModels, t('playground.autoModel'))
   const dictationModel = resolveDictationModel(dictationChoice, mediaModels)
@@ -392,12 +393,12 @@ export default function PlaygroundPage() {
   const [artifactOpen, setArtifactOpen] = useState(false)
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [artifactWidth, setArtifactWidth] = useState<number>(
-    () => readArtifactWidth(localStorage.getItem(ARTIFACT_WIDTH_STORAGE_KEY), window.innerWidth),
+    () => readArtifactWidth(storageGet(ARTIFACT_WIDTH_STORAGE_KEY), window.innerWidth),
   )
   const commitArtifactWidth = (w: number) => {
     const next = clampArtifactWidth(w, window.innerWidth)
     setArtifactWidth(next)
-    localStorage.setItem(ARTIFACT_WIDTH_STORAGE_KEY, String(next))
+    storageSet(ARTIFACT_WIDTH_STORAGE_KEY, String(next))
   }
   const showArtifact = (a: Artifact) => {
     if (closeTimer.current) { clearTimeout(closeTimer.current); closeTimer.current = null }
@@ -750,17 +751,15 @@ export default function PlaygroundPage() {
   }
 
   const toggleSidebar = () => {
-    setSidebarOpen(open => {
-      localStorage.setItem(SIDEBAR_OPEN_KEY, String(!open))
-      return !open
-    })
+    const next = !sidebarOpen
+    setSidebarOpen(next)
+    storageSet(SIDEBAR_OPEN_KEY, String(next))
   }
 
   const toggleSettings = () => {
-    setSettingsOpen(open => {
-      localStorage.setItem(SETTINGS_OPEN_KEY, String(!open))
-      return !open
-    })
+    const next = !settingsOpen
+    setSettingsOpen(next)
+    storageSet(SETTINGS_OPEN_KEY, String(next))
   }
 
   // Reopen whatever was on screen before the reload. A stored id that no longer
@@ -1217,7 +1216,7 @@ export default function PlaygroundPage() {
   ]
   function pickModel(v: string) {
     setSelectedModel(v)
-    localStorage.setItem('playground.model', v)
+    storageSet('playground.model', v)
   }
 
   const activeModelLabel = selectedModel === 'auto'
