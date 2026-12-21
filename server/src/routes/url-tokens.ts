@@ -8,7 +8,9 @@ import { validateUrlToken } from '../services/url-tokens.js';
 
 export const urlTokenRouter = Router({ mergeParams: true });
 
-urlTokenRouter.use((req: Request, res: Response, next: NextFunction) => {
+// Exported so app.ts can run the same header-only token check (and unified-key
+// injection) before the body parser (#149); the router still re-checks itself.
+export function urlTokenAuthMiddleware(req: Request, res: Response, next: NextFunction): void {
   const token = String(req.params.token ?? '');
   if (!validateUrlToken(token)) {
     res.status(401).json({
@@ -32,7 +34,9 @@ urlTokenRouter.use((req: Request, res: Response, next: NextFunction) => {
   req.headers.authorization = `Bearer ${getUnifiedApiKey()}`;
   (req as Request & { urlTokenAuthenticated?: boolean }).urlTokenAuthenticated = true;
   next();
-});
+}
+
+urlTokenRouter.use(urlTokenAuthMiddleware);
 
 // OpenAI models/chat and Responses under /v1/t/{token}/...
 urlTokenRouter.use(proxyRouter);
