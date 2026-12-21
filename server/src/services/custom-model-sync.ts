@@ -80,8 +80,13 @@ export async function runCustomModelSync(db: Db): Promise<CustomModelSyncResult>
       // A submitted key wins on the manual route; a scheduled pass can only use
       // what the endpoint already has on record. Keyless local servers keep the
       // 'no-key' sentinel, which the provider turns into an anonymous call
-      // with no Authorization header (#1331).
-      const discovered = await discoverEndpointModels(endpoint.baseUrl, endpoint.apiKey ?? 'no-key');
+      // with no Authorization header (#1331). An endpoint whose enabled
+      // credentials are all undecryptable must fail instead of silently
+      // probing without auth (#233).
+      if (endpoint.apiKey === null) {
+        throw new Error('no decryptable credential for endpoint');
+      }
+      const discovered = await discoverEndpointModels(endpoint.baseUrl, endpoint.apiKey);
 
       const scope = endpointScopeForBaseUrl(endpoint.baseUrl);
       const registeredIds = new Set(

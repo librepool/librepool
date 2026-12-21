@@ -233,10 +233,11 @@ export interface CustomEndpointCredential {
 
 /**
  * Every ENABLED custom endpoint, one entry per distinct base_url, carrying its
- * first stored credential. Used by the scheduled model sync (#674/#663/#656)
- * to refresh model lists unattended: the manual route asks the operator for a
- * key mid-typing, but a scheduled pass can only use what the endpoint already
- * has on record.
+ * first decryptable stored credential (or the first row's id and null apiKey
+ * when none decrypt). Used by the scheduled model sync (#674/#663/#656) to
+ * refresh model lists unattended: the manual route asks the operator for a key
+ * mid-typing, but a scheduled pass can only use what the endpoint already has
+ * on record.
  *
  * Disabled keys are excluded: turning an endpoint off means "stop using this",
  * so an unattended pass must not keep polling it and registering new (enabled)
@@ -256,12 +257,18 @@ export function listCustomEndpoints(db: Db): CustomEndpointCredential[] {
     auth_tag: string;
   }>;
 
-  const seen = new Set<string>();
-  const out: CustomEndpointCredential[] = [];
+  const byBaseUrl = new Map<string, CustomEndpointCredential>();
   for (const row of rows) {
-    if (seen.has(row.base_url)) continue;
-    seen.add(row.base_url);
-    out.push({ keyId: row.id, baseUrl: row.base_url, apiKey: plaintextOf(row) });
+    const secret = plaintextOf(row);
+    const existing = byBaseUrl.get(row.base_url);
+    if (!existing) {
+      byBaseUrl.set(row.base_url, { keyId: row.id, baseUrl: row.base_url, apiKey: secret });
+    } else if (existing.apiKey === null && secret !== null) {
+      // A sibling credential on the same endpoint decrypts; use it for
+      // discovery and pin that row instead of the broken first one (#233).
+      existing.keyId = row.id;
+      existing.apiKey = secret;
+    }
   }
-  return out;
+  return [...byBaseUrl.values()];
 }
