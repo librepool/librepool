@@ -303,7 +303,11 @@ export function RowContent({
         {row.score !== undefined ? row.score.toFixed(3) : '–'}
       </td>
       <td className="py-2 pr-3 align-middle text-right">
-        <Switch checked={row.enabled} onCheckedChange={(c) => onToggle(row.modelDbId, c)} />
+        <Switch
+          checked={row.enabled}
+          onCheckedChange={(c) => onToggle(row.modelDbId, c)}
+          aria-label={t('models.toggleProvider', { model: row.displayName, platform: providerLabel(row) })}
+        />
       </td>
     </>
   )
@@ -496,7 +500,11 @@ export function GroupHeaderCells({ group, rank, dragHandle, editableRank, onMove
         )}
       </td>
       <td className="py-2 pr-3 align-middle text-right" onClick={e => e.stopPropagation()}>
-        <Switch checked={anyEnabled} onCheckedChange={(c) => onToggleGroup(group.members.map(m => m.modelDbId), c)} />
+        <Switch
+          checked={anyEnabled}
+          onCheckedChange={(c) => onToggleGroup(group.members.map(m => m.modelDbId), c)}
+          aria-label={`${t('keys.enable')} ${group.label}`}
+        />
       </td>
     </>
   )

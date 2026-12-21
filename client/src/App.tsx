@@ -347,9 +347,11 @@ export function Navbar() {
           <UpdatesDialog open={updatesOpen} onOpenChange={setUpdatesOpen} />
         </Suspense>
       )}
-      {credentialsMode && (
-        <ChangeCredentialsModal mode={credentialsMode} onClose={() => setCredentialsMode(null)} />
-      )}
+      <ChangeCredentialsModal
+        open={credentialsMode !== null}
+        mode={credentialsMode as 'password' | 'email'}
+        onClose={() => setCredentialsMode(null)}
+      />
     </>
   )
 }

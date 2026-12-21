@@ -10,6 +10,7 @@ import { Label } from '@/components/ui/label'
 import { isEmail } from '@/lib/validate'
 import { useI18n } from '@/i18n'
 import { toast } from '@/lib/toast'
+import { Dialog, DialogPopup, DialogTitle } from '@/components/ui/dialog'
 
 // Matches the server rule (routes/auth.ts zod schema).
 const PASSWORD_MIN = 8
@@ -441,11 +442,19 @@ function ForgotPasswordForm({ onBack, onAuthed }: { onBack: () => void; onAuthed
 // Change-credentials modal (rendered inside the authenticated shell)
 
 interface ChangeCredentialsModalProps {
+  open: boolean
   mode: 'password' | 'email'
   onClose: () => void
 }
 
-export function ChangeCredentialsModal({ mode, onClose }: ChangeCredentialsModalProps) {
+export function ChangeCredentialsModal({ open, mode, onClose }: ChangeCredentialsModalProps) {
+  if (!open) return null
+  // Mount the form only while open so every opening starts with a blank form
+  // without a reset effect.
+  return <ChangeCredentialsForm mode={mode} onClose={onClose} />
+}
+
+function ChangeCredentialsForm({ mode, onClose }: Omit<ChangeCredentialsModalProps, 'open'>) {
   const { t } = useI18n()
   const [currentPassword, setCurrentPassword] = useState('')
   const [newValue, setNewValue] = useState('')
@@ -495,14 +504,11 @@ export function ChangeCredentialsModal({ mode, onClose }: ChangeCredentialsModal
   }
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4"
-      onClick={e => { if (e.target === e.currentTarget) onClose() }}
-    >
-      <div className="w-full max-w-sm rounded-3xl border bg-card p-6 shadow-xl">
-        <h2 className="text-base font-medium mb-1">
+    <Dialog open onOpenChange={next => { if (!next) onClose() }} modal>
+      <DialogPopup maxWidth="max-w-sm">
+        <DialogTitle>
           {isPassword ? t('auth.changePassword') : t('auth.changeEmail')}
-        </h2>
+        </DialogTitle>
         <form onSubmit={submit} className="space-y-3 mt-4" noValidate>
           <div className="space-y-1.5">
             <Label className="text-xs" htmlFor="cred-current-password">{t('auth.currentPassword')}</Label>
@@ -550,8 +556,8 @@ export function ChangeCredentialsModal({ mode, onClose }: ChangeCredentialsModal
             </Button>
           </div>
         </form>
-      </div>
-    </div>
+      </DialogPopup>
+    </Dialog>
   )
 }
 
