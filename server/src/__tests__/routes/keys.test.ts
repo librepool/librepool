@@ -680,6 +680,34 @@ describe('Keys API', () => {
       });
     });
 
+    it('creates an anonymous sentinel instead of re-enabling a disabled real key (#144)', async () => {
+      const { body: real } = await request(app, 'POST', '/api/keys', {
+        platform: 'kilo',
+        key: 'kilo-secret',
+        label: 'real key',
+      });
+      await request(app, 'PATCH', `/api/keys/${real.id}`, { enabled: false });
+
+      const { status, body } = await request(app, 'POST', '/api/keys', {
+        platform: 'kilo',
+        label: 'anonymous',
+      });
+
+      expect(status).toBe(201);
+      expect(body.id).not.toBe(real.id);
+      expect(storedKey(body.id)).toBe('no-key');
+      expect(selectRow(real.id)).toMatchObject({ label: 'real key', enabled: 0 });
+      expect(storedKey(real.id)).toBe('kilo-secret');
+      const { body: keys } = await request(app, 'GET', '/api/keys');
+      expect(keys).toHaveLength(2);
+      expect(keys.find((key: any) => key.id === real.id)).toMatchObject({
+        label: 'real key', enabled: false, keyless: false,
+      });
+      expect(keys.find((key: any) => key.id === body.id)).toMatchObject({
+        label: 'anonymous', enabled: true, keyless: true,
+      });
+    });
+
     it('persists and echoes a new label and masked proxyUrl on re-enable', async () => {
       const { body: created } = await request(app, 'POST', '/api/keys', { platform: 'kilo', label: 'old label' });
       const proxyUrl = 'socks5h://alice:hunter2@proxy.internal:1080';
