@@ -8,8 +8,10 @@ import {
   registerDiscoveredModels,
   resetBuiltinDiscoveryThrottle,
   runBuiltinModelDiscovery,
+  startBuiltinModelDiscovery,
   triggerBuiltinModelDiscovery,
 } from '../../services/builtin-model-discovery.js';
+import { NodeScheduler } from '../../lib/scheduler.js';
 import { applyCatalog } from '../../services/catalog-sync.js';
 import { recordCatalogModelTombstone, isCatalogManagedModel } from '../../services/model-state.js';
 
@@ -323,6 +325,39 @@ describe('built-in model discovery (#1348)', () => {
       registerDiscoveredModels(db, 'longcat', [{ modelId: 'a' }], { explicit: false });
       applyCatalog(db, catalogOf(stripCatalogRows(), { managedPlatforms: ['longcat'] }));
       expect(rows('longcat')).toEqual([]);
+    });
+
+    it('scheduler catches and logs a DB error and keeps running later ticks (#129)', async () => {
+      vi.useFakeTimers();
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const prevInterval = process.env.CUSTOM_MODEL_SYNC_INTERVAL_MS;
+      try {
+        process.env.CUSTOM_MODEL_SYNC_INTERVAL_MS = '1000';
+        const scheduler = new NodeScheduler();
+        const explodingDb = {
+          prepare: () => { throw new Error('DB locked'); },
+        } as unknown as Parameters<typeof runBuiltinModelDiscovery>[0];
+        const stop = startBuiltinModelDiscovery(explodingDb, scheduler);
+        expect(stop).not.toBeNull();
+
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(errorSpy).toHaveBeenCalledWith(
+          expect.stringContaining('[scheduler:builtin-model-discovery] background job failed'),
+          expect.any(Error),
+        );
+        const callsAfterFirstTick = errorSpy.mock.calls.length;
+
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(errorSpy.mock.calls.length).toBeGreaterThan(callsAfterFirstTick);
+
+        stop!();
+        scheduler.stop();
+      } finally {
+        if (prevInterval === undefined) delete process.env.CUSTOM_MODEL_SYNC_INTERVAL_MS;
+        else process.env.CUSTOM_MODEL_SYNC_INTERVAL_MS = prevInterval;
+        vi.useRealTimers();
+        errorSpy.mockRestore();
+      }
     });
 
     it('keeps a local disable when the catalog adopts a discovered row', () => {

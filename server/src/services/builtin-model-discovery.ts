@@ -374,5 +374,5 @@ export function resetBuiltinDiscoveryThrottle(): void {
 export function startBuiltinModelDiscovery(db: Db, scheduler: Scheduler): (() => void) | null {
   const intervalMs = customModelSyncIntervalMs();
   if (intervalMs <= 0 || builtinDiscoveryMode() !== 'auto') return null;
-  return scheduler.every(intervalMs, () => { void runBuiltinModelDiscovery(db); }, { name: 'builtin-model-discovery' });
+  return scheduler.every(intervalMs, async () => { await runBuiltinModelDiscovery(db); }, { name: 'builtin-model-discovery' });
 }

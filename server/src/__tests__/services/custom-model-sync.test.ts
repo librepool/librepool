@@ -6,6 +6,7 @@ import { registerCustomModels } from '../../services/custom-model-register.js';
 import { recordCustomModelTombstone } from '../../services/custom-model-tombstone.js';
 import { endpointScopeForBaseUrl } from '../../lib/endpoint-scope.js';
 import { decrypt } from '../../lib/crypto.js';
+import { NodeScheduler } from '../../lib/scheduler.js';
 
 // The sync pass talks to the outside world ONLY through discoverEndpointModels;
 // stub it so each test controls what an endpoint "serves" today.
@@ -362,6 +363,36 @@ describe('custom model sync', () => {
     expect(added.keyId).not.toBe(resubmitted.keyId);
     const rows = db.prepare("SELECT id FROM api_keys WHERE base_url = 'http://localhost:9999' ORDER BY id").all() as { id: number }[];
     expect(rows).toHaveLength(2);
+  });
+
+  it('scheduler catches and logs a DB error and keeps running later ticks (#129)', async () => {
+    vi.useFakeTimers();
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      process.env.CUSTOM_MODEL_SYNC_INTERVAL_MS = '1000';
+      const scheduler = new NodeScheduler();
+      const explodingDb = {
+        prepare: () => { throw new Error('DB locked'); },
+      } as unknown as Parameters<typeof runCustomModelSync>[0];
+      const stop = startCustomModelSync(explodingDb, scheduler);
+      expect(stop).not.toBeNull();
+
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(errorSpy).toHaveBeenCalledWith(
+        expect.stringContaining('[scheduler:custom-model-sync] background job failed'),
+        expect.any(Error),
+      );
+      const callsAfterFirstTick = errorSpy.mock.calls.length;
+
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(errorSpy.mock.calls.length).toBeGreaterThan(callsAfterFirstTick);
+
+      stop!();
+      scheduler.stop();
+    } finally {
+      vi.useRealTimers();
+      errorSpy.mockRestore();
+    }
   });
 
   it('skips discovered media/embedding models instead of registering them as chat (#1051)', async () => {
