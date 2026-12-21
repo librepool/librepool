@@ -282,6 +282,23 @@ describe('POST /v1/moderations route', () => {
     expect(cancelled).toBe(true);
   });
 
+  it.each([
+    ['HTML', '<!DOCTYPE html><html><body>gateway error</body></html>'],
+    ['truncated JSON', '{"results":[{"flagged":'],
+  ])('classifies a non-JSON %s moderation 200 as a typed 502 naming the provider (#85)', async (_kind, text) => {
+    insertKey('openai');
+    const origFetch = global.fetch;
+    vi.spyOn(global, 'fetch').mockImplementation(async (url: any, init?: any) => {
+      if (String(url).startsWith('http://127.0.0.1')) return origFetch(url, init);
+      return new Response(text, { status: 200, headers: { 'content-type': 'application/json' } });
+    });
+    const { status, body } = await postModeration({ input: 'fine' }, getUnifiedApiKey());
+    expect(status).toBe(502);
+    expect(body.error.message).toMatch(/openai/i);
+    expect(body.error.message).toMatch(/non-JSON/i);
+    expect(body.error.message).not.toMatch(/Unexpected token|Unexpected end of JSON|JSON at position/);
+  });
+
   it('returns 503 when no moderation provider has an enabled key', async () => {
     const { status, body } = await postModeration({ input: 'x' }, getUnifiedApiKey());
     expect(status).toBe(503);

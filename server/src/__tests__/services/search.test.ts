@@ -1099,6 +1099,39 @@ describe('search response body ceilings (#353)', () => {
 
     expect(err.message).toMatch(/aborted/i);
   });
+
+  it.each([
+    ['HTML', '<!DOCTYPE html><html><body>gateway error</body></html>'],
+    ['truncated JSON', '{"results":[{"title":"A"'],
+  ])('classifies a non-JSON %s search success body as a typed 502 naming the platform (#85)', async (_kind, body) => {
+    addKey('exa');
+    mockFetch(() => new Response(body, { status: 200, headers: { 'content-type': 'application/json' } }));
+
+    const err = await runSearch('q').catch(e => e) as SearchError;
+
+    expect(err).toBeInstanceOf(SearchError);
+    expect(err).not.toBeInstanceOf(SyntaxError);
+    expect(err.status).toBe(502);
+    expect(err.message).toContain('exa');
+    expect(err.message).toMatch(/non-JSON/i);
+    expect(err.message).not.toMatch(/Unexpected token|Unexpected end of JSON|JSON at position/);
+  });
+
+  it('classifies a non-JSON search event stream as a typed 502 naming the platform (#85)', async () => {
+    addKey('exa');
+    mockFetch(() => new Response('data: <html>gateway error</html>\n\n', {
+      status: 200,
+      headers: { 'content-type': 'text/event-stream' },
+    }));
+
+    const err = await runSearch('q').catch(e => e) as SearchError;
+
+    expect(err).toBeInstanceOf(SearchError);
+    expect(err.status).toBe(502);
+    expect(err.message).toContain('exa');
+    expect(err.message).toMatch(/non-JSON/i);
+    expect(err.message).not.toMatch(/Unexpected token|Unexpected end of JSON|JSON at position/);
+  });
 });
 
 describe('search status and the no-engine message', () => {

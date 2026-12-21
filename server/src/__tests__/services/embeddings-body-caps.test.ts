@@ -245,4 +245,29 @@ describe('embeddings response body ceilings (#353)', () => {
     expect(err.message).toMatch(/aborted/i);
     expect(err.message).not.toMatch(/malformed|too large/i);
   });
+
+  describe('non-JSON 200 success bodies (#85)', () => {
+    const PARSED_CASES = CASES.filter(c => [
+      'openAiStyleEmbed', 'cloudflareEmbeddingGemma2', 'huggingface raw vectors', 'Cohere',
+    ].includes(c.name));
+
+    it.each(PARSED_CASES.flatMap(c => [
+      [`${c.name} HTML`, c, '<!DOCTYPE html><html><body>gateway error</body></html>'] as const,
+      [`${c.name} truncated JSON`, c, '{"data":[{"index":0'] as const,
+    ]))('%s rejects as a typed 502 naming the platform', async (_label, c, body) => {
+      seedCase(c);
+      globalThis.fetch = vi.fn(async () => new Response(body, {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })) as unknown as typeof fetch;
+
+      const err = await runEmbeddings(c.family, ['hello']).catch(e => e);
+
+      expect(err).not.toBeInstanceOf(SyntaxError);
+      expect(err).toMatchObject({ status: 502 });
+      expect(err.message).toMatch(new RegExp(c.platform, 'i'));
+      expect(err.message).toMatch(/non-JSON/i);
+      expect(err.message).not.toMatch(/Unexpected token|Unexpected end of JSON|JSON at position/);
+    });
+  });
 });

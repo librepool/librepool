@@ -1,5 +1,5 @@
 import type { ChatCompletionResponse, ChatCompletionChunk } from '@librepool/shared/types.js';
-import { BaseProvider, type KeyValidationResult } from './base.js';
+import { BaseProvider, readSuccessJson, type KeyValidationResult } from './base.js';
 import { readCappedText } from '../lib/capped-body.js';
 
 type Identity = {
@@ -37,7 +37,7 @@ export class HFSpacesProvider extends BaseProvider {
     if (!r.ok) { await r.body?.cancel(); throw new Error('Hugging Face account check unavailable'); }
     const text = await readCappedText(r, 16 * 1024, () =>
       new Error('Hugging Face identity response exceeded the byte cap'));
-    return eligibleSpacesIdentity(JSON.parse(text)) ? true : { valid: false, error: SPACES_KEY_HINT };
+    return eligibleSpacesIdentity(await readSuccessJson<Identity>(text, this.name)) ? true : { valid: false, error: SPACES_KEY_HINT };
   }
   async chatCompletion(): Promise<ChatCompletionResponse> { throw new Error('Spaces supports image and video generation only'); }
   // eslint-disable-next-line require-yield
