@@ -286,6 +286,9 @@ export async function runInboundChat(
   // flush headers once with no body bytes). Stops at the first real commit.
   let requestSettled = false;
   let contentCommitted = false;
+  // #159: TTFB of the latest attempt's stream, read by logFailure when an
+  // attempt dies before commit after already seeing a token.
+  let attemptTtfbMs: number | null = null;
   let headersFlushedEarly = false;
   let bodyOpened = false;
   if (input.stream && (wire.sendKeepalive || wire.flushEarlyHeaders)) {
@@ -351,6 +354,7 @@ export async function runInboundChat(
       );
     },
     dispatch: async (route, attempt) => {
+      attemptTtfbMs = null;
       if (!input.stream) {
         const result = await route.provider.chatCompletion(
           route.apiKey,
@@ -500,6 +504,7 @@ export async function runInboundChat(
       };
       const commit = () => {
         if (committed) return;
+        if (attemptTtfbMs === null) attemptTtfbMs = Date.now() - start;
         contentCommitted = true;
         stopKeepalive();
         if (!bodyOpened) {
@@ -541,6 +546,7 @@ export async function runInboundChat(
           const deltaText = typeof choice.delta?.content === 'string' ? choice.delta.content : '';
           const deltaReasoning = choice.delta?.reasoning_content ?? choice.delta?.reasoning;
           if (deltaText) {
+            if (attemptTtfbMs === null) attemptTtfbMs = Date.now() - start;
             outputTokens += Math.ceil(deltaText.length / 4);
             const keptText = retainCommittedPrefix(text, deltaText, committed);
             text = keptText.value;
@@ -552,6 +558,7 @@ export async function runInboundChat(
             }
           }
           if (typeof deltaReasoning === 'string' && deltaReasoning) {
+            if (attemptTtfbMs === null) attemptTtfbMs = Date.now() - start;
             outputTokens += Math.ceil(deltaReasoning.length / 4);
             const keptReasoning = retainCommittedPrefix(reasoning, deltaReasoning, committed);
             reasoning = keptReasoning.value;
@@ -692,7 +699,7 @@ export async function runInboundChat(
           completionTokens,
           Date.now() - start,
           null,
-          null,
+          attemptTtfbMs,
           pin.pinnedLabel,
           null,
           'http',
@@ -711,7 +718,7 @@ export async function runInboundChat(
           outputTokens,
           Date.now() - start,
           sanitizeProviderErrorMessage(error.message),
-          null,
+          attemptTtfbMs,
           pin.pinnedLabel,
           null,
           'http',
@@ -731,7 +738,7 @@ export async function runInboundChat(
         0,
         Date.now() - start,
         sanitizeProviderErrorMessage(error.message),
-        null,
+        attemptTtfbMs,
         pin.pinnedLabel,
         null,
         'http',

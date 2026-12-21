@@ -100,6 +100,22 @@ describe('streamed Gemini/Ollama turns report the upstream token usage', () => {
     });
   }
 
+  it('records ttfb_ms for streamed Gemini and Ollama wire turns (#159)', async () => {
+    mockGroqStream(usageOwnFrame);
+
+    const g = await gemini();
+    expect(g.status).toBe(200);
+    const geminiRow = getDb().prepare('SELECT status, ttfb_ms FROM requests ORDER BY id DESC LIMIT 1').get() as { status: string; ttfb_ms: number | null };
+    expect(geminiRow.status).toBe('success');
+    expect(geminiRow.ttfb_ms).not.toBeNull();
+
+    const o = await request(app, '/api/chat', { model: 'auto', messages: [{ role: 'user', content: 'hi' }] });
+    expect(o.status).toBe(200);
+    const ollamaRow = getDb().prepare('SELECT status, ttfb_ms FROM requests ORDER BY id DESC LIMIT 1').get() as { status: string; ttfb_ms: number | null };
+    expect(ollamaRow.status).toBe('success');
+    expect(ollamaRow.ttfb_ms).not.toBeNull();
+  });
+
   // Usage on BOTH a choice frame and a later choice-less frame (some
   // relays repeat a cumulative block): the last block wins, never a sum.
   const usageBoth = frame({ content: 'Hello world' }, 'stop', { usage: { prompt_tokens: 1234, completion_tokens: 50, total_tokens: 1284 } })

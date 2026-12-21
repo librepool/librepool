@@ -102,6 +102,30 @@ function mockGoogleJsonSequence(responses: any[]) {
   return capturedBodies;
 }
 
+// Mock Groq's streaming upstream that sends a first body then errors mid-stream.
+function mockStreamThenError(firstBody: string) {
+  const origFetch = global.fetch;
+  vi.spyOn(global, 'fetch').mockImplementation(async (url, init) => {
+    const urlStr = typeof url === 'string' ? url : url.toString();
+    if (urlStr.includes('api.groq.com/openai/v1/chat/completions')) {
+      const enc = new TextEncoder();
+      let sent = false;
+      const stream = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (!sent) {
+            sent = true;
+            controller.enqueue(enc.encode(firstBody));
+          } else {
+            controller.error(new Error('upstream exploded mid-stream'));
+          }
+        },
+      });
+      return new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+    }
+    return origFetch(url as any, init);
+  });
+}
+
 // Mock Groq's streaming upstream with a raw SSE body.
 function mockStream(body: string) {
   const origFetch = global.fetch;
@@ -389,6 +413,42 @@ describe('Anthropic-compatible /v1/messages', () => {
     expect(deltas).toBe('Hello world');
     const msgDelta = events.find(e => e.event === 'message_delta');
     expect(msgDelta!.data.delta.stop_reason).toBe('end_turn');
+  });
+
+  it('records ttfb_ms for a streamed /v1/messages success (#159)', async () => {
+    const chunk = (delta: any, finish: string | null = null) => ({ id: 'c1', object: 'chat.completion.chunk', created: 1, model: 'm', choices: [{ index: 0, delta, finish_reason: finish }] });
+    mockStream(sse(
+      chunk({ role: 'assistant' }),
+      chunk({ content: 'Hello world' }, 'stop'),
+      '[DONE]',
+    ));
+    const { status } = await request(app, '/v1/messages', {
+      model: 'claude-sonnet-4-5', max_tokens: 64, stream: true,
+      messages: [{ role: 'user', content: 'hi' }],
+    }, anthropicHeaders());
+    expect(status).toBe(200);
+    const row = getDb().prepare('SELECT status, ttfb_ms FROM requests ORDER BY id DESC LIMIT 1').get() as { status: string; ttfb_ms: number | null };
+    expect(row.status).toBe('success');
+    expect(row.ttfb_ms).not.toBeNull();
+    expect(row.ttfb_ms).toBeGreaterThanOrEqual(0);
+  });
+
+  it('records the ttfb_ms observed before a streamed /v1/messages error (#159)', async () => {
+    const chunk = (delta: any, finish: string | null = null) => ({ id: 'c1', object: 'chat.completion.chunk', created: 1, model: 'm', choices: [{ index: 0, delta, finish_reason: finish }] });
+    mockStreamThenError(sse(
+      chunk({ role: 'assistant' }),
+      chunk({ content: 'Hello' }),
+    ));
+    const { status, text } = await request(app, '/v1/messages', {
+      model: 'claude-sonnet-4-5', max_tokens: 64, stream: true,
+      messages: [{ role: 'user', content: 'hi' }],
+    }, anthropicHeaders());
+    expect(status).toBe(200);
+    expect(text).toContain('event: error');
+    const row = getDb().prepare('SELECT status, ttfb_ms FROM requests ORDER BY id DESC LIMIT 1').get() as { status: string; ttfb_ms: number | null };
+    expect(row.status).toBe('error');
+    expect(row.ttfb_ms).not.toBeNull();
+    expect(row.ttfb_ms).toBeGreaterThanOrEqual(0);
   });
 
   it('reports the upstream token usage in the streamed message_delta', async () => {
