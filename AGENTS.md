@@ -35,14 +35,17 @@ npm run build
 `catalog/` needs Node `>=22.18` (its tests run `.ts` directly):
 
 ```bash
-cd catalog && npm ci && npm test && npm run typecheck
+cd catalog && npm ci && npm test && npm run typecheck && npm run format:check
 ```
 
 `desktop/` tests import `server/src`, so install the root first:
 
 ```bash
-npm ci && cd desktop && npm ci && npm test
+npm ci && cd desktop && npm ci && npm test && npm run format:check
 ```
+
+`catalog/` and `desktop/` use Prettier (`npm run format` to rewrite); the other
+workspaces are not formatted yet.
 
 ## Tests
 

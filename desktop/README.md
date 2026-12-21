@@ -66,6 +66,14 @@ UI iteration helpers (dev only): `LIBREPOOL_SHOT=1 npx electron .` captures the
 popover + dashboard to /tmp and quits; `LIBREPOOL_SHOT=hold` pins the popover
 open for real-screen captures.
 
+Formatting: `desktop/` is formatted with Prettier (2-space, single quotes;
+config in `.prettierrc.json`). CI runs `npm run format:check`:
+
+```bash
+npm run format          # rewrite files in place
+npm run format:check    # verify, no writes
+```
+
 ## Notes
 
 - DB + config live in `~/Library/Application Support/LibrePool/` (macOS) /

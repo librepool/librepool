@@ -339,6 +339,16 @@ node --test src/*.test.ts        # 137 tests: signing, snapshot, ranking, licens
 ../node_modules/.bin/tsc --noEmit -p tsconfig.json   # uses the workspace TypeScript
 ```
 
+## Formatting
+
+`catalog/` is formatted with Prettier (2-space, single quotes; config in
+`.prettierrc.json`). CI runs `npm run format:check`; format before opening a PR:
+
+```bash
+npm run format          # rewrite files in place
+npm run format:check    # verify, no writes
+```
+
 ## What remains (not done here)
 
 - Live Stripe end-to-end: Stripe account + $19/yr price + webhook secret +
