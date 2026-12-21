@@ -570,9 +570,12 @@ export interface MinimalResponse {
 
 export type FetchFn = (url: string, init?: Record<string, unknown>) => Promise<MinimalResponse>;
 
-function defaultFetchFn(): FetchFn {
+export const DEFAULT_RANKING_FETCH_TIMEOUT_MS = 30_000;
+
+function defaultFetchFn(timeoutMs: number): FetchFn {
   return (async (url: string, init?: Record<string, unknown>) => {
-    const res = await fetch(url, init as RequestInit);
+    const signal = init?.signal instanceof AbortSignal ? init.signal : AbortSignal.timeout(timeoutMs);
+    const res = await fetch(url, { ...init, signal } as RequestInit);
     return res as unknown as MinimalResponse;
   }) as FetchFn;
 }
@@ -929,7 +932,7 @@ export async function fetchLlmStats(
   if (!apiKey) {
     throw new RankingFetchError('llmstats', 'missing_key', `LLM Stats key missing: set ${ENV_LLMSTATS_KEY} or ${ENV_LLM_STATS_API_KEY} in the environment (never in code)`);
   }
-  const fetchFn = opts.fetchFn ?? defaultFetchFn();
+  const fetchFn = opts.fetchFn ?? defaultFetchFn(opts.timeoutMs ?? DEFAULT_RANKING_FETCH_TIMEOUT_MS);
   const nowMs = opts.nowMs ?? Date.now();
   const fetchedAt = new Date(nowMs).toISOString();
   const day = fetchedAt.slice(0, 10);
@@ -973,6 +976,8 @@ export interface FetchOptions {
   cachePath?: string;
   /** Override for tests / deterministic runs. Defaults to Date.now(). */
   nowMs?: number;
+  /** Per-request timeout for the default fetch client. Defaults to 30s. */
+  timeoutMs?: number;
 }
 
 interface BudgetHandle {
@@ -1038,7 +1043,7 @@ export async function fetchAa(
   }
   const { state, path: budgetFile, nowMs } = loadBudgetHandle('aa', opts);
   const fetchedAt = new Date(nowMs).toISOString();
-  const fetchFn = opts.fetchFn ?? defaultFetchFn();
+  const fetchFn = opts.fetchFn ?? defaultFetchFn(opts.timeoutMs ?? DEFAULT_RANKING_FETCH_TIMEOUT_MS);
   // Paginate the /free list (freellmapi-proven): every page until has_more
   // is false / total_pages reached, one budget unit per request. Stopping
   // early on budget keeps what we have and flags partial in the parser.
@@ -1114,7 +1119,7 @@ export async function fetchBenchlm(
   }
   const { state, path: budgetFile, nowMs } = loadBudgetHandle('benchlm', opts);
   const fetchedAt = new Date(nowMs).toISOString();
-  const fetchFn = opts.fetchFn ?? defaultFetchFn();
+  const fetchFn = opts.fetchFn ?? defaultFetchFn(opts.timeoutMs ?? DEFAULT_RANKING_FETCH_TIMEOUT_MS);
   // Paginate (freellmapi-proven): limit<=100, offset stepping, stop when
   // pagination.nextOffset is null/absent or does not advance. One budget
   // unit per request; running dry mid-pagination parses what we have.
