@@ -5,6 +5,8 @@ import { proxyFetch } from '../lib/proxy.js';
 import { getClientContext } from '../lib/client-context.js';
 import { noteBudgetAlerts } from './budget-alerts.js';
 import { markKeyHealthyFromRequest } from './health.js';
+import { setCooldown } from './ratelimit.js';
+import { parseRetryAfterMs } from '../providers/base.js';
 import { tanodTranslate, tanodStatus } from '../providers/tanod.js';
 import { BLAZE_BASE_URL } from '../providers/blaze.js';
 import { cohereTranslationModels } from '../lib/specialist-ids.js';
@@ -12,6 +14,20 @@ import { z } from 'zod';
 import type { Request, Response } from 'express';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+
+const RATE_LIMIT_COOLDOWN_MS = 60_000;
+const BAD_KEY_COOLDOWN_MS = 60 * 60_000;
+const NO_CREDIT_COOLDOWN_MS = 12 * 60 * 60_000;
+
+function coolDown(platform: string, modelId: string, keyId: number, status: number | undefined, retryAfterMs?: number): void {
+  if (status === 401 || status === 403) {
+    setCooldown(platform, modelId, keyId, BAD_KEY_COOLDOWN_MS);
+  } else if (status === 402 || status === 432 || status === 433) {
+    setCooldown(platform, modelId, keyId, NO_CREDIT_COOLDOWN_MS, 'credit');
+  } else if (status === 429) {
+    setCooldown(platform, modelId, keyId, retryAfterMs ?? RATE_LIMIT_COOLDOWN_MS);
+  }
+}
 
 const targets: Record<string,Record<string,string>>={
   cohere:cohereTranslationModels,
@@ -59,13 +75,29 @@ export async function serveSpecialist(task:'translation'|'summarization',req:Req
     if(row.platform!=='ovh'&&'target_language' in parsed.data&&'source_language' in parsed.data){
       // The specialized endpoint returns validated text, not general-purpose chat.
       if(stream){res.status(400).json({error:{message:'Use stream:false for this translation route.'}});return;}
-      const {credential,budgetBlocked}=reserveProviderCredential({platform:row.platform,key_id:null,model_id:model},roughTokens(input));
-      if(!credential){res.status(budgetBlocked?429:503).json({error:{message:'No usable translation credential.'}});return;}
+      // Cooldowns are checked inside reserveProviderCredential (#634), so a
+      // cooled key is skipped and a fully-cooled platform reports 429.
+      const {credential,budgetBlocked,cooldownBlocked,cooldownRetryAfterMs}=reserveProviderCredential(
+        {platform:row.platform,key_id:null,model_id:model},
+        roughTokens(input),
+      );
+      if(!credential){
+        if(cooldownBlocked&&!budgetBlocked&&cooldownRetryAfterMs!=null){
+          res.setHeader('Retry-After',String(Math.max(1,Math.ceil(cooldownRetryAfterMs/1000))));
+        }
+        res.status(budgetBlocked||cooldownBlocked?429:503).json({error:{message:'No usable translation credential.'}});
+        return;
+      }
       keyId=credential.id;
       try {
         if(row.platform==='tanod'){
           try { done(await tanodTranslate(input,String(parsed.data.source_language),String(parsed.data.target_language),controller.signal)); }
-          catch(e){log('error',(e as Error)?.message??String(e));res.status(tanodStatus(e)).json({error:{message:'Tanod free translation unavailable or unsupported.'}});}
+          catch(e){
+            const status=tanodStatus(e);
+            coolDown(row.platform,model,keyId,status,(e as {retryAfterMs?:number})?.retryAfterMs);
+            log('error',(e as Error)?.message??String(e));
+            res.status(status).json({error:{message:'Tanod free translation unavailable or unsupported.'}});
+          }
           return;
         }
         const cf=row.platform==='cloudflare', indic=model.includes('indictrans2');
@@ -75,7 +107,14 @@ export async function serveSpecialist(task:'translation'|'summarization',req:Req
             headers:{Authorization:'Bearer '+credential.key,'Content-Type':'application/json'},
             body:JSON.stringify({model,stream:false,messages:[{role:'user',content:'Translate from '+source+' to '+target+'. Return only the translation:\n'+input}]}),
             signal:AbortSignal.any([controller.signal,AbortSignal.timeout(90000)])},'cohere','chat',90000);
-          if(!r.ok){await r.body?.cancel();log('error','Cohere returned HTTP '+r.status);res.status(r.status===429?429:502).json({error:{message:'Cohere translation unavailable.'}});return;}
+          if(!r.ok){
+            const retryAfterMs=parseRetryAfterMs(r.headers?.get('retry-after')??null);
+            await r.body?.cancel();
+            coolDown(row.platform,model,keyId,r.status,retryAfterMs);
+            log('error','Cohere returned HTTP '+r.status);
+            res.status(r.status===429?429:502).json({error:{message:'Cohere translation unavailable.'}});
+            return;
+          }
           const j=await r.json() as {model?:string;message?:{content?:{type?:string;text?:string}[]}};
           const output=j.message?.content?.filter(x=>x.type==='text').map(x=>x.text).join('').trim();
           if(!output || (j.model!=null && j.model!==model))throw Error('Invalid Cohere translation');
@@ -88,13 +127,21 @@ export async function serveSpecialist(task:'translation'|'summarization',req:Req
         const payload=cf?(indic?{text:input,target_language:target}:{text:input,source_lang:source,target_lang:target}):{model,stream:false,messages:[{role:'user',content:'Translate from '+source+' to '+target+'. Return only the translation:\n'+input}]};
         const request=async()=>{
           const r=await proxyFetch(url,{method:'POST',redirect:'error',headers:{Authorization:'Bearer '+(cf?credential.key.slice(split+1):credential.key),'Content-Type':'application/json'},body:JSON.stringify(payload),signal:AbortSignal.any([controller.signal,AbortSignal.timeout(90000)])},row.platform,'chat',90000);
-          if(!r.ok){await r.body?.cancel();throw Error('Translation unavailable: HTTP '+r.status);}
+          if(!r.ok){
+            const retryAfterMs=parseRetryAfterMs(r.headers?.get('retry-after')??null);
+            await r.body?.cancel();
+            throw Object.assign(new Error('Translation unavailable: HTTP '+r.status),{status:r.status,retryAfterMs});
+          }
           return r.json() as Promise<{success?:boolean;result?:{translations?:string[];translated_text?:string};model?:string;choices?:{message?:{content?:string}}[]}>;
         };
         const j=cf?await meterCloudflare(credential.key,model,{inputTokens:roughTokens(input)},request,()=>({inputTokens:roughTokens(input)}),e=>e):await request();
         const output=cf?(j?.success&&(indic?j.result?.translations?.[0]:j.result?.translated_text)):(j?.model===model&&j.choices?.[0]?.message?.content);
         if(typeof output!=='string'||!output.trim())throw Error('Invalid translation');
         done(output);return;
+      }catch(e){
+        const status=(e as {status?:unknown}|null)?.status;
+        if(typeof status==='number')coolDown(row.platform,model,keyId,status,(e as {retryAfterMs?:number})?.retryAfterMs);
+        throw e;
       }finally{credential.release();}
     }
     // proxyFetch like every other OVH call: global and per-key proxies,
