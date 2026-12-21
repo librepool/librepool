@@ -2,12 +2,13 @@
  * Moderation service — proxy /v1/moderations requests to providers that
  * expose OpenAI-compatible moderation endpoints.
  *
- * Supported platforms (first key per platform wins):
+ * Supported platforms:
  *   - openai        → https://api.openai.com/v1/moderations
  *   - openrouter    → https://openrouter.ai/api/v1/moderations
  *   - nvidia        → https://integrate.api.nvidia.com/v1/moderations
  *
- * The failover walks the first available key for each platform in order.
+ * The failover walks every enabled scope-allowed key on each platform in
+ * order, then moves to the next platform.
  * No separate `moderation_models` table is needed for v1 — the set of
  * platforms is small and the endpoint is always /v1/moderations.
  */
@@ -90,10 +91,10 @@ export function listModerationModels(): ModerationModelRow[] {
     `).all(platform) as { id: number; encrypted_key: string; iv: string; auth_tag: string; model_scope_json: string | null }[];
     // Per-key model scope (#657): a relay key scoped to a chat model group must
     // never be picked to serve the moderation model — the same wall the chat
-    // router and search pools honour. Walk the platform's keys in the old
-    // first-key order and take the first one the scope admits.
-    const key = keys.find(k => scopeAllows(parseModelScope(k.model_scope_json), ep.modelId));
-    if (key) {
+    // router and search pools honour. Return every allowed key in id order so
+    // failover can try sibling credentials on the same platform (#229).
+    for (const key of keys) {
+      if (!scopeAllows(parseModelScope(key.model_scope_json), ep.modelId)) continue;
       rows.push({
         platform,
         modelId: ep.modelId,
