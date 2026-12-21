@@ -9,7 +9,7 @@ import {
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error -- plain .mjs build script, no types
 import sign, {
@@ -22,19 +22,27 @@ import sign, {
 
 const require = createRequire(import.meta.url);
 const yaml = require('js-yaml');
-const {
-  createYargs,
-  configureBuildCommand,
-  normalizeOptions,
-} = require('electron-builder/out/builder.js');
-const {
-  validateConfiguration,
-  doMergeConfigs,
-} = require('app-builder-lib/out/util/config/config.js');
+// electron-builder v27 is ESM and only exports its public entrypoints; its CLI
+// builder helpers live next to the resolved main entrypoint.
+const builderPath = resolve(
+  dirname(require.resolve('electron-builder')),
+  'builder.js',
+);
+const { createYargs, configureBuildCommand, normalizeOptions } = await import(
+  pathToFileURL(builderPath).href
+);
+const { validateConfiguration, doMergeConfigs } =
+  await import('app-builder-lib/internal');
 
 const here = dirname(fileURLToPath(import.meta.url));
 const desktopRoot = resolve(here, '../..');
 const repoRoot = resolve(here, '../../..');
+const quietDebugLogger = {
+  isEnabled: false,
+  data: new Map<string, unknown>(),
+  add: () => undefined,
+  save: async () => undefined,
+};
 const ebConfig = yaml.load(
   readFileSync(join(desktopRoot, 'electron-builder.yml'), 'utf8'),
 ) as Record<string, any>;
@@ -67,15 +75,13 @@ describe('Windows electron-builder metadata and config', () => {
     expect(pkg.author).toBe('LibrePool');
     expect(pkg.description).toMatch(/^[\x20-\x7E]+$/);
     expect(ebConfig.win.requestedExecutionLevel).toBe('asInvoker');
-    expect(ebConfig.win.signAndEditExecutable).toBe(true);
-    expect(ebConfig.win.signtoolOptions?.signingHashAlgorithms).toEqual([
-      'sha256',
-    ]);
+    expect(ebConfig.win.signAndEditExecutable).toBeUndefined();
+    expect(ebConfig.win.sign.type).toBe('signtool');
+    expect(ebConfig.win.sign.signingHashAlgorithms).toEqual(['sha256']);
     expect(ebConfig.nsis.unicode).toBe(true);
     // Unsigned builds must not embed publisherName in app-update.yml, or unsigned -> unsigned updates fail.
-    expect(ebConfig.win.publisherName).toBeUndefined();
-    expect(ebConfig.win.signtoolOptions?.publisherName).toBeUndefined();
-    expect(ebConfig.win.signtoolOptions?.sign).toBeUndefined();
+    expect(ebConfig.win.sign.publisherName).toBeUndefined();
+    expect(ebConfig.win.sign.sign).toBeUndefined();
   });
 
   it("publishes and checks for updates under the repository's current name", () => {
@@ -88,22 +94,23 @@ describe('Windows electron-builder metadata and config', () => {
 
   it('passes electron-builder schema validation for both unsigned and SignPath-signed overrides', async () => {
     await expect(
-      validateConfiguration(ebConfig, () => {}),
+      validateConfiguration(ebConfig, quietDebugLogger as never),
     ).resolves.toBeUndefined();
 
     const parsed = configureBuildCommand(createYargs()).parse([
       '--win',
       '--x64',
-      '-c.win.signtoolOptions.sign=./scripts/win-sign-hook.mjs',
-      '-c.win.signtoolOptions.publisherName=SignPath Foundation',
+      '-c.win.sign.sign=./scripts/win-sign-hook.mjs',
+      '-c.win.sign.publisherName=SignPath Foundation',
     ]);
     const normalized = normalizeOptions(parsed);
     const merged = doMergeConfigs([ebConfig, normalized.config]);
 
     await expect(
-      validateConfiguration(merged, () => {}),
+      validateConfiguration(merged, quietDebugLogger as never),
     ).resolves.toBeUndefined();
-    expect(merged.win.signtoolOptions).toEqual({
+    expect(merged.win?.sign).toEqual({
+      type: 'signtool',
       signingHashAlgorithms: ['sha256'],
       sign: './scripts/win-sign-hook.mjs',
       publisherName: 'SignPath Foundation',

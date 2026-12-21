@@ -3,11 +3,19 @@ productName: LibrePool
 copyright: Copyright © 2026 Tash Ahmed
 directories:
   output: dist-electron
-files:
-  - build/**/*
-  - renderer/**/*
-  - assets/**/*
-  - '!**/*.map'
+# electron-builder v27 groups files/extraResources under fileOptions.
+fileOptions:
+  files:
+    - build/**/*
+    - renderer/**/*
+    - assets/**/*
+    - '!**/*.map'
+  # client-dist is staged into desktop/ by `npm run stage:client` (scripts/stage-client.mjs).
+  # It MUST stay a path inside desktop/: a `../` source makes electron-builder treat the
+  # repo root as a copy base and reject every root file ("must be under .../desktop/").
+  extraResources:
+    - from: client-dist
+      to: client-dist
 # Update metadata. With a publish provider configured, electron-builder emits
 # latest.yml / latest-mac.yml next to the installers — the manifest ANY updater
 # (electron-updater or otherwise) reads to learn what the newest version is and
@@ -19,29 +27,26 @@ publish:
   provider: github
   owner: librepool
   repo: librepool
-asar: true
+# electron-updater stays on 6.x; keep emitting the JSON block map it understands
+# (v27 otherwise assumes the v7 block-map format).
+electronUpdaterCompatibility: '>=6'
+asar:
+  unpack:
+    - '**/node_modules/@img/**'
+    - '**/node_modules/better-sqlite3/**/*.node'
+    - '**/node_modules/better-sqlite3/build/Release/**'
 # Linux chrome-sandbox must be mode 4755 (setuid) in the .deb; otherwise
 # Electron aborts at launch (#1229). Path is relative to desktop/.
 afterPack: ./scripts/after-pack-linux-sandbox.mjs
 afterSign: ./scripts/after-sign-notarize.mjs
-asarUnpack:
-  - '**/node_modules/@img/**'
-  - '**/node_modules/better-sqlite3/**/*.node'
-  - '**/node_modules/better-sqlite3/build/Release/**'
-# client-dist is staged into desktop/ by `npm run stage:client` (scripts/stage-client.mjs).
-# It MUST stay a path inside desktop/: a `../` source makes electron-builder treat the
-# repo root as a copy base and reject every root file ("must be under .../desktop/").
-extraResources:
-  - from: client-dist
-    to: client-dist
 mac:
   artifactName: '${productName}-${version}-macos-${arch}.${ext}'
   category: public.app-category.developer-tools
   icon: assets/icon.icns
-  hardenedRuntime: true
-  gatekeeperAssess: false
-  entitlements: assets/entitlements.mac.plist
-  entitlementsInherit: assets/entitlements.mac.inherit.plist
+  sign:
+    hardenedRuntime: true
+    entitlements: assets/entitlements.mac.plist
+    entitlementsInherit: assets/entitlements.mac.inherit.plist
   # Notarization runs in afterSign (scripts/after-sign-notarize.mjs) rather
   # than electron-builder's built-in step, which staples once and fails the
   # whole build when Apple's ticket lookup drops the connection (v0.14.0/1).
@@ -73,15 +78,15 @@ win:
         - x64
   # electron-builder converts a >=256px PNG to .ico at build time.
   icon: assets/appicon_1024.png
-  # Keep user-level execution (never requireAdministrator) and always stamp PE
-  # version metadata (ProductName, CompanyName, LegalCopyright, FileDescription)
-  # via rcedit so unsigned builds still carry complete executable metadata.
+  # Keep user-level execution (never requireAdministrator). electron-builder v27
+  # always stamps PE version metadata (ProductName, CompanyName, LegalCopyright,
+  # FileDescription) via rcedit, even for unsigned builds.
   requestedExecutionLevel: asInvoker
-  signAndEditExecutable: true
   # Modern Authenticode signing uses SHA-256 only (no deprecated SHA-1 dual-sign).
-  # Signing itself stays off unless the workflow injects signtoolOptions.sign
-  # and signtoolOptions.publisherName on a tagged release with SignPath secrets.
-  signtoolOptions:
+  # Signing itself stays off unless the workflow injects win.sign.sign and
+  # win.sign.publisherName on a tagged release with SignPath secrets.
+  sign:
+    type: signtool
     signingHashAlgorithms:
       - sha256
 # Microsoft Store package (#1933). Windows Smart App Control blocks the
