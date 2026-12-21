@@ -1,4 +1,4 @@
-// Custom electron-builder Windows signing hook (`win.signtoolOptions.sign`)
+// Custom electron-builder Windows signing hook (`win.sign.sign`)
 // for SignPath Foundation's two-pass GitHub Actions signing pipeline.
 //
 // SignPath's free OSS tier verifies artifact origin by fetching build outputs
@@ -159,7 +159,7 @@ export function injectSignedFile(filePath, signedDir) {
   return { action: 'injected', name, source: signedPath };
 }
 
-/** electron-builder custom sign entrypoint (`win.signtoolOptions.sign`). */
+/** electron-builder custom sign entrypoint (`win.sign.sign`). */
 export async function sign(configuration, env = process.env) {
   if (configuration?.isNest) {
     return;

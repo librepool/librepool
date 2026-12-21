@@ -390,8 +390,8 @@ jobs:
             export WIN_SIGN_STAGE_DIR="$RUNNER_TEMP/win-sign-inner-unsigned"
             rm -rf "$WIN_SIGN_STAGE_DIR"
             extra_args+=(
-              "-c.win.signtoolOptions.sign=./scripts/win-sign-hook.mjs"
-              "-c.win.signtoolOptions.publisherName=$WIN_PUBLISHER_NAME"
+              "-c.win.sign.sign=./scripts/win-sign-hook.mjs"
+              "-c.win.sign.publisherName=$WIN_PUBLISHER_NAME"
             )
           fi
           # --publish never: the publish provider in electron-builder.yml exists
@@ -449,8 +449,8 @@ jobs:
           export WIN_SIGN_SIGNED_DIR="$RUNNER_TEMP/win-sign-inner-signed"
           bash scripts/retry-network-step.sh npx --no-install electron-builder --win --x64 \
             --prepackaged dist-electron/win-unpacked --publish never \
-            -c.win.signtoolOptions.sign=./scripts/win-sign-hook.mjs \
-            "-c.win.signtoolOptions.publisherName=$WIN_PUBLISHER_NAME"
+            -c.win.sign.sign=./scripts/win-sign-hook.mjs \
+            "-c.win.sign.publisherName=$WIN_PUBLISHER_NAME"
 
       - name: Upload unsigned Windows NSIS installer for SignPath
         id: upload-win-setup

@@ -64,9 +64,9 @@ describe('tray per platform (#1353)', () => {
     const config = yaml.load(
       readFileSync(join(desktopRoot, 'electron-builder.yml'), 'utf8'),
     ) as {
-      files?: string[];
+      fileOptions?: { files?: string[] };
     };
-    expect(config.files).toContain('assets/**/*');
+    expect(config.fileOptions?.files).toContain('assets/**/*');
   });
 
   it('ships a multi-size Windows .ico covering 100% to 400% DPI', () => {
