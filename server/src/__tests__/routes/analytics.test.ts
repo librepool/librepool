@@ -999,4 +999,48 @@ describe('Analytics API', () => {
       expect(dupStatus.status).toBe(200);
     });
   });
+
+  describe('percentile aggregation across null-heavy groups (#184)', () => {
+    it('keeps per-model TTFT percentiles isolated per platform/model group with NULLs mixed in', async () => {
+      const ttfbA = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
+      for (const ms of ttfbA) {
+        insertRaw({ platform: 'groq', modelId: 'model-a', ttfbMs: ms, createdAt: '2026-05-29 11:00:00' });
+      }
+      insertRaw({ platform: 'groq', modelId: 'model-a', ttfbMs: null, createdAt: '2026-05-29 11:00:00' });
+      for (const ms of [5, 15, 25]) {
+        insertRaw({ platform: 'groq', modelId: 'model-b', ttfbMs: ms, createdAt: '2026-05-29 11:00:00' });
+      }
+      insertRaw({ platform: 'openai', modelId: 'model-a', ttfbMs: 1000, createdAt: '2026-05-29 11:00:00' });
+      insertRaw({ platform: 'openai', modelId: 'model-a', ttfbMs: null, createdAt: '2026-05-29 11:00:00' });
+
+      const { status, body } = await request(app, '/api/analytics/by-model?range=24h');
+      expect(status).toBe(200);
+      const groqA = body.find((r: any) => r.platform === 'groq' && r.modelId === 'model-a');
+      const groqB = body.find((r: any) => r.platform === 'groq' && r.modelId === 'model-b');
+      const openaiA = body.find((r: any) => r.platform === 'openai' && r.modelId === 'model-a');
+      expect(groqA.p50TtfbMs).toBe(50);
+      expect(groqA.p95TtfbMs).toBe(90);
+      expect(groqB.p50TtfbMs).toBe(15);
+      expect(groqB.p95TtfbMs).toBe(15);
+      expect(openaiA.p50TtfbMs).toBe(1000);
+      expect(openaiA.p95TtfbMs).toBe(1000);
+    });
+
+    it('keeps per-platform nearest-rank p95 latency for multi-row groups', async () => {
+      for (const ms of [100, 200, 300, 400, 500]) {
+        insertRaw({ platform: 'groq', latencyMs: ms, createdAt: '2026-05-29 11:00:00' });
+      }
+      for (const ms of [40, 80]) {
+        insertRaw({ platform: 'openai', latencyMs: ms, createdAt: '2026-05-29 11:00:00' });
+      }
+
+      const { status, body } = await request(app, '/api/analytics/by-platform?range=24h');
+      expect(status).toBe(200);
+      const groq = body.find((r: any) => r.platform === 'groq');
+      const openai = body.find((r: any) => r.platform === 'openai');
+      expect(groq.p95LatencyMs).toBe(400);
+      expect(groq.avgLatencyMs).toBe(300);
+      expect(openai.p95LatencyMs).toBe(40);
+    });
+  });
 });
