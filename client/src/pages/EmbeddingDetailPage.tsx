@@ -34,7 +34,7 @@ interface EmbeddingsData { defaultFamily: string; families: Family[] }
 export default function EmbeddingDetailPage() {
   const { t } = useI18n()
   const { id } = useParams<{ id: string }>()
-  const family = id ? decodeURIComponent(id) : ''
+  const family = id ?? ''
 
   const { data, isLoading, isError, error, refetch, isFetching } = useQuery<EmbeddingsData>({
     queryKey: ['embeddings'],

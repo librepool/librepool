@@ -63,7 +63,7 @@ export type SplitAction = {
 export default function ModelDetailPage() {
   const { t } = useI18n()
   const { id } = useParams<{ id: string }>()
-  const canonicalId = id ? decodeURIComponent(id) : ''
+  const canonicalId = id ?? ''
   const queryClient = useQueryClient()
 
   // Read and write ONE chain: the one active when the page loaded. The id rides

@@ -52,6 +52,14 @@ export function updateSupport(
  * split off here. Returns null for an empty or unparseable URL, which leaves
  * the session on the system proxy settings.
  */
+function safeDecode(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
 export function updaterProxy(url: string): { rules: string; username: string; password: string } | null {
   if (!url) return null;
   let parsed: URL;
@@ -68,7 +76,7 @@ export function updaterProxy(url: string): { rules: string; username: string; pa
   const port = parsed.port || (scheme === 'https' ? '443' : scheme === 'http' ? '80' : '1080');
   return {
     rules: `${scheme}://${parsed.host.replace(/:\d+$/, '')}:${port}`,
-    username: decodeURIComponent(parsed.username),
-    password: decodeURIComponent(parsed.password),
+    username: safeDecode(parsed.username),
+    password: safeDecode(parsed.password),
   };
 }

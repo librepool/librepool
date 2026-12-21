@@ -8,6 +8,7 @@ import type { Scheduler } from './scheduler.js';
 import { getDefaultDbPath } from '../db/index.js';
 import { restrictToOwner } from './file-permissions.js';
 import { normalizeHostname } from './url-guard.js';
+import { safeDecodeURIComponent } from './safe-decode.js';
 
 const MAGIC = Buffer.from('FAPIBK1\0');
 const DEFAULT_INTERVAL_MS = 5 * 60 * 1000;
@@ -104,7 +105,7 @@ export function parseHuggingFaceTarget(target: string): { commitUrl: string; fil
   // ns / repo / 'resolve' / rev / path…
   if (rest.length < 5 || rest[2] !== 'resolve') return null;
   const [namespace, repo, , revision] = rest;
-  const filePath = rest.slice(4).map(decodeURIComponent).join('/');
+  const filePath = rest.slice(4).map(safeDecodeURIComponent).join('/');
   if (!namespace || !repo || !revision || !filePath) return null;
 
   return {

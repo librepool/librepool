@@ -157,3 +157,31 @@ describe('MediaDetailPage query error (#291)', () => {
     expect(container.textContent).toContain('gpt-image-1')
   })
 })
+
+
+// #185: React Router already decodes the :id param; decoding it a second time
+// mangled or threw on ids that legitimately contain percent escapes.
+describe('detail pages do not double-decode route params (#185)', () => {
+  it('keeps a %XX model id intact on ModelDetailPage', async () => {
+    failing = false
+    apiFetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/profiles/active') return { activeProfileId: 3 }
+      if (url === '/api/fallback?profile=3') return [{
+        modelDbId: 5, platform: 'groq', modelId: 'foo%20bar', displayName: 'PctModel', canonicalId: 'foo%20bar',
+        priority: 1, enabled: true, keyCount: 1, intelligenceRank: 1, speedRank: 1, sizeLabel: 'Large',
+        rpmLimit: null, rpdLimit: null, monthlyTokenBudget: '0', contextWindow: 128000,
+        supportsVision: false, supportsTools: true, penalty: 0, rateLimitHits: 0,
+      }]
+      if (url === '/api/fallback/routing') return { strategy: 'balanced', scores: [] }
+      if (url === '/api/fallback/rate-limit-usage') return { rows: [] }
+      if (url === '/api/settings/api-key') return { apiKey: 'sk-test' }
+      if (url === '/api/settings/proxy') return { proxyUrl: '', enabled: true, bypassPlatforms: [] }
+      if (url === '/api/settings/unify') return { enabled: true, overrides: { merges: [], splits: [] } }
+      return {}
+    })
+    mount('/models/chat/foo%2520bar', '/models/chat/:id', <ModelDetailPage />)
+    await flush()
+    expect(container.textContent).toContain('PctModel')
+    expect(container.textContent).toContain('foo%20bar')
+  })
+})
