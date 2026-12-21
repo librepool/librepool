@@ -1,34 +1,23 @@
-import type { ChatCompletionChunk, ChatCompletionResponse, ChatMessage } from '@librepool/shared/types.js';
-import { providerHttpError, type CompletionOptions, type KeyValidationResult } from './base.js';
-import type { QuotaObservationContext } from '../services/provider-quota.js';
-import { OpenAICompatProvider } from './openai-compat.js';
+import type { ChatCompletionChunk } from '@librepool/shared/types.js';
+import { providerHttpError, type KeyValidationResult } from './base.js';
+import { IdentityCheckedProvider } from './identity-checked.js';
 import { readCappedJsonOrNull } from '../lib/capped-body.js';
 
 export const INFERBASE_BASE_URL = 'https://api.inferbase.ai/v1';
 const MAX_VALIDATION_BODY_BYTES = 16 * 1024;
 
-function checkModel(requested: string, returned: string): void {
-  // `auto` is the vendor's router, not a model: the upstream answers with
-  // whichever model it picked per request, so a different returned id is the
-  // product working, not a substitution (same pattern as llmkiwi.ts).
-  if (requested === 'auto') return;
-  // Pin explicit catalog IDs, including :fp8/:turbo variants. Never silently
-  // accept an auto-routed substitute as the requested model.
-  if (returned !== requested) {
-    throw Object.assign(new Error('Inferbase returned a different or missing model identity'), { status: 502 });
-  }
-}
+const streamError = (message: string) => Object.assign(new Error(`Inferbase ${message}`), { status: 502 });
 
 /** Free managed chat shares monthly request and daily usage allowances.
  * Model rows remain exclusively in the signed, tier-gated catalog. */
-export class InferbaseProvider extends OpenAICompatProvider {
+export class InferbaseProvider extends IdentityCheckedProvider {
   constructor() {
     super({
       platform: 'inferbase', name: 'Inferbase', baseUrl: INFERBASE_BASE_URL,
       // /models is public. Read authenticated credits instead; a $0 balance
       // is valid on Free and must not disable the key.
       validateUrl: 'https://api.inferbase.ai/api/v1/inference/credits',
-    });
+    }, 'require-identified');
   }
 
   protected override async validationResult(response: Response): Promise<KeyValidationResult> {
@@ -41,39 +30,32 @@ export class InferbaseProvider extends OpenAICompatProvider {
     return true;
   }
 
-  override async chatCompletion(apiKey: string, messages: ChatMessage[], modelId: string,
-    options?: CompletionOptions, quotaContext?: QuotaObservationContext): Promise<ChatCompletionResponse> {
-    const response = await super.chatCompletion(apiKey, messages, modelId, options, quotaContext);
-    checkModel(modelId, response.model);
-    return response;
+  protected override accepts(requested: string, returned: string | undefined): boolean {
+    // `auto` is the vendor's router, not a model: the upstream answers with
+    // whichever model it picked per request, so a different returned id is the
+    // product working, not a substitution (same pattern as llmkiwi.ts).
+    if (requested === 'auto') return true;
+    // Pin explicit catalog IDs, including :fp8/:turbo variants. Never silently
+    // accept an auto-routed substitute as the requested model.
+    return super.accepts(requested, returned);
   }
 
-  override async *streamChatCompletion(apiKey: string, messages: ChatMessage[], modelId: string,
-    options?: CompletionOptions, quotaContext?: QuotaObservationContext): AsyncGenerator<ChatCompletionChunk> {
-    let identified = false;
-    for await (const chunk of super.streamChatCompletion(apiKey, messages, modelId, options, quotaContext)) {
-      // Inference failures may arrive as HTTP 200 SSE error events, including
-      // after a valid role chunk. Never forward these as successful completions.
-      if ('error' in chunk) {
-        throw Object.assign(new Error('Inferbase returned an upstream stream error or malformed event'), { status: 502 });
-      }
-      // Inferbase interleaves routing and billing receipts with OpenAI chunks.
-      // Validate their attribution but keep these provider-only frames out of
-      // the client stream. The standard usage-only chunk is preserved below.
-      if (['routing', 'usage'].includes(chunk.object)) {
-        checkModel(modelId, chunk.model);
-        continue;
-      }
-      if (!Array.isArray(chunk.choices)) {
-        throw Object.assign(new Error('Inferbase returned a malformed stream event'), { status: 502 });
-      }
-      if (chunk.model || chunk.choices?.length) {
-        checkModel(modelId, chunk.model);
-        identified = true;
-      }
-      if (!identified) checkModel(modelId, chunk.model);
-      yield chunk;
-    }
-    if (!identified) checkModel(modelId, '');
+  protected override inspectStreamChunk(chunk: ChatCompletionChunk): void {
+    // Inference failures may arrive as HTTP 200 SSE error events, including
+    // after a valid role chunk. Never forward these as successful completions.
+    if ('error' in chunk) throw streamError('returned an upstream stream error or malformed event');
+    if (isReceipt(chunk)) return;
+    if (!Array.isArray(chunk.choices)) throw streamError('returned a malformed stream event');
   }
+
+  protected override filterStreamChunk(chunk: ChatCompletionChunk): boolean {
+    // Inferbase interleaves routing and billing receipts with OpenAI chunks.
+    // Validate their attribution but keep these provider-only frames out of
+    // the client stream. The standard usage-only chunk is preserved.
+    return !isReceipt(chunk);
+  }
+}
+
+function isReceipt(chunk: ChatCompletionChunk): boolean {
+  return ['routing', 'usage'].includes((chunk as { object?: string }).object ?? '');
 }

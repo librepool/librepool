@@ -1,7 +1,7 @@
 import type { ChatCompletionChunk, ChatCompletionResponse, ChatMessage } from '@librepool/shared/types.js';
 import { providerHttpError, type CompletionOptions, type KeyValidationResult } from './base.js';
 import type { QuotaObservationContext } from '../services/provider-quota.js';
-import { OpenAICompatProvider } from './openai-compat.js';
+import { IdentityCheckedProvider } from './identity-checked.js';
 import { readCappedJsonOrNull } from '../lib/capped-body.js';
 
 export const SIMPLELLM_BASE_URL = 'https://api.simplellm.eu/v1';
@@ -11,21 +11,15 @@ const RETURNED_ALIASES: Readonly<Record<string, string>> = {
   'free-Llama-3.1-8B-Instruct': 'Llama-3.1-8B',
 };
 
-function checkModel(requested: string, returned: string): void {
-  if (returned !== requested && (!RETURNED_ALIASES[requested] || returned !== RETURNED_ALIASES[requested])) {
-    throw Object.assign(new Error('SimpleLLM returned a different or missing model identity'), { status: 502 });
-  }
-}
-
 function wireOptions(options?: CompletionOptions): CompletionOptions | undefined {
   // SimpleLLM accepts stop arrays, not a scalar stop string.
   return typeof options?.stop === 'string' ? { ...options, stop: [options.stop] } : options;
 }
 
-export class SimpleLLMProvider extends OpenAICompatProvider {
+export class SimpleLLMProvider extends IdentityCheckedProvider {
   constructor() {
     super({ platform: 'simplellm', name: 'SimpleLLM', baseUrl: SIMPLELLM_BASE_URL,
-      validateUrl: `${SIMPLELLM_BASE_URL}/rate-limit` });
+      validateUrl: `${SIMPLELLM_BASE_URL}/rate-limit` }, 'require-identified');
   }
 
   protected override async validationResult(response: Response): Promise<KeyValidationResult> {
@@ -38,24 +32,18 @@ export class SimpleLLMProvider extends OpenAICompatProvider {
     return true;
   }
 
+  protected override accepts(requested: string, returned: string | undefined): boolean {
+    if (returned === requested) return true;
+    return typeof returned === 'string' && RETURNED_ALIASES[requested] === returned;
+  }
+
   override async chatCompletion(apiKey: string, messages: ChatMessage[], modelId: string,
     options?: CompletionOptions, quotaContext?: QuotaObservationContext): Promise<ChatCompletionResponse> {
-    const response = await super.chatCompletion(apiKey, messages, modelId, wireOptions(options), quotaContext);
-    checkModel(modelId, response.model);
-    return response;
+    return super.chatCompletion(apiKey, messages, modelId, wireOptions(options), quotaContext);
   }
 
   override async *streamChatCompletion(apiKey: string, messages: ChatMessage[], modelId: string,
     options?: CompletionOptions, quotaContext?: QuotaObservationContext): AsyncGenerator<ChatCompletionChunk> {
-    let identified = false;
-    for await (const chunk of super.streamChatCompletion(apiKey, messages, modelId, wireOptions(options), quotaContext)) {
-      if (chunk.model || chunk.choices?.length) {
-        checkModel(modelId, chunk.model);
-        identified = true;
-      }
-      if (!identified) checkModel(modelId, chunk.model);
-      yield chunk;
-    }
-    if (!identified) checkModel(modelId, '');
+    yield* super.streamChatCompletion(apiKey, messages, modelId, wireOptions(options), quotaContext);
   }
 }

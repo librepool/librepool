@@ -88,6 +88,16 @@ describe('IdentityCheckedProvider policies', () => {
     await expect(collect(provider, 'test-model')).resolves.toHaveLength(2);
   });
 
+  it('require-identified rejects a modelless completion chunk after a named one', async () => {
+    const provider = new TestProvider('require-identified');
+    const unnamed = {
+      ...chunk(undefined),
+      choices: [{ index: 0, delta: { content: 'OK' }, finish_reason: null }],
+    };
+    vi.spyOn(global, 'fetch').mockResolvedValue(sse(chunk('test-model'), unnamed));
+    await expect(collect(provider, 'test-model')).rejects.toMatchObject({ status: 502 });
+  });
+
   it('checks non-stream identity, accepts aliases, and runs assertServable on both paths', async () => {
     const provider = new TestProvider('every-chunk', { acceptAlias: true, servableRejects: 'blocked-model' });
     vi.spyOn(global, 'fetch').mockResolvedValue(Response.json({

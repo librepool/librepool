@@ -1,7 +1,7 @@
 import type { ChatCompletionChunk, ChatCompletionResponse, ChatMessage } from '@librepool/shared/types.js';
 import type { CompletionOptions, KeyValidationResult, ProviderFetchOptions } from './base.js';
 import { providerRequestError } from './base.js';
-import { OpenAICompatProvider } from './openai-compat.js';
+import { IdentityCheckedProvider } from './identity-checked.js';
 import type { QuotaObservationContext } from '../services/provider-quota.js';
 
 export const KIOSAPI_BASE_URL = 'https://api.kiosapi.id/v1';
@@ -21,17 +21,12 @@ function requireFree(model: string): void {
     throw providerRequestError('KiosAPI requires a verified free model route', 'model');
   }
 }
-function checkIdentity(requested: string, returned: unknown): void {
-  if (returned !== requested && returned !== FREE_ROUTES[requested]) {
-    throw upstreamError('returned a different or missing model identity');
-  }
-}
 
 /** https://kiosapi.id/docs — 50 shared free requests/day without a top-up.
  * Catalog-only: no bundled rows or automatic discovery that bypasses tiers. */
-export class KiosAPIProvider extends OpenAICompatProvider {
+export class KiosAPIProvider extends IdentityCheckedProvider {
   constructor() {
-    super({ platform: 'kiosapi', name: 'KiosAPI', baseUrl: KIOSAPI_BASE_URL, timeoutMs: 90_000 });
+    super({ platform: 'kiosapi', name: 'KiosAPI', baseUrl: KIOSAPI_BASE_URL, timeoutMs: 90_000 }, 'require-identified');
   }
 
   override get supportsKeyValidation(): boolean { return false; }
@@ -41,16 +36,26 @@ export class KiosAPIProvider extends OpenAICompatProvider {
     throw new Error('KiosAPI has no documented free credential-validation endpoint; key validity is unknown (no quota spent)');
   }
 
+  protected override assertServable(modelId: string): void {
+    requireFree(modelId);
+  }
+
+  protected override accepts(requested: string, returned: string | undefined): boolean {
+    return returned === requested || (typeof returned === 'string' && returned === FREE_ROUTES[requested]);
+  }
+
   protected override fetchWithTimeout(url: string, init: RequestInit, timeoutMs?: number,
     options?: ProviderFetchOptions): Promise<Response> {
     return super.fetchWithTimeout(url, { ...init, redirect: 'error' }, timeoutMs, options);
   }
 
+  protected override inspectStreamChunk(chunk: ChatCompletionChunk): void {
+    if ('error' in chunk || !Array.isArray(chunk.choices)) throw upstreamError('returned a malformed stream event');
+  }
+
   override async chatCompletion(apiKey: string, messages: ChatMessage[], modelId: string,
     options?: CompletionOptions, quotaContext?: QuotaObservationContext): Promise<ChatCompletionResponse> {
-    requireFree(modelId);
     const response = await super.chatCompletion(apiKey, messages, modelId, options, quotaContext);
-    checkIdentity(modelId, response.model);
     if (!response.choices?.some(c =>
       (typeof c.message?.content === 'string' && c.message.content.trim()) || c.message?.tool_calls?.length)) {
       throw upstreamError('returned an empty completion');
@@ -60,13 +65,10 @@ export class KiosAPIProvider extends OpenAICompatProvider {
 
   override async *streamChatCompletion(apiKey: string, messages: ChatMessage[], modelId: string,
     options?: CompletionOptions, quotaContext?: QuotaObservationContext): AsyncGenerator<ChatCompletionChunk> {
-    requireFree(modelId);
     let started = false;
     let preambleBytes = 0;
     const preamble: ChatCompletionChunk[] = [];
     for await (const chunk of super.streamChatCompletion(apiKey, messages, modelId, options, quotaContext)) {
-      if ('error' in chunk || !Array.isArray(chunk.choices)) throw upstreamError('returned a malformed stream event');
-      if (chunk.model || chunk.choices.length) checkIdentity(modelId, chunk.model);
       const normalized = { ...chunk, model: modelId };
       if (!started) {
         preamble.push(normalized);

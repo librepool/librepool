@@ -1,6 +1,6 @@
 import type { ChatCompletionChunk, ChatCompletionResponse, ChatMessage } from '@librepool/shared/types.js';
 import { providerHttpError, providerRequestError, type CompletionOptions, type KeyValidationResult, type ProviderFetchOptions } from './base.js';
-import { OpenAICompatProvider } from './openai-compat.js';
+import { IdentityCheckedProvider } from './identity-checked.js';
 import type { QuotaObservationContext } from '../services/provider-quota.js';
 import { readCappedJsonOrNull } from '../lib/capped-body.js';
 
@@ -17,17 +17,17 @@ export function requireKenariFreeModel(modelId: string): void {
   }
 }
 
-function checkModel(requested: string, returned: unknown): void {
-  if (returned !== requested) throw upstreamError('returned a different or missing model identity');
-}
-
 /** Named :free routes share the account's renewable daily quota. Never strip
  * the suffix, discover the paid roster, or retry a paid route. Model rows are
  * delivered only by the signed catalog. Docs: https://kenari.id/en/docs. */
-export class KenariProvider extends OpenAICompatProvider {
+export class KenariProvider extends IdentityCheckedProvider {
   constructor() {
     super({ platform: 'kenari', name: 'Kenari', baseUrl: KENARI_BASE_URL,
-      validateUrl: `${KENARI_BASE_URL}/account/balance`, timeoutMs: 90_000 });
+      validateUrl: `${KENARI_BASE_URL}/account/balance`, timeoutMs: 90_000 }, 'require-identified');
+  }
+
+  protected override assertServable(modelId: string): void {
+    requireKenariFreeModel(modelId);
   }
 
   protected override fetchWithTimeout(url: string, init: RequestInit, timeoutMs?: number,
@@ -50,11 +50,13 @@ export class KenariProvider extends OpenAICompatProvider {
     return true; // A zero balance is valid for :free models.
   }
 
+  protected override inspectStreamChunk(chunk: ChatCompletionChunk): void {
+    if ('error' in chunk || !Array.isArray(chunk.choices)) throw upstreamError('returned a malformed stream event');
+  }
+
   override async chatCompletion(apiKey: string, messages: ChatMessage[], modelId: string,
     options?: CompletionOptions, quotaContext?: QuotaObservationContext): Promise<ChatCompletionResponse> {
-    requireKenariFreeModel(modelId);
     const response = await super.chatCompletion(apiKey, messages, modelId, options, quotaContext);
-    checkModel(modelId, response.model);
     if (!response.choices?.some(c =>
       (typeof c.message?.content === 'string' && c.message.content.trim()) || c.message?.tool_calls?.length)) {
       throw upstreamError('returned an empty completion');
@@ -64,14 +66,9 @@ export class KenariProvider extends OpenAICompatProvider {
 
   override async *streamChatCompletion(apiKey: string, messages: ChatMessage[], modelId: string,
     options?: CompletionOptions, quotaContext?: QuotaObservationContext): AsyncGenerator<ChatCompletionChunk> {
-    requireKenariFreeModel(modelId);
     let started = false;
     const preamble: ChatCompletionChunk[] = [];
     for await (const chunk of super.streamChatCompletion(apiKey, messages, modelId, options, quotaContext)) {
-      if ('error' in chunk || !Array.isArray(chunk.choices)) throw upstreamError('returned a malformed stream event');
-      // A usage-only terminal event may omit model; every other event must
-      // retain the exact requested route before any bytes reach the client.
-      if (chunk.model || chunk.choices.length) checkModel(modelId, chunk.model);
       if (!started) {
         preamble.push(chunk);
         const usable = chunk.choices.some(c =>
