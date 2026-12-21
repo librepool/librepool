@@ -13,7 +13,7 @@ import { routeRequest, resolveModelGroupCandidates, resolveRoutingChain, resolve
 import { getDb, getSetting } from '../db/index.js';
 import { resolveAuth, prependSystemPrompt, invalidApiKeyMessage, type ResolvedAuth } from '../lib/system-prompt.js';
 import { maybeInjectSystemDate } from '../lib/system-date.js';
-import { contentToString, estimateInputTokens } from '../lib/content.js';
+import { contentToString, estimateInputTokens, estimatePromptTokens } from '../lib/content.js';
 import { truncateUnits } from '../lib/truncate.js';
 import { checkVisionCapacity } from '../lib/vision-gate.js';
 import { routeOutputBudget } from '../lib/output-cap.js';
@@ -70,7 +70,6 @@ const MAX_RETRIES = 20;
 // Anthropic requires `max_tokens`; mirror the OpenAI route's routing-budget
 // default when a client somehow omits it.
 const DEFAULT_MAX_TOKENS = 1024;
-const IMAGE_TOKEN_ESTIMATE = 1000;
 
 // A client output budget this small cannot hold an answer from any model: the
 // request is a reachability check. Claude Desktop's gateway "Test connection"
@@ -765,14 +764,14 @@ export async function handleMessages(req: Request, res: Response): Promise<void>
   // and for profiles without a prompt.
   messages = prependSystemPrompt(messages, auth.systemPrompt);
 
-  const estimatedInputTokens = estimateInputTokens(messages, tools);
-  const imageCount = messages.reduce((n, m) =>
-    n + (Array.isArray(m.content) ? m.content.filter(b => (b as any)?.type === 'image_url').length : 0), 0);
+  // Includes the shared flat per-image estimate so routing, budgets, context
+  // budget, and provider-omitted-usage accounting all agree.
+  const estimatedInputTokens = estimatePromptTokens(messages, tools);
 
   // Guardrail: per-request token budget (request_max_tokens_budget, default
   // off). A client-set max_tokens can only pass or reject; an omitted one is
   // capped to the budget remainder, mirroring /v1/chat/completions.
-  const budgetCheck = applyTokenBudget(estimatedInputTokens + imageCount * IMAGE_TOKEN_ESTIMATE, clientMaxTokens);
+  const budgetCheck = applyTokenBudget(estimatedInputTokens, clientMaxTokens);
   if (budgetCheck.rejection) {
     sendError(res, 413, 'invalid_request_error', tokenBudgetMessage(budgetCheck.rejection));
     return;
@@ -803,11 +802,11 @@ export async function handleMessages(req: Request, res: Response): Promise<void>
     reasoning_effort: effortFromAnthropicThinking(body.thinking),
   };
   // Capped output reserve so a large max_tokens can't falsely exclude the model
-  // pool (#470); input + images count in full. Threaded to the router
+  // pool (#470); input (incl. images) counts in full. Threaded to the router
   // separately: it is exact and must not be inflated by the context-window
   // safety margin (#956 review).
   const outputReserve = routingReserveTokens(max_tokens);
-  const estimatedTotal = estimatedInputTokens + imageCount * IMAGE_TOKEN_ESTIMATE + outputReserve;
+  const estimatedTotal = estimatedInputTokens + outputReserve;
 
   // ── Idempotency-Key (#299) ──
   // Same non-streaming contract as the OpenAI surfaces: retries with the same
