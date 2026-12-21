@@ -222,6 +222,44 @@ const importKeySchema = z.object({
   })).max(200).optional(),
 });
 
+// Duplicate identity for key import: the credential alone is not enough.
+// Custom rows name an endpoint (normalized base_url) and may share the keyless
+// `no-key` sentinel or a secret across distinct relays (#242); catalog rows
+// key by (platform, credential) so the same secret on two providers does not
+// collide. Null when no platform was detected, so unrecognized env entries
+// cannot match a stored row.
+function keyDuplicateIdentity(
+  platform: string | null | undefined,
+  baseUrl: string | null | undefined,
+  keyValue: string,
+): string | null {
+  if (!platform) return null;
+  const credential = keyValue.trim();
+  if (platform === 'custom') {
+    return `custom\u0000${normalizeBaseUrl(baseUrl ?? '')}\u0000${credential}`;
+  }
+  return `${platform}\u0000${credential}`;
+}
+
+function existingKeyIdentities(db: ReturnType<typeof getDb>): Set<string> {
+  const rows = db.prepare(
+    'SELECT platform, base_url, encrypted_key, iv, auth_tag FROM api_keys',
+  ).all() as Array<{
+    platform: string; base_url: string | null;
+    encrypted_key: string; iv: string; auth_tag: string;
+  }>;
+  const identities = new Set<string>();
+  for (const row of rows) {
+    try {
+      const identity = keyDuplicateIdentity(
+        row.platform, row.base_url, decrypt(row.encrypted_key, row.iv, row.auth_tag),
+      );
+      if (identity) identities.add(identity);
+    } catch { /* skip undecryptable rows */ }
+  }
+  return identities;
+}
+
 function handleUploadError(err: any, res: Response, next: NextFunction): boolean {
   if (!err) return false;
   if (err.code === 'LIMIT_FILE_SIZE') {
@@ -1827,15 +1865,10 @@ keysRouter.post('/preview', (req: Request, res: Response, next: NextFunction) =>
       }> = [];
       const skipped: string[] = [];
 
-      // Build a set of existing decrypted key values for duplicate detection
+      // Match the identity the import routes use: platform + credential, and
+      // for custom rows the normalized endpoint base_url as well (#242).
       const db = getDb();
-      const existingRows = db.prepare('SELECT encrypted_key, iv, auth_tag FROM api_keys').all() as any[];
-      const existingKeys = new Set<string>();
-      for (const row of existingRows) {
-        try {
-          existingKeys.add(decrypt(row.encrypted_key, row.iv, row.auth_tag));
-        } catch { /* skip undecryptable rows */ }
-      }
+      const existingKeys = existingKeyIdentities(db);
 
       let duplicateCount = 0;
 
@@ -1843,7 +1876,8 @@ keysRouter.post('/preview', (req: Request, res: Response, next: NextFunction) =>
         const result = parseUpload(file);
         for (const parsedKey of result.keys) {
           const { keyName, keyValue } = splitParsedKey(parsedKey);
-          const isDuplicate = existingKeys.has(keyValue.trim());
+          const identity = keyDuplicateIdentity(parsedKey.platform, parsedKey.baseUrl, keyValue);
+          const isDuplicate = identity !== null && existingKeys.has(identity);
           if (isDuplicate) duplicateCount++;
           keys.push({
             keyName,
@@ -1880,15 +1914,9 @@ keysRouter.post('/import-selected', async (req: Request, res: Response) => {
   let modelsRegistered = 0;
   const errors: Array<{ key: string; error: string }> = [];
 
-  // Build a set of existing decrypted key values for duplicate detection
+  // Same duplicate identity as /preview (#242).
   const db = getDb();
-  const existingRows = db.prepare('SELECT encrypted_key, iv, auth_tag FROM api_keys').all() as any[];
-  const existingKeys = new Set<string>();
-  for (const row of existingRows) {
-    try {
-      existingKeys.add(decrypt(row.encrypted_key, row.iv, row.auth_tag));
-    } catch { /* skip undecryptable rows */ }
-  }
+  const existingKeys = existingKeyIdentities(db);
 
   // One SSRF verdict per endpoint, not per key — same reasoning as /import: a
   // pooled endpoint brings several keys to one URL and each check costs a DNS
@@ -1937,7 +1965,8 @@ keysRouter.post('/import-selected', async (req: Request, res: Response) => {
       continue;
     }
 
-    if (existingKeys.has(key.keyValue.trim())) {
+    const identity = keyDuplicateIdentity(key.platform, null, key.keyValue)!;
+    if (existingKeys.has(identity)) {
       errors.push({ key: keyName, error: 'Duplicate key — already exists' });
       continue;
     }
@@ -1945,7 +1974,7 @@ keysRouter.post('/import-selected', async (req: Request, res: Response) => {
     try {
       insertImportedKey(key.platform, keyName, key.keyValue);
       imported++;
-      existingKeys.add(key.keyValue.trim());
+      existingKeys.add(identity);
     } catch (err) {
       errors.push({ key: keyName, error: (err as Error).message });
     }
