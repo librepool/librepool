@@ -622,3 +622,29 @@ test('registry: stub scrapers always report no change', async () => {
   assert.equal(await groq.poll(null, []), null);
   assert.equal(await groq.verify('llama-3.3-70b-versatile'), false);
 });
+
+test('ScraperStateStore cleans up its temp file and keeps the old state when a save fails (#256)', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scraper-state-atomic-'));
+  const file = path.join(dir, 'scraper-state.json');
+  const store = new ScraperStateStore(file);
+  const oldEntry = { lastHash: 'old', lastCheckedAt: '2026-11-08T00:00:00.000Z', lastModelIds: ['old:free'] };
+  store.set('nous', oldEntry);
+  store.save();
+  const before = fs.readFileSync(file, 'utf8');
+
+  store.set('nous', { lastHash: 'new', lastCheckedAt: '2026-11-09T00:00:00.000Z', lastModelIds: ['new:free'] });
+  const realWrite = fs.writeFileSync.bind(fs);
+  const mock = t.mock.method(fs, 'writeFileSync', ((target: fs.PathLike, data: string | Uint8Array, options?: fs.WriteFileOptions) => {
+    realWrite(target, typeof data === 'string' ? data.slice(0, 10) : data, options);
+    throw new Error('injected disk full');
+  }) as typeof fs.writeFileSync);
+  try {
+    assert.throws(() => store.save(), /injected disk full/);
+  } finally {
+    mock.mock.restore();
+  }
+  assert.equal(fs.readFileSync(file, 'utf8'), before);
+  assert.deepEqual(fs.readdirSync(dir), ['scraper-state.json']);
+  assert.deepEqual(new ScraperStateStore(file).get('nous'), oldEntry);
+  fs.rmSync(dir, { recursive: true, force: true });
+});

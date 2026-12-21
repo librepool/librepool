@@ -43,6 +43,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { writeTextFileAtomic } from './atomic-write.ts';
 import { RobotsDisallowedError } from './scrapers/robots.ts';
 import type { CatalogModel, SeedCatalog } from './types.ts';
 
@@ -193,10 +194,7 @@ export class ScraperStateStore {
     // A --state path may point into a directory that does not exist yet; the
     // runner saves state before creating the report's directory, so a missing
     // parent used to kill the whole run with ENOENT after polling (#643).
-    fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
-    const tmpPath = `${this.filePath}.tmp-${process.pid}`;
-    fs.writeFileSync(tmpPath, JSON.stringify(this.state, null, 2) + '\n', 'utf8');
-    fs.renameSync(tmpPath, this.filePath);
+    writeTextFileAtomic(this.filePath, JSON.stringify(this.state, null, 2) + '\n');
   }
 }
 

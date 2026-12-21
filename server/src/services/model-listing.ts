@@ -5,6 +5,7 @@ import { CONTEXT_WINDOW_SAFETY_FACTOR, hasUsableKeyForModel, resolveRoutingChain
 import { retiredUpstreamSwitchedOffSql } from './model-state.js';
 import { getActiveProfileId } from './profile-models.js';
 import { passesContextWindowFloor } from '../lib/min-context-window.js';
+import { keyBelongsToModelPoolSql } from './custom-endpoint.js';
 
 // Shared catalog-listing logic behind both the OpenAI `GET /v1/models` and the
 // Anthropic `GET /v1/models` endpoints, so the two wire formats list the exact
@@ -133,8 +134,7 @@ function executionStatusFor(modelDbIds: number[], available: number): 'ready' | 
     const hasEnabledKey = !!db.prepare(`
       SELECT 1 FROM api_keys k
       JOIN models m ON m.id IN (${modelDbIds.map(() => '?').join(', ')})
-      WHERE k.platform = m.platform AND k.enabled = 1
-        AND (m.key_id IS NULL OR k.id = m.key_id)
+      WHERE ${keyBelongsToModelPoolSql('k', 'm')} AND k.enabled = 1
       LIMIT 1
     `).get(...modelDbIds);
     return hasEnabledKey ? 'exhausted' : 'needsKey';
@@ -224,10 +224,9 @@ export function buildModelListing(): ModelListing {
   // #639: only keys the router would actually pick (healthy, or not yet
   // probed) make a model available — an invalid/error-only key must not list
   // the model as servable or inflate the auto context window.
-  const usableKeySql = `k.platform = m.platform
+  const usableKeySql = `${keyBelongsToModelPoolSql('k', 'm')}
           AND k.enabled = 1
-          AND k.status IN ('healthy', 'unknown')
-          AND (m.key_id IS NULL OR k.id = m.key_id)`;
+          AND k.status IN ('healthy', 'unknown')`;
   const availableExpr = `
     (CASE WHEN ${routable} AND EXISTS (
         SELECT 1 FROM api_keys k
