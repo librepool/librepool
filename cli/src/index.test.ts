@@ -415,6 +415,24 @@ describe('CLI arguments and launchers', () => {
     });
   });
 
+  it('classifies a non-JSON catalog success body with the gateway hint (#101)', async () => {
+    const previousFetch = globalThis.fetch;
+    globalThis.fetch = (async () => new Response('<!doctype html><html>not the gateway</html>', {
+      status: 200,
+      headers: { 'Content-Type': 'text/html' },
+    })) as unknown as typeof fetch;
+    try {
+      const err = await catalogs('http://127.0.0.1:3001/v1', 'test-key').catch(error => error);
+      expect(err).toBeInstanceOf(Error);
+      expect(err).not.toBeInstanceOf(SyntaxError);
+      expect(err.message).toContain('http://127.0.0.1:3001');
+      expect(err.message).toMatch(/--url/);
+      expect(err.message).not.toContain('<html');
+    } finally {
+      globalThis.fetch = previousFetch;
+    }
+  });
+
   it('ships every compiled CLI source module in package.json files', () => {
     const cliRoot = path.resolve(import.meta.dirname, '..');
     const pkg = JSON.parse(fs.readFileSync(path.join(cliRoot, 'package.json'), 'utf8')) as {

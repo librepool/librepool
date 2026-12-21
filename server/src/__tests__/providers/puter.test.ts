@@ -120,6 +120,45 @@ describe('native Puter wire protocol',()=>{
     const read=async()=>{const chunks=[];for await(const chunk of new PuterProvider().streamChatCompletion('test',messages,model))chunks.push(chunk);return chunks;};
     await expect(read()).rejects.toThrow('Oversized Puter stream frame');
   });
+  it('classifies a non-JSON first stream frame as a retryable upstream 502 before yielding',async()=>{
+    let cancelled=false;
+    const stream=new ReadableStream<Uint8Array>({
+      start(c){c.enqueue(new TextEncoder().encode('<html>bad gateway</html>\n'));},
+      cancel(){cancelled=true;},
+    });
+    vi.stubGlobal('fetch',vi.fn().mockResolvedValue(new Response(stream)));
+    const chunks:ChatCompletionChunk[]=[];
+    let err:unknown;
+    try{for await(const c of new PuterProvider().streamChatCompletion('test',messages,model))chunks.push(c);}
+    catch(e){err=e;}
+    expect(chunks).toHaveLength(0);
+    expect(err).toBeInstanceOf(Error);
+    expect(err).not.toBeInstanceOf(SyntaxError);
+    expect(err).toMatchObject({status:502,providerRejection:'upstream'});
+    expect((err as Error).message).toMatch(/Puter.*non-JSON/i);
+    expect(isRetryableError(err)).toBe(true);
+    expect(classifyAttemptError(err)).toBe('upstream_error');
+    expect(cancelled).toBe(true);
+  });
+  it('aborts honestly on a malformed stream frame after text and cancels the reader',async()=>{
+    let cancelled=false;
+    const stream=new ReadableStream<Uint8Array>({
+      start(c){c.enqueue(new TextEncoder().encode('{"type":"text","text":"Hi"}\n<html>\n'));},
+      cancel(){cancelled=true;},
+    });
+    vi.stubGlobal('fetch',vi.fn().mockResolvedValue(new Response(stream)));
+    const chunks:ChatCompletionChunk[]=[];
+    let err:unknown;
+    try{for await(const c of new PuterProvider().streamChatCompletion('test',messages,model))chunks.push(c);}
+    catch(e){err=e;}
+    expect(chunks).toHaveLength(1);
+    expect(chunks[0].choices[0].delta.content).toBe('Hi');
+    expect(err).toBeInstanceOf(Error);
+    expect(err).not.toBeInstanceOf(SyntaxError);
+    expect(err).toMatchObject({status:502,providerRejection:'upstream'});
+    expect((err as Error).message).toMatch(/Puter.*non-JSON/i);
+    expect(cancelled).toBe(true);
+  });
   it('caps an oversized non-streaming response body before parsing it (#338)',async()=>{
     let pulls=0,cancelled=false;
     const chunk=new Uint8Array(512*1024).fill(97);

@@ -268,7 +268,15 @@ async function catalog(url: string, apiKey: string, availableOnly = true): Promi
     + `${MAX_CATALOG_RESPONSE_BYTES / (1024 * 1024)} MB. Check that --url points at the LibrePool gateway, `
     + 'or set LIBREPOOL_URL.',
   ));
-  const body = JSON.parse(bodyText) as { data?: CatalogModel[] };
+  let body: { data?: CatalogModel[] };
+  try {
+    body = JSON.parse(bodyText) as { data?: CatalogModel[] };
+  } catch {
+    throw new Error(
+      `Could not read the model catalog from the LibrePool gateway at ${rootUrl(url)}: the response was not valid JSON. `
+      + 'Check that --url points at the LibrePool gateway, or set LIBREPOOL_URL.',
+    );
+  }
   const models = body.data ?? [];
   if (!models.length) throw new Error('The live catalog returned no models');
   return models;
