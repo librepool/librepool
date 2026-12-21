@@ -656,6 +656,24 @@ modelsRouter.get('/', (_req: Request, res: Response) => {
 
   const keyCountMap = new Map(keyCounts.map(k => [k.platform, k.count]));
 
+  // Custom endpoints are credential pools (#195): count enabled keys sharing
+  // the bound key's base_url instead of every enabled custom key on install.
+  const customKeys = db.prepare("SELECT id, enabled, base_url FROM api_keys WHERE platform = 'custom'").all() as
+    { id: number; enabled: number; base_url: string | null }[];
+  const customKeyById = new Map(customKeys.map(k => [k.id, k]));
+  const enabledCustomByBaseUrl = new Map<string, number>();
+  for (const k of customKeys) {
+    if (k.enabled === 1 && k.base_url) {
+      enabledCustomByBaseUrl.set(k.base_url, (enabledCustomByBaseUrl.get(k.base_url) ?? 0) + 1);
+    }
+  }
+  const customKeyCount = (keyId: number | null): number => {
+    if (keyId == null) return 0;
+    const bound = customKeyById.get(keyId);
+    if (bound?.base_url) return enabledCustomByBaseUrl.get(bound.base_url) ?? 0;
+    return bound?.enabled === 1 ? 1 : 0;
+  };
+
   const result = models.map(m => ({
     id: m.id,
     platform: m.platform,
@@ -691,7 +709,7 @@ modelsRouter.get('/', (_req: Request, res: Response) => {
     hasOverrides: Boolean(m.has_overrides),
     overrideFields: overriddenFieldNames(m.overrides_json),
     hasProvider: hasProvider(m.platform),
-    keyCount: keyCountMap.get(m.platform) ?? 0,
+    keyCount: m.platform === 'custom' ? customKeyCount(m.key_id ?? null) : keyCountMap.get(m.platform) ?? 0,
   }));
 
   res.json(result);

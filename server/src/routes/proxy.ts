@@ -49,6 +49,7 @@ import type { Platform } from '@librepool/shared/types.js';
 import { inferQuotaPoolKey, type QuotaObservationContext } from '../services/provider-quota.js';
 import { isUnifyEnabled, getModelGroups, resolveRequestedIdForDispatch } from '../services/model-groups.js';
 import { advertisedContextWindow, autoMaxContextWindow, buildModelListing, readyNowFilter, servableContextWindow, wantsReadyOnlyListing, type NormalizedModel } from '../services/model-listing.js';
+import { keyBelongsToModelPoolSql } from '../services/custom-endpoint.js';
 import { buildCodexCatalog } from '../services/codex-catalog.js';
 import { claudeFamilyDiscoveryEntries, resolveListedClaudeAlias } from '../services/anthropic-map.js';
 import { compressRequest, formatCompressionHeader } from '../services/compression/pipeline.js';
@@ -466,9 +467,8 @@ function buildCatalogEntries(filters: {
              WHERE pm.profile_id = p.id AND pm.enabled = 1
                AND EXISTS (
                  SELECT 1 FROM api_keys k
-                 WHERE k.platform = m.platform AND k.enabled = 1
+                 WHERE ${keyBelongsToModelPoolSql('k', 'm')} AND k.enabled = 1
                    AND k.status IN ('healthy', 'unknown')
-                   AND (m.key_id IS NULL OR k.id = m.key_id)
                )
            ) AS usable,
            (SELECT json_group_array(m2.context_window)
