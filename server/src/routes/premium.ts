@@ -76,7 +76,9 @@ premiumRouter.delete('/key', async (_req: Request, res: Response) => {
   db.prepare('DELETE FROM settings WHERE key IN (?, ?)').run(SETTING_LICENSE_KEY, SETTING_LICENSE_STATUS);
   // Drop back to the free tier in the background; failure just means the next
   // scheduled poll handles it.
-  void syncCatalog(true);
+  void syncCatalog(true).catch((err) => {
+    console.warn(`[premium] background catalog sync failed: ${err instanceof Error ? err.message : err}`);
+  });
   res.json(statusPayload());
 });
 
