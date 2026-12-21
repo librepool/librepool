@@ -90,6 +90,8 @@ function recordRequestAggregates(
   `).run(hour, isSuccess, isError, aggInputTokens, aggOutputTokens, isSuccess, isError, aggInputTokens, aggOutputTokens);
 
   incrementSetting(db, 'total_requests', 1);
+  incrementSetting(db, 'total_successes', isSuccess);
+  incrementSetting(db, 'total_errors', isError);
   incrementSetting(db, 'total_input_tokens', aggInputTokens);
   incrementSetting(db, 'total_output_tokens', aggOutputTokens);
   if (createdAt) {
@@ -151,10 +153,11 @@ export function logAuxRequest(input: AuxRequestLog): void {
 // totals survive the raw-row prune (REQUEST_ANALYTICS_MAX_ROWS):
 //   - request_hourly: per-hour bucket counts and tokens; its age bound follows
 //     the raw table's retention (see services/request-retention.ts), so it backs
-//     every window the dashboard offers, "all time" included.
-//   - settings: lifetime totals (total_requests, total_input_tokens, total_output_tokens)
-//     plus first_request_at (set on the first ever logged request). These never
-//     prune, so they are the exact all-time headline.
+//     every bounded window the dashboard offers.
+//   - settings: lifetime totals (total_requests, total_successes, total_errors,
+//     total_input_tokens, total_output_tokens) plus first_request_at (set on
+//     the first ever logged request). These never prune, so they are the exact
+//     all-time headline, including the all-time success rate.
 // All upserts run in the same transaction so the aggregates never disagree
 // with the raw row count.
 export function logRequest(
