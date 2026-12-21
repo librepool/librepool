@@ -714,6 +714,44 @@ describe('response cache', () => {
       expect(getCachedResponse(keys[2]!, base + 10)).not.toBeNull();
     });
 
+    it('keeps recently-hit older entries over never-hit newer ones when reloading under the cap (#591)', () => {
+      const base = 1_700_000_000_000;
+      const hotOld = computeCacheKey({ callerScope: 'unified', model: 'auto', messages: [msg('user', 'hot-old')] });
+      const coldNew = computeCacheKey({ callerScope: 'unified', model: 'auto', messages: [msg('user', 'cold-new')] });
+      process.env.RESPONSE_CACHE_MAX_ENTRIES = '10';
+      store(hotOld, 'hot answer', base);
+      store(coldNew, 'cold answer', base + 10);
+      __flushPersistenceForTests();
+      // The older row was used more recently than the newer row was created.
+      getDb().prepare('UPDATE response_cache SET last_hit_at_ms = ? WHERE cache_key = ?').run(base + 20, hotOld);
+      process.env.RESPONSE_CACHE_MAX_ENTRIES = '1';
+
+      __resetMemoryForTests();
+      loadCacheFromDb(base + 30);
+      expect(getCacheStats().entries).toBe(1);
+      expect(getCachedResponse(hotOld, base + 30)).not.toBeNull();
+      expect(getCachedResponse(coldNew, base + 30)).toBeNull();
+    });
+
+    it('restores LRU order by last use so a cold newer entry is evicted first (#591)', () => {
+      const base = 1_700_000_000_000;
+      const hotOld = computeCacheKey({ callerScope: 'unified', model: 'auto', messages: [msg('user', 'lru-hot-old')] });
+      const coldNew = computeCacheKey({ callerScope: 'unified', model: 'auto', messages: [msg('user', 'lru-cold-new')] });
+      const fresh = computeCacheKey({ callerScope: 'unified', model: 'auto', messages: [msg('user', 'lru-fresh')] });
+      process.env.RESPONSE_CACHE_MAX_ENTRIES = '2';
+      store(hotOld, 'hot answer', base);
+      store(coldNew, 'cold answer', base + 10);
+      __flushPersistenceForTests();
+      getDb().prepare('UPDATE response_cache SET last_hit_at_ms = ? WHERE cache_key = ?').run(base + 20, hotOld);
+
+      __resetMemoryForTests();
+      loadCacheFromDb(base + 30);
+      store(fresh, 'fresh answer', base + 40);
+      expect(getCachedResponse(hotOld, base + 40)).not.toBeNull();
+      expect(getCachedResponse(fresh, base + 40)).not.toBeNull();
+      expect(getCachedResponse(coldNew, base + 40)).toBeNull();
+    });
+
     it('drops the row when the LRU evicts the entry', () => {
       process.env.RESPONSE_CACHE_MAX_ENTRIES = '1';
       const first = computeCacheKey({ callerScope: 'unified', model: 'auto', messages: [msg('user', 'evicted')] });

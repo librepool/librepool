@@ -606,7 +606,7 @@ export function loadCacheFromDb(now = Date.now()): void {
     const rows = db.prepare(
       `SELECT cache_key, body_json, platform, model_id, key_id, prompt_tokens, completion_tokens, hit_count, created_at_ms, last_hit_at_ms
          FROM response_cache
-        ORDER BY created_at_ms ASC`,
+        ORDER BY COALESCE(last_hit_at_ms, created_at_ms) ASC, created_at_ms ASC, cache_key ASC`,
     ).all() as Array<{
       cache_key: string;
       body_json: string;
@@ -620,7 +620,9 @@ export function loadCacheFromDb(now = Date.now()): void {
       last_hit_at_ms: number | null;
     }>;
     const cap = cacheMaxEntries();
-    // Newest wins: drop rows past the cap from the FRONT (oldest first).
+    // Newest last use wins: drop rows past the cap from the FRONT (least
+    // recently used first). The remaining rows stay in last-use order, which
+    // is the LRU order the in-memory map and eviction expect.
     const keep = rows.length > cap ? rows.slice(rows.length - cap) : rows;
     for (const row of keep) {
       if (now - row.created_at_ms > cacheTtlMs()) continue; // aged between purge and read
