@@ -79,8 +79,28 @@ export function getAttachment(db: Db, sha: string): { mime: string; data: Buffer
   return row ? { mime: row.mime, data: Buffer.from(row.data) } : undefined;
 }
 
-function attachmentExists(db: Db, sha: string): boolean {
-  return db.prepare('SELECT 1 FROM playground_attachments WHERE sha256 = ?').get(sha) !== undefined;
+// Bounded SQL IN (...) batches for transcripts with very many distinct
+// references; ordinary transcripts fit in one statement.
+const ATTACHMENT_SHAS_BATCH_SIZE = 500;
+
+function inChunks<T>(values: T[], size = ATTACHMENT_SHAS_BATCH_SIZE): T[][] {
+  const batches: T[][] = [];
+  for (let start = 0; start < values.length; start += size) batches.push(values.slice(start, start + size));
+  return batches;
+}
+
+// Validate every reference in a transcript with one lookup instead of one
+// SELECT per image on every save.
+function existingAttachmentShas(db: Db, shas: Set<string>): Set<string> {
+  const found = new Set<string>();
+  for (const batch of inChunks([...shas])) {
+    const placeholders = batch.map(() => '?').join(', ');
+    const rows = db.prepare(
+      `SELECT sha256 FROM playground_attachments WHERE sha256 IN (${placeholders})`,
+    ).all(...batch) as { sha256: string }[];
+    for (const row of rows) found.add(row.sha256);
+  }
+  return found;
 }
 
 export class AttachmentError extends Error {
@@ -109,12 +129,25 @@ interface MessageWithImages {
  * Call inside the same transaction as the row write.
  */
 export function externaliseImages<T extends MessageWithImages>(db: Db, messages: T[], now = Date.now()): T[] {
+  // Collect every stored reference up front, but only run the batched lookup
+  // when the first reference is reached: an invalid/oversized inline image
+  // before it must still throw its own error without touching the database
+  // (and without validating refs in a different order than the transcript).
+  const refShas = new Set<string>();
+  for (const message of messages) {
+    for (const image of message.images ?? []) {
+      const sha = refSha(image);
+      if (sha !== null) refShas.add(sha);
+    }
+  }
+  let existing: Set<string> | null = null;
   return messages.map(message => {
     if (!message.images || message.images.length === 0) return message;
     const images = message.images.map(image => {
       const sha = refSha(image);
       if (sha !== null) {
-        if (!attachmentExists(db, sha)) throw new AttachmentError('Unknown image attachment');
+        existing ??= existingAttachmentShas(db, refShas);
+        if (!existing.has(sha)) throw new AttachmentError('Unknown image attachment');
         return image;
       }
       const parsed = parseDataUri(image);
@@ -133,16 +166,23 @@ export function externaliseImages<T extends MessageWithImages>(db: Db, messages:
 /**
  * Delete stored images no conversation refers to any more. A reference is a
  * fixed 75-character string, so a substring match over the stored JSON is
- * exact. Returns how many rows went.
+ * exact. Returns how many rows went. `limit` bounds one sweep batch (the
+ * retention cadence loops it under a wall-clock budget); -1 removes all.
+ * Not used on the request delete path anymore — deletion only touches the
+ * removed transcript's references (#125).
  */
-export function deleteOrphanAttachments(db: Db): number {
+export function deleteOrphanAttachments(db: Db, limit = -1): number {
   const info = db.prepare(`
     DELETE FROM playground_attachments
-     WHERE NOT EXISTS (
-       SELECT 1 FROM playground_conversations
-        WHERE instr(messages_json, '${ATTACHMENT_REF_PREFIX}' || playground_attachments.sha256) > 0
+     WHERE rowid IN (
+       SELECT a.rowid FROM playground_attachments a
+        WHERE NOT EXISTS (
+          SELECT 1 FROM playground_conversations c
+           WHERE instr(c.messages_json, '${ATTACHMENT_REF_PREFIX}' || a.sha256) > 0
+        )
+        LIMIT ?
      )
-  `).run();
+  `).run(limit);
   return info.changes;
 }
 
@@ -168,17 +208,18 @@ export function deleteRemovedAttachments(db: Db, previousMessagesJson: string, n
   const candidates = [...previous].filter(sha => !next.has(sha));
   if (candidates.length === 0) return 0;
 
-  const referenced = db.prepare(`
-    SELECT 1 FROM playground_conversations
-     WHERE instr(messages_json, ?) > 0
-     LIMIT 1
-  `);
-  const remove = db.prepare('DELETE FROM playground_attachments WHERE sha256 = ?');
   let deleted = 0;
-  for (const sha of candidates) {
-    if (referenced.get(`${ATTACHMENT_REF_PREFIX}${sha}`) === undefined) {
-      deleted += remove.run(sha).changes;
-    }
+  for (const batch of inChunks(candidates)) {
+    const placeholders = batch.map(() => '?').join(', ');
+    const info = db.prepare(`
+      DELETE FROM playground_attachments
+       WHERE sha256 IN (${placeholders})
+         AND NOT EXISTS (
+           SELECT 1 FROM playground_conversations c
+            WHERE instr(c.messages_json, '${ATTACHMENT_REF_PREFIX}' || playground_attachments.sha256) > 0
+         )
+    `).run(...batch);
+    deleted += info.changes;
   }
   return deleted;
 }

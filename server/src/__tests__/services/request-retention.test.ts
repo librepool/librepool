@@ -328,6 +328,29 @@ describe('request analytics retention', () => {
     expect((db.prepare('SELECT COUNT(*) AS n FROM decision_requests').get() as { n: number }).n).toBe(1);
   });
 
+  it('sweeps orphaned playground attachments on retention and keeps referenced ones (#125)', () => {
+    const db = getDb();
+    const keptSha = '1'.repeat(64);
+    const orphanSha = '2'.repeat(64);
+    const nowMs = Date.now();
+    const insertAttachment = db.prepare(`
+      INSERT INTO playground_attachments (sha256, mime, data, size, created_at_ms)
+      VALUES (?, 'image/png', ?, 4, ?)
+    `);
+    insertAttachment.run(keptSha, Buffer.from('kept'), nowMs);
+    insertAttachment.run(orphanSha, Buffer.from('orph'), nowMs);
+    db.prepare(`
+      INSERT INTO playground_conversations (title, messages_json, created_at_ms, updated_at_ms)
+      VALUES ('kept', ?, ?, ?)
+    `).run(JSON.stringify([{ role: 'user', content: 'hi', images: [`attachment:${keptSha}`] }]), nowMs, nowMs);
+
+    pruneRequestAnalytics({ db, force: true, now: new Date(nowMs) });
+
+    const remaining = (db.prepare('SELECT sha256 FROM playground_attachments').all() as { sha256: string }[])
+      .map(row => row.sha256);
+    expect(remaining).toEqual([keptSha]);
+  });
+
   it('prunes budget_alerts_fired settings rows older than the current month', () => {
     const db = getDb();
     const set = db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)');

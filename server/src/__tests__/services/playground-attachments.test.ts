@@ -39,3 +39,52 @@ describe('playground attachment size pre-check (#107)', () => {
     expect(parsed?.bytes.equals(bytes)).toBe(true);
   });
 });
+
+describe('stored reference validation batching (#125)', () => {
+  const SHAS = ['1', '2', '3'].map(ch => ch.repeat(64));
+  const REFS = SHAS.map(sha => `attachment:${sha}`);
+
+  function presenceDb(known: string[]) {
+    const queries: string[] = [];
+    const knownSet = new Set(known);
+    const db = {
+      prepare(sql: string) {
+        queries.push(sql);
+        return {
+          all: (...params: unknown[]) => params
+            .map(String)
+            .filter(sha => knownSet.has(sha))
+            .map(sha => ({ sha256: sha })),
+          get: (...params: unknown[]) => {
+            const sha = String(params[0]);
+            return knownSet.has(sha) ? { 1: 1 } : undefined;
+          },
+          run: () => ({ changes: 1 }),
+        };
+      },
+    } as unknown as Db;
+    return { db, queries };
+  }
+
+  it('checks three stored references with one existence query', () => {
+    const { db, queries } = presenceDb(SHAS);
+    const out = externaliseImages(db, [{ images: [...REFS] }]);
+    expect(out).toEqual([{ images: REFS }]);
+    const lookups = queries.filter(sql => /FROM playground_attachments/.test(sql));
+    expect(lookups).toHaveLength(1);
+    expect(lookups[0]).toMatch(/IN\s*\(/);
+  });
+
+  it('still rejects a transcript mixing a known and a bogus reference with the 400 error', () => {
+    const bogus = `attachment:${'f'.repeat(64)}`;
+    const { db } = presenceDb([SHAS[0]]);
+    let error: unknown;
+    try {
+      externaliseImages(db, [{ images: [REFS[0], bogus] }]);
+    } catch (err) {
+      error = err;
+    }
+    expect(error).toBeInstanceOf(AttachmentError);
+    expect(error).toMatchObject({ status: 400, message: 'Unknown image attachment' });
+  });
+});

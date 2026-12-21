@@ -1,5 +1,6 @@
 import { getDb } from '../db/index.js';
 import type { Scheduler } from '../lib/scheduler.js';
+import { deleteOrphanAttachments } from './playground-attachments.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_RETENTION_DAYS = 90;
@@ -138,6 +139,11 @@ export function getDecisionLogRetentionConfig(): DecisionLogRetentionConfig {
 // 2-vCPU box under load, 5k keeps each tick near the budget.
 const RETENTION_PRUNE_CHUNK = 5_000;
 const RETENTION_PRUNE_BUDGET_MS = 250;
+// Orphaned playground attachments are a safety net for rows left by older
+// code (deletes/updates now clean their own references). A full scan can be
+// expensive with large transcripts, so it runs once a day, chunked under the
+// same wall-clock budget as the other retention sweeps, never on a request.
+const ORPHAN_ATTACHMENTS_PRUNE_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
 interface PruneBudget {
   deadline: number;
@@ -518,10 +524,37 @@ export function pruneDecisionLogs(
   return pruneDecisionLogsSweep(db, nowMs, createPruneBudget(budgetMs)).deleted;
 }
 
+function pruneOrphanAttachmentsSweep(
+  db: RetentionDb,
+  budget: PruneBudget,
+): { deleted: number; done: boolean } {
+  const hasAttachments = !!db
+    .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='playground_attachments'")
+    .get();
+  const hasConversations = !!db
+    .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='playground_conversations'")
+    .get();
+  if (!hasAttachments || !hasConversations) return { deleted: 0, done: true };
+  if (budget.exhausted) return { deleted: 0, done: false };
+  let deleted = 0;
+  for (;;) {
+    const changes = deleteOrphanAttachments(db, RETENTION_PRUNE_CHUNK);
+    deleted += changes;
+    if (changes < RETENTION_PRUNE_CHUNK) return { deleted, done: true };
+    if (Date.now() >= budget.deadline) {
+      budget.exhausted = true;
+      return { deleted, done: false };
+    }
+  }
+}
+
 // Which 60s retention task to start with on the next tick when the previous
 // tick ran out of budget. Keeps a large backlog in one table from starving the
 // others; keyed by the DB handle so tests with fresh in-memory DBs start at 0.
 const nextTaskByDb = new WeakMap<RetentionDb, number>();
+// Per-DB so tests with fresh in-memory handles get their own schedule and the
+// daily orphan sweep is not skipped by a prior test's clock.
+const nextOrphanAttachmentsPruneByDb = new WeakMap<RetentionDb, number>();
 
 export function pruneRequestAnalytics(options: {
   db?: RetentionDb;
@@ -617,6 +650,19 @@ export function pruneRequestAnalytics(options: {
     deleted += sweep.deleted;
     done = done && sweep.done;
     nextQuotaObservationsPruneAtMs = nowMs + (sweep.done ? HOURLY_PRUNE_INTERVAL_MS : PRUNE_INTERVAL_MS);
+  }
+
+  // Daily safety-net sweep for attachments orphaned by older code. Resumes on
+  // the next tick while a large backlog is being worked off in budgeted chunks.
+  const nextOrphanAttachmentsAt = nextOrphanAttachmentsPruneByDb.get(db) ?? 0;
+  if (nowMs >= nextOrphanAttachmentsAt) {
+    const sweep = pruneOrphanAttachmentsSweep(db, budget);
+    deleted += sweep.deleted;
+    done = done && sweep.done;
+    nextOrphanAttachmentsPruneByDb.set(
+      db,
+      nowMs + (sweep.done ? ORPHAN_ATTACHMENTS_PRUNE_INTERVAL_MS : PRUNE_INTERVAL_MS),
+    );
   }
 
   if (nowMs >= nextHourlyPruneAtMs) {

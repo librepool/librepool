@@ -5,7 +5,6 @@ import { z } from 'zod';
 import { getDb } from '../db/index.js';
 import {
   AttachmentError,
-  deleteOrphanAttachments,
   deleteRemovedAttachments,
   externaliseImages,
   getAttachment,
@@ -344,9 +343,14 @@ conversationsRouter.delete('/:id', (req: Request, res: Response) => {
   if (id === null) return;
   const db = getDb();
   const changes = db.transaction(() => {
+    const row = db.prepare('SELECT messages_json FROM playground_conversations WHERE id = ?')
+      .get(id) as { messages_json: string } | undefined;
+    if (!row) return 0;
     const info = db.prepare('DELETE FROM playground_conversations WHERE id = ?').run(id);
-    // Images only this conversation used go with it; shared ones stay.
-    if (info.changes > 0) deleteOrphanAttachments(db);
+    // Only the removed transcript's references can become orphans now; the
+    // remaining conversations are checked for those, never every attachment
+    // against every transcript. Older stray rows are swept by retention.
+    if (info.changes > 0) deleteRemovedAttachments(db, row.messages_json, '');
     return info.changes;
   })();
   if (changes === 0) return notFound(res);
