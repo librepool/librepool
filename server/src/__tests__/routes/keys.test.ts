@@ -4,6 +4,7 @@ import { createApp } from '../../app.js';
 import { initDb, getDb } from '../../db/index.js';
 import { decrypt } from '../../lib/crypto.js';
 import { mintDashboardToken, isGatedApiPath } from '../helpers/auth.js';
+import { setCooldown, isOnCooldown } from '../../services/ratelimit.js';
 
 let dashToken = '';
 
@@ -560,6 +561,33 @@ describe('Keys API', () => {
     const row = getDb().prepare('SELECT label, status, enabled FROM api_keys WHERE id = ?').get(anon.id) as any;
     expect(row).toEqual({ label: 'Work', status: 'unknown', enabled: 1 });
     expect(getDb().prepare("SELECT COUNT(*) AS n FROM api_keys WHERE platform = 'ovh'").get()).toEqual({ n: 1 });
+  });
+
+  it('POST /api/keys upgrades the anonymous row and clears its stale verification trail and cooldowns (#458)', async () => {
+    const { body: anon } = await request(app, 'POST', '/api/keys', { platform: 'ovh' });
+    const db = getDb();
+    db.prepare(`
+      UPDATE api_keys
+         SET status = 'healthy', last_checked_at = '2026-01-01 00:00:00',
+             last_health_error = 'old error', last_healthy_at = '2026-01-01 00:00:00',
+             verification_basis = 'inference_verified'
+       WHERE id = ?
+    `).run(anon.id);
+    setCooldown('ovh', 'some-model', anon.id, 60_000);
+
+    const { status, body } = await request(app, 'POST', '/api/keys', { platform: 'ovh', key: 'ovh-real-key' });
+
+    expect(status).toBe(200);
+    expect(body.id).toBe(anon.id);
+    const row = db.prepare(`
+      SELECT status, last_checked_at, last_health_error, last_healthy_at, verification_basis
+        FROM api_keys WHERE id = ?
+    `).get(anon.id);
+    expect(row).toEqual({
+      status: 'unknown', last_checked_at: null, last_health_error: null,
+      last_healthy_at: null, verification_basis: null,
+    });
+    expect(isOnCooldown('ovh', 'some-model', anon.id)).toBe(false);
   });
 
   it('POST /api/keys adds a second real key alongside an existing one on a key-optional provider', async () => {
