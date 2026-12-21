@@ -13,6 +13,7 @@ import { getOllamaEmulationMode } from './ollama.js';
 import { MIN_CONTEXT_WINDOW_SETTING, MIN_CONTEXT_WINDOW_PRESETS } from '../lib/min-context-window.js';
 import { UPDATE_CHECK_SETTING, isAutoUpdateCheckEnabled } from './update.js';
 import { listUrlTokens, mintUrlToken, revokeUrlToken } from '../services/url-tokens.js';
+import { parseRouteId } from '../lib/route-params.js';
 import {
   getRequestMaxTokensBudget,
   getMaxConsecutiveUpstreamFails,
@@ -293,8 +294,8 @@ settingsRouter.post('/url-tokens', (req: Request, res: Response) => {
 });
 
 settingsRouter.delete('/url-tokens/:id', (req: Request, res: Response) => {
-  const id = Number.parseInt(String(req.params.id), 10);
-  if (!Number.isInteger(id) || id <= 0) {
+  const id = parseRouteId(req.params.id);
+  if (id === null || id <= 0) {
     res.status(400).json({ error: { message: 'Invalid URL token id', type: 'invalid_request_error' } });
     return;
   }
