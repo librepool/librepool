@@ -2,7 +2,8 @@ import crypto from 'crypto';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { gzipSync, gunzipSync } from 'zlib';
+import { createGzip, gunzipSync } from 'zlib';
+import { pipeline } from 'stream/promises';
 import type { Db } from '../db/types.js';
 import type { Scheduler } from './scheduler.js';
 import { getDefaultDbPath } from '../db/index.js';
@@ -50,13 +51,27 @@ function parseBackupKey(): Buffer {
   return Buffer.from(raw, 'hex');
 }
 
-function encryptBackup(plain: Buffer): Buffer {
+/** Stream AES-256-GCM encrypt `sourcePath` into `outPath` in the same wire
+ *  format as decryptBackup reads: MAGIC | iv | tag | ciphertext. The tag is only
+ *  known at the end, so it is written back over a placeholder in the header. */
+async function encryptBackupFile(sourcePath: string, outPath: string): Promise<void> {
   const key = parseBackupKey();
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
-  const ciphertext = Buffer.concat([cipher.update(plain), cipher.final()]);
+  fs.writeFileSync(outPath, Buffer.concat([MAGIC, iv, Buffer.alloc(16)]), { mode: 0o600 });
+  await pipeline(
+    fs.createReadStream(sourcePath),
+    cipher,
+    fs.createWriteStream(outPath, { flags: 'a', mode: 0o600 }),
+  );
   const tag = cipher.getAuthTag();
-  return Buffer.concat([MAGIC, iv, tag, ciphertext]);
+  const fd = fs.openSync(outPath, 'r+');
+  try {
+    const written = fs.writeSync(fd, tag, 0, tag.length, MAGIC.length + iv.length);
+    if (written !== tag.length) throw new Error('could not write backup authentication tag');
+  } finally {
+    fs.closeSync(fd);
+  }
 }
 
 function decryptBackup(payload: Buffer): Buffer {
@@ -278,13 +293,29 @@ async function writeFileAtomic(target: string, payload: Buffer): Promise<void> {
 // appears at the target later.
 let bootedWithoutBackup = false;
 let lastUploadedSha256: string | null = null;
+// Hash of the plaintext snapshot that produced the last successful upload,
+// plus its target. Encryption uses a fresh IV every time so the ciphertext
+// hash cannot recognise an unchanged database; this one lets the pump skip
+// re-reading, re-compressing and re-uploading it.
+let lastUploadedPlainSha256: string | null = null;
+let lastUploadedTarget: string | null = null;
 
 const sha256 = (buf: Buffer) => crypto.createHash('sha256').update(buf).digest('hex');
+
+async function sha256File(filePath: string): Promise<string> {
+  const hash = crypto.createHash('sha256');
+  for await (const chunk of fs.createReadStream(filePath)) {
+    hash.update(chunk as Buffer);
+  }
+  return hash.digest('hex');
+}
 
 /** Test hook: forget the boot state between cases. */
 export function _resetDbBackupStateForTesting(): void {
   bootedWithoutBackup = false;
   lastUploadedSha256 = null;
+  lastUploadedPlainSha256 = null;
+  lastUploadedTarget = null;
 }
 
 export async function restoreDbBackupIfNeeded(dbPath = getDefaultDbPath()): Promise<DbBackupResult> {
@@ -338,41 +369,59 @@ export async function backupDbNow(db: Db, dbPath = getDefaultDbPath()): Promise<
     }
   }
 
-  // Snapshot through SQLite's online backup API when the driver exposes it:
-  // copying the main file after a best-effort checkpoint loses commits still
-  // in the WAL when a reader keeps the checkpoint busy (#310). Adapters
-  // without backup() keep the checkpoint path but fail loudly on a busy result
-  // instead of silently uploading a stale main file.
-  let plain: Buffer;
-  if (typeof db.backup === 'function') {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'librepool-backup-'));
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'librepool-backup-'));
+  try {
+    // Snapshot through SQLite's online backup API when the driver exposes it:
+    // copying the main file after a best-effort checkpoint loses commits still
+    // in the WAL when a reader keeps the checkpoint busy (#310). Adapters
+    // without backup() keep the checkpoint path but fail loudly on a busy result
+    // instead of silently uploading a stale main file.
     const snapshotPath = path.join(tmpDir, 'snapshot.db');
-    try {
+    if (typeof db.backup === 'function') {
       await Promise.resolve(db.backup(snapshotPath));
       restrictToOwner(snapshotPath);
-      plain = fs.readFileSync(snapshotPath);
-    } finally {
-      try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch { /* best effort */ }
+    } else {
+      let checkpoint: unknown;
+      try {
+        checkpoint = db.pragma('wal_checkpoint(TRUNCATE)');
+      } catch (err) {
+        throw new Error(`could not checkpoint WAL for backup: ${err instanceof Error ? err.message : String(err)}`);
+      }
+      const row = Array.isArray(checkpoint) ? checkpoint[0] : checkpoint;
+      if (row && typeof row === 'object' && 'busy' in row && Number((row as { busy?: unknown }).busy) !== 0) {
+        throw new Error('could not checkpoint WAL for backup: database is busy');
+      }
+      await fs.promises.copyFile(dbPath, snapshotPath);
+      restrictToOwner(snapshotPath);
     }
-  } else {
-    let checkpoint: unknown;
-    try {
-      checkpoint = db.pragma('wal_checkpoint(TRUNCATE)');
-    } catch (err) {
-      throw new Error(`could not checkpoint WAL for backup: ${err instanceof Error ? err.message : String(err)}`);
-    }
-    const row = Array.isArray(checkpoint) ? checkpoint[0] : checkpoint;
-    if (row && typeof row === 'object' && 'busy' in row && Number((row as { busy?: unknown }).busy) !== 0) {
-      throw new Error('could not checkpoint WAL for backup: database is busy');
-    }
-    plain = fs.readFileSync(dbPath);
-  }
 
-  const payload = encryptBackup(gzipSync(plain));
-  await writeTarget(target, payload);
-  lastUploadedSha256 = sha256(payload);
-  console.log(`[db-backup] uploaded ${plain.length} bytes to ${target}`);
-  return { ok: true, target, bytes: plain.length };
+    const plainBytes = fs.statSync(snapshotPath).size;
+    const plainSha256 = await sha256File(snapshotPath);
+    if (plainSha256 === lastUploadedPlainSha256 && target === lastUploadedTarget) {
+      return { ok: true, target, skipped: 'unchanged' };
+    }
+
+    // Compress and encrypt off the main thread's synchronous path, one stream
+    // at a time, rather than holding plain + gzip + ciphertext in memory.
+    const gzPath = path.join(tmpDir, 'snapshot.gz');
+    await pipeline(
+      fs.createReadStream(snapshotPath),
+      createGzip(),
+      fs.createWriteStream(gzPath, { mode: 0o600 }),
+    );
+    const encPath = path.join(tmpDir, 'snapshot.enc');
+    await encryptBackupFile(gzPath, encPath);
+    const payload = await fs.promises.readFile(encPath);
+
+    await writeTarget(target, payload);
+    lastUploadedSha256 = sha256(payload);
+    lastUploadedPlainSha256 = plainSha256;
+    lastUploadedTarget = target;
+    console.log(`[db-backup] uploaded ${plainBytes} bytes to ${target}`);
+    return { ok: true, target, bytes: plainBytes };
+  } finally {
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch { /* best effort */ }
+  }
 }
 
 export function startDbBackupPump(db: Db, scheduler: Scheduler, dbPath = getDefaultDbPath()): (() => void) | null {
