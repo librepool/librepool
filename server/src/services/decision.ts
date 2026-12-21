@@ -958,10 +958,57 @@ const HEALTH_PROBE: DecisionRequest = {
   questions: { probe: { type: 'noul', instructions: 'Is this sentence about the sky?' } },
 };
 
+// Backstop cap for the verified-configuration set (#134); delete/format-change
+// paths also forget their entries. Oldest-inserted configurations are evicted
+// first, so a missed prune cannot grow the set without bound.
+export const MAX_VERIFIED_DECISION_CONFIGS = 1000;
 const verifiedDecisionConfigs = new Set<string>();
 
 function decisionConfigKey(keyId: number, baseUrl: string, modelId: string, format: string | null): string {
   return JSON.stringify([keyId, baseUrl.trim().replace(/\/+$/, ''), modelId, customDecisionFormatOf(format)]);
+}
+
+export function isVerifiedDecisionConfig(keyId: number, baseUrl: string, modelId: string, format: string | null): boolean {
+  return verifiedDecisionConfigs.has(decisionConfigKey(keyId, baseUrl, modelId, format));
+}
+
+export function rememberVerifiedDecisionConfig(keyId: number, baseUrl: string, modelId: string, format: string | null): void {
+  const config = decisionConfigKey(keyId, baseUrl, modelId, format);
+  if (verifiedDecisionConfigs.has(config)) return;
+  if (verifiedDecisionConfigs.size >= MAX_VERIFIED_DECISION_CONFIGS) {
+    const oldest = verifiedDecisionConfigs.values().next().value as string | undefined;
+    if (oldest !== undefined) verifiedDecisionConfigs.delete(oldest);
+  }
+  verifiedDecisionConfigs.add(config);
+}
+
+/** Forget one verified configuration, e.g. when its format changed (#134). */
+export function forgetVerifiedDecisionConfig(keyId: number, baseUrl: string, modelId: string, format: string | null): void {
+  verifiedDecisionConfigs.delete(decisionConfigKey(keyId, baseUrl, modelId, format));
+}
+
+/** Forget every verified format for one model on one key (#134). */
+export function forgetVerifiedDecisionConfigsForKeyModel(keyId: number, modelId: string): void {
+  for (const config of verifiedDecisionConfigs) {
+    try {
+      const parsed = JSON.parse(config) as [number, string, string, string];
+      if (parsed[0] === keyId && parsed[2] === modelId) verifiedDecisionConfigs.delete(config);
+    } catch {
+      // Not a config key this module wrote; leave it alone.
+    }
+  }
+}
+
+/** Forget every verified configuration for a deleted key (#134). */
+export function forgetVerifiedDecisionConfigsForKey(keyId: number): void {
+  for (const config of verifiedDecisionConfigs) {
+    try {
+      const parsed = JSON.parse(config) as [number, string, string, string];
+      if (parsed[0] === keyId) verifiedDecisionConfigs.delete(config);
+    } catch {
+      // Not a config key this module wrote; leave it alone.
+    }
+  }
 }
 
 /** Test seam: forget every verified configuration, as a restart would. */
@@ -994,8 +1041,7 @@ export async function probeCustomDecisionEndpoint(keyId: number, apiKey: string,
      ORDER BY mm.priority, mm.id LIMIT 1
   `).get(DECISION_MODALITY, keyId, baseUrl) as { model_id: string; decision_format: string | null } | undefined;
   if (!row) return { checked: false };
-  const config = decisionConfigKey(keyId, trimmed, row.model_id, row.decision_format);
-  if (verifiedDecisionConfigs.has(config)) return { checked: false };
+  if (isVerifiedDecisionConfig(keyId, trimmed, row.model_id, row.decision_format)) return { checked: false };
 
   // #622: count across the endpoint's whole credential pool (sibling keys
   // on the same base_url, #619), not only rows bound to the probed key — a
@@ -1012,7 +1058,7 @@ export async function probeCustomDecisionEndpoint(keyId: number, apiKey: string,
   try {
     await ADAPTERS.custom!({ id: keyId, key: apiKey, baseUrl: trimmed.replace(/\/+$/, ''), proxyUrl: '', release: () => {} },
       row.model_id, HEALTH_PROBE, undefined, row.decision_format);
-    verifiedDecisionConfigs.add(config);
+    rememberVerifiedDecisionConfig(keyId, trimmed, row.model_id, row.decision_format);
     return { checked: true, error: null, decisionOnly };
   } catch (e) {
     // Only an answer from the server says something about the format. A
@@ -1089,7 +1135,7 @@ export async function runDecision(body: DecisionRequest | ExtractionRequest, opt
         // #2148: a served custom decision proves its configuration, so the
         // health pass does not need to spend a probe on it.
         if (row.platform === 'custom' && credential.baseUrl) {
-          verifiedDecisionConfigs.add(decisionConfigKey(credential.id, credential.baseUrl, row.model_id, row.decision_format));
+          rememberVerifiedDecisionConfig(credential.id, credential.baseUrl, row.model_id, row.decision_format);
         }
         return { model: row.model_id, provider: row.platform, ...out };
       } catch (err: any) {
@@ -1103,7 +1149,7 @@ export async function runDecision(body: DecisionRequest | ExtractionRequest, opt
         // A verified configuration that now answers in the wrong format (the
         // server was swapped or reconfigured) goes back to being probed.
         if (row.platform === 'custom' && credential.baseUrl && e.code === DECISION_FORMAT_MISMATCH) {
-          verifiedDecisionConfigs.delete(decisionConfigKey(credential.id, credential.baseUrl, row.model_id, row.decision_format));
+          forgetVerifiedDecisionConfig(credential.id, credential.baseUrl, row.model_id, row.decision_format);
         }
         lastError = e;
         hints.record(e.status, e.retryAfterMs);

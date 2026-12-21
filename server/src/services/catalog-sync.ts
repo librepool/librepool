@@ -23,6 +23,8 @@ import { applyKeylessDefaults } from './keyless-defaults.js';
 import { resolveCatalogCapabilities } from '../lib/model-capabilities.js';
 import { pruneUnavailableSavedFusionConfig } from './fusion.js';
 import { proxyFetch } from '../lib/proxy.js';
+import { forgetLearnedOutputCap } from '../lib/output-cap.js';
+import { forgetToolCapability, toolCapabilityKey } from '../lib/tool-capability.js';
 
 // Generative-media modalities are routed into the separate media_models table
 // (see services/media.ts), never into the chat `models` table.
@@ -1039,13 +1041,13 @@ function applyCatalogInner(db: Db, catalog: Catalog): NonNullable<SyncResult['co
     // predicates stay as belt and braces.
     const candidates = db
       .prepare(`
-        SELECT id, platform, model_id
+        SELECT id, platform, model_id, endpoint_scope
           FROM models
          WHERE platform != 'custom'
            AND key_id IS NULL
            AND source = 'catalog'
       `)
-      .all() as { id: number; platform: string; model_id: string }[];
+      .all() as { id: number; platform: string; model_id: string; endpoint_scope: string | null }[];
     const deleteFb = db.prepare('DELETE FROM fallback_config WHERE model_db_id = ?');
     const deleteModel = db.prepare('DELETE FROM models WHERE id = ?');
     for (const c of candidates) {
@@ -1053,6 +1055,8 @@ function applyCatalogInner(db: Db, catalog: Catalog): NonNullable<SyncResult['co
       if (!inCatalog.has(`${c.platform}:${c.model_id}`)) {
         deleteFb.run(c.id);
         deleteModel.run(c.id);
+        forgetLearnedOutputCap(c.platform, c.model_id, c.endpoint_scope);
+        forgetToolCapability(toolCapabilityKey(c.platform, c.model_id, c.endpoint_scope));
         counts.removed++;
       }
     }
@@ -1066,12 +1070,14 @@ function applyCatalogInner(db: Db, catalog: Catalog): NonNullable<SyncResult['co
     // stopgap the catalog has superseded.
     const managed = catalogPlatforms(catalog);
     const discoveredRows = db
-      .prepare('SELECT id, platform FROM models WHERE source = ?')
-      .all(DISCOVERED_MODEL_SOURCE) as { id: number; platform: string }[];
+      .prepare('SELECT id, platform, model_id, endpoint_scope FROM models WHERE source = ?')
+      .all(DISCOVERED_MODEL_SOURCE) as { id: number; platform: string; model_id: string; endpoint_scope: string | null }[];
     for (const d of discoveredRows) {
       if (!managed.has(d.platform)) continue;
       deleteFb.run(d.id);
       deleteModel.run(d.id);
+      forgetLearnedOutputCap(d.platform, d.model_id, d.endpoint_scope);
+      forgetToolCapability(toolCapabilityKey(d.platform, d.model_id, d.endpoint_scope));
       counts.removed++;
     }
 
@@ -1080,11 +1086,13 @@ function applyCatalogInner(db: Db, catalog: Catalog): NonNullable<SyncResult['co
     // backstop for orphans from older builds or manual DB edits. Shared rows
     // (key_id NULL) are never touched — only key-bound rows whose key is gone.
     const orphanChat = db
-      .prepare('SELECT id FROM models WHERE key_id IS NOT NULL AND key_id NOT IN (SELECT id FROM api_keys)')
-      .all() as { id: number }[];
+      .prepare('SELECT id, platform, model_id, endpoint_scope FROM models WHERE key_id IS NOT NULL AND key_id NOT IN (SELECT id FROM api_keys)')
+      .all() as { id: number; platform: string; model_id: string; endpoint_scope: string | null }[];
     for (const o of orphanChat) {
       deleteFb.run(o.id);
       deleteModel.run(o.id);
+      forgetLearnedOutputCap(o.platform, o.model_id, o.endpoint_scope);
+      forgetToolCapability(toolCapabilityKey(o.platform, o.model_id, o.endpoint_scope));
       counts.removed++;
     }
     const orphanEmbeddings = db.prepare('DELETE FROM embedding_models WHERE key_id IS NOT NULL AND key_id NOT IN (SELECT id FROM api_keys)').run().changes as number;

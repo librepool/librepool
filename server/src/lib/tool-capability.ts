@@ -27,8 +27,21 @@ export const TOOL_REJECTION_WINDOW_MS = 60 * 60 * 1000;
 // fixes its tool support comes back the same day without a restart.
 export const TOOL_BENCH_MS = 6 * 60 * 60 * 1000;
 
+// Backstop cap for the two per-endpoint maps, matching the other in-memory
+// registries (output-cap, key revalidation). Oldest-inserted entries are
+// evicted first so a missed prune cannot grow them without bound (#134).
+export const MAX_TOOL_CAPABILITY_ENTRIES = 1000;
+
 const rejections = new Map<string, number[]>(); // statsKey -> rejection timestamps
 const benchedUntil = new Map<string, number>(); // statsKey -> expiry (ms)
+
+function makeRoom(map: Map<string, unknown>, key: string, max: number): void {
+  if (map.has(key)) return;
+  if (map.size >= max) {
+    const oldest = map.keys().next().value as string | undefined;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+}
 
 export function toolCapabilityKey(platform: string, modelId: string, endpointScope: string | null | undefined): string {
   return modelStatsKey(platform, modelId, endpointScope);
@@ -37,6 +50,7 @@ export function toolCapabilityKey(platform: string, modelId: string, endpointSco
 /** Defer this model for tool requests right now (evidence is already conclusive). */
 export function benchForTools(key: string, now: number = Date.now()): void {
   const already = (benchedUntil.get(key) ?? 0) > now;
+  makeRoom(benchedUntil, key, MAX_TOOL_CAPABILITY_ENTRIES);
   benchedUntil.set(key, now + TOOL_BENCH_MS);
   rejections.delete(key);
   if (!already) {
@@ -49,7 +63,10 @@ export function noteToolRejection(key: string, now: number = Date.now()): void {
   const recent = (rejections.get(key) ?? []).filter(t => now - t < TOOL_REJECTION_WINDOW_MS);
   recent.push(now);
   if (recent.length >= TOOL_REJECTION_LIMIT) benchForTools(key, now);
-  else rejections.set(key, recent);
+  else {
+    makeRoom(rejections, key, MAX_TOOL_CAPABILITY_ENTRIES);
+    rejections.set(key, recent);
+  }
 }
 
 /** The model just served a tool-carrying request: it supports tools after all. */
@@ -65,6 +82,13 @@ export function isToolBenched(platform: string, modelId: string, endpointScope: 
   if (until > now) return true;
   benchedUntil.delete(key);
   return false;
+}
+
+/** Drop one model+endpoint's bench and pending rejection counters when the
+ *  model is deleted or retired, or its endpoint key is removed (#134). */
+export function forgetToolCapability(key: string): void {
+  rejections.delete(key);
+  benchedUntil.delete(key);
 }
 
 export function resetToolCapability(): void {

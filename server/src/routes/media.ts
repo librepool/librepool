@@ -11,7 +11,7 @@ import { resolveCustomEndpointKey, customEndpointKeyIds } from '../services/cust
 import { parseModelScope, scopeAllows } from '../lib/model-scope.js';
 import { registerCustomMediaModel } from '../services/custom-media-register.js';
 import { listAllMediaModels } from '../services/media.js';
-import { CUSTOM_DECISION_FORMATS, customDecisionFormatOf } from '../services/decision.js';
+import { CUSTOM_DECISION_FORMATS, customDecisionFormatOf, forgetVerifiedDecisionConfigsForKeyModel } from '../services/decision.js';
 
 export const mediaRouter = Router();
 
@@ -221,7 +221,7 @@ mediaRouter.delete('/custom/:id', (req: Request, res: Response) => {
   }
 
   const db = getDb();
-  const row = db.prepare("SELECT key_id FROM media_models WHERE id = ? AND platform = 'custom'").get(id) as { key_id: number | null } | undefined;
+  const row = db.prepare("SELECT key_id, model_id FROM media_models WHERE id = ? AND platform = 'custom'").get(id) as { key_id: number | null; model_id: string } | undefined;
   if (!row) {
     res.status(404).json({ error: { message: `Unknown custom media model ${id}` } });
     return;
@@ -231,5 +231,6 @@ mediaRouter.delete('/custom/:id', (req: Request, res: Response) => {
     deleteUnusedCustomEndpointKey(db, row.key_id);
   });
   remove();
+  if (row.key_id != null) forgetVerifiedDecisionConfigsForKeyModel(row.key_id, row.model_id);
   res.json({ success: true });
 });

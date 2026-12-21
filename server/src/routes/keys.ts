@@ -60,6 +60,9 @@ import { isLoopbackRequest } from '../lib/loopback.js';
 import { availableKeylessProviders, dismissAvailableKeylessProviders, enableAvailableKeylessProviders } from '../services/keyless-defaults.js';
 import { sanitizeLabel } from '../lib/label.js';
 import { forgetLearnedOutputCap } from '../lib/output-cap.js';
+import { forgetKeyRevalidation } from '../lib/fallback-loop.js';
+import { forgetToolCapability, toolCapabilityKey } from '../lib/tool-capability.js';
+import { forgetVerifiedDecisionConfigsForKey } from '../services/decision.js';
 import { forgetDecryptedKey } from '../services/decrypt-cache.js';
 
 export const keysRouter = Router();
@@ -2354,6 +2357,7 @@ keysRouter.delete('/:id', (req: Request, res: Response) => {
   const doomedCaps = sibling == null
     ? db.prepare('SELECT platform, model_id, endpoint_scope FROM models WHERE key_id = ?').all(id) as Array<{ platform: string; model_id: string; endpoint_scope: string }>
     : [];
+  let legacyDoomedModels: Array<{ platform: string; model_id: string; endpoint_scope: string }> = [];
 
   const remove = db.transaction(() => {
     if (sibling != null) {
@@ -2383,6 +2387,7 @@ keysRouter.delete('/:id', (req: Request, res: Response) => {
       db.prepare("DELETE FROM media_models WHERE platform = 'custom' AND key_id = ?").run(id);
       const remaining = db.prepare("SELECT COUNT(*) AS n FROM api_keys WHERE platform = 'custom'").get() as { n: number };
       if (remaining.n === 0) {
+        legacyDoomedModels = db.prepare("SELECT platform, model_id, endpoint_scope FROM models WHERE platform = 'custom'").all() as Array<{ platform: string; model_id: string; endpoint_scope: string }>;
         db.prepare("DELETE FROM fallback_config WHERE model_db_id IN (SELECT id FROM models WHERE platform = 'custom')").run();
         db.prepare("DELETE FROM models WHERE platform = 'custom'").run();
         db.prepare("DELETE FROM embedding_models WHERE platform = 'custom'").run();
@@ -2402,12 +2407,23 @@ keysRouter.delete('/:id', (req: Request, res: Response) => {
   });
   remove();
   forgetDecryptedKey(id);
-  for (const m of doomedCaps) forgetLearnedOutputCap(m.platform, m.model_id, m.endpoint_scope);
+  for (const m of doomedCaps) {
+    forgetLearnedOutputCap(m.platform, m.model_id, m.endpoint_scope);
+    forgetToolCapability(toolCapabilityKey(m.platform, m.model_id, m.endpoint_scope));
+  }
+  for (const m of legacyDoomedModels) {
+    forgetLearnedOutputCap(m.platform, m.model_id, m.endpoint_scope);
+    forgetToolCapability(toolCapabilityKey(m.platform, m.model_id, m.endpoint_scope));
+  }
   // Registry pruning (#193): per-key caches keyed by id must not survive a
   // delete (a reused id would inherit the old verdict/stamp/timer), and
   // specialist usage rows keyed by an account hash must not outlive their key.
   forgetKeyLocality(id);
   forgetLastHealthyStamp(id);
+  // #134: process-lifetime registries keyed by key id / checked decision
+  // configs must not outlive the deleted key either.
+  forgetKeyRevalidation(id);
+  forgetVerifiedDecisionConfigsForKey(id);
   if (row.platform === 'cloudflare' && deletedPlaintext) {
     const account = cloudflareAccountId(deletedPlaintext);
     if (account) forgetCloudflareRemoteCheck(account);

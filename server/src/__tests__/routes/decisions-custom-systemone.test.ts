@@ -6,7 +6,13 @@ import { createApp } from '../../app.js';
 import { initDb, getDb, getUnifiedApiKey } from '../../db/index.js';
 import { clearAllCooldowns } from '../../services/ratelimit.js';
 import { checkKeyHealth } from '../../services/health.js';
-import { clearVerifiedDecisionProbes } from '../../services/decision.js';
+import {
+  clearVerifiedDecisionProbes,
+  isVerifiedDecisionConfig,
+  MAX_VERIFIED_DECISION_CONFIGS,
+  rememberVerifiedDecisionConfig,
+  forgetVerifiedDecisionConfig,
+} from '../../services/decision.js';
 import { up as formatUp, down as formatDown } from '../../db/migrations/20261130_000001_custom_decision_format.js';
 import { mintDashboardToken } from '../helpers/auth.js';
 
@@ -359,6 +365,84 @@ describe('custom decision endpoints: System One format (#2148)', () => {
     expect(db.prepare("SELECT decision_format FROM media_models WHERE model_id = 'old-decider'").get()).toEqual({ decision_format: null });
     const listed = await call(app, 'GET', '/api/decisions/models');
     expect(listed.body.find((m: any) => m.modelId === 'old-decider').decisionFormat).toBe('decide');
+  });
+
+  // #134: verifiedDecisionConfigs is a process-lifetime Set keyed by
+  // key+baseUrl+model+format. Deleting the key/model or changing the format
+  // must not leave the old configuration verified forever.
+  it('probe budget: deleting a decision model and re-adding it probes it again (#134)', async () => {
+    const up = await start(({ path, body }) => path === '/v1/models' ? MODELS_OK
+      : path === '/v1/systemone' ? { status: 200, body: systemOneAnswers(body) }
+        : lmStudioUnknownRoute(path));
+    const created = await register(app, up.url, 'laya', 'systemone');
+    expect(await checkKeyHealth(created.body.keyId as number)).toBe('healthy');
+    expect(decisionCalls(up)).toBe(1);
+    expect(isVerifiedDecisionConfig(created.body.keyId as number, up.url, 'laya', 'systemone')).toBe(true);
+
+    // Keep the endpoint key alive with another model so the delete path under
+    // test is the model removal, not the key-cleanup cascade.
+    await register(app, up.url, 'keep-image', 'systemone');
+    // Only decision rows are verified; register an image row instead for the
+    // endpoint to keep a bound model.
+    const del = await call(app, 'DELETE', `/api/media/custom/${created.body.modelDbId}`);
+    expect(del.status).toBe(200);
+    expect(isVerifiedDecisionConfig(created.body.keyId as number, up.url, 'laya', 'systemone')).toBe(false);
+
+    expect((await register(app, up.url, 'laya', 'systemone')).status).toBe(201);
+    expect(await checkKeyHealth(created.body.keyId as number)).toBe('healthy');
+    expect(decisionCalls(up)).toBe(2);
+  });
+
+  it('probe budget: changing the decision format forgets the old configuration (#134)', async () => {
+    const up = await start(({ path, body }) => path === '/v1/models' ? MODELS_OK
+      : path === '/v1/systemone' ? { status: 200, body: systemOneAnswers(body) }
+        : path === '/v1/decide' ? { status: 200, body: { decision: 'yes', confidence: 0.9 } }
+          : lmStudioUnknownRoute(path));
+    const created = await register(app, up.url, 'laya', 'systemone');
+    const keyId = created.body.keyId as number;
+    expect(await checkKeyHealth(keyId)).toBe('healthy');
+    expect(isVerifiedDecisionConfig(keyId, up.url, 'laya', 'systemone')).toBe(true);
+
+    await register(app, up.url, 'laya', 'decide');
+    expect(isVerifiedDecisionConfig(keyId, up.url, 'laya', 'systemone')).toBe(false);
+    expect(await checkKeyHealth(keyId)).toBe('healthy');
+    expect(isVerifiedDecisionConfig(keyId, up.url, 'laya', 'decide')).toBe(true);
+
+    // Switching back must not reuse the pre-switch systemone verdict.
+    await register(app, up.url, 'laya', 'systemone');
+    expect(isVerifiedDecisionConfig(keyId, up.url, 'laya', 'decide')).toBe(false);
+    expect(await checkKeyHealth(keyId)).toBe('healthy');
+    expect(up.calls.filter(c => c.path === '/v1/systemone')).toHaveLength(2);
+  });
+
+  it('probe budget: deleting a custom endpoint key forgets its verified configs but not a sibling (#134)', async () => {
+    const upA = await start(({ path, body }) => path === '/v1/models' ? MODELS_OK
+      : path === '/v1/systemone' ? { status: 200, body: systemOneAnswers(body) } : lmStudioUnknownRoute(path));
+    const upB = await start(({ path, body }) => path === '/v1/models' ? MODELS_OK
+      : path === '/v1/systemone' ? { status: 200, body: systemOneAnswers(body) } : lmStudioUnknownRoute(path));
+    const a = await register(app, upA.url, 'laya', 'systemone');
+    const b = await register(app, upB.url, 'laya-other', 'systemone');
+    expect(await checkKeyHealth(a.body.keyId as number)).toBe('healthy');
+    expect(await checkKeyHealth(b.body.keyId as number)).toBe('healthy');
+    expect(isVerifiedDecisionConfig(a.body.keyId as number, upA.url, 'laya', 'systemone')).toBe(true);
+    expect(isVerifiedDecisionConfig(b.body.keyId as number, upB.url, 'laya-other', 'systemone')).toBe(true);
+
+    expect((await call(app, 'DELETE', `/api/keys/${a.body.keyId}`)).status).toBe(200);
+    expect(isVerifiedDecisionConfig(a.body.keyId as number, upA.url, 'laya', 'systemone')).toBe(false);
+    expect(isVerifiedDecisionConfig(b.body.keyId as number, upB.url, 'laya-other', 'systemone')).toBe(true);
+  });
+
+  it('probe budget: verified decision configs are capped and evict oldest-inserted (#134)', () => {
+    const base = 'https://relay.example/v1';
+    expect(MAX_VERIFIED_DECISION_CONFIGS).toBeGreaterThan(0);
+    for (let i = 0; i <= MAX_VERIFIED_DECISION_CONFIGS; i++) {
+      rememberVerifiedDecisionConfig(i + 1, base, `model-${i}`, 'decide');
+    }
+    expect(isVerifiedDecisionConfig(1, base, 'model-0', 'decide')).toBe(false);
+    expect(isVerifiedDecisionConfig(2, base, 'model-1', 'decide')).toBe(true);
+    expect(isVerifiedDecisionConfig(MAX_VERIFIED_DECISION_CONFIGS + 1, base, `model-${MAX_VERIFIED_DECISION_CONFIGS}`, 'decide')).toBe(true);
+    forgetVerifiedDecisionConfig(2, base, 'model-1', 'decide');
+    expect(isVerifiedDecisionConfig(2, base, 'model-1', 'decide')).toBe(false);
   });
 
   it('keys export/import round trip leaves the endpoint and its decision format intact', async () => {
