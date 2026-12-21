@@ -527,6 +527,45 @@ test('applyScrapeToSeed: nothing added → version untouched', () => {
   assert.equal(result.seed.version, '2026.11.08');
 });
 
+test('applyScrapeToSeed: bumps a same-day seed version past today (#412)', () => {
+  const seed = { ...testSeed(), version: '2026.11.09' };
+  const nowMs = Date.parse('2026-11-09T12:00:00.000Z');
+  const result = applyScrapeToSeed(seed, [
+    report('nous', ['same-day-free'], [], [
+      { modelId: 'same-day-free', level: 'list-verified', checkedAt: '2026-11-09T12:00:00.000Z', detail: 'x' },
+    ]),
+  ], nowMs);
+  assert.deepEqual(result.added, [{ platform: 'nous', modelId: 'same-day-free' }]);
+  assert.ok(result.seed.version > '2026.11.09', `expected ${result.seed.version} > 2026.11.09`);
+});
+
+test('applyScrapeToSeed: never downgrades a same-day suffixed version (#412)', () => {
+  const seed = { ...testSeed(), version: '2026.11.09.235959' };
+  const nowMs = Date.parse('2026-11-09T12:00:00.000Z');
+  const result = applyScrapeToSeed(seed, [
+    report('nous', ['suffix-free'], [], [
+      { modelId: 'suffix-free', level: 'list-verified', checkedAt: '2026-11-09T12:00:00.000Z', detail: 'x' },
+    ]),
+  ], nowMs);
+  assert.ok(result.seed.version > '2026.11.09.235959', `expected ${result.seed.version} > 2026.11.09.235959`);
+});
+
+test('applyScrapeToSeed: two same-day additions produce strictly increasing versions (#412)', () => {
+  const nowMs = Date.parse('2026-11-09T12:00:00.000Z');
+  const first = applyScrapeToSeed(testSeed(), [
+    report('nous', ['first-add-free'], [], [
+      { modelId: 'first-add-free', level: 'list-verified', checkedAt: '2026-11-09T12:00:00.000Z', detail: 'x' },
+    ]),
+  ], nowMs);
+  const second = applyScrapeToSeed(first.seed, [
+    report('nous', ['second-add-free'], [], [
+      { modelId: 'second-add-free', level: 'list-verified', checkedAt: '2026-11-09T12:00:00.000Z', detail: 'x' },
+    ]),
+  ], nowMs);
+  assert.ok(first.seed.version > '2026.11.08');
+  assert.ok(second.seed.version > first.seed.version, `expected ${second.seed.version} > ${first.seed.version}`);
+});
+
 // ---------- serving probe ----------
 
 test('probeServing: no key means not attempted (no fetch); mocked success is serving-verified', async () => {

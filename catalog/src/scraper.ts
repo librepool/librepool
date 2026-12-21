@@ -44,6 +44,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { RobotsDisallowedError } from './scrapers/robots.ts';
+import { nextSeedVersion } from './seed-version.ts';
 import type { CatalogModel, SeedCatalog } from './types.ts';
 
 export { RobotsDisallowedError, SCRAPER_USER_AGENT } from './scrapers/robots.ts';
@@ -397,9 +398,11 @@ export interface ApplyResult {
  * Rules: only 'list-verified' (or 'serving-verified') additions are added;
  * ids already in the seed are skipped; `premiumSince` is stamped today, so
  * the model enters the live tier immediately and the free tier 15 days
- * later; the catalog version is bumped to today's YYYY.MM.DD when anything
- * was added; removed ids are NEVER deleted — they are returned in
- * `removedReported` for an operator to decide (outage vs retirement).
+ * later; the catalog version is bumped with the shared strictly-increasing
+ * version rule when anything was added (so a same-day seed moves past its
+ * existing suffix instead of repeating or downgrading); removed ids are
+ * NEVER deleted — they are returned in `removedReported` for an operator to
+ * decide (outage vs retirement).
  */
 export function applyScrapeToSeed(seed: SeedCatalog, reports: ScrapeReport[], nowMs: number = Date.now()): ApplyResult {
   const next: SeedCatalog = JSON.parse(JSON.stringify(seed)) as SeedCatalog;
@@ -438,7 +441,7 @@ export function applyScrapeToSeed(seed: SeedCatalog, reports: ScrapeReport[], no
       added.push({ platform: report.platform, modelId });
     }
   }
-  if (added.length > 0) next.version = todayVersion(nowMs);
+  if (added.length > 0) next.version = nextSeedVersion(seed.version, nowMs);
   return { seed: next, added, skipped, removedReported };
 }
 
