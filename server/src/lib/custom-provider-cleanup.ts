@@ -1,6 +1,7 @@
 import type { Db } from '../db/types.js';
 import { forgetKeyRateLimitState } from '../services/ratelimit.js';
 import { forgetKeyHealthState } from '../services/health.js';
+import { forgetFallbackLoopStateForKey } from './fallback-loop-registries.js';
 import { forgetModelProbeStateForKey } from '../services/model-probe-state.js';
 import { forgetDecryptedKey } from '../services/decrypt-cache.js';
 import { forgetKeyRevalidation } from './fallback-loop.js';
@@ -47,6 +48,7 @@ export function deleteUnusedCustomEndpointKey(db: Db, keyId: number | null | und
     forgetKeyRateLimitState(keyId);
     forgetKeyHealthState(keyId);
     forgetModelProbeStateForKey(keyId);
+    forgetFallbackLoopStateForKey(keyId);
     forgetDecryptedKey(keyId);
     forgetKeyRevalidation(keyId);
     forgetVerifiedDecisionConfigsForKey(keyId);
@@ -62,6 +64,7 @@ export function deleteUnusedCustomEndpointKey(db: Db, keyId: number | null | und
     forgetKeyRateLimitState(id);
     forgetKeyHealthState(id);
     forgetModelProbeStateForKey(id);
+    forgetFallbackLoopStateForKey(id);
     forgetDecryptedKey(id);
     forgetKeyRevalidation(id);
     forgetVerifiedDecisionConfigsForKey(id);

@@ -6,6 +6,7 @@ import { forgetToolCapability, toolCapabilityKey } from '../lib/tool-capability.
 import { forgetRoundRobinState } from './round-robin-state.js';
 import { forgetModelProbeStateForModel } from './model-probe-state.js';
 import { forgetModelRetirementObservations } from './model-retirement-state.js';
+import { forgetFallbackLoopStateForModel } from '../lib/fallback-loop-registries.js';
 
 export type CatalogModelKind = 'chat' | 'media';
 
@@ -299,6 +300,7 @@ export function retireCatalogModelUpstream(
     forgetRoundRobinState([modelDbId]);
     forgetModelProbeStateForModel(platform, modelId, scope?.endpoint_scope ?? '');
     forgetModelRetirementObservations(platform, modelId, scope?.endpoint_scope ?? '');
+    forgetFallbackLoopStateForModel(modelDbId, platform, modelId);
     forgetToolCapability(toolCapabilityKey(platform, modelId, scope?.endpoint_scope));
   }
   return retired;
@@ -500,6 +502,7 @@ export function deleteTombstonedCatalogModels(db: Db): number {
     forgetRoundRobinState([row.id]);
     forgetModelProbeStateForModel(row.platform, row.model_id, row.endpoint_scope);
     forgetModelRetirementObservations(row.platform, row.model_id, row.endpoint_scope);
+    forgetFallbackLoopStateForModel(row.id, row.platform, row.model_id);
     forgetLearnedOutputCap(row.platform, row.model_id, '');
     forgetToolCapability(toolCapabilityKey(row.platform, row.model_id, ''));
   }
