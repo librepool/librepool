@@ -550,6 +550,7 @@ function buildCatalogEntries(filters: {
     }
   };
 
+  const autoAvailable = autoContextWindow != null;
   const autoEntry = {
     id: AUTO_MODEL_ID,
     object: 'model',
@@ -565,8 +566,8 @@ function buildCatalogEntries(filters: {
     // (#2122, #2087). Additive and opt-in: clients size to context_window by
     // default; `librepool setup-claude --context-window max` sizes to this.
     max_context_window: autoMaxContextWindow(),
-    available: true,
-    unavailable_reason: null,
+    available: autoAvailable,
+    unavailable_reason: autoAvailable ? null : 'no_models',
   };
   const fusionEntry = {
     id: FUSION_MODEL_ID,
@@ -577,8 +578,8 @@ function buildCatalogEntries(filters: {
     context_window: autoContextWindow,
     context_length: autoContextWindow,
     // Available whenever auto is — fusion needs at least one routable model.
-    available: autoContextWindow != null,
-    unavailable_reason: autoContextWindow != null ? null : 'no_models',
+    available: autoAvailable,
+    unavailable_reason: autoAvailable ? null : 'no_models',
   };
 
   return [
