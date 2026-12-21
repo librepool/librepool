@@ -1,24 +1,19 @@
-import type { ChatCompletionChunk, ChatCompletionResponse, ChatMessage } from '@librepool/shared/types.js';
-import { providerHttpError, type CompletionOptions, type KeyValidationResult } from './base.js';
-import { OpenAICompatProvider } from './openai-compat.js';
-import type { QuotaObservationContext } from '../services/provider-quota.js';
+import type { ChatCompletionChunk } from '@librepool/shared/types.js';
+import { providerHttpError, type KeyValidationResult } from './base.js';
+import { IdentityCheckedProvider } from './identity-checked.js';
 import { readCappedJsonOrNull } from '../lib/capped-body.js';
 
 export const APINEX_BASE_URL = 'https://api.apinex.bond/v1';
 const MAX_VALIDATION_BODY_BYTES = 16 * 1024;
 
-function checkModel(requested: string, returned: string): void {
-  if (requested !== returned) {
-    throw Object.assign(new Error('APINex returned a different or missing model identity'), { status: 502 });
-  }
-}
+const streamError = (message: string) => Object.assign(new Error(`APINex ${message}`), { status: 502 });
 
 /** Free-category chat shares a weighted daily allowance with decisions.
  * Preserve free/ exactly; never retry a paid alias. Eligibility and model
  * rows belong exclusively in the signed, tier-selected catalog. */
-export class ApinexProvider extends OpenAICompatProvider {
+export class ApinexProvider extends IdentityCheckedProvider {
   constructor() {
-    super({ platform: 'apinex', name: 'APINex', baseUrl: APINEX_BASE_URL, validateUrl: `${APINEX_BASE_URL}/balance` });
+    super({ platform: 'apinex', name: 'APINex', baseUrl: APINEX_BASE_URL, validateUrl: `${APINEX_BASE_URL}/balance` }, 'require-identified');
   }
 
   protected override async validationResult(response: Response): Promise<KeyValidationResult> {
@@ -32,29 +27,9 @@ export class ApinexProvider extends OpenAICompatProvider {
     return true;
   }
 
-  override async chatCompletion(apiKey: string, messages: ChatMessage[], modelId: string,
-    options?: CompletionOptions, quotaContext?: QuotaObservationContext): Promise<ChatCompletionResponse> {
-    const response = await super.chatCompletion(apiKey, messages, modelId, options, quotaContext);
-    checkModel(modelId, response.model);
-    return response;
-  }
-
-  override async *streamChatCompletion(apiKey: string, messages: ChatMessage[], modelId: string,
-    options?: CompletionOptions, quotaContext?: QuotaObservationContext): AsyncGenerator<ChatCompletionChunk> {
-    let identified = false;
-    for await (const chunk of super.streamChatCompletion(apiKey, messages, modelId, options, quotaContext)) {
-      if ('error' in chunk || !Array.isArray(chunk.choices)) {
-        throw Object.assign(new Error('APINex returned an upstream stream error or malformed event'), { status: 502 });
-      }
-      // Usage-only terminal frames may omit model, but every content-bearing
-      // frame must carry the exact route. Do not accept an empty stream.
-      if (chunk.model || chunk.choices.length) {
-        checkModel(modelId, chunk.model);
-        identified = true;
-      }
-      if (!identified) checkModel(modelId, chunk.model);
-      yield chunk;
+  protected override inspectStreamChunk(chunk: ChatCompletionChunk): void {
+    if ('error' in chunk || !Array.isArray(chunk.choices)) {
+      throw streamError('returned an upstream stream error or malformed event');
     }
-    if (!identified) checkModel(modelId, '');
   }
 }
