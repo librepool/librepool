@@ -70,7 +70,14 @@ export default function ModelDetailPage() {
   // in the request (?profile=), so the on/off switch cannot write into another
   // chain activated elsewhere while this page is open (#2384). Same cache entry
   // as the Models table.
-  const { data: active, isPending: activePending } = useQuery<{ activeProfileId: number | null }>({
+  const {
+    data: active,
+    isPending: activePending,
+    isError: activeError,
+    error: activeErrorDetail,
+    refetch: refetchActive,
+    isFetching: activeFetching,
+  } = useQuery<{ activeProfileId: number | null }>({
     queryKey: ['profiles', 'active'],
     queryFn: () => apiFetch('/api/profiles/active'),
   })
@@ -85,7 +92,9 @@ export default function ModelDetailPage() {
   } = useQuery<FallbackEntry[]>({
     queryKey: ['fallback', 'chain', activeProfileId],
     queryFn: () => apiFetch(activeProfileId != null ? `/api/fallback?profile=${activeProfileId}` : '/api/fallback'),
-    enabled: !activePending,
+    // Never derive the unpinned chain cache entry from a failed active-profile
+    // read (#377): wait until the active id is actually known.
+    enabled: active !== undefined && !activeError,
   })
   const isLoading = activePending || entriesLoading
   const { data: routing } = useQuery<RoutingData>({
@@ -241,6 +250,7 @@ export default function ModelDetailPage() {
   }
 
   function handleToggle(modelDbId: number, enabled: boolean) {
+    if (activeError) return
     const row = entries.find(e => e.modelDbId === modelDbId)
     if (!row) return
     saveMutation.mutate({
@@ -288,7 +298,9 @@ export default function ModelDetailPage() {
           <ChevronLeft className="size-4" />{t('models.backToModels')}
         </Link>
 
-        {entriesFailed ? (
+        {activeError ? (
+          <QueryError error={activeErrorDetail} onRetry={() => refetchActive()} retrying={activeFetching} />
+        ) : entriesFailed ? (
           <QueryError error={entriesError} onRetry={() => refetchEntries()} retrying={entriesFetching} />
         ) : isLoading ? (
           <TableSkeleton rows={3} />
