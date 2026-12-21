@@ -262,6 +262,11 @@ class FakeLicenseStore {
     return { key, record };
   }
 
+  issueForSubscription(opts: { stripeCustomerId?: string; stripeSubscriptionId: string; expiresAt?: string }): { key: string; record: LicenseRecord } | null {
+    if (this.bySub.get(opts.stripeSubscriptionId)) return null;
+    return this.issue(opts);
+  }
+
   find(key: string): LicenseRecord | null {
     return this.byKey.get(key) ?? null;
   }

@@ -67,9 +67,9 @@
  * Idempotency: Stripe may deliver a webhook event more than once. On
  * `checkout.session.completed`, if a license already exists for that
  * subscription id the handler issues NO second key and sends NO second
- * email — it logs and returns 200. (Check-then-issue is not atomic
- * against a concurrent duplicate delivery of the same event, but Stripe
- * delivers a given event sequentially in practice.)
+ * email — it logs and returns 200. The check is also enforced atomically
+ * by a unique index on licenses.stripe_subscription_id (#146), so two
+ * concurrent duplicate deliveries cannot both issue a key.
  */
 import Stripe from 'stripe';
 import { loadEmailConfig, sendPurchaseEmail, type EmailConfig, type PurchaseEmailInput } from './email.ts';
@@ -416,6 +416,7 @@ function isActiveSubscriptionStatus(status: string | null): boolean {
 
 type LicenseDelivery =
   | { kind: 'issued'; email: 'sent' | 'missing' }
+  | { kind: 'duplicate' }
   | { kind: 'email_failed'; detail: string };
 
 async function issueLicenseAndDeliver(
@@ -427,11 +428,19 @@ async function issueLicenseAndDeliver(
   if (opts.periodEnd === null) {
     console.warn(`[catalog] stripe webhook: subscription ${subscriptionId} has no billing period on its items; issuing with the default 1-year expiry.`);
   }
-  const { key, record } = store.issue({
+  // Atomic claim (#146): the unique index on stripe_subscription_id lets only
+  // one concurrent delivery insert; the loser behaves like the duplicate
+  // fast-path (no key, no email).
+  const issued = store.issueForSubscription({
     ...(opts.customerId ? { stripeCustomerId: opts.customerId } : {}),
     stripeSubscriptionId: subscriptionId,
     ...(opts.periodEnd !== null ? { expiresAt: new Date(opts.periodEnd * 1000).toISOString() } : {}),
   });
+  if (!issued) {
+    console.log(`[catalog] stripe webhook: license already exists for subscription ${subscriptionId}; not issuing a second key or re-sending the email.`);
+    return { kind: 'duplicate' };
+  }
+  const { key, record } = issued;
   if (!opts.email) {
     console.error(`[catalog] stripe webhook: no buyer email for subscription ${subscriptionId}; license issued but the key could not be delivered.`);
     return { kind: 'issued', email: 'missing' };
@@ -499,6 +508,9 @@ async function handleCheckoutCompleted(
     store,
     deps,
   );
+  if (delivery.kind === 'duplicate') {
+    return { status: 200, body: { received: true, duplicate: true } };
+  }
   if (delivery.kind === 'email_failed') {
     return { status: 500, body: { error: 'purchase_email_failed', detail: delivery.detail } };
   }
@@ -571,6 +583,9 @@ async function handleSubscriptionUpdated(
       store,
       deps,
     );
+    if (delivery.kind === 'duplicate') {
+      return { status: 200, body: { received: true, duplicate: true } };
+    }
     if (delivery.kind === 'email_failed') {
       return { status: 500, body: { error: 'purchase_email_failed', detail: delivery.detail } };
     }
