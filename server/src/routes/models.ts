@@ -31,6 +31,7 @@ import { contentToString } from '../lib/content.js';
 import { sanitizeNullableLabel } from '../lib/label.js';
 import { providerTimeoutMs } from '../lib/provider-timeout.js';
 import { markKeyHealthyFromRequest } from '../services/health.js';
+import { forgetLearnedOutputCap } from '../lib/output-cap.js';
 
 export const modelsRouter = Router();
 
@@ -283,10 +284,11 @@ modelsRouter.delete('/custom/:id', (req: Request, res: Response) => {
     return;
   }
 
+  const scope = endpointScopeOfKey(db, row.key_id);
   const remove = db.transaction(() => {
     // #926: keep this deletion across the scheduled custom-model sync, or the
     // next daily pass re-registers a model the operator removed on purpose.
-    recordCustomModelTombstone(db, endpointScopeOfKey(db, row.key_id), row.model_id);
+    recordCustomModelTombstone(db, scope, row.model_id);
     db.prepare('DELETE FROM fallback_config WHERE model_db_id = ?').run(id);
     db.prepare('DELETE FROM profile_models WHERE model_db_id = ?').run(id);
     db.prepare("DELETE FROM models WHERE id = ? AND platform = 'custom'").run(id);
@@ -295,6 +297,7 @@ modelsRouter.delete('/custom/:id', (req: Request, res: Response) => {
   });
   remove();
   forgetModelTestCooldown(id);
+  forgetLearnedOutputCap('custom', row.model_id, scope);
   res.json({ success: true });
 });
 
@@ -426,6 +429,7 @@ modelsRouter.delete('/:id', (req: Request, res: Response) => {
     return;
   }
 
+  const scope = (db.prepare('SELECT endpoint_scope FROM models WHERE id = ?').get(id) as { endpoint_scope: string } | undefined)?.endpoint_scope ?? '';
   const remove = db.transaction(() => {
     if (isCatalogManagedModel(row)) {
       recordCatalogModelTombstone(db, 'chat', row.platform, row.model_id);
@@ -442,6 +446,7 @@ modelsRouter.delete('/:id', (req: Request, res: Response) => {
   });
   remove();
   forgetModelTestCooldown(id);
+  forgetLearnedOutputCap(row.platform, row.model_id, scope);
 
   res.json({ success: true, tombstoned: isCatalogManagedModel(row) });
 });
