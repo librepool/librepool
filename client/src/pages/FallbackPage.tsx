@@ -120,7 +120,14 @@ export default function FallbackPage() {
   // re-rendered the previous chain's rows from cache, and a save then wrote
   // them into the newly activated one. Held back until the active chain is
   // known so the first paint is already the right chain's.
-  const { data: active, isPending: activePending } = useQuery<{ activeProfileId: number | null }>({
+  const {
+    data: active,
+    isPending: activePending,
+    isError: activeError,
+    error: activeErrorDetail,
+    refetch: refetchActive,
+    isFetching: activeFetching,
+  } = useQuery<{ activeProfileId: number | null }>({
     queryKey: ['profiles', 'active'],
     queryFn: () => apiFetch('/api/profiles/active'),
   })
@@ -140,7 +147,9 @@ export default function FallbackPage() {
     // into the OLD chain's cache entry, and switching A→B→A then rendered (and
     // could save) B's rows under A's name until a hard refresh.
     queryFn: () => apiFetch(activeProfileId != null ? `/api/fallback?profile=${activeProfileId}` : '/api/fallback'),
-    enabled: !activePending,
+    // A failed active-profile read is unknown, not "no profiles": never fetch
+    // (or cache) the unpinned chain until the active id is known (#377).
+    enabled: active !== undefined && !activeError,
   })
   const isLoading = activePending || entriesLoading
 
@@ -292,6 +301,7 @@ export default function FallbackPage() {
   )
 
   function handleSave() {
+    if (activeError) return
     saveMutation.mutate({
       profileId: staged?.profileId ?? activeProfileId,
       items: allEntries.map(e => ({ modelDbId: e.modelDbId, priority: e.priority, enabled: e.enabled })),
@@ -360,6 +370,7 @@ export default function FallbackPage() {
   }
 
   function handleGroupToggle(memberIds: number[], enabled: boolean) {
+    if (activeError) return
     const ids = new Set(memberIds)
     const flip = (list: FallbackEntry[]) => list.map(e => (ids.has(e.modelDbId) ? { ...e, enabled } : e))
     const queryKey = ['fallback', 'chain', activeProfileId]
@@ -638,7 +649,9 @@ export default function FallbackPage() {
         <PenaltyInspector />
 
         {/* Unified routing / fallback table */}
-        {isLoading ? (
+        {activeError ? (
+          <QueryError error={activeErrorDetail} onRetry={() => refetchActive()} retrying={activeFetching} />
+        ) : isLoading ? (
           <TableSkeleton rows={8} />
         ) : entriesError ? (
           <QueryError error={entriesErrorDetail} onRetry={() => refetchEntries()} retrying={entriesFetching} />
