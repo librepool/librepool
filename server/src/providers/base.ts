@@ -14,6 +14,7 @@ import { providerTimeoutMs, streamStallTimeoutMs } from '../lib/provider-timeout
 import { currentUpstreamWatch } from '../lib/upstream-watch.js';
 import { extractThinkTagsFromStream } from '../lib/think-tags.js';
 import { isAbortLikeError } from '../lib/error-classify.js';
+import { MAX_UPSTREAM_ERROR_BODY_BYTES, readCappedText } from '../lib/capped-body.js';
 
 /** A provider HTTP error carrying the upstream status and, when the provider
  *  stated one, the parsed back-off so the router can bench the key for at least
@@ -33,6 +34,13 @@ export interface ProviderHttpError extends Error {
  *  than any real free-tier reset window, so clamping cannot mask a genuine hint. */
 const MAX_RETRY_AFTER_MS = 24 * 60 * 60 * 1000;
 const MAX_SSE_EVENT_CHARS = 2_000_000;
+/** Pending-line cap for OpenAI-style SSE (#123). One SSE frame is one JSON
+ *  chunk, and the dashboard's cached sequence is already capped at 2 MB.
+ *  A newline-less upstream stream must not grow the heap without bound. */
+const MAX_SSE_LINE_BYTES = 1024 * 1024;
+/** Upper bound on a non-streaming chat success body (#123). Matches the
+ *  stream byte ceiling and the other chat adapters' capped reads. */
+export const MAX_CHAT_RESPONSE_BODY_BYTES = 32 * 1024 * 1024;
 
 /** Parse an HTTP `Retry-After` header (delta-seconds or an HTTP-date) into a
  *  millisecond delay, clamped to MAX_RETRY_AFTER_MS. Returns undefined when
@@ -170,6 +178,42 @@ export function providerRequestError(message: string, kind: 'request' | 'model')
   return Object.assign(new Error(message), { status: 400, providerRejection: kind });
 }
 
+function nonJsonSuccessError(providerName: string): ProviderHttpError {
+  return Object.assign(new Error(`${providerName} returned 200 with a non-JSON body`), {
+    status: 502,
+    providerRejection: 'upstream' as const,
+  });
+}
+
+function oversizedSseLineError(providerName: string): ProviderHttpError {
+  return Object.assign(new Error(
+    `${providerName} returned an oversized SSE line (exceeded ${MAX_SSE_LINE_BYTES} bytes)`,
+  ), {
+    status: 502,
+    providerRejection: 'upstream' as const,
+  });
+}
+
+/** Read a response body as JSON under a byte cap (#123). Real responses stream
+ *  through `res.body.getReader()` and the reader is cancelled the moment the
+ *  cap is crossed. Test doubles that only implement `json()` keep their old
+ *  path. Parse errors and abort errors propagate untouched for the caller's
+ *  existing classification. */
+async function readJsonResponseCapped<T>(
+  res: Response,
+  maxBytes: number,
+  tooLarge: () => Error,
+): Promise<T> {
+  // A real Response exposes text(); test doubles often implement only json()
+  // (sometimes alongside an SSE body), so keep their old json() path.
+  const hasText = typeof (res as { text?: unknown }).text === 'function';
+  if (!hasText && typeof (res as { json?: unknown }).json === 'function') {
+    return await (res as Response).json() as T;
+  }
+  const text = await readCappedText(res, maxBytes, tooLarge);
+  return JSON.parse(text) as T;
+}
+
 /** Read a successful upstream body as JSON. A non-JSON or truncated 200 body
  *  becomes a retryable 502 naming the provider, instead of leaking the parser's
  *  status-less SyntaxError (which defeats failover). Abort errors from the
@@ -180,13 +224,10 @@ export async function readSuccessJson<T>(source: Response | string, providerName
   try {
     return typeof source === 'string'
       ? JSON.parse(source) as T
-      : await source.json() as T;
+      : await readJsonResponseCapped<T>(source, MAX_CHAT_RESPONSE_BODY_BYTES, () => nonJsonSuccessError(providerName));
   } catch (err) {
     if (isAbortLikeError(err)) throw err;
-    throw Object.assign(new Error(`${providerName} returned 200 with a non-JSON body`), {
-      status: 502,
-      providerRejection: 'upstream' as const,
-    });
+    throw nonJsonSuccessError(providerName);
   }
 }
 
@@ -389,6 +430,17 @@ export abstract class BaseProvider {
    * but preserving the upstream message here lets the health service persist
    * and display the reason instead of reducing every failure to "invalid".
    */
+  /** Read a successful upstream body as JSON under the shared chat byte cap
+   *  (#123), cancelling the body stream on overflow. `tooLarge` lets adapters
+   *  keep their own malformed/endpoint classification. */
+  protected async readJsonCapped<T = unknown>(
+    res: Response,
+    maxBytes = MAX_CHAT_RESPONSE_BODY_BYTES,
+    tooLarge?: () => Error,
+  ): Promise<T> {
+    return readJsonResponseCapped<T>(res, maxBytes, tooLarge ?? (() => nonJsonSuccessError(this.name)));
+  }
+
   protected async validationResult(res: Response): Promise<KeyValidationResult> {
     if (res.status !== 401 && res.status !== 403) return true;
     // A Cloudflare bot challenge ("Just a moment...") is a 403 about the
@@ -400,7 +452,7 @@ export abstract class BaseProvider {
 
     let body: any = null;
     try {
-      if (typeof (res as any).json === 'function') body = await res.json();
+      body = await this.readJsonCapped(res, MAX_UPSTREAM_ERROR_BODY_BYTES);
     } catch {
       // A status and provider name are still more useful than no reason.
     }
@@ -698,7 +750,9 @@ export abstract class BaseProvider {
         buffer += decoder.decode(value, { stream: true });
         const lines = buffer.split(/\r\n|\r|\n/);
         buffer = lines.pop() ?? '';
+        if (Buffer.byteLength(buffer, 'utf8') > MAX_SSE_LINE_BYTES) throw oversizedSseLineError(this.name);
         for (const line of lines) {
+          if (Buffer.byteLength(line, 'utf8') > MAX_SSE_LINE_BYTES) throw oversizedSseLineError(this.name);
           for (const parsed of consumeLine(line)) {
             if (parsed === 'done') return;
             yield parsed;

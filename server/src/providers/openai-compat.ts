@@ -6,7 +6,7 @@ import type {
   ChatToolCall,
   Platform,
 } from '@librepool/shared/types.js';
-import { BaseProvider, providerHttpError, type CompletionOptions, type KeyValidationResult } from './base.js';
+import { BaseProvider, MAX_CHAT_RESPONSE_BODY_BYTES, providerHttpError, type CompletionOptions, type KeyValidationResult } from './base.js';
 import { truncateUnits } from '../lib/truncate.js';
 import { extendedBodyParams, resolveMaxTokens } from '../lib/sampling-params.js';
 import { rescueInlineToolCalls } from '../lib/tool-call-rescue.js';
@@ -18,7 +18,7 @@ import { recordQuotaObservation, recordQuotaObservationsFromResponse, type Quota
 import type { QuotaMetric } from '@librepool/shared/types.js';
 import { providerTimeoutMs } from '../lib/provider-timeout.js';
 import { isAbortLikeError } from '../lib/error-classify.js';
-import { readCappedJsonOrNull, readCappedText } from '../lib/capped-body.js';
+import { readCappedErrorJson, readCappedJsonOrNull, readCappedText } from '../lib/capped-body.js';
 import { contentToString } from '../lib/content.js';
 import { bearerAuthHeader, isAnonymousCredential } from '../lib/credential.js';
 import { normalizeHostname } from '../lib/url-guard.js';
@@ -647,7 +647,7 @@ export class OpenAICompatProvider extends BaseProvider {
     });
 
     if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
+      const err = await readCappedErrorJson(res);
       const rescued = this.rescueFailedGeneration(err, options);
       if (rescued) {
         console.log(`[${this.name}] Rescued ${rescued.length} inline tool call(s) from a ${res.status} tool_use_failed (#264)`);
@@ -680,12 +680,18 @@ export class OpenAICompatProvider extends BaseProvider {
     let data: ChatCompletionResponse;
     let parseErr: unknown;
     try {
-      data = await res.json() as ChatCompletionResponse;
+      data = await this.readJsonCapped<ChatCompletionResponse>(res, MAX_CHAT_RESPONSE_BODY_BYTES, () =>
+        Object.assign(new Error(
+          `${this.name} returned 200 with a non-JSON body — the endpoint is not OpenAI-compatible. ` +
+          `The response body exceeded ${Math.round(MAX_CHAT_RESPONSE_BODY_BYTES / (1024 * 1024))} MB.`,
+        ), { status: 502, providerRejection: 'upstream' as const }));
     } catch (err) {
       // An aborted body read (per-attempt deadline, client disconnect) is not
       // a malformed body — rethrow so it keeps its abort classification
       // instead of reading as a "non-OpenAI-compatible endpoint" below.
       if (isAbortLikeError(err)) throw err;
+      // Overflow is already classified as a retryable upstream 502.
+      if ((err as { status?: unknown })?.status === 502) throw err;
       parseErr = err;
       data = undefined as unknown as ChatCompletionResponse;
     }
@@ -846,7 +852,7 @@ export class OpenAICompatProvider extends BaseProvider {
     });
 
     if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
+      const err = await readCappedErrorJson(res);
       const rescued = this.rescueFailedGeneration(err, options);
       if (rescued) {
         console.log(`[${this.name}] Rescued ${rescued.length} inline tool call(s) from a ${res.status} tool_use_failed (stream, #264)`);

@@ -8,6 +8,7 @@ import type {
   TokenUsage,
 } from '@librepool/shared/types.js';
 import { BaseProvider, providerHttpError, readSuccessJson, type CompletionOptions, type KeyValidationResult } from './base.js';
+import { readCappedErrorJson } from '../lib/capped-body.js';
 import { contentToString } from '../lib/content.js';
 import { truncateUnits } from '../lib/truncate.js';
 import { proxyFetch } from '../lib/proxy.js';
@@ -708,7 +709,7 @@ export class GoogleProvider extends BaseProvider {
     });
 
     if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
+      const err = await readCappedErrorJson(res);
       throw googleHttpError(res, err);
     }
 
@@ -790,7 +791,7 @@ export class GoogleProvider extends BaseProvider {
     });
 
     if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
+      const err = await readCappedErrorJson(res);
       throw googleHttpError(res, err);
     }
 
@@ -1072,7 +1073,7 @@ export class GoogleProvider extends BaseProvider {
     // so health.ts records status='error' WITHOUT disabling a usable key.
     type GoogleErrorBody = { error?: { message?: unknown; status?: unknown; details?: unknown } };
     let body: GoogleErrorBody | null = null;
-    try { body = (await res.json()) as GoogleErrorBody; } catch { /* non-JSON error body */ }
+    try { body = await readCappedErrorJson<GoogleErrorBody>(res); } catch { /* non-JSON error body */ }
     const err = body?.error;
     const details = Array.isArray(err?.details) ? err!.details as Array<{ reason?: unknown }> : [];
     const reason = details.find(d => typeof d?.reason === 'string')?.reason as string | undefined;
