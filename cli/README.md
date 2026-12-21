@@ -135,7 +135,8 @@ them into the child process environment for that run only.
 
 ## Requirements
 
-Node.js >= 20.18. `start` needs Node.js 22 or newer, on 64-bit (x64 or arm64)
+Node.js >= 20.18 and < 25 for `setup-*`, `launch`, `launch-codex`, `list`,
+`doctor` and `keys`. `start` needs Node.js 22 to 24, on 64-bit (x64 or arm64)
 macOS, Windows or Linux. The other commands talk to a running LibrePool
 gateway: `start`, or one from the
 [install guide](https://github.com/librepool/librepool/blob/main/docs/en/install/01-install.md).

@@ -29,8 +29,9 @@ export function startEnvironment(env: NodeJS.ProcessEnv, webDir: string, version
 }
 
 export async function startServer(nodeVersion = process.versions.node): Promise<number> {
-  if (Number(nodeVersion.split('.')[0]) < 22) {
-    throw new Error(`librepool start needs Node.js 22 or newer (found ${nodeVersion}). The other commands still work.`);
+  const major = Number(nodeVersion.split('.')[0]);
+  if (major < 22 || major >= 25) {
+    throw new Error(`librepool start needs Node.js 22 to 24 (found ${nodeVersion}). The other commands still work.`);
   }
   const server = new URL('./app/server.mjs', import.meta.url);
   if (!fs.existsSync(server)) {
