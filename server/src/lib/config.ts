@@ -1,5 +1,26 @@
 const DEFAULT_RPM = 120;
 
+/**
+ * Effective Node environment label (#114). Unset or blank NODE_ENV — the
+ * packaged desktop app and `librepool start` — means production, matching the
+ * Docker image, rather than silently falling back to development.
+ */
+export function resolveNodeEnv(env: NodeJS.ProcessEnv = process.env): string {
+  const raw = env.NODE_ENV?.trim().toLowerCase();
+  return raw || 'production';
+}
+
+/**
+ * Whether internal error details must be hidden from API clients and callers.
+ * Only an explicit development or test environment exposes raw messages;
+ * production, unset and blank all sanitise. This keeps Docker, desktop and
+ * `librepool start` consistent (#114).
+ */
+export function isProductionEnv(env: NodeJS.ProcessEnv = process.env): boolean {
+  const mode = resolveNodeEnv(env);
+  return mode !== 'development' && mode !== 'test';
+}
+
 // JSON body ceiling for the LLM wire surfaces (/v1, /v1beta, /mcp, Ollama
 // /api/*). Vision requests inline base64 images (~33% inflation over the raw
 // bytes; google.ts alone forwards images up to 8MB, ~10.7MB in base64), so a
@@ -106,7 +127,7 @@ export function loadConfig(): Config {
     clientDist: process.env.CLIENT_DIST ?? null,
     proxyRateLimitRpm: parseRateLimitRpm(),
     requestBodyLimitBytes: parseRequestBodyLimitBytes(),
-    nodeEnv: process.env.NODE_ENV ?? 'development',
+    nodeEnv: resolveNodeEnv(),
     serveStaticAssets: true,
     trustProxy: parseTrustProxy(),
     // CSP_UPGRADE_INSECURE_REQUESTS: true|false forces the directive on/off;

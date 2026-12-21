@@ -23,6 +23,7 @@ import { invalidToolArgumentsError, invalidToolCallReasons, isToolArgumentValida
 import { stringifyJsonSafe as safeJsonStringify } from '../lib/deep-json.js';
 import { InlineToolCallStream, rescueInlineToolCalls } from '../lib/tool-call-rescue.js';
 import { ToolCallAccumulator, type ToolCallAcc } from '../lib/tool-call-accumulator.js';
+import { isProductionEnv } from '../lib/config.js';
 import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
 import { observeServedModel } from '../lib/served-model.js';
 import { convertDocumentBlock, documentRejectionMessage } from '../lib/anthropic-documents.js';
@@ -1221,7 +1222,7 @@ export async function handleMessages(req: Request, res: Response): Promise<void>
   } catch (err: any) {
     if (stream && (sseHeadersFlushed || res.headersSent) && !res.writableEnded && !clientGone) {
       console.error('[Anthropic] Unexpected error after SSE headers flushed:', err);
-      const message = (process.env.NODE_ENV ?? 'development') === 'production'
+      const message = isProductionEnv()
         ? 'Internal server error'
         : sanitizeProviderErrorMessage(err?.message ?? 'Internal server error');
       try { writeSse(res, 'error', { type: 'error', error: { type: 'api_error', message } }); } catch { /* socket gone */ }

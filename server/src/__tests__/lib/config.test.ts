@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from 'vitest';
-import { loadConfig } from '../../lib/config.js';
+import { loadConfig, isProductionEnv, resolveNodeEnv } from '../../lib/config.js';
 
 const ENV_KEYS = ['PORT', 'HOST', 'LIBREPOOL_DB_PATH', 'DASHBOARD_ORIGINS', 'CLIENT_DIST', 'PROXY_RATE_LIMIT_RPM', 'NODE_ENV', 'TRUST_PROXY'];
 
@@ -64,6 +64,28 @@ describe('loadConfig', () => {
   it('reads NODE_ENV from env', () => {
     process.env.NODE_ENV = 'production';
     expect(loadConfig().nodeEnv).toBe('production');
+  });
+
+  it('treats unset or blank NODE_ENV as production (#114)', () => {
+    expect(resolveNodeEnv()).toBe('production');
+    process.env.NODE_ENV = '';
+    expect(resolveNodeEnv()).toBe('production');
+    expect(loadConfig().nodeEnv).toBe('production');
+    process.env.NODE_ENV = '  ';
+    expect(resolveNodeEnv()).toBe('production');
+  });
+
+  it('only exposes raw errors in explicit development or test mode (#114)', () => {
+    process.env.NODE_ENV = 'production';
+    expect(isProductionEnv()).toBe(true);
+    delete process.env.NODE_ENV;
+    expect(isProductionEnv()).toBe(true);
+    process.env.NODE_ENV = '';
+    expect(isProductionEnv()).toBe(true);
+    process.env.NODE_ENV = 'development';
+    expect(isProductionEnv()).toBe(false);
+    process.env.NODE_ENV = 'test';
+    expect(isProductionEnv()).toBe(false);
   });
 
   it('defaults TRUST_PROXY to false (do not trust forwarded headers)', () => {

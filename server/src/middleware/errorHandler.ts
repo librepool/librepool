@@ -1,4 +1,5 @@
 import type { Request, Response, NextFunction } from 'express';
+import { isProductionEnv } from '../lib/config.js';
 import { logRequest } from '../lib/request-log.js';
 
 // The inference wire surfaces whose over-limit bodies deserve an analytics
@@ -7,7 +8,7 @@ import { logRequest } from '../lib/request-log.js';
 const INFERENCE_PATH_PREFIXES = ['/v1', '/v1beta', '/mcp'];
 
 export function errorHandler(err: Error, req: Request, res: Response, next: NextFunction) {
-  const isProduction = (process.env.NODE_ENV ?? 'development') === 'production';
+  const isProduction = isProductionEnv();
   console.error('[Error]', isProduction ? err : err.message);
 
   if (res.headersSent) return next(err);

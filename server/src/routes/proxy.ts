@@ -34,6 +34,7 @@ import { ToolCallAccumulator } from '../lib/tool-call-accumulator.js';
 import { getContextHandoffMode, recordIncomingMessages, maybeInjectContextHandoff, recordSuccessfulModel, hasPriorModel, HANDOFF_MAX_TOKENS } from '../services/context-handoff.js';
 import { isFusionModel, runFusion, fusionConfigSchema, FusionError, FUSION_MODEL_ID, resolveEffectiveConfig } from '../services/fusion.js';
 import { isRetryableError, isPaymentRequiredError, isModelNotFoundError, isModelAccessForbiddenError, isClientAbortError, newClientAbortError, newHedgeAbortError, isUpstreamClassificationOutput } from '../lib/error-classify.js';
+import { isProductionEnv } from '../lib/config.js';
 import { logRequest } from '../lib/request-log.js';
 import { logger } from '../lib/logger.js';
 import { formatLogArgs } from '../lib/server-logs.js';
@@ -2029,7 +2030,7 @@ proxyRouter.post('/completions', async (req: Request, res: Response) => {
   } catch (err: any) {
     if (stream && (sseHeadersFlushed || res.headersSent) && !res.writableEnded && !clientGone) {
       logger.error(`[Proxy] Unexpected error after SSE headers flushed: ${formatLogArgs([err])}`);
-      const message = (process.env.NODE_ENV ?? 'development') === 'production'
+      const message = isProductionEnv()
         ? 'Internal server error'
         : sanitizeProviderErrorMessage(err?.message ?? 'Internal server error');
       writeOpenAiSseError(res, { error: { message, type: 'server_error' }, execution_id: requestGroupId });
@@ -3708,7 +3709,7 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
   } catch (err: any) {
     if (stream && (sseHeadersFlushed || res.headersSent) && !res.writableEnded && !clientGone) {
       logger.error(`[Proxy] Unexpected error after SSE headers flushed: ${formatLogArgs([err])}`);
-      const message = (process.env.NODE_ENV ?? 'development') === 'production'
+      const message = isProductionEnv()
         ? 'Internal server error'
         : sanitizeProviderErrorMessage(err?.message ?? 'Internal server error');
       writeOpenAiSseError(res, { error: { message, type: 'server_error' }, execution_id: requestGroupId });

@@ -23,6 +23,8 @@ export function startEnvironment(env: NodeJS.ProcessEnv, webDir: string, version
   env.LIBREPOOL_UPDATE_CHECK ||= 'off';
   // Empty rather than unset, so neither the shell nor a .env file decides it:
   // "development" never creates the database, "production" demands ENCRYPTION_KEY.
+  // The server treats blank as production for error disclosure, matching Docker
+  // and the desktop app (#114).
   env.NODE_ENV = '';
   // Otherwise the server opens by announcing a .env file inside node_modules.
   env.DOTENV_CONFIG_QUIET ||= 'true';
