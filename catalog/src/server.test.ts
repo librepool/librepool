@@ -198,6 +198,12 @@ test('POST /v1/stripe/webhook without Stripe configured returns not_configured',
 class FakeLicenseStore {
   private byKey = new Map<string, LicenseRecord>();
   private bySub = new Map<string, LicenseRecord>();
+  private pendingBySub = new Map<string, {
+    status?: LicenseStatusValue;
+    cancelAtPeriodEnd?: boolean;
+    expiresAt?: string;
+    eventCreated?: number;
+  }>();
 
   issue(opts: { stripeCustomerId?: string; stripeSubscriptionId?: string; expiresAt?: string } = {}): { key: string; record: LicenseRecord } {
     const key = `lp_${crypto.randomBytes(32).toString('base64url')}`;
@@ -211,6 +217,14 @@ class FakeLicenseStore {
       ...(opts.stripeCustomerId ? { stripeCustomerId: opts.stripeCustomerId } : {}),
       ...(opts.stripeSubscriptionId ? { stripeSubscriptionId: opts.stripeSubscriptionId } : {}),
     };
+    const pending = opts.stripeSubscriptionId ? this.pendingBySub.get(opts.stripeSubscriptionId) : undefined;
+    if (pending) {
+      if (pending.status !== undefined) record.status = pending.status;
+      if (pending.cancelAtPeriodEnd !== undefined) record.cancelAtPeriodEnd = pending.cancelAtPeriodEnd;
+      if (pending.expiresAt !== undefined) record.expiresAt = pending.expiresAt;
+      if (pending.eventCreated !== undefined) record.lastStripeEventCreated = pending.eventCreated;
+      this.pendingBySub.delete(opts.stripeSubscriptionId!);
+    }
     this.byKey.set(key, record);
     if (record.stripeSubscriptionId) this.bySub.set(record.stripeSubscriptionId, record);
     return { key, record };
@@ -231,13 +245,41 @@ class FakeLicenseStore {
 
   updateBySubscription(
     subscriptionId: string,
-    patch: { status?: LicenseStatusValue; cancelAtPeriodEnd?: boolean; expiresAt?: string },
+    patch: { status?: LicenseStatusValue; cancelAtPeriodEnd?: boolean; expiresAt?: string; eventCreated?: number },
   ): boolean {
     const rec = this.bySub.get(subscriptionId);
-    if (!rec) return false;
+    if (!rec) {
+      const existing = this.pendingBySub.get(subscriptionId);
+      if (existing) {
+        if (
+          patch.eventCreated !== undefined
+          && existing.eventCreated !== undefined
+          && patch.eventCreated <= existing.eventCreated
+        ) return false;
+        const terminal = existing.status === 'canceled' || existing.status === 'refunded' || existing.status === 'expired';
+        if (terminal && patch.status === 'active') return false;
+        this.pendingBySub.set(subscriptionId, {
+          status: patch.status ?? existing.status,
+          cancelAtPeriodEnd: patch.cancelAtPeriodEnd ?? existing.cancelAtPeriodEnd,
+          expiresAt: patch.expiresAt ?? existing.expiresAt,
+          eventCreated: patch.eventCreated ?? existing.eventCreated,
+        });
+      } else {
+        this.pendingBySub.set(subscriptionId, { ...patch });
+      }
+      return false;
+    }
+    const terminal = rec.status === 'canceled' || rec.status === 'refunded' || rec.status === 'expired';
+    if (terminal && patch.status === 'active') return true;
+    if (
+      patch.eventCreated !== undefined
+      && rec.lastStripeEventCreated !== undefined
+      && patch.eventCreated <= rec.lastStripeEventCreated
+    ) return true;
     if (patch.status !== undefined) rec.status = patch.status;
     if (patch.cancelAtPeriodEnd !== undefined) rec.cancelAtPeriodEnd = patch.cancelAtPeriodEnd;
     if (patch.expiresAt !== undefined) rec.expiresAt = patch.expiresAt;
+    if (patch.eventCreated !== undefined) rec.lastStripeEventCreated = patch.eventCreated;
     return true;
   }
 

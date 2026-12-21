@@ -13,6 +13,7 @@ import {
   type StripeClient,
   type StripeConfig,
   type StripeEventLike,
+  type StripeSubscriptionLike,
 } from './stripe.ts';
 import type { LicenseRecord, LicenseStore } from './license-store.ts';
 import type { PurchaseEmailInput } from './email.ts';
@@ -49,6 +50,12 @@ const UNCONFIGURED: StripeConfig = {
 class FakeStore {
   records: LicenseRecord[] = [];
   private byKey = new Map<string, LicenseRecord>();
+  private pendingBySub = new Map<string, {
+    status?: LicenseRecord['status'];
+    cancelAtPeriodEnd?: boolean;
+    expiresAt?: string;
+    eventCreated?: number;
+  }>();
   issued = 0;
 
   issue(opts: { stripeCustomerId?: string; stripeSubscriptionId?: string; expiresAt?: string } = {}): { key: string; record: LicenseRecord } {
@@ -63,6 +70,14 @@ class FakeStore {
       ...(opts.stripeCustomerId ? { stripeCustomerId: opts.stripeCustomerId } : {}),
       ...(opts.stripeSubscriptionId ? { stripeSubscriptionId: opts.stripeSubscriptionId } : {}),
     };
+    const pending = opts.stripeSubscriptionId ? this.pendingBySub.get(opts.stripeSubscriptionId) : undefined;
+    if (pending) {
+      if (pending.status !== undefined) record.status = pending.status;
+      if (pending.cancelAtPeriodEnd !== undefined) record.cancelAtPeriodEnd = pending.cancelAtPeriodEnd;
+      if (pending.expiresAt !== undefined) record.expiresAt = pending.expiresAt;
+      if (pending.eventCreated !== undefined) record.lastStripeEventCreated = pending.eventCreated;
+      this.pendingBySub.delete(opts.stripeSubscriptionId!);
+    }
     this.records.push(record);
     this.byKey.set(key, record);
     return { key, record };
@@ -93,7 +108,27 @@ class FakeStore {
     patch: { status?: LicenseRecord['status']; cancelAtPeriodEnd?: boolean; expiresAt?: string; eventCreated?: number },
   ): boolean {
     const rec = this.findByStripeSubscriptionId(subscriptionId);
-    if (!rec) return false;
+    if (!rec) {
+      const existing = this.pendingBySub.get(subscriptionId);
+      if (existing) {
+        if (
+          patch.eventCreated !== undefined
+          && existing.eventCreated !== undefined
+          && patch.eventCreated <= existing.eventCreated
+        ) return false;
+        const terminal = existing.status === 'canceled' || existing.status === 'refunded' || existing.status === 'expired';
+        if (terminal && patch.status === 'active') return false;
+        this.pendingBySub.set(subscriptionId, {
+          status: patch.status ?? existing.status,
+          cancelAtPeriodEnd: patch.cancelAtPeriodEnd ?? existing.cancelAtPeriodEnd,
+          expiresAt: patch.expiresAt ?? existing.expiresAt,
+          eventCreated: patch.eventCreated ?? existing.eventCreated,
+        });
+      } else {
+        this.pendingBySub.set(subscriptionId, { ...patch });
+      }
+      return false;
+    }
     const terminal = rec.status === 'canceled' || rec.status === 'refunded' || rec.status === 'expired';
     if (terminal && patch.status === 'active') return true;
     if (
@@ -549,6 +584,105 @@ test('handleStripeWebhook with the REAL LicenseStore: deleted then stale updated
     await handleStripeWebhook(Buffer.from('{}'), 'sig_valid', store, testConfig(), { client: fake.client });
     assert.equal(store.findByStripeSubscriptionId('sub_test_1')?.status, 'canceled');
     assert.equal(store.activate(key).valid, false);
+  } finally {
+    store.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('handleStripeWebhook checkout.session.completed: subscription.deleted delivered while retrieve is pending leaves the issued license canceled (#371)', async () => {
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const { LicenseStore } = await import('./license-store.ts');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'librepool-stripe-race-del-'));
+  const store = new LicenseStore(path.join(dir, 'licenses.db'));
+  try {
+    const fake = makeFakeStripe({
+      event: checkoutCompletedEvent({ subscription: 'sub_race_del', customer: 'cus_race_del', email: 'race@example.com' }),
+    });
+    let releaseRetrieve!: (sub: StripeSubscriptionLike) => void;
+    const pendingRetrieve = new Promise<StripeSubscriptionLike>((resolve) => { releaseRetrieve = resolve; });
+    let started!: () => void;
+    const retrieveStarted = new Promise<void>((resolve) => { started = resolve; });
+    fake.client.subscriptions.retrieve = () => {
+      started();
+      return pendingRetrieve;
+    };
+    const sent: PurchaseEmailInput[] = [];
+    const checkout = handleStripeWebhook(Buffer.from('{}'), 'sig_valid', store, testConfig(), {
+      client: fake.client,
+      sendEmail: async (input) => { sent.push(input); },
+    });
+    await retrieveStarted;
+
+    fake.event = subscriptionEvent('customer.subscription.deleted', {
+      id: 'sub_race_del', customer: 'cus_race_del', status: 'canceled',
+      cancel_at_period_end: false, items: { data: [{ current_period_end: 1893456000 }] },
+    }, 500);
+    const deleted = await handleStripeWebhook(Buffer.from('{}'), 'sig_valid', store, testConfig(), { client: fake.client });
+    assert.equal(deleted.status, 200);
+
+    releaseRetrieve({
+      id: 'sub_race_del', customer: 'cus_race_del', status: 'active',
+      cancel_at_period_end: false, items: { data: [{ current_period_end: 1893456000 }] },
+    });
+    const issued = await checkout;
+    assert.equal(issued.status, 200);
+    const record = store.findByStripeSubscriptionId('sub_race_del');
+    assert.ok(record);
+    assert.equal(record.status, 'canceled');
+    assert.equal(record.lastStripeEventCreated, 500);
+    assert.equal(store.activate(sent[0].key).valid, false);
+  } finally {
+    store.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('handleStripeWebhook checkout.session.completed: subscription.updated→canceled delivered while retrieve is pending leaves the issued license canceled with the newer expiry (#371)', async () => {
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const { LicenseStore } = await import('./license-store.ts');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'librepool-stripe-race-upd-'));
+  const store = new LicenseStore(path.join(dir, 'licenses.db'));
+  try {
+    const fake = makeFakeStripe({
+      event: checkoutCompletedEvent({ subscription: 'sub_race_upd', customer: 'cus_race_upd', email: 'race@example.com' }),
+    });
+    let releaseRetrieve!: (sub: StripeSubscriptionLike) => void;
+    const pendingRetrieve = new Promise<StripeSubscriptionLike>((resolve) => { releaseRetrieve = resolve; });
+    let started!: () => void;
+    const retrieveStarted = new Promise<void>((resolve) => { started = resolve; });
+    fake.client.subscriptions.retrieve = () => {
+      started();
+      return pendingRetrieve;
+    };
+    const checkout = handleStripeWebhook(Buffer.from('{}'), 'sig_valid', store, testConfig(), {
+      client: fake.client,
+      sendEmail: async () => {},
+    });
+    await retrieveStarted;
+
+    fake.event = subscriptionEvent('customer.subscription.updated', {
+      id: 'sub_race_upd', customer: 'cus_race_upd', status: 'canceled',
+      cancel_at_period_end: false, items: { data: [{ current_period_end: 1924992000 }] },
+    }, 600);
+    const updated = await handleStripeWebhook(Buffer.from('{}'), 'sig_valid', store, testConfig(), { client: fake.client });
+    assert.equal(updated.status, 200);
+
+    releaseRetrieve({
+      id: 'sub_race_upd', customer: 'cus_race_upd', status: 'active',
+      cancel_at_period_end: false, items: { data: [{ current_period_end: 1893456000 }] },
+    });
+    const issued = await checkout;
+    assert.equal(issued.status, 200);
+    const record = store.findByStripeSubscriptionId('sub_race_upd');
+    assert.ok(record);
+    assert.equal(record.status, 'canceled');
+    assert.equal(record.expiresAt, '2031-01-01T00:00:00.000Z');
+    assert.equal(record.lastStripeEventCreated, 600);
   } finally {
     store.close();
     fs.rmSync(dir, { recursive: true, force: true });

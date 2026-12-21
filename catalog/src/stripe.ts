@@ -492,7 +492,7 @@ function handleSubscriptionUpdated(
     // tells ops whether this customer is known at all.
     const customerId = idOf(sub.customer);
     const knownCustomer = customerId ? store.findByStripeCustomerId(customerId) : null;
-    console.warn(`[catalog] stripe webhook: customer.subscription.updated for unknown subscription ${subscriptionId} (customer ${customerId ?? 'unknown'}${knownCustomer ? ' has a license' : ' has no license'}); nothing updated.`);
+    console.warn(`[catalog] stripe webhook: customer.subscription.updated for subscription ${subscriptionId} before its license exists (customer ${customerId ?? 'unknown'}${knownCustomer ? ' has a license' : ' has no license'}); saved pending patch for issuance (#371).`);
   }
   return { status: 200, body: { received: true, updated: ok } };
 }
@@ -512,7 +512,7 @@ function handleSubscriptionDeleted(
     ...(typeof event.created === 'number' ? { eventCreated: event.created } : {}),
   });
   if (!ok) {
-    console.warn(`[catalog] stripe webhook: customer.subscription.deleted for unknown subscription ${subscriptionId}; nothing updated.`);
+    console.warn(`[catalog] stripe webhook: customer.subscription.deleted for subscription ${subscriptionId} before its license exists; saved pending cancellation for issuance (#371).`);
   }
   return { status: 200, body: { received: true, updated: ok, status: 'canceled' } };
 }

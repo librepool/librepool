@@ -188,8 +188,11 @@ Checkout flow ($19/yr, annual only, no lifetime SKU):
    Portal: `POST /v1/portal {key}` creates a real portal session.
 6. `customer.subscription.deleted` / `updated` webhooks flip the stored
    license status (canceled / expired); the router's next
-   `POST /v1/license/check` reflects it. `invoice.payment_failed` is
-   logged only — Stripe dunning owns recovery.
+   `POST /v1/license/check` reflects it. If one of these arrives while
+   `checkout.session.completed` is still retrieving the subscription (no
+   license row yet), the store persists the patch and applies it when the
+   license is issued (#371). `invoice.payment_failed` is logged only —
+   Stripe dunning owns recovery.
 
 No live Stripe or Resend calls have been made (no keys, no account): the
 flow is verified against fakes plus the real SDK's local signature
