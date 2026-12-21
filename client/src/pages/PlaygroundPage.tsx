@@ -862,6 +862,7 @@ export default function PlaygroundPage() {
     start: number,
     save: (msgs: ChatMessage[]) => Promise<void>,
     signal: AbortSignal,
+    webSearchMeta?: WebSearchMeta,
   ) => {
     const reader = stream.getReader()
     const dec = new TextDecoder()
@@ -876,7 +877,13 @@ export default function PlaygroundPage() {
     const flush = (streaming: boolean): ChatMessage[] => {
       const next: ChatMessage[] = [...baseMessages, ...fusionReply(
         finalContent,
-        { latency: Date.now() - start, fusionPanel: [...panel], fusionJudge: judge, fusionStreaming: streaming },
+        {
+          latency: Date.now() - start,
+          fusionPanel: [...panel],
+          fusionJudge: judge,
+          fusionStreaming: streaming,
+          ...(webSearchMeta ? { webSearch: webSearchMeta } : {}),
+        },
         failure,
       )]
       setMessages(next)
@@ -1227,7 +1234,7 @@ export default function PlaygroundPage() {
       }
 
       if (isFusion && res.body) {
-        await streamFusion(res.body, newMessages, start, save, controller.signal)
+        await streamFusion(res.body, newMessages, start, save, controller.signal, webSearchMeta)
         return
       }
 
