@@ -53,18 +53,26 @@ describe('desktop config persistence (#255)', () => {
 
   it('writes atomically via a sibling temp file and leaves no temp files behind', () => {
     saveConfig({ port: 4123, theme: 'dark' });
-    const writes: string[] = [];
-    const original = fs.writeFileSync.bind(fs);
-    vi.spyOn(fs, 'writeFileSync').mockImplementation((file, data, options) => {
-      writes.push(String(file));
-      return original(file, data, options);
+    const tempPaths: string[] = [];
+    const fsyncedFds = new Set<number>();
+    const originalOpen = fs.openSync.bind(fs);
+    const originalFsync = fs.fsyncSync.bind(fs);
+    vi.spyOn(fs, 'openSync').mockImplementation((file, flags, mode) => {
+      const fd = originalOpen(file, flags, mode);
+      if (flags === 'wx') tempPaths.push(String(file));
+      return fd;
+    });
+    vi.spyOn(fs, 'fsyncSync').mockImplementation((fd) => {
+      fsyncedFds.add(fd);
+      return originalFsync(fd);
     });
 
     saveConfig({ port: 4124, theme: 'light' });
 
-    expect(writes).toHaveLength(1);
-    expect(writes[0]).not.toBe(configFile());
-    expect(path.dirname(writes[0]!)).toBe(dir);
+    expect(tempPaths).toHaveLength(1);
+    expect(tempPaths[0]).not.toBe(configFile());
+    expect(path.dirname(tempPaths[0]!)).toBe(dir);
+    expect(fsyncedFds.size).toBeGreaterThan(0);
     expect(fs.readdirSync(dir)).toEqual(['config.json']);
     expect(JSON.parse(fs.readFileSync(configFile(), 'utf8'))).toEqual({ port: 4124, theme: 'light' });
     if (process.platform !== 'win32') {

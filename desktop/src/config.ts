@@ -67,9 +67,9 @@ export function saveConfig(cfg: DesktopConfig): void {
     // Write beside the target and rename into place: a crash or full disk
     // mid-write leaves the last good config intact instead of truncated JSON.
     tmp = path.join(dir, `.${path.basename(target)}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`);
-    fs.writeFileSync(tmp, JSON.stringify(cfg, null, 2), { flag: 'wx', mode: 0o600 });
-    const fd = fs.openSync(tmp, 'r+');
+    const fd = fs.openSync(tmp, 'wx', 0o600);
     try {
+      fs.writeFileSync(fd, JSON.stringify(cfg, null, 2));
       fs.fsyncSync(fd);
     } finally {
       fs.closeSync(fd);
