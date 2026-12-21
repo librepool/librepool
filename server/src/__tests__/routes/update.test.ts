@@ -767,6 +767,81 @@ describe('Update API', () => {
     });
   });
 
+  describe('GitHub JSON body ceilings (#204)', () => {
+    // Comfortably above MAX_GITHUB_JSON_LENGTH (a few MB).
+    const OVER_CAP_LENGTH = 6_000_000;
+
+    it('refuses an oversized compare response on declared length before parsing', async () => {
+      const oversized = new Response(JSON.stringify(compareBody('ahead')), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json', 'Content-Length': String(OVER_CAP_LENGTH) },
+      });
+      const jsonSpy = vi.spyOn(oversized, 'json');
+      const fetchMock = vi.fn(async () => oversized);
+      const logger = { error: vi.fn() };
+      const { app } = createTestApp({ fetch: fetchMock, logger });
+
+      const result = await httpGet(app, '/api/update/check');
+
+      expect(result.status).toBe(502);
+      expect(result.body).toEqual({
+        error: { message: 'Unable to check for updates', type: 'upstream_error' },
+      });
+      expect(jsonSpy).not.toHaveBeenCalled();
+      expect(logger.error).toHaveBeenCalledOnce();
+    });
+
+    it('refuses a compare response that exceeds the ceiling mid-stream', async () => {
+      const body = JSON.stringify({
+        ...compareBody('ahead'),
+        padding: 'x'.repeat(OVER_CAP_LENGTH),
+      });
+      const fetchMock = vi.fn(async () => new Response(body, {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }));
+      const { app } = createTestApp({ fetch: fetchMock });
+
+      expect((await httpGet(app, '/api/update/check')).status).toBe(502);
+    });
+
+    it('refuses an oversized latest-release response on declared length before parsing', async () => {
+      const oversized = new Response(JSON.stringify({
+        tag_name: 'v0.7.0',
+        html_url: 'https://github.com/librepool/librepool/releases/tag/v0.7.0',
+      }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json', 'Content-Length': String(OVER_CAP_LENGTH) },
+      });
+      const jsonSpy = vi.spyOn(oversized, 'json');
+      const fetchMock = vi.fn(async () => oversized);
+      const { app } = createTestApp({ fetch: fetchMock, autoCheckEnabled: () => true });
+
+      const result = await httpGet(app, '/api/update/release');
+
+      expect(result.status).toBe(502);
+      expect(result.body).toEqual({
+        error: { message: 'Unable to check for the latest release', type: 'upstream_error' },
+      });
+      expect(jsonSpy).not.toHaveBeenCalled();
+    });
+
+    it('refuses a latest-release response that exceeds the ceiling mid-stream', async () => {
+      const body = JSON.stringify({
+        tag_name: 'v0.7.0',
+        html_url: 'https://github.com/librepool/librepool/releases/tag/v0.7.0',
+        body: 'x'.repeat(OVER_CAP_LENGTH),
+      });
+      const fetchMock = vi.fn(async () => new Response(body, {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }));
+      const { app } = createTestApp({ fetch: fetchMock, autoCheckEnabled: () => true });
+
+      expect((await httpGet(app, '/api/update/release')).status).toBe(502);
+    });
+  });
+
   describe('POST /api/update/apply (Docker self-update)', () => {
     const sidecar = {
       LIBREPOOL_INSTALL_METHOD: 'docker',
