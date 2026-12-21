@@ -101,6 +101,20 @@ describe('renewing BYOK gateways',()=>{
     expect(fetch.mock.calls[0]?.[0]).toBe('https://api.meganova.ai/v1/rerank');
     expect(fetch.mock.calls[0]?.[1]?.redirect).toBe('error');
   });
+  it('caps the MegaNova rerank success body at the reader cap (#187)',async()=>{
+    const db=getDb(),e=encrypt('synthetic');
+    db.prepare("INSERT INTO api_keys(platform,label,encrypted_key,iv,auth_tag,status,enabled) VALUES('meganova','test',?,?,?,'healthy',1)").run(e.encrypted,e.iv,e.authTag);
+    db.prepare("INSERT INTO media_models(platform,model_id,display_name,modality,enabled,source) VALUES('meganova',?,'BGE','decision',1,'catalog')").run(megaRankId);
+    let pulls=0,cancelled=false;const chunk=new Uint8Array(512*1024).fill(120);
+    const stream=new ReadableStream<Uint8Array>({
+      pull(controller){if(pulls>=20){controller.close();return;}pulls+=1;controller.enqueue(chunk);},
+      cancel(){cancelled=true;},
+    });
+    vi.spyOn(global,'fetch').mockResolvedValue(new Response(stream,{status:200,headers:{'content-type':'application/json'}}));
+    await expect(runRerank(megaRankId,'q',['a','b'])).rejects.toMatchObject({status:502});
+    expect(cancelled).toBe(true);
+    expect(pulls).toBeLessThan(10);
+  });
   it('rejects duplicate indices, missing relevance scores and explicit identity mismatches',()=>{
     const r={index:0,relevance_score:0.8};
     for(const v of [{results:[r,r]},{results:[{index:1}]},{model:'other',results:[r]},{results:[{...r,index:3}]}]) expect(parseMegaRanks(v,2)).toBeNull();

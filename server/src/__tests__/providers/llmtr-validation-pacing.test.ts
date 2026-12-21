@@ -108,7 +108,7 @@ describe('LLMTR key-validation probe pacing', () => {
   });
 
   it('does not serve a later probe from a settled one', async () => {
-    const fetchSpy = vi.spyOn(global, 'fetch').mockResolvedValue(modelNotFound());
+    const fetchSpy = vi.spyOn(global, 'fetch').mockImplementation(async () => modelNotFound());
     const clock = fakeClock();
     const provider = new LlmtrProvider({ now: clock.now, sleep: clock.sleep, validationMinGapMs: 0 });
 

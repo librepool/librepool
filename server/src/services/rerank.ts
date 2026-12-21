@@ -9,6 +9,7 @@ import { markKeyHealthyFromRequest } from './health.js';
 import { logAuxRequest } from '../lib/request-log.js';
 import { proxyFetch } from '../lib/proxy.js';
 import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
+import { readCappedText } from '../lib/capped-body.js';
 import {
   isOnCooldown, setCooldown, canMakeRequest, canUseTokens,
   canUseProvider, canUseProviderMinute, canUseProviderTokens,
@@ -53,6 +54,8 @@ function effectiveModel(cand: Pick<RerankCandidate, 'platform'>, model?: string)
 
 const FETCH_TIMEOUT_MS = 30_000;
 const MAX_DOCUMENTS = 100;
+/** Rerank answers only rank indices/scores (at most MAX_DOCUMENTS rows). */
+const MAX_RERANK_RESPONSE_BYTES = 2 * 1024 * 1024;
 const RATE_LIMIT_COOLDOWN_MS = 60_000;
 const BAD_KEY_COOLDOWN_MS = 60 * 60_000;
 const NO_CREDIT_COOLDOWN_MS = 12 * 60 * 60_000;
@@ -129,12 +132,17 @@ async function callProvider(cand: RerankCandidate, model: string | undefined, qu
   }, cand.platform, 'unknown', FETCH_TIMEOUT_MS);
   if (cand.platform === 'meganova') {
     if (!res.ok) {await res.body?.cancel(); throw new RerankError('MegaNova rerank HTTP '+res.status,res.status);}
-    const ranks=parseMegaRanks(await res.json(),documents.length);
+    const text=await readCappedText(res,MAX_RERANK_RESPONSE_BYTES,()=>new RerankError('MegaNova rerank response body too large',502));
+    let parsed: unknown=null;
+    try{parsed=JSON.parse(text);}catch{parsed=null;}
+    const ranks=parseMegaRanks(parsed,documents.length);
     if (!ranks) throw new RerankError('Invalid MegaNova ranking',502);
     return {modelId, results:ranks.slice(0,topN).map(r=>({...r,document:documents[r.index]!}))};
   }
   if (!res.ok) throw await upstreamError(res);
-  const body = await res.json() as { results?: { index?: number; relevance_score?: number; document?: { text?: string } | string }[] };
+  const text = await readCappedText(res, MAX_RERANK_RESPONSE_BYTES, () =>
+    new RerankError('upstream rerank response body too large', 502));
+  const body = JSON.parse(text) as { results?: { index?: number; relevance_score?: number; document?: { text?: string } | string }[] };
   if (!Array.isArray(body.results)) throw new RerankError('upstream returned malformed rerank results', 502);
   const results = body.results.map(r => ({
     index: r.index ?? -1,
