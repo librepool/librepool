@@ -10,7 +10,7 @@ import { trayIsInMenuBar } from './tray-visibility.js';
 import { shouldOpenDashboardOnLaunch } from './tray-platform.js';
 import { registerAgentSetup } from './agent-setup.js';
 import { getDashboardWindow, openDashboard } from './window.js';
-import { todayStats, hourlyRequests, successRateToday } from './stats.js';
+import { todaySummary, hourlyRequests } from './stats.js';
 import { normalizeLocale, nativeStrings, dt, type NativeLocale } from './i18n.js';
 import { resolveBootThemeChoice, type ThemeChoice } from './theme-choice.js';
 import { installGpuRecovery } from './gpu-recovery-host.js';
@@ -122,13 +122,13 @@ if (!app.requestSingleInstanceLock()) {
 
   // ── popover IPC ──────────────────────────────────────────────────────────
   ipcMain.handle('librepool:snapshot', () => {
-    const s = todayStats();
+    const s = todaySummary();
     return {
       port: resolvedPort,
       requests: s.requests,
       tokens: s.tokens,
       lastModel: s.lastModel,
-      successRate: successRateToday(),
+      successRate: s.successRate,
       hourly: hourlyRequests(),
       loginItem: app.getLoginItemSettings().openAtLogin,
       version: app.getVersion(),
