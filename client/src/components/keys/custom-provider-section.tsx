@@ -446,11 +446,11 @@ export function CustomProviderSection({ onAdded }: { onAdded?: () => void } = {}
             <Label className="text-xs">{t('keys.customCapabilities')}</Label>
             <div className="flex h-9 items-center gap-4">
               <label className="flex items-center gap-1.5 text-xs">
-                <Switch size="sm" checked={supportsTools} onCheckedChange={setSupportsTools} />
+                <Switch size="sm" checked={supportsTools} onCheckedChange={setSupportsTools} aria-label={t('models.tools')} />
                 <span>{t('models.tools')}</span>
               </label>
               <label className="flex items-center gap-1.5 text-xs">
-                <Switch size="sm" checked={supportsVision} onCheckedChange={setSupportsVision} />
+                <Switch size="sm" checked={supportsVision} onCheckedChange={setSupportsVision} aria-label={t('models.vision')} />
                 <span>{t('models.vision')}</span>
               </label>
             </div>
