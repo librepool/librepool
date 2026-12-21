@@ -9,7 +9,7 @@ import { logAuxRequest } from '../lib/request-log.js';
 import { proxyFetch, withKeyProxy } from '../lib/proxy.js';
 import { decryptProxyUrl } from '../lib/key-proxy.js';
 import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
-import { readCappedText } from '../lib/capped-body.js';
+import { readCappedErrorText, readCappedText } from '../lib/capped-body.js';
 import {
   isOnCooldown, setCooldown, canMakeRequest, canUseTokens,
   canUseProvider, canUseProviderMinute, canUseProviderTokens,
@@ -87,7 +87,8 @@ function candidates(model?: string): RerankCandidate[] {
 
 async function upstreamError(r: Response): Promise<RerankError> {
   const retryAfterMs = parseRetryAfterMs(r.headers?.get('retry-after') ?? null);
-  return new RerankError(`upstream ${r.status}: ${sanitizeProviderErrorMessage((await r.text()).slice(0, 200))}`, r.status, undefined, retryAfterMs);
+  const body = await readCappedErrorText(r);
+  return new RerankError(`upstream ${r.status}: ${sanitizeProviderErrorMessage(body.slice(0, 200))}`, r.status, undefined, retryAfterMs);
 }
 
 // Every other inference surface writes its attempts to `requests` (chat via

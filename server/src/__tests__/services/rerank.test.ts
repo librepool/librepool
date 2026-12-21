@@ -147,3 +147,44 @@ describe('runRerank success body cap (#187)', () => {
     expect(pulls).toBeLessThan(10);
   });
 });
+
+// #93: non-OK rerank error bodies are read through the same byte cap so a
+// hostile relay cannot force the process to buffer an unbounded error page.
+describe('runRerank error body cap (#93)', () => {
+  const defaultRows = [
+    { id: 1, platform: 'cohere', base_url: null, encrypted_key: 'e', iv: 'i', auth_tag: 'a' },
+    { id: 2, platform: 'custom', base_url: 'https://relay.example/v1', encrypted_key: 'e', iv: 'i', auth_tag: 'a' },
+    { id: 3, platform: 'custom', base_url: null, encrypted_key: 'e', iv: 'i', auth_tag: 'a' },
+  ];
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    stubPublicDns('93.184.216.34');
+    mockRows = [{ id: 22, platform: 'custom', base_url: 'https://relay.example/v1', encrypted_key: 'e', iv: 'i', auth_tag: 'a' }];
+  });
+  afterEach(() => { mockRows = defaultRows; });
+
+  it('truncates an oversized error body and cancels the stream', async () => {
+    const chunk = new Uint8Array(16 * 1024).fill(69);
+    let pulls = 0;
+    let cancelled = false;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulls += 1;
+        if (pulls > 20) { controller.close(); return; }
+        controller.enqueue(chunk);
+      },
+      cancel() { cancelled = true; },
+    });
+    vi.spyOn(global, 'fetch').mockResolvedValue(
+      new Response(stream, { status: 500, headers: { 'content-type': 'text/plain' } }),
+    );
+
+    const err = await runRerank(undefined, 'q', ['a']).catch(e => e);
+
+    expect(err).toBeInstanceOf(RerankError);
+    expect(err).toMatchObject({ status: 502 });
+    expect(err.message).toMatch(/EEEE/);
+    expect(cancelled).toBe(true);
+    expect(pulls).toBeLessThan(5);
+  });
+});

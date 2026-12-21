@@ -10,7 +10,7 @@ import { SILVR_BASE_URL } from '../providers/silvr.js';
 import { tanodLabels, tanodStatus } from '../providers/tanod.js';
 import { parseRetryAfterMs, parseStatedRetryMs } from '../providers/base.js';
 import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
-import { readCappedText } from '../lib/capped-body.js';
+import { readCappedErrorText, readCappedText } from '../lib/capped-body.js';
 import { RetryHintTracker } from '../lib/retry-hint.js';
 import { getClientContext } from '../lib/client-context.js';
 import { proxyFetch, withKeyProxy } from '../lib/proxy.js';
@@ -251,7 +251,7 @@ async function upstream(url: string, platform: string, init: RequestInit, signal
       await res.body?.cancel();
       throw new DecisionError(`${platform === 'silvr' ? 'SilvR' : 'Nutrient'} decision request failed (${res.status})`, res.status, undefined, parseRetryAfterMs(res.headers.get('retry-after')));
     }
-    const text = await res.text().catch(() => '');
+    const text = await readCappedErrorText(res);
     // Same rule as the chat path (providers/base.ts buildUpstreamError): a
     // header Retry-After wins, then a back-off stated in the error BODY
     // (Gemini RetryInfo, prose "try again in 45 seconds"). Dropping the body

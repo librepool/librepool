@@ -265,6 +265,30 @@ describe('decision service', () => {
     expect(err.retryAfterMs).toBe(45_000);
   });
 
+  it('caps an oversized error body while keeping a stated back-off from its prefix (#93)', async () => {
+    addKey('cloudflare', 'acct:tok');
+    const prefix = new TextEncoder().encode('{"error":{"message":"busy","retry_delay":"45s"}}');
+    let pulls = 0;
+    let cancelled = false;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulls += 1;
+        if (pulls === 1) controller.enqueue(prefix);
+        else if (pulls > 20) controller.close();
+        else controller.enqueue(new Uint8Array(8192).fill(32));
+      },
+      cancel() { cancelled = true; },
+    });
+    mockFetch(() => new Response(stream, { status: 429 }));
+
+    const err = await runDecision(REQUEST, { model: '@cf/cloudflare/clef-flash', clientAgent: null }).catch(e => e);
+
+    expect(err.status).toBe(429);
+    expect(err.retryAfterMs).toBe(45_000);
+    expect(cancelled).toBe(true);
+    expect(pulls).toBeLessThan(5);
+  });
+
   it('prefers a header Retry-After over a body hint', async () => {
     addKey('cloudflare', 'acct:tok');
     mockFetch(() => json({ error: { message: 'busy', retry_delay: '45s' } }, 429, { 'retry-after': '12' }));

@@ -203,6 +203,30 @@ describe('embeddings response body ceilings (#353)', () => {
     expect(out.dimensions).toBe(c.dimensions);
   });
 
+  it('cancels an oversized upstream error body and keeps its message prefix (#93)', async () => {
+    const c = CASES.find(entry => entry.platform === 'huggingface')!;
+    seedCase(c);
+    const chunk = new Uint8Array(16 * 1024).fill(69);
+    let pulls = 0;
+    let cancelled = false;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulls += 1;
+        if (pulls > 20) { controller.close(); return; }
+        controller.enqueue(chunk);
+      },
+      cancel() { cancelled = true; },
+    });
+    globalThis.fetch = vi.fn(async () => new Response(stream, { status: 500, headers: { 'content-type': 'text/plain' } })) as unknown as typeof fetch;
+
+    const err = await runEmbeddings(c.family, ['hello']).catch(e => e);
+
+    expect(err).toMatchObject({ status: 502 });
+    expect(err.message).toMatch(/EEEE/);
+    expect(cancelled).toBe(true);
+    expect(pulls).toBeLessThan(5);
+  });
+
   it('propagates an abort during a capped body read instead of reporting malformed embeddings', async () => {
     const c = CASES.find(entry => entry.platform === 'freeinference')!;
     seedCase(c);

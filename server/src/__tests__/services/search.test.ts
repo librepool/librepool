@@ -1048,6 +1048,57 @@ describe('search response body ceilings (#353)', () => {
       expect(out).toMatchObject({ provider: 'brave', results: [{ title: 'A', url: 'https://a', content: 'alpha' }] });
     });
   });
+
+  it('truncates an oversized upstream error body and cancels the stream (#93)', async () => {
+    addKey('exa');
+    const chunk = new Uint8Array(16 * 1024).fill(69);
+    let pulls = 0;
+    let cancelled = false;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulls += 1;
+        if (pulls > 20) { controller.close(); return; }
+        controller.enqueue(chunk);
+      },
+      cancel() { cancelled = true; },
+    });
+    mockFetch(() => new Response(stream, { status: 500, headers: { 'content-type': 'text/plain' } }));
+
+    const err = await runSearch('q').catch(e => e) as SearchError;
+
+    expect(err).toBeInstanceOf(SearchError);
+    expect(err.message).toMatch(/EEEE/);
+    expect(cancelled).toBe(true);
+    expect(pulls).toBeLessThan(5);
+  });
+
+  it('caps an oversized SSE success body before parsing it (#93)', async () => {
+    addKey('exa');
+    const body = oversizedStream('text/event-stream');
+    mockFetch(() => body.response);
+
+    const err = await runSearch('q').catch(e => e) as SearchError;
+
+    expect(err).toBeInstanceOf(SearchError);
+    expect(err.status).toBe(502);
+    expect(err.message).toMatch(/too large/i);
+    expect(body.cancelled()).toBe(true);
+    expect(body.pulls()).toBeLessThan(10);
+  });
+
+  it('propagates an abort during an upstream error body read (#93)', async () => {
+    addKey('exa');
+    const abort = new Error('The operation was aborted');
+    abort.name = 'AbortError';
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) { controller.error(abort); },
+    });
+    mockFetch(() => new Response(stream, { status: 500 }));
+
+    const err = await runSearch('q').catch(e => e) as SearchError;
+
+    expect(err.message).toMatch(/aborted/i);
+  });
 });
 
 describe('search status and the no-engine message', () => {

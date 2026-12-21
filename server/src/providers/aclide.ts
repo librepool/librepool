@@ -5,7 +5,7 @@ import { contentToString } from '../lib/content.js';
 import { providerTimeoutMs } from '../lib/provider-timeout.js';
 import { resolveMaxTokens } from '../lib/sampling-params.js';
 import { recordQuotaObservationsFromResponse, type QuotaObservationContext } from '../services/provider-quota.js';
-import { readCappedText } from '../lib/capped-body.js';
+import { readCappedErrorText, readCappedText } from '../lib/capped-body.js';
 
 const BASE_URL = 'https://aclide.com/v1';
 
@@ -131,7 +131,7 @@ export class AclideProvider extends BaseProvider {
     this.record(res, 'responses', quotaContext, modelId);
     // Preserve HTTP status/backoff even for a non-JSON error page.
     if (!res.ok) {
-      const body = await res.text();
+      const body = await readCappedErrorText(res);
       let detail: unknown = body;
       try { detail = JSON.parse(body); } catch { /* Keep non-JSON diagnostics. */ }
       // The shared "<name> API error <status>: <text>" wording is what the

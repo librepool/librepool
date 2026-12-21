@@ -23,7 +23,7 @@ import { reserveProviderCredential, type ReservedProviderCredential } from './pr
 import { parseModelScope, scopeAllows } from '../lib/model-scope.js';
 import { isOnCooldown, setCooldown } from './ratelimit.js';
 import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
-import { readCappedText } from '../lib/capped-body.js';
+import { readCappedErrorText, readCappedText } from '../lib/capped-body.js';
 import { markKeyHealthyFromRequest } from './health.js';
 import { customEndpointKeyIds, customEndpointKeys } from './custom-endpoint.js';
 
@@ -218,7 +218,7 @@ async function upstreamResponse(url: string, platform: string, init: RequestInit
     FETCH_TIMEOUT_MS,
   );
   if (!res.ok) {
-    const body = await res.text().catch(() => '');
+    const body = await readCappedErrorText(res);
     // Header first, then a back-off stated inside the body (RetryInfo or
     // prose), mirroring buildUpstreamError in providers/base.ts.
     let stated: number | undefined;
@@ -250,7 +250,12 @@ async function upstream(url: string, platform: string, init: RequestInit, signal
   const res = await upstreamResponse(url, platform, init, signal);
   // MCP servers may answer a POST as a one-event stream instead of plain JSON.
   if ((res.headers?.get('content-type') ?? '').includes('text/event-stream')) {
-    return lastSseJson(await res.text());
+    const text = await readCappedText(
+      res,
+      MAX_SEARCH_RESPONSE_BYTES,
+      () => new SearchError(`${platform} search response body is too large`, 502),
+    );
+    return lastSseJson(text);
   }
   return readSearchJson(res, platform);
 }

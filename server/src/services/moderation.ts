@@ -16,7 +16,7 @@ import { getDb } from '../db/index.js';
 import { logAuxRequest } from '../lib/request-log.js';
 import { decrypt } from '../lib/crypto.js';
 import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
-import { readCappedText } from '../lib/capped-body.js';
+import { readCappedErrorText, readCappedText } from '../lib/capped-body.js';
 import { parseModelScope, scopeAllows } from '../lib/model-scope.js';
 import { proxyFetch, withKeyProxy } from '../lib/proxy.js';
 import { decryptProxyUrl } from '../lib/key-proxy.js';
@@ -195,7 +195,7 @@ async function callProvider(
   }, row.platform, 'moderation');
 
   if (!res.ok) {
-    const body = await res.text().catch(() => '');
+    const body = await readCappedErrorText(res);
     const retryAfterMs = parseRetryAfterMs(res.headers.get('retry-after'));
     throw new ModerationError(
       `moderation provider ${row.platform} returned ${res.status}: ${sanitizeProviderErrorMessage(body.slice(0, 200))}`,

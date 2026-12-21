@@ -4,7 +4,7 @@ import { truncateUnits } from '../lib/truncate.js';
 import { resolveMaxTokens } from '../lib/sampling-params.js';
 import { providerTimeoutMs } from '../lib/provider-timeout.js';
 import { recordQuotaObservationsFromResponse, type QuotaObservationContext } from '../services/provider-quota.js';
-import { readCappedText } from '../lib/capped-body.js';
+import { readCappedErrorText, readCappedText } from '../lib/capped-body.js';
 
 const BASE_URL = 'https://api.moondream.ai/v1';
 const unsupported = (message: string) => Object.assign(new Error(`Moondream ${message}`), { status: 422 });
@@ -88,7 +88,7 @@ export class MoondreamProvider extends BaseProvider {
     { signal: options?.signal, timeoutBounds: stream ? 'headers' : 'request' });
     this.record(res, 'chat/completions', quotaContext, modelId);
     if (!res.ok) {
-      const text = await res.text();
+      const text = await readCappedErrorText(res);
       let detail: unknown = text;
       try { detail = JSON.parse(text); } catch { /* Preserve non-JSON backoff diagnostics. */ }
       throw providerHttpError(res, `Moondream API error ${res.status}: ${truncateUnits(text, 500)}`, detail);

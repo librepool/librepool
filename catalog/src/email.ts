@@ -55,6 +55,41 @@ export const DEFAULT_RESEND_API_URL = 'https://api.resend.com/emails';
  *  wedged provider cannot stall Stripe webhook handling indefinitely. */
 export const DEFAULT_EMAIL_TIMEOUT_MS = 20_000;
 
+/** Cap on the error body accepted from the email API; only the first 500
+ *  characters are shown, so 8 KiB keeps status/diagnostics while cutting off
+ *  an oversized or hostile stream. */
+const MAX_EMAIL_ERROR_BODY_BYTES = 8 * 1024;
+
+async function readErrorBodyPrefix(res: Response, maxBytes: number): Promise<string> {
+  const body = res.body;
+  if (!body || typeof body.getReader !== 'function') {
+    const text = await res.text();
+    if (Buffer.byteLength(text, 'utf8') <= maxBytes) return text;
+    return Buffer.from(text, 'utf8').subarray(0, maxBytes).toString('utf8');
+  }
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (total < maxBytes) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      const remaining = maxBytes - total;
+      if (value.byteLength > remaining) {
+        chunks.push(value.subarray(0, remaining));
+        total += remaining;
+        break;
+      }
+      chunks.push(value);
+      total += value.byteLength;
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+  return Buffer.concat(chunks.map(chunk => Buffer.from(chunk))).toString('utf8');
+}
+
 function isAbortReason(signal: AbortSignal, err: unknown): boolean {
   return signal.aborted || (err instanceof Error && (err.name === 'AbortError' || err.name === 'TimeoutError'));
 }
@@ -200,7 +235,7 @@ export async function sendPurchaseEmail(
     signal,
   }), signal);
   if (!res.ok) {
-    const body = await raceAbort(res.text(), signal).catch((err: unknown) => {
+    const body = await raceAbort(readErrorBodyPrefix(res, MAX_EMAIL_ERROR_BODY_BYTES), signal).catch((err: unknown) => {
       if (isAbortReason(signal, err)) throw err instanceof Error ? err : signal.reason;
       return '';
     });
