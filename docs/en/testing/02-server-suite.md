@@ -17,14 +17,14 @@ All server tests live under [`server/src/__tests__/`](../../../server/src/__test
 | `helpers/` | Shared test utilities (`auth.ts`, `acl.ts`, `chain.ts`, `decision-models.ts`, `dns.ts`, `search-engines.ts`). |
 | `fixtures/` | Golden files (e.g. `compression-golden.json`). |
 
-## Serial forked execution
+## Parallel forked execution
 
-`npm run test -w server` runs `vitest run --pool=forks --fileParallelism=false`. Two deliberate choices:
+`npm run test -w server` runs `vitest run --pool=forks`. Two deliberate choices:
 
-- **`--pool=forks`** isolates each test file in a fresh process. The suite manipulates real state — better-sqlite3 databases, `process.env`, module-level caches (cooldown maps, health schedulers) — that must not leak between files.
-- **`--fileParallelism=false`** serializes files so shared resources (ports, temp data dirs) cannot collide across concurrently executing files.
+- **`--pool=forks` with per-file isolation** gives each test file a fresh process and a fresh module graph. The suite manipulates real state — better-sqlite3 databases, `process.env`, module-level caches (cooldown maps, health schedulers) — that must not leak between files. Tests that bind servers use ephemeral `0` ports and temporary directories via `mkdtempSync`, so parallel files do not collide.
+- **File parallelism** runs files concurrently across CPU cores, which shortens the 8,600+ test suite from roughly seven minutes to about one locally.
 
-The tradeoff is wall-clock time; the payoff is that the suite of more than 4,800 tests is deterministic. The client workspace does not need this: its [standalone vitest config](../../../client/vitest.config.ts) exists mainly to avoid loading the React/Tailwind vite plugins, and its tests are plain TypeScript in the default node environment.
+Do not turn isolation off (`--no-isolate`): Vitest then reuses one module graph and process environment per worker, so proxy env vars and `fetch` stubs set by one file leak into later ones — over a hundred files fail that way. The client workspace does not need this: its [standalone vitest config](../../../client/vitest.config.ts) exists mainly to avoid loading the React/Tailwind vite plugins, and its tests are plain TypeScript in the default node environment.
 
 ## Pure-lib import guard (#858)
 

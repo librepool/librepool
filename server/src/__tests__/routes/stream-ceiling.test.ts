@@ -175,8 +175,8 @@ describe('committed stream total duration/byte ceiling (#368)', () => {
   });
 
   it('aborts a slow-drip /v1/chat/completions stream at the duration ceiling with a committed-error outcome', async () => {
-    process.env.PROVIDER_STREAM_MAX_DURATION_MS = '120';
-    const up = mockDripUpstream('drip', { intervalMs: 15, stopAfterMs: 1500 });
+    process.env.PROVIDER_STREAM_MAX_DURATION_MS = '400';
+    const up = mockDripUpstream('drip', { intervalMs: 15, stopAfterMs: 3000 });
 
     const res = await request(app, '/v1/chat/completions', {
       model: 'auto',
@@ -245,8 +245,8 @@ describe('committed stream total duration/byte ceiling (#368)', () => {
       expectText: /"error":\{/,
     },
   ])('enforces the duration ceiling on $label', async ({ path, body, headers, expectText }) => {
-    process.env.PROVIDER_STREAM_MAX_DURATION_MS = '120';
-    const up = mockDripUpstream('drip', { intervalMs: 15, stopAfterMs: 1500 });
+    process.env.PROVIDER_STREAM_MAX_DURATION_MS = '400';
+    const up = mockDripUpstream('drip', { intervalMs: 15, stopAfterMs: 3000 });
 
     const res = await request(app, path, body, headers());
 
