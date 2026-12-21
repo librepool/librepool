@@ -63,16 +63,44 @@ export function hashScopedIdempotencyKey(surface: string, callerScope: string, k
     .digest('hex');
 }
 
-/** Order-independent JSON serialization (object keys sorted, undefined dropped). */
-function stableStringify(value: unknown): string {
-  if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'null';
-  if (Array.isArray(value)) return `[${value.map(stableStringify).join(',')}]`;
-  const obj = value as Record<string, unknown>;
-  const entries = Object.keys(obj)
-    .sort()
-    .filter((k) => obj[k] !== undefined)
-    .map((k) => `${JSON.stringify(k)}:${stableStringify(obj[k])}`);
-  return `{${entries.join(',')}}`;
+/**
+ * Order-independent JSON serialization (object keys sorted, undefined dropped).
+ * Iterative so a deep client payload cannot overflow the stack (#366); the
+ * output for ordinary request payloads is byte-identical to the recursive form.
+ */
+function stableStringify(root: unknown): string {
+  const out: string[] = [];
+  type Frame = { kind: 'text'; text: string } | { kind: 'value'; value: unknown };
+  const stack: Frame[] = [{ kind: 'value', value: root }];
+  while (stack.length > 0) {
+    const frame = stack.pop()!;
+    if (frame.kind === 'text') { out.push(frame.text); continue; }
+    const value = frame.value;
+    if (value === null || typeof value !== 'object') {
+      out.push(JSON.stringify(value) ?? 'null');
+      continue;
+    }
+    if (Array.isArray(value)) {
+      out.push('[');
+      stack.push({ kind: 'text', text: ']' });
+      for (let i = value.length - 1; i >= 0; i--) {
+        if (i < value.length - 1) stack.push({ kind: 'text', text: ',' });
+        stack.push({ kind: 'value', value: value[i] });
+      }
+      continue;
+    }
+    const obj = value as Record<string, unknown>;
+    const keys = Object.keys(obj).sort().filter((k) => obj[k] !== undefined);
+    out.push('{');
+    stack.push({ kind: 'text', text: '}' });
+    for (let i = keys.length - 1; i >= 0; i--) {
+      const key = keys[i]!;
+      if (i < keys.length - 1) stack.push({ kind: 'text', text: ',' });
+      stack.push({ kind: 'value', value: obj[key] });
+      stack.push({ kind: 'text', text: `${JSON.stringify(key)}:` });
+    }
+  }
+  return out.join('');
 }
 
 export interface IdempotencyFingerprintInput {

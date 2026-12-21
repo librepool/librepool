@@ -1,6 +1,7 @@
 import Ajv2020 from 'ajv/dist/2020.js';
 import type { ValidateFunction } from 'ajv';
 import { getSetting } from '../db/index.js';
+import { MAX_JSON_WALK_DEPTH } from './deep-json.js';
 
 // A verdict on whether a tool call's arguments actually satisfy the schema the
 // caller declared for that tool.
@@ -51,16 +52,32 @@ export function isToolArgumentValidationEnabled(): boolean {
 
 /**
  * Order-independent serialisation, so two schemas that differ only in key order
- * share one compiled validator.
+ * share one compiled validator. Returns null past MAX_JSON_WALK_DEPTH: a schema
+ * too deep to serialize safely is treated as uncompilable, so validation fails
+ * open instead of overflowing the stack (#366).
  */
-export function stableStringify(value: unknown): string {
+export function stableStringify(value: unknown, depth = 0): string | null {
+  if (depth > MAX_JSON_WALK_DEPTH) return null;
   if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'null';
-  if (Array.isArray(value)) return `[${value.map(stableStringify).join(',')}]`;
+  if (Array.isArray(value)) {
+    const items: string[] = [];
+    for (const item of value) {
+      const serialized = stableStringify(item, depth + 1);
+      if (serialized === null) return null;
+      items.push(serialized);
+    }
+    return `[${items.join(',')}]`;
+  }
   const entries = Object.entries(value as Record<string, unknown>)
     .filter(([, v]) => v !== undefined)
-    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-    .map(([k, v]) => `${JSON.stringify(k)}:${stableStringify(v)}`);
-  return `{${entries.join(',')}}`;
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  const parts: string[] = [];
+  for (const [k, v] of entries) {
+    const serialized = stableStringify(v, depth + 1);
+    if (serialized === null) return null;
+    parts.push(`${JSON.stringify(k)}:${serialized}`);
+  }
+  return `{${parts.join(',')}}`;
 }
 
 /** Compiled validators, keyed by the schema's stable form. `null` is cached
@@ -68,9 +85,9 @@ export function stableStringify(value: unknown): string {
 const compiled = new Map<string, ValidateFunction | null>();
 /** The stable string is the expensive half, and tool schemas are the same
  *  object for every call in a request, so memoise per object identity. */
-const stableKeys = new WeakMap<object, string>();
+const stableKeys = new WeakMap<object, string | null>();
 
-function keyFor(schema: object): string {
+function keyFor(schema: object): string | null {
   const cached = stableKeys.get(schema);
   if (cached !== undefined) return cached;
   const key = stableStringify(schema);
@@ -80,6 +97,7 @@ function keyFor(schema: object): string {
 
 function compiledFor(schema: object): ValidateFunction | null {
   const key = keyFor(schema);
+  if (key === null) return null; // Too deep to key safely — fail open.
   const hit = compiled.get(key);
   if (hit !== undefined) return hit;
 
