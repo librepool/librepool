@@ -1319,7 +1319,19 @@
       "intro": "Свържете инструменти за програмиране към един шлюз за безплатни модели с генерирана конфигурация и безопасно архивиране.",
       "all": "Агенти",
       "find": "Search",
-      "cursor": "The AI-first editor; it calls through Cursor's cloud, so it needs a public URL."
+      "cursor": "The AI-first editor; it calls through Cursor's cloud, so it needs a public URL.",
+      "surfaces": {
+        "editor": "Редактор",
+        "api": "API",
+        "editorCli": "Редактор / CLI",
+        "cliDesktop": "CLI / Работен плот",
+        "desktopCli": "Работен плот / CLI",
+        "agent": "Агент",
+        "desktop": "Работен плот",
+        "terminal": "Терминал"
+      },
+      "cursorSteps": "Настройки на Cursor → Модели → Замяна на базовия URL на OpenAI",
+      "rooImport": "Настройки на Roo → Импортиране"
     },
     "descriptions": {
       "claude": "Anthropic's terminal agent: it plans, edits files, and runs commands in your repo.",

@@ -1,8 +1,12 @@
 import type { KeyValidationResult } from './base.js';
 import { SearchOnlyProvider } from './search-only.js';
 import { proxyFetch } from '../lib/proxy.js';
+import { readCappedText } from '../lib/capped-body.js';
 
 export const BRAVE_BASE_URL = 'https://api.search.brave.com/res/v1';
+
+/** Validation bodies are small; stop reading an oversized one at this cap. */
+const MAX_KEY_VALIDATION_BODY_BYTES = 16 * 1024;
 
 /** Brave answers a bad key with 422 (not 401) and this error code; a 422 with
  *  other validation errors do not establish which plan the key can use. */
@@ -83,7 +87,13 @@ export class BraveProvider extends SearchOnlyProvider {
       // counts toward auto-disable, while a throw is a transport error.
       throw new Error(`${this.name} key validation inconclusive: ${err instanceof Error ? err.message : String(err)}`);
     }
-    const body = await res.text().catch(() => '');
+    let body: string;
+    try {
+      body = await readCappedText(res, MAX_KEY_VALIDATION_BODY_BYTES, () => new Error('Brave validation response body too large'));
+    } catch {
+      // Keep the status-based verdicts when the body is unreadable/oversized.
+      body = '';
+    }
     if (res.status === 401 || res.status === 403 || body.includes(BRAVE_BAD_KEY_CODE)) {
       return { valid: false, error: `${this.name} key validation failed (HTTP ${res.status}): invalid API key` };
     }

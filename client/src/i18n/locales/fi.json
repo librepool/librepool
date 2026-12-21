@@ -1319,7 +1319,19 @@
       "intro": "Yhdistä koodaustyökalut yhteen ilmaisten mallien yhdyskäytävään generoidulla, varmuuskopiot turvaavalla kokoonpanolla.",
       "all": "Agentit",
       "find": "Search",
-      "cursor": "The AI-first editor; it calls through Cursor's cloud, so it needs a public URL."
+      "cursor": "The AI-first editor; it calls through Cursor's cloud, so it needs a public URL.",
+      "surfaces": {
+        "editor": "Editori",
+        "api": "API",
+        "editorCli": "Editori / CLI",
+        "cliDesktop": "CLI / Työpöytä",
+        "desktopCli": "Työpöytä / CLI",
+        "agent": "Agentti",
+        "desktop": "Työpöytä",
+        "terminal": "Pääte"
+      },
+      "cursorSteps": "Cursor-asetukset → Mallit → Ohita OpenAI-perus-URL",
+      "rooImport": "Roo-asetukset → Tuo"
     },
     "descriptions": {
       "claude": "Anthropic's terminal agent: it plans, edits files, and runs commands in your repo.",

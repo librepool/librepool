@@ -18,7 +18,7 @@ import { recordMonthlyUsage, secondsUntilNextMonth } from './key-budget.js';
 import { noteBudgetAlerts } from './budget-alerts.js';
 import { reserveProviderCredential, type ReservedProviderCredential } from './provider-credential.js';
 import { parseModelScope, scopeAllows } from '../lib/model-scope.js';
-import { customEndpointKeyIds } from './custom-endpoint.js';
+import { customEndpointKeyIds, customEndpointKeys } from './custom-endpoint.js';
 import { meterCloudflare, roughTokens, type CloudflareNeuronCapError } from './cloudflare-neurons.js';
 import { isOnCooldown, setCooldown } from './ratelimit.js';
 import { benchCloudflareAccountForDailyQuota } from './cloudflare-daily-quota.js';
@@ -926,10 +926,9 @@ export function decisionsAvailable(): boolean {
     if (r.enabled !== 1 || r.platform === 'nyckel' || isClairic(r.model_id) || !ADAPTERS[r.platform]) return false;
     if (r.platform === 'custom') {
       if (r.key_id == null) return false;
-      const key = getDb()
-        .prepare("SELECT model_scope_json FROM api_keys WHERE id = ? AND enabled = 1 AND status IN ('healthy', 'unknown')")
-        .get(r.key_id) as { model_scope_json: string | null } | undefined;
-      return !!key && scopeAllows(parseModelScope(key.model_scope_json), r.model_id);
+      const keys = customEndpointKeys(getDb(), r.key_id).filter(k =>
+        k.enabled === 1 && (k.status === 'healthy' || k.status === 'unknown'));
+      return keys.some(k => scopeAllows(parseModelScope(k.model_scope_json), r.model_id));
     }
     return hasUsableKey(r.platform, r.model_id);
   });

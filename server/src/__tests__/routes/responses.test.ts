@@ -638,6 +638,105 @@ describe('POST /v1/responses (#96)', () => {
     expect(lastCall?.[4]).toBe(true);
   });
 
+  it('stream: text.format json_object fails over when a model answers in prose', async () => {
+    mockRouteRequest.mockReset();
+    const firstRoute = fakeRoute({
+      async chatCompletion() { throw new Error('should not be called'); },
+      async *streamChatCompletion() {
+        yield { id: 'c', object: 'chat.completion.chunk', created: 0, model: 'fake-model', choices: [{ index: 0, delta: { content: 'Here is an essay instead of JSON.' }, finish_reason: null }] };
+        yield { id: 'c', object: 'chat.completion.chunk', created: 0, model: 'fake-model', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] };
+      },
+    });
+    const secondRoute = fakeRoute({
+      async chatCompletion() { throw new Error('should not be called'); },
+      async *streamChatCompletion() {
+        yield { id: 'c', object: 'chat.completion.chunk', created: 0, model: 'json-model', choices: [{ index: 0, delta: { content: '{"city":' }, finish_reason: null }] };
+        yield { id: 'c', object: 'chat.completion.chunk', created: 0, model: 'json-model', choices: [{ index: 0, delta: { content: '"Paris"}' }, finish_reason: 'stop' }] };
+      },
+    });
+    mockRouteRequest.mockReturnValueOnce(firstRoute).mockReturnValueOnce(secondRoute);
+
+    const { status, text } = await post(app, '/v1/responses', {
+      input: 'give me json',
+      stream: true,
+      text: { format: { type: 'json_object' } },
+    }, key);
+    expect(status).toBe(200);
+    expect(mockRouteRequest).toHaveBeenCalledTimes(2);
+    expect(text).not.toContain('essay instead of JSON');
+    expect(text).toContain('event: response.completed');
+    const completed = JSON.parse(text.split('event: response.completed\ndata: ')[1].split('\n')[0]);
+    expect(completed.response.output_text).toBe('{"city":"Paris"}');
+  });
+
+  it('stream: heals fenced JSON for text.format json_object', async () => {
+    mockRouteRequest.mockReset();
+    mockRouteRequest.mockReturnValue(fakeRoute({
+      async chatCompletion() { throw new Error('should not be called'); },
+      async *streamChatCompletion() {
+        yield { id: 'c', object: 'chat.completion.chunk', created: 0, model: 'fake-model', choices: [{ index: 0, delta: { content: '```json\n{"answer": 42}\n```' }, finish_reason: 'stop' }] };
+      },
+    }));
+
+    const { status, text } = await post(app, '/v1/responses', {
+      input: 'give me json',
+      stream: true,
+      text: { format: { type: 'json_object' } },
+    }, key);
+    expect(status).toBe(200);
+    expect(text).not.toContain('```');
+    const completed = JSON.parse(text.split('event: response.completed\ndata: ')[1].split('\n')[0]);
+    expect(completed.response.output_text).toBe('{"answer": 42}');
+  });
+
+  it('stream: passes clean JSON through untouched for text.format json_object', async () => {
+    mockRouteRequest.mockReset();
+    mockRouteRequest.mockReturnValue(fakeRoute({
+      async chatCompletion() { throw new Error('should not be called'); },
+      async *streamChatCompletion() {
+        yield { id: 'c', object: 'chat.completion.chunk', created: 0, model: 'fake-model', choices: [{ index: 0, delta: { content: '{"ok":' }, finish_reason: null }] };
+        yield { id: 'c', object: 'chat.completion.chunk', created: 0, model: 'fake-model', choices: [{ index: 0, delta: { content: 'true}' }, finish_reason: 'stop' }] };
+      },
+    }));
+
+    const { status, text } = await post(app, '/v1/responses', {
+      input: 'give me json',
+      stream: true,
+      text: { format: { type: 'json_object' } },
+    }, key);
+    expect(status).toBe(200);
+    const completed = JSON.parse(text.split('event: response.completed\ndata: ')[1].split('\n')[0]);
+    expect(completed.response.output_text).toBe('{"ok":true}');
+  });
+
+  it('stream: a length-truncated JSON answer fails over and names truncation', async () => {
+    mockRouteRequest.mockReset();
+    const firstRoute = fakeRoute({
+      async chatCompletion() { throw new Error('should not be called'); },
+      async *streamChatCompletion() {
+        yield { id: 'c', object: 'chat.completion.chunk', created: 0, model: 'fake-model', choices: [{ index: 0, delta: { content: '{"city":"Par' }, finish_reason: null }] };
+        yield { id: 'c', object: 'chat.completion.chunk', created: 0, model: 'fake-model', choices: [{ index: 0, delta: {}, finish_reason: 'length' }] };
+      },
+    });
+    const secondRoute = fakeRoute({
+      async chatCompletion() { throw new Error('should not be called'); },
+      async *streamChatCompletion() {
+        yield { id: 'c', object: 'chat.completion.chunk', created: 0, model: 'fake-model-2', choices: [{ index: 0, delta: { content: '{"city":"Paris"}' }, finish_reason: 'stop' }] };
+      },
+    });
+    mockRouteRequest.mockReturnValueOnce(firstRoute).mockReturnValueOnce(secondRoute);
+
+    const { status, text } = await post(app, '/v1/responses', {
+      input: 'give me json',
+      stream: true,
+      text: { format: { type: 'json_object' } },
+    }, key);
+    expect(status).toBe(200);
+    expect(mockRouteRequest).toHaveBeenCalledTimes(2);
+    const completed = JSON.parse(text.split('event: response.completed\ndata: ')[1].split('\n')[0]);
+    expect(completed.response.output_text).toBe('{"city":"Paris"}');
+  });
+
   it('non-stream: returns invalid_request_error when provider API 400s exhaust routing', async () => {
     mockRouteRequest.mockImplementation((_estimated, skipKeys) => {
       if (skipKeys?.size) {
@@ -668,6 +767,7 @@ describe('POST /v1/responses (#96)', () => {
 // DECISION off its arguments: [2] is the preferred (pinned/sticky) model db id
 // and [6] is the strict chain an explicit model resolves to.
 describe('POST /v1/responses model routing priority (#579)', () => {
+  const unifiedAuth = { kind: 'unified' as const, systemPrompt: null };
   let app: Express;
   let key: string;
   let pinnedId = 0;
@@ -739,7 +839,7 @@ describe('POST /v1/responses model routing priority (#579)', () => {
   }
 
   it('an explicit model wins over a sticky session', async () => {
-    setStickyModel([], stickyId, 'sess-explicit-wins');
+    setStickyModel(unifiedAuth, [], stickyId, 'sess-explicit-wins');
     const { status } = await post(app, '/v1/responses', {
       model: 'pinned-responses-model',
       input: followUp,
@@ -752,7 +852,7 @@ describe('POST /v1/responses model routing priority (#579)', () => {
   });
 
   it('a sticky session wins over auto routing when no model is sent', async () => {
-    setStickyModel([], stickyId, 'sess-sticky-wins');
+    setStickyModel(unifiedAuth, [], stickyId, 'sess-sticky-wins');
     const { status } = await post(app, '/v1/responses', {
       input: followUp,
     }, key, { 'x-session-id': 'sess-sticky-wins' });

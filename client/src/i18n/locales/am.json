@@ -1319,7 +1319,19 @@
       "intro": "የኮድ አጻጻፍ መሣሪያዎችን በተፈጠረ እና ምትኬን በሚጠብቅ ውቅር ወደ አንድ የነፃ ሞዴል ጌትዌይ ያገናኙ።",
       "all": "ወኪሎች",
       "find": "Search",
-      "cursor": "The AI-first editor; it calls through Cursor's cloud, so it needs a public URL."
+      "cursor": "The AI-first editor; it calls through Cursor's cloud, so it needs a public URL.",
+      "surfaces": {
+        "editor": "አርታዒ",
+        "api": "API",
+        "editorCli": "አርታዒ / CLI",
+        "cliDesktop": "CLI / ዴስክቶፕ",
+        "desktopCli": "ዴስክቶፕ / CLI",
+        "agent": "ወኪል",
+        "desktop": "ዴስክቶፕ",
+        "terminal": "ተርሚናል"
+      },
+      "cursorSteps": "የ Cursor ቅንብሮች → ሞዴሎች → የ OpenAI መሠረት URL ተካ",
+      "rooImport": "የ Roo ቅንብሮች → አስመጣ"
     },
     "descriptions": {
       "claude": "Anthropic's terminal agent: it plans, edits files, and runs commands in your repo.",

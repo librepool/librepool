@@ -5,7 +5,7 @@ import {
   clearLogs,
   currentMaxId,
   levelCounts,
-  queryLogs,
+  queryLogsPage,
   type ServerLogEntry,
   type ServerLogLevel,
 } from '../lib/server-logs.js';
@@ -85,7 +85,7 @@ logsRouter.get('/', (req: Request, res: Response) => {
   const rawLimit = firstParam(req.query.limit);
   const limit = rawLimit !== undefined && rawLimit.trim() !== '' ? Number(rawLimit) : undefined;
 
-  const entries = queryLogs({
+  const page = queryLogsPage({
     levels,
     q: firstParam(req.query.q),
     provider: firstParam(req.query.provider),
@@ -93,10 +93,17 @@ logsRouter.get('/', (req: Request, res: Response) => {
     sinceId,
     limit,
   });
+  const entries = page.entries;
+  // A truncated live-tail page must stop at the last entry handed out so the
+  // next poll resumes from there; otherwise advance past filtered-out entries.
+  const lastReturnedId = entries[entries.length - 1]?.id;
+  const nextId = sinceId !== undefined && page.truncated && lastReturnedId !== undefined
+    ? lastReturnedId
+    : currentMaxId();
 
   res.json({
     entries: entries.map(toJson),
-    nextId: currentMaxId(),
+    nextId,
     counts: levelCounts(),
   });
 });

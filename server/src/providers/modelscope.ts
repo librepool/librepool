@@ -12,12 +12,14 @@ const MODELSCOPE_BASE_URL = 'https://api-inference.modelscope.cn/v1';
 // by the next real request's 401 handling (error-classify disables it), so
 // the cache only delays proactive detection, never hides a live failure.
 const DEFAULT_VALIDATE_CACHE_MS = 24 * 60 * 60 * 1000;
+// A revoked key must not stay "validated" indefinitely from a unit typo (#260).
+const MAX_VALIDATE_CACHE_MS = 365 * 24 * 60 * 60 * 1000;
 
 function modelscopeValidateCacheMs(): number {
   const raw = process.env.MODELSCOPE_VALIDATE_CACHE_MS;
   if (raw !== undefined && raw.trim() !== '') {
     const n = Number(raw);
-    if (Number.isInteger(n) && n >= 0) return n;
+    if (Number.isInteger(n) && n >= 0 && n <= MAX_VALIDATE_CACHE_MS) return n;
   }
   return DEFAULT_VALIDATE_CACHE_MS;
 }

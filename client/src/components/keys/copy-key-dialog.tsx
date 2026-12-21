@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { FieldError } from '@/components/ui/field-error'
+import { QueryError } from '@/components/query-error'
 import { apiFetch, type ApiError } from '@/lib/api'
 import { copyText } from '@/lib/clipboard'
 import { useI18n } from '@/i18n'
@@ -37,7 +38,14 @@ export function CopyKeyDialog({
   onOpenChange: (open: boolean) => void
 }) {
   const { t } = useI18n()
-  const { data: authStatus } = useQuery<AuthStatus>({
+  const {
+    data: authStatus,
+    isLoading: authLoading,
+    isError: authError,
+    error: authErrorDetail,
+    refetch: refetchAuth,
+    isFetching: authFetching,
+  } = useQuery<AuthStatus>({
     queryKey: ['auth-status'],
     queryFn: () => apiFetch('/api/auth/status'),
     staleTime: 30_000,
@@ -56,11 +64,14 @@ export function CopyKeyDialog({
   const isOidcPasswordless = !isDesktopApp
     && authStatus?.authSource === 'oidc'
     && authStatus?.hasLocalPassword === false
+  const oidcReauthRequired = !isDesktopApp && (needsOidcReauth || isOidcPasswordless)
   const hasFreshOidcReauth = isOidcPasswordless
     && !needsOidcReauth
     && authStatus?.reauthenticatedUntilMs != null
     && authStatus.reauthenticatedUntilMs > openedAtMs
-  const showOidcReverify = isOidcPasswordless && !hasFreshOidcReauth
+  const showOidcReverify = oidcReauthRequired && !hasFreshOidcReauth
+  const authStatusUnavailable = !isDesktopApp && authStatus === undefined && authError
+  const authStatusPending = !isDesktopApp && authStatus === undefined && authLoading
   const providerName = authStatus?.oidc?.providerName || 'SSO'
 
   async function startOidcReauth() {
@@ -87,7 +98,7 @@ export function CopyKeyDialog({
         method: 'POST',
         // Desktop loopback and freshly step-up-verified OIDC sessions omit the
         // password header; password accounts still prove their password.
-        headers: isDesktopApp || isOidcPasswordless ? undefined : { 'x-reauth-password': password },
+        headers: isDesktopApp || oidcReauthRequired ? undefined : { 'x-reauth-password': password },
       })
       // A plain-HTTP LAN origin has no Clipboard API at all, so this falls back
       // to execCommand rather than throwing (#734). If even that fails the key
@@ -124,39 +135,52 @@ export function CopyKeyDialog({
         </code>
 
         <form onSubmit={submit} className="mt-4 space-y-4">
-          {!isDesktopApp && !isOidcPasswordless && (
-            <div className="space-y-1.5">
-              <Label className="text-xs" htmlFor="reveal-password">{t('auth.password')}</Label>
-              <Input
-                id="reveal-password"
-                type="password"
-                autoFocus
-                autoComplete="current-password"
-                value={password}
-                onChange={e => setPassword(e.target.value)}
-                aria-invalid={!!error}
-              />
-              <FieldError error={error} />
-            </div>
+          {authStatusUnavailable ? (
+            <QueryError
+              compact
+              error={authErrorDetail}
+              onRetry={() => refetchAuth()}
+              retrying={authFetching}
+            />
+          ) : authStatusPending ? (
+            <p className="text-xs text-muted-foreground">{t('common.loading')}</p>
+          ) : (
+            <>
+              {!isDesktopApp && !oidcReauthRequired && (
+                <div className="space-y-1.5">
+                  <Label className="text-xs" htmlFor="reveal-password">{t('auth.password')}</Label>
+                  <Input
+                    id="reveal-password"
+                    type="password"
+                    autoFocus
+                    autoComplete="current-password"
+                    value={password}
+                    onChange={e => setPassword(e.target.value)}
+                    aria-invalid={!!error}
+                  />
+                  <FieldError error={error} />
+                </div>
+              )}
+              {showOidcReverify && (
+                <p className="text-xs text-muted-foreground">
+                  {t('auth.oidcReauthHint', { provider: providerName })}
+                </p>
+              )}
+              {(isDesktopApp || oidcReauthRequired) && error && <FieldError error={error} />}
+            </>
           )}
-          {showOidcReverify && (
-            <p className="text-xs text-muted-foreground">
-              {t('auth.oidcReauthHint', { provider: providerName })}
-            </p>
-          )}
-          {(isDesktopApp || isOidcPasswordless) && error && <FieldError error={error} />}
 
           <div className="flex items-center justify-end gap-2">
             <Button type="button" variant="outline" size="sm" onClick={() => onOpenChange(false)}>
               {t('common.cancel')}
             </Button>
-            {showOidcReverify ? (
+            {authStatusUnavailable || authStatusPending ? null : showOidcReverify ? (
               <Button type="button" size="sm" disabled={busy} onClick={startOidcReauth}>
                 <ShieldCheck className="size-3.5" />
                 {t('auth.reverifyWithSso', { provider: providerName })}
               </Button>
             ) : (
-              <Button type="submit" size="sm" disabled={(!isDesktopApp && !isOidcPasswordless && !password) || busy}>
+              <Button type="submit" size="sm" disabled={(!isDesktopApp && !oidcReauthRequired && !password) || busy}>
                 <Copy className="size-3.5" />
                 {t('keys.copyKey')}
               </Button>

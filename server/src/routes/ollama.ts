@@ -477,6 +477,7 @@ ollamaRouter.post('/api/chat', (req, res) => {
         : { type: 'json_schema', json_schema: { name: 'ollama_response', schema: body.format } })
       : undefined,
     sessionId,
+    auth,
     endpoint: 'ollama/chat',
   }, ollamaWire(model));
 });
@@ -603,6 +604,7 @@ ollamaRouter.post('/api/generate', (req, res) => {
         ? { type: 'json_object' }
         : { type: 'json_schema', json_schema: { name: 'ollama_response', schema: body.format } })
       : undefined,
+    auth,
     endpoint: 'ollama/generate',
   }, generateWire(model));
 });

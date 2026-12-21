@@ -103,18 +103,38 @@ profilesRouter.get('/active', (_req: Request, res: Response) => {
   res.json({ activeProfileId });
 });
 
+// Parse an active-profile id once, strictly: a positive safe integer number or
+// a digit-string id. The parsed number is both looked up and stored so the
+// response and settings can never disagree (#234).
+function parseActiveProfileId(value: unknown): number | null {
+  if (typeof value === 'number') {
+    return Number.isSafeInteger(value) && value > 0 ? value : null;
+  }
+  if (typeof value === 'string' && /^\d+$/.test(value)) {
+    const parsed = Number(value);
+    return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+  }
+  return null;
+}
+
 // POST /api/profiles/active — set or clear the active profile
 profilesRouter.post('/active', (req: Request, res: Response) => {
   const db = getDb();
-  const profileId = req.body?.profileId;
+  const rawProfileId = req.body?.profileId;
 
-  if (profileId === null || profileId === undefined) {
+  if (rawProfileId === null || rawProfileId === undefined) {
     db.prepare(`DELETE FROM settings WHERE key = 'active_profile_id'`).run();
     res.json({ activeProfileId: null });
     return;
   }
 
-  const profile = db.prepare('SELECT id FROM profiles WHERE id = ?').get(Number(profileId)) as any;
+  const profileId = parseActiveProfileId(rawProfileId);
+  if (profileId === null) {
+    res.status(400).json({ error: { message: 'Invalid profileId' } });
+    return;
+  }
+
+  const profile = db.prepare('SELECT id FROM profiles WHERE id = ?').get(profileId) as any;
   if (!profile) {
     res.status(404).json({ error: { message: 'Profile not found' } });
     return;
@@ -124,7 +144,7 @@ profilesRouter.post('/active', (req: Request, res: Response) => {
     INSERT INTO settings (key, value) VALUES ('active_profile_id', ?)
     ON CONFLICT(key) DO UPDATE SET value = excluded.value
   `).run(String(profileId));
-  res.json({ activeProfileId: Number(profileId) });
+  res.json({ activeProfileId: profileId });
 });
 
 // GET /api/profiles/:id/models — get profile model order
