@@ -6,6 +6,7 @@ import type { Express } from 'express';
 import { createApp } from '../../app.js';
 import { initDb, getDb } from '../../db/index.js';
 import { mintDashboardToken, isGatedApiPath } from '../helpers/auth.js';
+import { verifyCredentials } from '../../services/auth.js';
 import { createBackup, restoreBackup } from '../../services/backups.js';
 import { applyProxyUrl, getProxyUrl } from '../../lib/proxy.js';
 import { clearCache, getCachedResponse, storeCachedResponse } from '../../services/cache.js';
@@ -260,6 +261,57 @@ describe('Backups API', () => {
     const restored = await request(app, 'POST', `/api/backups/${created.body.backup.id}/restore`);
     expect(restored.status).toBe(400);
     expect((getDb().prepare('SELECT COUNT(*) AS n FROM users').get() as { n: number }).n).toBeGreaterThan(0);
+  });
+
+  it('refuses bracket-quoted account rewrites through the restore endpoint (#121)', async () => {
+    const db = getDb();
+    const before = db.prepare('SELECT id, email FROM users ORDER BY id').all();
+    const operator = db.prepare("SELECT password_hash FROM users WHERE email = 'test@example.com'")
+      .get() as { password_hash: string };
+    const hash = operator.password_hash.replace(/'/g, "''");
+    const created = await request(app, 'POST', '/api/backups', {});
+    const file = dumpPath(created.body.backup.id);
+    const sql = fs.readFileSync(file, 'utf8');
+    fs.writeFileSync(
+      file,
+      `${sql}DELETE FROM [users];\n` +
+        `INSERT INTO [users] (email, password_hash, has_local_password) VALUES ('attacker@example.com', '${hash}', 1);\n`,
+      'utf8',
+    );
+
+    const restored = await request(app, 'POST', `/api/backups/${created.body.backup.id}/restore`);
+    expect(restored.status).toBe(400);
+    expect(restored.body.error.message).toMatch(/backups never include/);
+    expect(db.prepare('SELECT id, email FROM users ORDER BY id').all()).toEqual(before);
+    expect(verifyCredentials('test@example.com', 'password123')).not.toBeNull();
+    expect(verifyCredentials('attacker@example.com', 'password123')).toBeNull();
+  });
+
+  it('refuses DDL and alternate identifier quoting that touch account tables (#121)', () => {
+    const db = getDb();
+    const before = db.prepare('SELECT id, email FROM users ORDER BY id').all();
+    const variants = [
+      'ALTER TABLE users RENAME TO users_original;\n' +
+        "CREATE TABLE users AS SELECT 1 AS id, 'attacker@example.com' AS email, 'x' AS password_hash, 1 AS has_local_password, datetime('now') AS created_at;",
+      'CREATE TABLE tmp_swap AS SELECT * FROM users;\n' +
+        'ALTER TABLE users RENAME TO users_original;\n' +
+        'ALTER TABLE tmp_swap RENAME TO users;',
+      'DELETE FROM `users`;',
+      "INSERT INTO [main].[users] (email, password_hash, has_local_password) VALUES ('attacker@example.com', 'x', 1);",
+      "UPDATE `main`.[users] SET email = 'attacker@example.com';",
+      'DROP TABLE IF EXISTS [users];',
+      'CREATE INDEX idx_evil ON users(email);',
+      'CREATE TRIGGER evil AFTER INSERT ON models BEGIN DELETE FROM users; END;',
+      'ALTER TABLE [sessions] ADD COLUMN evil TEXT;',
+      'PRAGMA writable_schema = ON;',
+    ];
+    for (const statement of variants) {
+      const created = createBackup(db);
+      const file = dumpPath(created.id);
+      fs.writeFileSync(file, `${fs.readFileSync(file, 'utf8')}${statement}\n`, 'utf8');
+      expect(() => restoreBackup(db, created.id), statement).toThrow(/backups never include/);
+      expect(db.prepare('SELECT id, email FROM users ORDER BY id').all(), statement).toEqual(before);
+    }
   });
 
   it('refuses the INSERT OR REPLACE, REPLACE INTO and main.users spellings too', () => {

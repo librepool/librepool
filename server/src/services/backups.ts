@@ -95,11 +95,12 @@ const EXCLUDED_TABLES = new Set(['users', 'sessions', 'url_tokens']);
  *  would wipe the metadata that tracks the files. `migrations` is the schema
  *  ledger, which restore checks rather than overwrites. */
 function isInternalTable(name: string): boolean {
-  return name === 'migrations' || name === 'backups' || name.startsWith('sqlite_');
+  const lower = name.toLowerCase();
+  return lower === 'migrations' || lower === 'backups' || lower.startsWith('sqlite_');
 }
 
 export function isExcludedTable(name: string): boolean {
-  return EXCLUDED_TABLES.has(name);
+  return EXCLUDED_TABLES.has(name.toLowerCase());
 }
 
 function isBackupableTable(name: string): boolean {
@@ -598,26 +599,174 @@ export function deleteBackup(db: Db, id: number): void {
   db.prepare('DELETE FROM backups WHERE id = ?').run(id);
 }
 
-/** Statements naming a table the dump policy excludes. A dump this server
- *  wrote never contains them, so hitting this means the file was edited or
- *  produced elsewhere — and restoring it would overwrite the operator's own
- *  accounts and sessions. Tested against the dump with its quoted values
- *  blanked (`withoutLiterals`): a saved chat that says "update users" is row
- *  data, not a statement. */
-const EXCLUDED_STATEMENT_RE = new RegExp(
-  `\\b(?:INSERT(?:\\s+OR\\s+\\w+)?\\s+INTO|REPLACE\\s+INTO|DELETE\\s+FROM|UPDATE(?:\\s+OR\\s+\\w+)?|DROP\\s+TABLE)` +
-    `\\s+(?:"?main"?\\s*\\.\\s*)?"?(?:${[...EXCLUDED_TABLES].join('|')})"?\\b`,
-  'i',
-);
+/** A dump this server wrote contains only comments, table DDL, DELETE and
+ *  INSERT statements for the tables listed in its header (`sqliteDump`
+ *  emits exactly those shapes). Allowlisting that shape — instead of trying
+ *  to enumerate every verb or identifier spelling SQLite accepts — rejects
+ *  tampered files that touch account tables through `[users]`, backticks,
+ *  unquoted/case variants, ALTER/CREATE/DROP/trigger DDL, or any other
+ *  statement the dump generator never writes. Literals are blanked first, so
+ *  a saved chat that says "update users" is row data, not a statement. */
+const SQL_IDENTIFIER_PATTERN = '(?:"(?:[^"]|"")*"|`(?:[^`]|``)*`|\\[[^\\]]*\\]|[A-Za-z_][A-Za-z0-9_$]*)';
 
-/** The dump with every single-quoted SQL literal (text, and the X'..' blob
- *  form) blanked and every comment removed, leaving only statements and
- *  identifiers. One left-to-right scan, like SQLite's tokenizer: a quote inside
- *  a comment ("-- the owner's key") or inside a "quoted identifier" must not
- *  open a literal that would hide the statements after it. */
-function withoutLiterals(sql: string): string {
-  return sql.replace(/"(?:[^"]|"")*"|'(?:[^']|'')*'|--[^\n]*|\/\*[\s\S]*?\*\//g,
-    (token) => (token[0] === '"' ? token : token[0] === "'" ? "''" : ' '));
+function normalizeSqlIdentifier(token: string): string {
+  if (token[0] === '"' || token[0] === '`') {
+    const quote = token[0];
+    return token.slice(1, -1).split(quote + quote).join(quote).toLowerCase();
+  }
+  if (token[0] === '[') return token.slice(1, -1).toLowerCase();
+  return token.toLowerCase();
+}
+
+/** Split SQL into statements on semicolons outside quotes, bracket/backtick
+ *  identifiers and comments, so a `;` inside a saved row value cannot forge a
+ *  statement boundary. */
+function splitSqlStatements(sql: string): string[] {
+  const statements: string[] = [];
+  let start = 0;
+  let i = 0;
+  while (i < sql.length) {
+    const ch = sql[i];
+    if (ch === "'" || ch === '"' || ch === '`') {
+      i += 1;
+      while (i < sql.length) {
+        if (sql[i] === ch) {
+          if (sql[i + 1] === ch) {
+            i += 2;
+            continue;
+          }
+          i += 1;
+          break;
+        }
+        i += 1;
+      }
+      continue;
+    }
+    if (ch === '[') {
+      i += 1;
+      while (i < sql.length && sql[i] !== ']') i += 1;
+      if (i < sql.length) i += 1;
+      continue;
+    }
+    if (ch === '-' && sql[i + 1] === '-') {
+      i += 2;
+      while (i < sql.length && sql[i] !== '\n') i += 1;
+      continue;
+    }
+    if (ch === '/' && sql[i + 1] === '*') {
+      i += 2;
+      while (i < sql.length && !(sql[i] === '*' && sql[i + 1] === '/')) i += 1;
+      if (i < sql.length) i += 2;
+      continue;
+    }
+    if (ch === ';') {
+      statements.push(sql.slice(start, i));
+      start = i + 1;
+    }
+    i += 1;
+  }
+  if (start < sql.length) statements.push(sql.slice(start));
+  return statements;
+}
+
+/** Strip comments and single-quoted literals (including X'..' blobs) while
+ *  keeping quoted identifiers intact for target extraction. One left-to-right
+ *  scan, like SQLite's tokenizer: a quote inside a comment ("-- the owner's
+ *  key") or a "quoted identifier" must not hide the statements after it. */
+function stripSqlLiteralsAndComments(sql: string): string {
+  let out = '';
+  let i = 0;
+  while (i < sql.length) {
+    const ch = sql[i];
+    if (ch === "'") {
+      i += 1;
+      while (i < sql.length) {
+        if (sql[i] === "'") {
+          if (sql[i + 1] === "'") {
+            i += 2;
+            continue;
+          }
+          i += 1;
+          break;
+        }
+        i += 1;
+      }
+      out += "''";
+      continue;
+    }
+    if (ch === '"' || ch === '`') {
+      out += ch;
+      i += 1;
+      while (i < sql.length) {
+        out += sql[i];
+        if (sql[i] === ch) {
+          if (sql[i + 1] === ch) {
+            out += sql[i + 1];
+            i += 2;
+            continue;
+          }
+          i += 1;
+          break;
+        }
+        i += 1;
+      }
+      continue;
+    }
+    if (ch === '[') {
+      out += ch;
+      i += 1;
+      while (i < sql.length) {
+        out += sql[i];
+        if (sql[i] === ']') {
+          i += 1;
+          break;
+        }
+        i += 1;
+      }
+      continue;
+    }
+    if (ch === '-' && sql[i + 1] === '-') {
+      i += 2;
+      while (i < sql.length && sql[i] !== '\n') i += 1;
+      out += ' ';
+      continue;
+    }
+    if (ch === '/' && sql[i + 1] === '*') {
+      i += 2;
+      while (i < sql.length && !(sql[i] === '*' && sql[i + 1] === '/')) i += 1;
+      if (i < sql.length) i += 2;
+      out += ' ';
+      continue;
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
+}
+
+function allowedDumpStatement(statement: string, allowedTables: Set<string>): boolean {
+  const text = stripSqlLiteralsAndComments(statement).trim();
+  if (!text) return true;
+  const create = new RegExp(
+    `^CREATE\\s+TABLE\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?(?:MAIN\\s*\\.\\s*)?(${SQL_IDENTIFIER_PATTERN})\\s*\\(`,
+    'i',
+  ).exec(text);
+  if (create) return allowedTables.has(normalizeSqlIdentifier(create[1]));
+  const del = new RegExp(
+    `^DELETE\\s+FROM\\s+(?:MAIN\\s*\\.\\s*)?(${SQL_IDENTIFIER_PATTERN})\\s*$`,
+    'i',
+  ).exec(text);
+  if (del) return allowedTables.has(normalizeSqlIdentifier(del[1]));
+  const insert = new RegExp(
+    `^INSERT\\s+INTO\\s+(?:MAIN\\s*\\.\\s*)?(${SQL_IDENTIFIER_PATTERN})\\s*\\([^)]*\\)\\s*VALUES\\b`,
+    'i',
+  ).exec(text);
+  if (insert) return allowedTables.has(normalizeSqlIdentifier(insert[1]));
+  return false;
+}
+
+function dumpStatementsAllowed(sql: string, allowedTables: Set<string>): boolean {
+  return splitSqlStatements(sql).every((statement) => allowedDumpStatement(statement, allowedTables));
 }
 
 export interface RestoreResult {
@@ -665,10 +814,18 @@ export function restoreBackup(db: Db, id: number): RestoreResult {
     );
   }
 
-  const offending = header.tables.find(isExcludedTable);
-  if (offending || EXCLUDED_STATEMENT_RE.test(withoutLiterals(sql))) {
+  const offending = header.tables.find((name) => isExcludedTable(name) || isInternalTable(name));
+  if (offending) {
     throw httpError(
-      `This backup writes to ${offending ?? 'an account or session table'}, which backups never include. Refusing to restore it.`,
+      `This backup writes to ${offending}, which backups never include. Refusing to restore it.`,
+      400,
+    );
+  }
+  const allowedTables = new Set(header.tables.map((name) => name.toLowerCase()));
+  if (!dumpStatementsAllowed(sql, allowedTables)) {
+    throw httpError(
+      'This backup contains a statement backups never include (only table DDL, DELETE and INSERT ' +
+      'for the tables listed in its header are allowed). Refusing to restore it.',
       400,
     );
   }
