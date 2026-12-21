@@ -1,5 +1,6 @@
 import { getDb } from './server.mjs';
 import {
+  todaySummaryFromDb,
   todayStatsFromDb,
   lastModelFromDb,
   hourlyRequestsFromDb,
@@ -10,6 +11,10 @@ export interface TodayStats {
   requests: number;
   tokens: number;
   lastModel: string;
+}
+
+export interface TodaySummary extends TodayStats {
+  successRate: number | null;
 }
 
 // Direct SQL on the server bundle's own connection — no HTTP, no auth, no
@@ -26,10 +31,21 @@ export function todayStats(): TodayStats {
   }
 }
 
+// One aggregate for the popover snapshot: headline totals and success rate
+// share a single index range scan instead of querying "today" twice (#143).
+export function todaySummary(): TodaySummary {
+  try {
+    const db = getDb();
+    return { ...todaySummaryFromDb(db), lastModel: lastModelFromDb(db) };
+  } catch {
+    return { requests: 0, tokens: 0, lastModel: '—', successRate: null };
+  }
+}
+
 export { formatTokens } from './stats-format.js';
 
 // 24 hourly buckets, oldest → newest, for the popover chart. created_at is
-// UTC "YYYY-MM-DD HH:MM:SS" text — parse with an explicit Z.
+// UTC "YYYY-MM-DD HH:MM:SS" text — parsed in SQL against the explicit cutoff.
 export function hourlyRequests(): number[] {
   try {
     return hourlyRequestsFromDb(getDb());
