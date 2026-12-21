@@ -2,11 +2,24 @@ import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import { initDb, getDb } from '../../db/index.js';
 import { applyProxyUrl, applyProxyEnabled, applyProxyMode, applyProxyBypass, openProviderWebSocket, withKeyProxy } from '../../lib/proxy.js';
 
-const { constructor } = vi.hoisted(() => ({ constructor: vi.fn() }));
-vi.mock('undici', () => ({ WebSocket: class { constructor(...args: unknown[]) { constructor(...args); } }, ProxyAgent: class { close() {} } }));
+const { constructor, control } = vi.hoisted(() => ({
+  constructor: vi.fn(),
+  control: { open: true, close: vi.fn() },
+}));
+vi.mock('undici', () => ({
+  WebSocket: class extends EventTarget {
+    close = (...args: unknown[]) => { control.close(...args); };
+    constructor(...args: unknown[]) {
+      super();
+      constructor(...args);
+      if (control.open) queueMicrotask(() => this.dispatchEvent(new Event('open')));
+    }
+  },
+  ProxyAgent: class { close() {} },
+}));
 vi.mock('node:child_process', async original => ({ ...(await original<Record<string, unknown>>()), execFileSync: () => '' }));
 beforeEach(() => {
-  initDb(':memory:'); constructor.mockClear();
+  initDb(':memory:'); constructor.mockClear(); control.open = true; control.close.mockClear();
   for (const name of ['PROXY_URL', 'ALL_PROXY', 'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY', 'PROXY_REQUIRED_PLATFORMS']) { vi.stubEnv(name, ''); vi.stubEnv(name.toLowerCase(), ''); }
   applyProxyEnabled(true); applyProxyBypass(''); applyProxyUrl(''); applyProxyMode('forward');
 });
@@ -32,4 +45,27 @@ it.each(['fetch-relay', 'socks'])('fails closed for unsupported %s rather than b
 it('does not bypass a required proxy when disabled', async () => {
   vi.stubEnv('PROXY_REQUIRED_PLATFORMS', 'rime'); applyProxyEnabled(false);
   await expect(openProviderWebSocket(url, 'rime', options)).rejects.toMatchObject({ code: 'PROXY_REQUIRED_UNAVAILABLE' }); expect(constructor).not.toHaveBeenCalled();
+});
+
+it('rejects when the WebSocket handshake never opens, closes the socket, and clears the timer', async () => {
+  vi.useFakeTimers();
+  control.open = false;
+  const pending = openProviderWebSocket(url, 'rime', options);
+  const assertion = expect(pending).rejects.toThrow(/handshake timed out after 15000ms/);
+  await vi.advanceTimersByTimeAsync(14_999);
+  expect(control.close).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  await assertion;
+  expect(constructor).toHaveBeenCalledWith(url, options);
+  expect(control.close).toHaveBeenCalledTimes(1);
+  expect(vi.getTimerCount()).toBe(0);
+  vi.useRealTimers();
+});
+it('clears the handshake timer as soon as the socket opens', async () => {
+  vi.useFakeTimers();
+  const socket = await openProviderWebSocket(url, 'rime', options);
+  expect(socket).toBeDefined();
+  expect(control.close).not.toHaveBeenCalled();
+  expect(vi.getTimerCount()).toBe(0);
+  vi.useRealTimers();
 });
