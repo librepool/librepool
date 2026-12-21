@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -63,6 +64,37 @@ async function startServer(): Promise<Running> {
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
   };
 }
+
+function rawHttp(port: number, request: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const socket = net.connect(port, '127.0.0.1', () => socket.write(request));
+    let data = '';
+    socket.on('data', (chunk) => { data += chunk.toString('utf8'); });
+    socket.on('end', () => resolve(data));
+    socket.on('error', reject);
+  });
+}
+
+test('malformed Host header gets 400 and leaves the server alive (#145)', async (t) => {
+  const s = await startServer();
+  t.after(s.close);
+  const port = Number(new URL(s.base).port);
+  const raw = await rawHttp(port, 'GET /healthz HTTP/1.1\r\nHost: [::1\r\nConnection: close\r\n\r\n');
+  assert.match(raw, /^HTTP\/1\.1 400 /);
+
+  const health = await fetch(`${s.base}/healthz`);
+  assert.equal(health.status, 200);
+  assert.deepEqual(await health.json(), { ok: true, version: '2026.11.06' });
+});
+
+test('missing Host header still serves /healthz (#145)', async (t) => {
+  const s = await startServer();
+  t.after(s.close);
+  const port = Number(new URL(s.base).port);
+  const raw = await rawHttp(port, 'GET /healthz HTTP/1.0\r\nConnection: close\r\n\r\n');
+  assert.match(raw, /^HTTP\/1\.1 200 /);
+  assert.match(raw, /"ok":true/);
+});
 
 test('GET /v1/latest without a key serves the monthly snapshot, signed', async (t) => {
   const s = await startServer();
