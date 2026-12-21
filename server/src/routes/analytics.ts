@@ -31,6 +31,19 @@ export const analyticsRouter = Router();
 // Requires the query to LEFT JOIN api_keys as `k`.
 const ENDPOINT_ID_SQL = "COALESCE(rtrim(trim(k.base_url), '/'), '')";
 
+// The `provider` filter accepts the row id `/by-platform` emits: a platform
+// slug or `custom:<base_url>`. Custom endpoints have no 256-byte URL bound, so
+// a tight cap rejected valid long `custom:` ids even though the value is always
+// a bound SQL parameter. This URL-sized ceiling is only about rejecting junk.
+const MAX_PROVIDER_FILTER_LENGTH = 8 * 1024;
+function hasControlChars(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
+
 // Format UTC timestamps the same way SQLite stores created_at text values.
 const toSqliteDateTime = (timestamp: number) =>
     new Date(timestamp).toISOString().slice(0, 19).replace('T', ' ');
@@ -738,7 +751,7 @@ analyticsRouter.get('/requests', (req: Request, res: Response) => {
   let providerFilterSql = '';
   const providerFilterParams: string[] = [];
   if (provider !== undefined) {
-    if (provider.length > 256 || /[\r\n]/.test(provider)) {
+    if (provider.length > MAX_PROVIDER_FILTER_LENGTH || hasControlChars(provider)) {
       res.status(400).json({ error: 'invalid provider filter' });
       return;
     }

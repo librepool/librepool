@@ -9,6 +9,11 @@ import { markKeyHealthyFromRequest } from './health.js';
 import { getClientContext } from '../lib/client-context.js';
 import { proxyFetch } from '../lib/proxy.js';
 import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
+import {
+  isOnCooldown, setCooldown, canMakeRequest, canUseTokens,
+  canUseProvider, canUseProviderMinute, canUseProviderTokens,
+  acquireLease, releaseLease, recordRequest, recordTokens,
+} from './ratelimit.js';
 
 // Default reranking uses Cohere and operator-provided Jina-compatible endpoints.
 // MegaNova is separate: its named ranker must be enabled in the user's catalog.
@@ -48,6 +53,9 @@ function effectiveModel(cand: Pick<RerankCandidate, 'platform'>, model?: string)
 
 const FETCH_TIMEOUT_MS = 30_000;
 const MAX_DOCUMENTS = 100;
+const RATE_LIMIT_COOLDOWN_MS = 60_000;
+const BAD_KEY_COOLDOWN_MS = 60 * 60_000;
+const NO_CREDIT_COOLDOWN_MS = 12 * 60 * 60_000;
 
 function throwIfClientGone(signal?: AbortSignal): void {
   if (signal?.aborted) throw new RerankError('client closed the request', 499);
@@ -140,6 +148,30 @@ async function callProvider(cand: RerankCandidate, model: string | undefined, qu
   return { modelId, results };
 }
 
+function coolDown(cand: RerankCandidate, modelId: string, e: RerankError): void {
+  if (e.status === 401 || e.status === 403) {
+    setCooldown(cand.platform, modelId, cand.id, BAD_KEY_COOLDOWN_MS);
+  } else if (e.status === 402 || e.status === 432 || e.status === 433) {
+    setCooldown(cand.platform, modelId, cand.id, NO_CREDIT_COOLDOWN_MS, 'credit');
+  } else if (e.status === 429) {
+    setCooldown(cand.platform, modelId, cand.id, e.retryAfterMs ?? RATE_LIMIT_COOLDOWN_MS);
+  }
+}
+
+function rerankLimits(platform: string, modelId: string) {
+  const row = getDb().prepare(
+    'SELECT rpm_limit, rpd_limit, tpm_limit, tpd_limit FROM models WHERE platform = ? AND model_id = ? LIMIT 1',
+  ).get(platform, modelId) as {
+    rpm_limit: number | null; rpd_limit: number | null; tpm_limit: number | null; tpd_limit: number | null;
+  } | undefined;
+  return {
+    rpm: row?.rpm_limit ?? null,
+    rpd: row?.rpd_limit ?? null,
+    tpm: row?.tpm_limit ?? null,
+    tpd: row?.tpd_limit ?? null,
+  };
+}
+
 export async function runRerank(model: string | undefined, query: string, documents: string[],
   topN?: number, signal?: AbortSignal): Promise<RerankResult> {
   if (documents.length > MAX_DOCUMENTS) {
@@ -163,13 +195,31 @@ export async function runRerank(model: string | undefined, query: string, docume
 
   let budgetBlocked = false;
   let lastError: RerankError | null = null;
+  let coolingDown = false;
+  let windowBlocked = false;
+  let attempted = 0;
   for (const cand of chain) {
     throwIfClientGone(signal);
+    const modelId = effectiveModel(cand, model);
+    if (isOnCooldown(cand.platform, modelId, cand.id)) { coolingDown = true; continue; }
+    // Provider-account windows are shared with every other surface on the same
+    // key; per-model windows use the optional catalog row when one exists.
+    const limits = rerankLimits(cand.platform, modelId);
+    if (!canUseProvider(cand.platform, cand.id)
+      || !canUseProviderMinute(cand.platform, cand.id)
+      || !canUseProviderTokens(cand.platform, cand.id, modelId, estTokens)
+      || !canMakeRequest(cand.platform, modelId, cand.id, limits)
+      || !canUseTokens(cand.platform, modelId, cand.id, estTokens, limits)) {
+      windowBlocked = true;
+      continue;
+    }
     // Check-and-reserve (the search/embeddings semantics): an in-flight rerank
     // holds its estimate so two concurrent reranks can't both pass the gate on
     // a nearly-spent cap. Released the moment the attempt settles.
     const reservation = reserveMonthlyBudget(cand.id, estTokens);
     if (!reservation.allowed) { budgetBlocked = true; continue; }
+    attempted++;
+    const leaseId = acquireLease(cand.platform, modelId, cand.id, estTokens);
     const started = Date.now();
     try {
       const out = await callProvider(cand, model, query, documents, n, signal);
@@ -177,20 +227,29 @@ export async function runRerank(model: string | undefined, query: string, docume
       // request (#1493) or a served search (#1612). Rerank candidates come
       // from the same 'healthy'/'unknown' pool, so a key that only ever
       // serves reranks had no success signal to lift it out of 'error'.
+      recordRequest(cand.platform, modelId, cand.id);
+      recordTokens(cand.platform, modelId, cand.id, estTokens);
       markKeyHealthyFromRequest(cand.id);
       logRerankRequest(cand, cand.id, out.modelId, 'success', estTokens, Date.now() - started, null);
       return { platform: cand.platform, modelId: out.modelId, results: out.results };
     } catch (err: any) {
       throwIfClientGone(signal);
       lastError = err instanceof RerankError ? err : new RerankError(String(err?.message ?? err), 502);
-      logRerankRequest(cand, cand.id, model ?? (cand.platform === 'cohere' ? 'rerank-v3.5' : 'rerank'),
-        'error', 0, Date.now() - started, sanitizeProviderErrorMessage(lastError.message).slice(0, 300));
+      coolDown(cand, modelId, lastError);
+      logRerankRequest(cand, cand.id, modelId, 'error', 0, Date.now() - started, sanitizeProviderErrorMessage(lastError.message).slice(0, 300));
     } finally {
+      releaseLease(leaseId);
       reservation.release();
     }
   }
   if (budgetBlocked && chain.every(c => !checkMonthlyBudget(c.id, estTokens).allowed)) {
     throw new RerankError('All rerank keys are at their monthly budget.', 429, 'quota_exceeded');
+  }
+  if (attempted === 0 && !lastError && coolingDown) {
+    throw new RerankError('Provider keys are cooling down.', 429);
+  }
+  if (attempted === 0 && !lastError && windowBlocked) {
+    throw new RerankError('All rerank keys are rate-limited by provider windows.', 429, 'rate_limit_exceeded');
   }
   throw new RerankError(
     `All rerank providers failed${lastError ? ` (last: ${lastError.message.slice(0, 160)})` : ''}.`,

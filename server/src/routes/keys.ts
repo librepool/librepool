@@ -22,11 +22,14 @@ import {
   isSessionRecentlyReauthenticated,
   type SessionUser,
 } from '../services/auth.js';
-import { getActiveCooldownsForKeys, clearCooldownsForKey, clearApinexCheckinCooldownsForKey, recordRequest, recordTokens } from '../services/ratelimit.js';
+import { getActiveCooldownsForKeys, clearCooldownsForKey, clearApinexCheckinCooldownsForKey, recordRequest, recordTokens, forgetKeyLocality } from '../services/ratelimit.js';
 import { logRequest } from '../lib/request-log.js';
 import { markKeyHealthyFromRequest } from '../services/health.js';
 import { getMonthlyBudgetCaps, getMonthlyUsage, nextMonthResetAt } from '../services/key-budget.js';
-import { visibleHealthError, clearKeyHealthFailures } from '../services/health.js';
+import { visibleHealthError, clearKeyHealthFailures, forgetLastHealthyStamp } from '../services/health.js';
+import { forgetCloudflareRemoteCheck } from '../services/cloudflare-neurons.js';
+import { cloudflareAccountId } from '../services/cloudflare-daily-quota.js';
+import { pruneStaleMonthlyCallUsage } from '../services/specialist-allowance.js';
 import { resolveCustomEndpointKey, customEndpointKeyIds, customEndpointSecrets, siblingEndpointKeyId, endpointHasCredential, normalizeGroupLabel, setCustomEndpointGroup } from '../services/custom-endpoint.js';
 import { registerCustomModels, registerCustomChatModels } from '../services/custom-model-register.js';
 import { registerCustomMediaModel } from '../services/custom-media-register.js';
@@ -1969,10 +1972,17 @@ keysRouter.delete('/:id', (req: Request, res: Response) => {
   }
 
   const db = getDb();
-  const row = db.prepare('SELECT platform, base_url FROM api_keys WHERE id = ?').get(id) as { platform: string; base_url: string | null } | undefined;
+  const row = db.prepare('SELECT platform, base_url, encrypted_key, iv, auth_tag FROM api_keys WHERE id = ?').get(id) as
+    { platform: string; base_url: string | null; encrypted_key: string; iv: string; auth_tag: string } | undefined;
   if (!row) {
     res.status(404).json({ error: { message: 'Key not found' } });
     return;
+  }
+  let deletedPlaintext: string | null = null;
+  try {
+    deletedPlaintext = decrypt(row.encrypted_key, row.iv, row.auth_tag);
+  } catch {
+    // An undecryptable row still has a platform/base_url; skip account derivations.
   }
   // Another credential for the SAME endpoint keeps it alive — the models move
   // over to it instead of being cascaded away with this key (#619).
@@ -2024,6 +2034,16 @@ keysRouter.delete('/:id', (req: Request, res: Response) => {
     repairDefaultEmbeddingFamily();
   });
   remove();
+  // Registry pruning (#193): per-key caches keyed by id must not survive a
+  // delete (a reused id would inherit the old verdict/stamp/timer), and
+  // specialist usage rows keyed by an account hash must not outlive their key.
+  forgetKeyLocality(id);
+  forgetLastHealthyStamp(id);
+  if (row.platform === 'cloudflare' && deletedPlaintext) {
+    const account = cloudflareAccountId(deletedPlaintext);
+    if (account) forgetCloudflareRemoteCheck(account);
+  }
+  pruneStaleMonthlyCallUsage(db);
   // Model rows are gone: a saved explicit Fusion panel/judge must not keep
   // naming deleted models (#638). Same prune DELETE /api/models/:id runs.
   pruneUnavailableSavedFusionConfig();
@@ -2035,22 +2055,32 @@ keysRouter.delete('/:id', (req: Request, res: Response) => {
 keysRouter.patch('/platform/:platform', (req: Request, res: Response) => {
   const platform = req.params.platform as string;
   if (!(PLATFORMS as readonly string[]).includes(platform)) {
-    res.status(400).json({ error: { message: `Invalid platform '${platform}'` } });
+    res.status(400).json({ error: { message: `Invalid platform '${platform}'`, type: 'invalid_request_error' } });
     return;
   }
 
-  const { enabled } = req.body;
+  // #200: Express 5 leaves req.body undefined when no JSON body was parsed,
+  // and malformed bodies can be null/arrays/primitives. Normalize to {} so the
+  // field checks answer 400 invalid_request_error instead of a destructure
+  // TypeError (500).
+  const rawBody = req.body;
+  const body: Record<string, unknown> =
+    rawBody && typeof rawBody === 'object' && !Array.isArray(rawBody)
+      ? (rawBody as Record<string, unknown>)
+      : {};
+
+  const { enabled } = body;
   if (typeof enabled !== 'boolean') {
-    res.status(400).json({ error: { message: 'enabled must be a boolean' } });
+    res.status(400).json({ error: { message: 'enabled must be a boolean', type: 'invalid_request_error' } });
     return;
   }
 
   // #1176: custom endpoints split into named groups, and a group's switch must
   // reach only that group. `group` narrows the sweep: a label, or null for the
   // ungrouped "Custom" endpoints. Absent keeps the whole-platform sweep.
-  const { group } = req.body;
+  const { group } = body;
   if (group !== undefined && (platform !== 'custom' || (group !== null && typeof group !== 'string'))) {
-    res.status(400).json({ error: { message: 'group applies only to the custom platform and must be a string or null' } });
+    res.status(400).json({ error: { message: 'group applies only to the custom platform and must be a string or null', type: 'invalid_request_error' } });
     return;
   }
 
@@ -2110,6 +2140,7 @@ keysRouter.patch('/:id', (req: Request, res: Response) => {
   const values: (string | number | null)[] = [];
   let changedKey: string | undefined;
   let finalKey: string | undefined;
+  let previousCloudflareAccount: string | null = null;
 
   if (key !== undefined) {
     const db = getDb();
@@ -2141,6 +2172,9 @@ keysRouter.patch('/:id', (req: Request, res: Response) => {
       storedKey = decrypt(stored.encrypted_key, stored.iv, stored.auth_tag);
     } catch {
       // An undecryptable old credential is still replaceable.
+    }
+    if (stored.platform === 'cloudflare' && storedKey) {
+      previousCloudflareAccount = cloudflareAccountId(storedKey);
     }
 
     finalKey = key;
@@ -2228,9 +2262,18 @@ keysRouter.patch('/:id', (req: Request, res: Response) => {
     return;
   }
 
+  // Any update path invalidates the cached locality verdict; base_url is not
+  // editable through this schema today, but a row/edit change must not leave
+  // the cooldown path using a stale loopback verdict (#193).
+  forgetKeyLocality(id);
   if (changedKey !== undefined) {
     clearCooldownsForKey(id);
     clearKeyHealthFailures(id);
+    if (previousCloudflareAccount) {
+      const nextAccount = cloudflareAccountId(finalKey ?? '');
+      if (nextAccount !== previousCloudflareAccount) forgetCloudflareRemoteCheck(previousCloudflareAccount);
+    }
+    pruneStaleMonthlyCallUsage(db);
   }
   if (enabled === true) clearKeyHealthFailures(id);
 

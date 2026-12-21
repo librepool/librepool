@@ -176,6 +176,16 @@ function truncate(message: string): string {
   return truncateUnits(message, MAX_MESSAGE_LENGTH - TRUNCATION_SUFFIX.length) + TRUNCATION_SUFFIX;
 }
 
+// #201: the one-time password-reset and first-run setup codes are printed with
+// labels so operators can read them from the terminal/docker logs. Those lines
+// must never land verbatim in the dashboard-visible ring, so the recording tap
+// masks the code while leaving the label (and the real console output) intact.
+const ONE_TIME_CODE_RE = /((?:Password-reset|First-run setup) code:\s*)[A-Za-z0-9-]+/g;
+
+function maskOneTimeCodes(message: string): string {
+  return message.replace(ONE_TIME_CODE_RE, '$1[redacted-code]');
+}
+
 /** The subsystem tag the codebase already prefixes its lines with. Deriving it
  *  instead of asking every call site for one is what makes the `source` column
  *  useful for lines nobody edited. */
@@ -208,7 +218,7 @@ export interface RecordLogOptions extends ServerLogMeta {
  * Returns the stored entry, or null when the line was filtered out.
  */
 export function recordLogEntry(options: RecordLogOptions): ServerLogEntry | null {
-  const message = truncate(options.message);
+  const message = truncate(maskOneTimeCodes(options.message));
   if (message.trim() === '') return null;
   if (NOISE_RE.test(message)) return null;
 
