@@ -975,17 +975,25 @@ export default function PlaygroundPage() {
   // Staging is serialized (#449): two overlapping calls each spent the full
   // count/byte budget and could mint colliding ids.
   const stageQueueRef = useRef<Promise<void>>(Promise.resolve())
+  // Bumped whenever the list is cleared or a chip is removed/sent (#500): an
+  // in-flight batch that started before the mutation must discard its accepted
+  // files instead of writing a stale snapshot back.
+  const stagingGenerationRef = useRef(0)
 
   const setStagedAttachments = (next: Attachment[]) => {
     attachmentsRef.current = next
     setAttachments(next)
   }
-  const clearStagedAttachments = () => setStagedAttachments([])
+  const clearStagedAttachments = () => {
+    stagingGenerationRef.current += 1
+    setStagedAttachments([])
+  }
 
   // Stage dropped/pasted/picked files. Every rejection is reported by name so a
   // silently missing attachment is impossible; accepted files are added in one
   // batch after the async reads settle.
-  const stageFiles = async (files: File[]) => {
+  const stageFiles = async (files: File[], generation: number) => {
+    if (stagingGenerationRef.current !== generation) return
     const accepted: Attachment[] = []
     const staged = attachmentsRef.current
     let imageBytes = staged.filter(a => a.kind === 'image').reduce((sum, a) => sum + dataUrlBytes(a.dataUrl ?? ''), 0)
@@ -1006,6 +1014,7 @@ export default function PlaygroundPage() {
       try {
         if (kind === 'image') {
           const dataUrl = await readImageAttachment(file)
+          if (stagingGenerationRef.current !== generation) return
           if (imageBytes + dataUrlBytes(dataUrl) > MAX_TOTAL_IMAGE_BYTES) {
             toast.error(t('playground.attachTooLarge', { name: file.name, max: formatBytes(MAX_TOTAL_IMAGE_BYTES) }))
             continue
@@ -1015,11 +1024,13 @@ export default function PlaygroundPage() {
           accepted.push({ id: `a-${++attachmentIdSeq.current}-${file.name}`, kind, name: file.name, dataUrl })
         } else {
           const text = await readTextAttachment(file, textBytes)
+          if (stagingGenerationRef.current !== generation) return
           textBytes += file.size
           count += 1
           accepted.push({ id: `a-${++attachmentIdSeq.current}-${file.name}`, kind, name: file.name, text })
         }
       } catch (err) {
+        if (stagingGenerationRef.current !== generation) return
         const reason = err instanceof AttachmentError ? err.reason : 'unreadable'
         toast.error(reason !== 'too-large'
           ? t('playground.attachFailed', { name: file.name })
@@ -1032,15 +1043,20 @@ export default function PlaygroundPage() {
             : t('playground.attachTooLarge', { name: file.name, max: formatBytes(MAX_IMAGE_BYTES) }))
       }
     }
-    if (accepted.length > 0) setStagedAttachments([...staged, ...accepted])
+    if (accepted.length > 0 && stagingGenerationRef.current === generation) {
+      // Always append to the live list, never the pre-await snapshot (#500).
+      setStagedAttachments([...attachmentsRef.current, ...accepted])
+    }
   }
 
   const addFiles = (files: File[]) => {
     if (files.length === 0) return
-    stageQueueRef.current = stageQueueRef.current.then(() => stageFiles(files))
+    const generation = stagingGenerationRef.current
+    stageQueueRef.current = stageQueueRef.current.then(() => stageFiles(files, generation))
   }
 
   const removeAttachment = (id: string) => {
+    stagingGenerationRef.current += 1
     setStagedAttachments(attachmentsRef.current.filter(a => a.id !== id))
   }
 
