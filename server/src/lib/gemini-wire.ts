@@ -150,7 +150,13 @@ function resolvePointer(root: unknown, ref: string): unknown {
   let node: unknown = root;
   for (const rawSegment of ref.slice(2).split('/')) {
     if (!node || typeof node !== 'object' || Array.isArray(node)) return undefined;
-    const segment = decodeURIComponent(rawSegment).replace(/~1/g, '/').replace(/~0/g, '~');
+    let segment: string;
+    try {
+      segment = decodeURIComponent(rawSegment);
+    } catch {
+      return undefined;
+    }
+    segment = segment.replace(/~1/g, '/').replace(/~0/g, '~');
     node = (node as Record<string, unknown>)[segment];
   }
   return node;
