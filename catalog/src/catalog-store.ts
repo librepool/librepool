@@ -37,6 +37,7 @@ const PREMIUM_SINCE_SECTIONS = [
   'videoModels',
   'searchEngines',
   'decisionModels',
+  'specialistTextModels',
 ] as const;
 
 function validatePremiumSince(seedPath: string, seed: SeedCatalog, nowMs: number): void {

@@ -483,7 +483,16 @@ export function catalogShapeProblems(value: unknown): string[] {
     if (!optStr(m?.premiumSince)) return 'premiumSince is not a string';
     return null;
   });
-  each('specialistTextModels', (m) => !str(m?.platform) || !str(m?.modelId) || !str(m?.displayName) || typeof m?.enabled !== 'boolean' || !['translation','summarization'].includes(m?.task) ? 'invalid specialist model' : null);
+  each('specialistTextModels', (m) => {
+    if (!str(m?.platform)) return 'platform is not a string';
+    if (!str(m?.modelId)) return 'modelId is not a string';
+    if (!str(m?.displayName)) return 'displayName is not a string';
+    if (!bool(m?.enabled)) return 'enabled is not a boolean';
+    if (!['translation', 'summarization'].includes(m?.task as string)) return 'invalid specialist model';
+    if (!optStr(m?.quotaLabel)) return 'quotaLabel is not a string';
+    if (!optStr(m?.premiumSince)) return 'premiumSince is not a string';
+    return null;
+  });
   each('decisionModels', (m) => {
     if (!str(m?.platform)) return 'platform is not a string';
     if (!str(m?.modelId)) return 'modelId is not a string';
@@ -869,21 +878,26 @@ function applyCatalogInner(db: Db, catalog: Catalog): NonNullable<SyncResult['co
       }
     }
 
-    // A separate registry: older binaries ignore it rather than treating it as chat.
-    const specialistIds = new Set<string>();
-    for (const m of catalog.specialistTextModels ?? []) {
-      if (specialistTask(m.modelId, m.platform) !== m.task) { counts.skippedUnknownPlatform++; continue; }
-      if (isCatalogModelTombstoned(db, 'media', m.platform, m.modelId)) continue;
-      specialistIds.add(m.platform+':'+m.modelId);
-      const row = selectMedia.get(m.platform, m.modelId) as {id:number;enabled:number;source:string}|undefined;
-      if (row && row.source === 'user') continue;
-      const fields = {displayName:m.displayName, modality:m.task, priority:0, quotaLabel:m.quotaLabel ?? '', metaJson:null};
-      if (row) { updateMedia.run({...fields, id:row.id, enabled:m.enabled ? row.enabled : 0}); counts.updated++; }
-      else { insertMedia.run({...fields, platform:m.platform, modelId:m.modelId, enabled:m.enabled ? 1 : 0}); counts.inserted++; }
-    }
-    // A downgrade to a free snapshot lacking the registry must revoke these rows.
-    for (const row of db.prepare("SELECT id,platform,model_id FROM media_models WHERE modality IN ('translation','summarization') AND source = 'catalog'").all() as {id:number;platform:string;model_id:string}[]) {
-      if (!specialistIds.has(row.platform+':'+row.model_id)) { db.prepare('DELETE FROM media_models WHERE id=?').run(row.id); counts.removed++; }
+    // A separate registry: older binaries ignore the key rather than treating
+    // it as chat. Like the other optional registries, an omitted key leaves
+    // existing rows alone; an explicit list (including []) is authoritative.
+    if (catalog.specialistTextModels) {
+      const specialistIds = new Set<string>();
+      for (const m of catalog.specialistTextModels) {
+        if (specialistTask(m.modelId, m.platform) !== m.task) { counts.skippedUnknownPlatform++; continue; }
+        if (isCatalogModelTombstoned(db, 'media', m.platform, m.modelId)) continue;
+        specialistIds.add(m.platform+':'+m.modelId);
+        const row = selectMedia.get(m.platform, m.modelId) as {id:number;enabled:number;source:string}|undefined;
+        if (row && row.source === 'user') continue;
+        const fields = {displayName:m.displayName, modality:m.task, priority:0, quotaLabel:m.quotaLabel ?? '', metaJson:null};
+        if (row) { updateMedia.run({...fields, id:row.id, enabled:m.enabled ? row.enabled : 0}); counts.updated++; }
+        else { insertMedia.run({...fields, platform:m.platform, modelId:m.modelId, enabled:m.enabled ? 1 : 0}); counts.inserted++; }
+      }
+      // An explicit snapshot without a specialist (tier downgrade/revoke) must
+      // remove catalog-owned rows that are no longer listed.
+      for (const row of db.prepare("SELECT id,platform,model_id FROM media_models WHERE modality IN ('translation','summarization') AND source = 'catalog'").all() as {id:number;platform:string;model_id:string}[]) {
+        if (!specialistIds.has(row.platform+':'+row.model_id)) { db.prepare('DELETE FROM media_models WHERE id=?').run(row.id); counts.removed++; }
+      }
     }
 
     // Decision models: their own optional full snapshot, like search engines.

@@ -300,6 +300,20 @@ function main() {
     };
   });
 
+  const specialistTextModels = [...byModality('translation'), ...byModality('summarization')].map((r) => {
+    const meta = parseMeta(r.meta_json);
+    const task = r.modality === 'summarization' ? 'summarization' : 'translation';
+    return {
+      platform: r.platform,
+      modelId: r.model_id,
+      displayName: r.display_name,
+      enabled: r.enabled === 1,
+      task,
+      ...(r.quota_label ? { quotaLabel: r.quota_label } : {}),
+      ...(metaStr(meta, 'premiumSince') ? { premiumSince: metaStr(meta, 'premiumSince') } : {}),
+    };
+  });
+
   const searchEngines = byModality('search').map((r) => {
     const meta = parseMeta(r.meta_json);
     const features = meta.features && typeof meta.features === 'object' && !Array.isArray(meta.features)
@@ -350,6 +364,7 @@ function main() {
       videoModels: videoModels.length,
       searchEngines: searchEngines.length,
       decisionModels: decisionModels.length,
+      specialistTextModels: specialistTextModels.length,
       quirks: quirkDefs.length,
     },
     platforms,
@@ -359,6 +374,7 @@ function main() {
     ...(videoModels.length > 0 ? { videoModels } : {}),
     ...(searchEngines.length > 0 ? { searchEngines } : {}),
     ...(decisionModels.length > 0 ? { decisionModels } : {}),
+    ...(specialistTextModels.length > 0 ? { specialistTextModels } : {}),
     quirks: quirkDefs,
   };
 
@@ -377,7 +393,8 @@ function main() {
       `(${catalog.counts.enabledModels} enabled), ${catalog.counts.platforms} platforms, ` +
       `${catalog.counts.embeddings} embeddings, ${catalog.counts.transcriptionModels} transcription, ` +
       `${catalog.counts.videoModels} video, ${catalog.counts.searchEngines} search, ` +
-      `${catalog.counts.decisionModels} decision, ${catalog.counts.quirks} quirks -> ${outPath}`,
+      `${catalog.counts.decisionModels} decision, ${catalog.counts.specialistTextModels} specialist, ` +
+      `${catalog.counts.quirks} quirks -> ${outPath}`,
   );
 }
 

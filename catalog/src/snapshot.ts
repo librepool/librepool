@@ -49,6 +49,7 @@ export function buildMonthlySnapshot(live: Catalog, nowMs: number = Date.now()):
   const videoModels = live.videoModels?.filter((m) => visible(m.premiumSince));
   const searchEngines = live.searchEngines?.filter((m) => visible(m.premiumSince));
   const decisionModels = live.decisionModels?.filter((m) => visible(m.premiumSince));
+  const specialistTextModels = live.specialistTextModels?.filter((m) => visible(m.premiumSince));
 
   // Platforms with live-only rows are still managed by the catalog — name
   // them so the monthly tier carries the fact without leaking the rows.
@@ -62,6 +63,7 @@ export function buildMonthlySnapshot(live: Catalog, nowMs: number = Date.now()):
     ...(live.videoModels ?? []).map((m) => m.platform),
     ...(live.searchEngines ?? []).map((m) => m.platform),
     ...(live.decisionModels ?? []).map((m) => m.platform),
+    ...(live.specialistTextModels ?? []).map((m) => m.platform),
   ]);
   for (const p of allPlatforms) {
     const liveCount =
@@ -70,14 +72,16 @@ export function buildMonthlySnapshot(live: Catalog, nowMs: number = Date.now()):
       countVisible(p, live.transcriptionModels) +
       countVisible(p, live.videoModels) +
       countVisible(p, live.searchEngines) +
-      countVisible(p, live.decisionModels);
+      countVisible(p, live.decisionModels) +
+      countVisible(p, live.specialistTextModels);
     const monthlyCount =
       countVisible(p, monthlyModels) +
       countVisible(p, embeddings) +
       countVisible(p, transcriptionModels) +
       countVisible(p, videoModels) +
       countVisible(p, searchEngines) +
-      countVisible(p, decisionModels);
+      countVisible(p, decisionModels) +
+      countVisible(p, specialistTextModels);
     if (liveCount > monthlyCount) managed.add(p);
   }
 
@@ -91,6 +95,7 @@ export function buildMonthlySnapshot(live: Catalog, nowMs: number = Date.now()):
     ...(videoModels ? { videoModels: videoModels.map((m) => stripInternal(m, false)) } : {}),
     ...(searchEngines ? { searchEngines } : {}),
     ...(decisionModels ? { decisionModels } : {}),
+    ...(specialistTextModels ? { specialistTextModels: specialistTextModels.map((m) => stripInternal(m, false)) } : {}),
     managedPlatforms: [...managed].sort(),
     quirks: live.quirks,
   };
@@ -109,6 +114,7 @@ export function buildLiveDocument(live: Catalog, rankedModels: Catalog['models']
     ...(live.videoModels ? { videoModels: live.videoModels.map((m) => stripInternal(m, false)) } : {}),
     ...(live.searchEngines ? { searchEngines: live.searchEngines } : {}),
     ...(live.decisionModels ? { decisionModels: live.decisionModels } : {}),
+    ...(live.specialistTextModels ? { specialistTextModels: live.specialistTextModels.map((m) => stripInternal(m, false)) } : {}),
     ...(live.managedPlatforms ? { managedPlatforms: [...live.managedPlatforms].sort() } : {}),
     quirks: live.quirks,
   };

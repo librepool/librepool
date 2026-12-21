@@ -58,6 +58,10 @@ function liveDoc(): Catalog {
       { platform: 'cloudflare', modelId: 'old-decision', displayName: 'Old Decision', priority: 1, enabled: true, premiumSince: '2026-10-05T00:00:00.000Z' },
       { platform: 'cloudflare', modelId: 'new-decision', displayName: 'New Decision', priority: 2, enabled: true, premiumSince: '2026-11-06T00:00:00.000Z' },
     ],
+    specialistTextModels: [
+      { platform: 'ovh', modelId: 'old-spec', displayName: 'Old Specialist', enabled: true, task: 'translation', quotaLabel: 'Free', premiumSince: '2026-10-01T00:00:00.000Z' },
+      { platform: 'tanod', modelId: 'new-spec', displayName: 'New Specialist', enabled: true, task: 'summarization', premiumSince: '2026-11-05T00:00:00.000Z' },
+    ],
     quirks: [],
   };
 }
@@ -72,6 +76,19 @@ test('monthly snapshot keeps only entries 15+ days old, in every section', () =>
   assert.deepEqual((monthly.videoModels ?? []).map((m) => m.modelId), ['old-video']);
   assert.deepEqual((monthly.searchEngines ?? []).map((m) => m.engineId), ['old-search']);
   assert.deepEqual((monthly.decisionModels ?? []).map((m) => m.modelId), ['old-decision']);
+  assert.deepEqual((monthly.specialistTextModels ?? []).map((m) => m.modelId), ['old-spec']);
+  assert.equal('premiumSince' in monthly.specialistTextModels![0], false);
+});
+
+test('specialist text models: live document serves them stripped and monthly drops young rows', () => {
+  const live = liveDoc();
+  const served = buildLiveDocument(live, live.models, NOW);
+  assert.deepEqual((served.specialistTextModels ?? []).map((m) => m.modelId), ['old-spec', 'new-spec']);
+  assert.equal('premiumSince' in served.specialistTextModels![0], false);
+  assert.equal(served.specialistTextModels![0].task, 'translation');
+  assert.equal(served.specialistTextModels![0].quotaLabel, 'Free');
+  const monthly = buildMonthlySnapshot(live, NOW);
+  assert.deepEqual((monthly.specialistTextModels ?? []).map((m) => m.modelId), ['old-spec']);
 });
 
 test('live and monthly documents preserve unset capability flags (#367)', () => {
@@ -101,9 +118,9 @@ test('monthly snapshot coerces a null monthlyTokenBudget to empty string', () =>
 test('monthly snapshot names live-only platforms in managedPlatforms', () => {
   const monthly = buildMonthlySnapshot(liveDoc(), NOW);
   // groq (new-chat, new-stt), google (new-emb), exa (new-search),
-  // cloudflare (new-decision) still have live-only rows; mistral/tavily/
-  // pollinations do not.
-  assert.deepEqual(monthly.managedPlatforms, ['cloudflare', 'exa', 'google', 'groq']);
+  // cloudflare (new-decision), tanod (new-spec) still have live-only rows;
+  // mistral/tavily/pollinations do not.
+  assert.deepEqual(monthly.managedPlatforms, ['cloudflare', 'exa', 'google', 'groq', 'tanod']);
 });
 
 test('monthly snapshot strips feed-internal fields from chat models', () => {
@@ -146,6 +163,21 @@ test('loadSeed rejects non-ISO premiumSince stamps (slash date, dropped trailing
     writeSeedFile(seedPath, [seedModel('first-model'), seedModel('second-model', stamp)]);
     assert.throws(() => loadSeed(seedPath), /unreadable premiumSince .* on groq:second-model/);
   }
+});
+
+test('loadSeed validates premiumSince on specialist text models', () => {
+  const seedPath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'catalog-seed-specialist-')), 'seed.json');
+  fs.writeFileSync(seedPath, JSON.stringify({
+    version: '2026.11.06',
+    generatedAt: '2026-11-06T00:00:00.000Z',
+    tier: 'live',
+    models: [],
+    specialistTextModels: [
+      { platform: 'ovh', modelId: 'Olala-v1.0-translate', displayName: 'Olala', enabled: true, task: 'translation', premiumSince: '2026/01/05' },
+    ],
+    quirks: [],
+  }));
+  assert.throws(() => loadSeed(seedPath), /unreadable premiumSince .* on ovh:Olala-v1\.0-translate/);
 });
 
 test('loadSeed rejects a premiumSince more than a year in the future, naming the entry', () => {

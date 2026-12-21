@@ -11832,6 +11832,86 @@
       "quotaLabel": ""
     }
   ],
+  "specialistTextModels": [
+    {
+      "platform": "blaze",
+      "modelId": "free/hunyuan-mt-7b",
+      "displayName": "Hunyuan MT 7B",
+      "enabled": true,
+      "task": "translation"
+    },
+    {
+      "platform": "cloudflare",
+      "modelId": "@cf/meta/m2m100-1.2b",
+      "displayName": "M2M100 1.2B",
+      "enabled": true,
+      "task": "translation",
+      "premiumSince": "2026-11-05T00:00:00.000Z"
+    },
+    {
+      "platform": "cloudflare",
+      "modelId": "@cf/ai4bharat/indictrans2-en-indic-1B",
+      "displayName": "IndicTrans2 EN-Indic 1B",
+      "enabled": true,
+      "task": "translation",
+      "premiumSince": "2026-11-05T00:00:00.000Z"
+    },
+    {
+      "platform": "cohere",
+      "modelId": "command-a-translate-08-2025",
+      "displayName": "Command A Translate (08-2025)",
+      "enabled": true,
+      "task": "translation",
+      "premiumSince": "2026-11-09T00:00:00.000Z"
+    },
+    {
+      "platform": "cohere",
+      "modelId": "north-small-translate-09-2026",
+      "displayName": "North Small Translate (09-2026)",
+      "enabled": true,
+      "task": "translation",
+      "premiumSince": "2026-11-09T00:00:00.000Z"
+    },
+    {
+      "platform": "ovh",
+      "modelId": "Olala-v1.0-translate",
+      "displayName": "Olala Translate",
+      "enabled": true,
+      "task": "translation",
+      "premiumSince": "2026-11-09T00:00:00.000Z"
+    },
+    {
+      "platform": "ovh",
+      "modelId": "Olala-v1.0-summarise",
+      "displayName": "Olala Summarise",
+      "enabled": true,
+      "task": "summarization",
+      "premiumSince": "2026-11-09T00:00:00.000Z"
+    },
+    {
+      "platform": "tanod",
+      "modelId": "argos-translate",
+      "displayName": "Argos Translate",
+      "enabled": true,
+      "task": "translation"
+    },
+    {
+      "platform": "xkiro",
+      "modelId": "cohere/command-a-translate",
+      "displayName": "Command A Translate",
+      "enabled": true,
+      "task": "translation",
+      "premiumSince": "2026-11-09T00:00:00.000Z"
+    },
+    {
+      "platform": "xkiro",
+      "modelId": "cohere/north-small-translate",
+      "displayName": "North Small Translate",
+      "enabled": true,
+      "task": "translation",
+      "premiumSince": "2026-11-09T00:00:00.000Z"
+    }
+  ],
   "transcriptionModels": [
     {
       "displayName": "Voxtral Mini",

@@ -41,7 +41,7 @@ const targets: Record<string,Record<string,string>>={
   xkiro:{'cohere/command-a-translate':'translation','cohere/north-small-translate':'translation'}
 };
 export const specialistTask=(id:string,platform='ovh')=>Object.hasOwn(targets,platform)&&Object.hasOwn(targets[platform],id)?targets[platform][id]:undefined;
-export interface SpecialistRow { platform: string; modelId: string; task: string; displayName: string; enabled: boolean; quotaLabel?: string }
+export interface SpecialistRow { platform: string; modelId: string; task: string; displayName: string; enabled: boolean; quotaLabel?: string; premiumSince?: string }
 export function listSpecialists() {
   const rows=getDb().prepare("SELECT model_id AS id, platform, modality AS task FROM media_models WHERE modality IN ('translation','summarization') AND enabled=1 ORDER BY model_id").all() as {id:string;platform:string;task:string}[];
   return rows.filter(row=>specialistTask(row.id,row.platform)===row.task);

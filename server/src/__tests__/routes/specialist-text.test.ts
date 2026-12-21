@@ -46,8 +46,27 @@ describe('explicit OVH text specialists',()=>{
       getDb().prepare('UPDATE media_models SET enabled=0 WHERE model_id=?').run(ids[0]);
       applyCatalog(getDb(),{...cat,specialistTextModels:specialists});
       expect((await http('translate',data)).status).toBe(404);
-      applyCatalog(getDb(),{...cat,tier:'monthly'});expect(listSpecialists()).toHaveLength(0);
+      applyCatalog(getDb(),{...cat,tier:'monthly',specialistTextModels:[]});expect(listSpecialists()).toHaveLength(0);
     }finally{app.close();getDb().close();}
+  });
+});
+
+describe('catalog specialist registry pruning (#162)',()=>{
+  afterEach(()=>vi.unstubAllGlobals());
+  it('leaves catalog-owned specialist rows alone when the key is omitted, and revokes on an explicit empty list',()=>{
+    process.env.ENCRYPTION_KEY='0'.repeat(64);initDb(':memory:');
+    const cat={version:'2099.01.01',generatedAt:new Date().toISOString(),tier:'live' as const,models:[],quirks:[]};
+    const specialists=[{platform:'ovh',modelId:'Olala-v1.0-translate',displayName:'Olala',enabled:true,task:'translation'}];
+    try{
+      applyCatalog(getDb(),{...cat,specialistTextModels:specialists});
+      expect(listSpecialists()).toHaveLength(1);
+      // An older snapshot / document without the key must not retire rows.
+      applyCatalog(getDb(),{...cat,tier:'monthly'});
+      expect(listSpecialists()).toHaveLength(1);
+      // An explicit empty list is the signal to revoke.
+      applyCatalog(getDb(),{...cat,tier:'monthly',specialistTextModels:[]});
+      expect(listSpecialists()).toHaveLength(0);
+    }finally{getDb().close();}
   });
 });
 
