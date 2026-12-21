@@ -2,7 +2,7 @@ import { getDb } from '../db/index.js';
 import { reserveProviderCredential } from './provider-credential.js';
 import { meterCloudflare, roughTokens } from './cloudflare-neurons.js';
 import { proxyFetch } from '../lib/proxy.js';
-import { getClientContext } from '../lib/client-context.js';
+import { logAuxRequest } from '../lib/request-log.js';
 import { noteBudgetAlerts } from './budget-alerts.js';
 import { markKeyHealthyFromRequest } from './health.js';
 import { tanodTranslate, tanodStatus } from '../providers/tanod.js';
@@ -33,9 +33,9 @@ export function listSpecialists() {
 // /v1/usage and the monthly caps read. Token counts are estimates.
 function logSpecialist(platform:string,modelId:string,task:'translation'|'summarization',keyId:number|null,status:'success'|'error',inputTokens:number,outputTokens:number,latencyMs:number,error:string|null):void {
   try {
-    const client=getClientContext();
-    getDb().prepare(`INSERT INTO requests (platform, model_id, key_id, status, input_tokens, output_tokens, latency_ms, error, request_type, client_ip, client_user_agent, client_agent)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(platform,modelId,keyId,status,inputTokens,outputTokens,latencyMs,error,task,client.ip,client.userAgent,client.agent);
+    logAuxRequest({
+      platform,modelId,keyId,status,inputTokens,outputTokens,latencyMs,error,requestType:task,
+    });
     if(status==='success'&&keyId!=null){markKeyHealthyFromRequest(keyId);noteBudgetAlerts(keyId);}
   } catch(e) { console.error('Failed to log specialist request:',e); }
 }

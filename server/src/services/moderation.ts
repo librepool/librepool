@@ -12,7 +12,7 @@
  * platforms is small and the endpoint is always /v1/moderations.
  */
 import { getDb } from '../db/index.js';
-import { getClientContext } from '../lib/client-context.js';
+import { logAuxRequest } from '../lib/request-log.js';
 import { decrypt } from '../lib/crypto.js';
 import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
 import { readCappedText } from '../lib/capped-body.js';
@@ -170,11 +170,10 @@ function logModerationRequest(
   error: string | null,
 ): void {
   try {
-    const client = getClientContext();
-    getDb().prepare(`
-      INSERT INTO requests (platform, model_id, key_id, status, input_tokens, output_tokens, latency_ms, error, request_type, client_ip, client_user_agent, client_agent)
-      VALUES (?, ?, ?, ?, 0, 0, ?, ?, 'moderation', ?, ?, ?)
-    `).run(row.platform, row.modelId, row.keyId, status, latencyMs, error, client.ip, client.userAgent, client.agent);
+    logAuxRequest({
+      platform: row.platform, modelId: row.modelId, keyId: row.keyId, status,
+      inputTokens: 0, outputTokens: 0, latencyMs, error, requestType: 'moderation',
+    });
     // Soft budget alert (#1158 follow-on): the ledger trigger fired with this
     // row, so compare the caps once. No-op for uncapped keys.
     if (status === 'success' && row.keyId != null) noteBudgetAlerts(row.keyId);
