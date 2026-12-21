@@ -4,7 +4,7 @@ import type {
   ChatCompletionChunk,
   ChatToolDefinition,
 } from '@librepool/shared/types.js';
-import { BaseProvider, providerHttpError, type CompletionOptions, type KeyValidationResult } from './base.js';
+import { BaseProvider, providerHttpError, readSuccessJson, type CompletionOptions, type KeyValidationResult } from './base.js';
 import { extendedBodyParams, resolveMaxTokens } from '../lib/sampling-params.js';
 import { flattenMessageContent } from '../lib/content.js';
 import { recordQuotaObservationsFromResponse, type QuotaObservationContext } from '../services/provider-quota.js';
@@ -79,7 +79,7 @@ export class CohereProvider extends BaseProvider {
       throw providerHttpError(res, `Cohere API error ${res.status}: ${(err as any).error?.message ?? res.statusText}`, err);
     }
 
-    const data = await res.json() as ChatCompletionResponse;
+    const data = await readSuccessJson<ChatCompletionResponse>(res, this.name);
     data._routed_via = { platform: 'cohere', model: modelId };
     return data;
   }

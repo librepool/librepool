@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { ChatCompletionChunk, ChatCompletionResponse, ChatMessage } from '@librepool/shared/types.js';
-import { BaseProvider, providerHttpError, type CompletionOptions, type ProviderHttpError } from './base.js';
+import { BaseProvider, providerHttpError, readSuccessJson, type CompletionOptions, type ProviderHttpError } from './base.js';
 import { readCappedText } from '../lib/capped-body.js';
 import { resolveMaxTokens } from '../lib/sampling-params.js';
 
@@ -123,7 +123,8 @@ export class PuterProvider extends BaseProvider {
     if(r.status===401||r.status===403){await r.body?.cancel();return false;}
     if(!r.ok){await r.body?.cancel();throw providerHttpError(r,'Puter metering unavailable');}
     const text=await readCappedText(r,16*1024,()=>new Error('Puter allowance response exceeded the byte cap'));
-    return Number.isFinite((JSON.parse(text) as {allowanceInfo?:{monthUsageAllowance?:number}}).allowanceInfo?.monthUsageAllowance);
+    const data=await readSuccessJson<{allowanceInfo?:{monthUsageAllowance?:number}}>(text,this.name);
+    return Number.isFinite(data.allowanceInfo?.monthUsageAllowance);
   }
   private async call(key:string,messages:ChatMessage[],model:string,opts:CompletionOptions={},stream:boolean){
     if(!Object.hasOwn(pinned,model))throw new Error('Unsupported Puter model');
@@ -142,7 +143,7 @@ export class PuterProvider extends BaseProvider {
       const err=new Error('Oversized Puter response body') as ProviderHttpError;
       err.status=502;err.providerRejection='upstream';return err;
     });
-    const j=JSON.parse(text) as NativeResult & {result?:NativeResult},v=j.result??j;
+    const j=await readSuccessJson<NativeResult & {result?:NativeResult}>(text,this.name),v=j.result??j;
     if(j.error||v.error||v.usageDetails?.fallbackModel)throw new Error('Puter returned an error or substituted completion');
     const raw=v.message?.content;
     const content=Array.isArray(raw)?raw.map(x=>typeof x?.text==='string'?x.text:'').join(''):raw;

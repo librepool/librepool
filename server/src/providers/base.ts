@@ -13,6 +13,7 @@ import { proxyFetch } from '../lib/proxy.js';
 import { providerTimeoutMs, streamStallTimeoutMs } from '../lib/provider-timeout.js';
 import { currentUpstreamWatch } from '../lib/upstream-watch.js';
 import { extractThinkTagsFromStream } from '../lib/think-tags.js';
+import { isAbortLikeError } from '../lib/error-classify.js';
 
 /** A provider HTTP error carrying the upstream status and, when the provider
  *  stated one, the parsed back-off so the router can bench the key for at least
@@ -167,6 +168,26 @@ export function providerHttpError(res: Response, message: string, body?: unknown
 /** An adapter cannot serve this request or model, though another route may. */
 export function providerRequestError(message: string, kind: 'request' | 'model'): ProviderHttpError {
   return Object.assign(new Error(message), { status: 400, providerRejection: kind });
+}
+
+/** Read a successful upstream body as JSON. A non-JSON or truncated 200 body
+ *  becomes a retryable 502 naming the provider, instead of leaking the parser's
+ *  status-less SyntaxError (which defeats failover). Abort errors from the
+ *  body read propagate untouched so timeouts and disconnects keep their own
+ *  classification. `source` may be already-read text from byte-capped reads.
+ *  The error message never includes body content. */
+export async function readSuccessJson<T>(source: Response | string, providerName: string): Promise<T> {
+  try {
+    return typeof source === 'string'
+      ? JSON.parse(source) as T
+      : await source.json() as T;
+  } catch (err) {
+    if (isAbortLikeError(err)) throw err;
+    throw Object.assign(new Error(`${providerName} returned 200 with a non-JSON body`), {
+      status: 502,
+      providerRejection: 'upstream' as const,
+    });
+  }
 }
 
 // Extended sampling knobs (top_k, seed, penalties, logit_bias, logprobs,

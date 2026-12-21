@@ -1,5 +1,5 @@
 import type { ChatCompletionChunk, ChatCompletionResponse, ChatMessage, Platform } from '@librepool/shared/types.js';
-import { BaseProvider, providerHttpError, type CompletionOptions, type KeyValidationResult } from './base.js';
+import { BaseProvider, providerHttpError, readSuccessJson, type CompletionOptions, type KeyValidationResult } from './base.js';
 import { truncateUnits } from '../lib/truncate.js';
 import { resolveMaxTokens } from '../lib/sampling-params.js';
 import { providerTimeoutMs } from '../lib/provider-timeout.js';
@@ -75,7 +75,7 @@ export class MoondreamProvider extends BaseProvider {
     if ([401, 403].includes(res.status)) return this.validationResult(res);
     if (!res.ok) throw providerHttpError(res, 'Moondream key validation is temporarily inconclusive');
     const text = await readCappedText(res, 2 * 1024 * 1024, () => upstreamError('returned an invalid model roster'));
-    const roster = JSON.parse(text) as { data?: unknown };
+    const roster = await readSuccessJson<{ data?: unknown }>(text, this.name);
     if (!Array.isArray(roster.data)) throw upstreamError('returned an invalid model roster');
     return true;
   }
@@ -99,7 +99,7 @@ export class MoondreamProvider extends BaseProvider {
   async chatCompletion(apiKey: string, messages: ChatMessage[], modelId: string,
     options?: CompletionOptions, quotaContext?: QuotaObservationContext): Promise<ChatCompletionResponse> {
     const res = await this.request(apiKey, messages, modelId, options, false, quotaContext);
-    const data = await res.json() as ChatCompletionResponse;
+    const data = await readSuccessJson<ChatCompletionResponse>(res, this.name);
     checkModel(modelId, data?.model);
     if (!data.choices?.length) throw upstreamError('returned no completion choices');
     for (const choice of data.choices) {
