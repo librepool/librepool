@@ -1516,6 +1516,12 @@ function completionIdFromChat(id: string | undefined): string {
   return id.startsWith('cmpl-') ? id : `cmpl-${id}`;
 }
 
+// #127: pre-text legacy completion frames (role preamble, keep-alives and
+// hidden-reasoning deltas) are held only until the first visible text or the
+// reasoning hold window; a hard byte bound commits the attempt and streams
+// live instead of letting the array grow for the whole thinking phase.
+const MAX_LEGACY_PRE_TEXT_BUFFER_BYTES = 128 * 1024;
+
 function legacyCompletionChunk(route: RouteResult, chunk: any, text: string) {
   return {
     id: completionIdFromChat(chunk?.id),
@@ -1735,6 +1741,7 @@ proxyRouter.post('/completions', async (req: Request, res: Response) => {
       );
     },
     dispatch: async (route, attempt, ctx) => {
+      const attemptStart = Date.now();
       const contextBudget = routeOutputBudget(route, estimatedInputTokens);
       traceRouteEvent('Proxy', {
         event: attempt === 0 ? 'start' : 'next',
@@ -1752,6 +1759,7 @@ proxyRouter.post('/completions', async (req: Request, res: Response) => {
         let sawText = false;
         let upstreamFinish: string | null = null;
         const buffered: unknown[] = [];
+        let bufferedBytes = 0;
 
         const sendSseHeaders = () => {
           if (sseHeadersFlushed || res.headersSent) {
@@ -1781,6 +1789,7 @@ proxyRouter.post('/completions', async (req: Request, res: Response) => {
           ctx.disarmHedge();
           for (const frame of buffered) res.write(`data: ${JSON.stringify(frame)}\n\n`);
           buffered.length = 0;
+          bufferedBytes = 0;
         };
 
         const ceiling = new StreamCeiling();
@@ -1813,7 +1822,20 @@ proxyRouter.post('/completions', async (req: Request, res: Response) => {
             // Commit point: hold headers until the first real text, so a stream
             // that dies before producing any fails over invisibly.
             if (!headerSent && !sawText) {
+              const frameBytes = Buffer.byteLength(JSON.stringify(frame));
+              if (bufferedBytes + frameBytes > MAX_LEGACY_PRE_TEXT_BUFFER_BYTES) {
+                flushHeaders();
+                res.write(`data: ${JSON.stringify(frame)}\n\n`);
+                continue;
+              }
               buffered.push(frame);
+              bufferedBytes += frameBytes;
+              // #1642/#127: long reasoning with nothing visible yet commits
+              // after the shared hold window so idle-watchdog clients get
+              // headers, X-Routed-Via and the buffered reasoning frames.
+              if (reasoning.length > 0 && Date.now() - attemptStart >= REASONING_HOLD_MAX_MS) {
+                flushHeaders();
+              }
               continue;
             }
             flushHeaders();
