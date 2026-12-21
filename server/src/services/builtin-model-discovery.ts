@@ -9,6 +9,7 @@ import { decrypt } from '../lib/crypto.js';
 import { decryptProxyUrl } from '../lib/key-proxy.js';
 import { withKeyProxy } from '../lib/proxy.js';
 import { discoverProviderModels, type DiscoveredModel } from './model-discovery.js';
+import type { QuotaObservationContext } from './provider-quota.js';
 import { appliedCatalogPlatforms, DISCOVERED_MODEL_SOURCE } from './catalog-sync.js';
 import { clearCatalogModelTombstone, isCatalogModelTombstoned } from './model-state.js';
 import { customModelSeed } from './custom-model-seed.js';
@@ -131,7 +132,15 @@ export async function discoverBuiltinModels(
   apiKeyOverride?: string,
 ): Promise<DiscoveredModel[]> {
   const apiKey = apiKeyOverride?.trim() || decrypt(key.encrypted_key, key.iv, key.auth_tag);
-  return withKeyProxy(decryptProxyUrl(key), () => discoverProviderModels(provider, apiKey, provider.modelsUrl.replace(/\/models\/?$/, '')));
+  const quotaContext: QuotaObservationContext = {
+    platform: key.platform as Platform,
+    keyId: key.id,
+    endpoint: 'models',
+    origin: 'probe',
+  };
+  return withKeyProxy(decryptProxyUrl(key), () => discoverProviderModels(
+    provider, apiKey, provider.modelsUrl.replace(/\/models\/?$/, ''), quotaContext,
+  ));
 }
 
 /** Discovered model ids already present on this platform, in any provenance. */

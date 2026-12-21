@@ -3,6 +3,7 @@ import { withKeyProxy, withModelEgress, type ModelEgress } from '../lib/proxy.js
 import { isAbortLikeError } from '../lib/error-classify.js';
 import type { ChatCompletionResponse, ChatMessage, ChatToolDefinition } from '@librepool/shared/types.js';
 import { truncateUnits } from '../lib/truncate.js';
+import { inferQuotaPoolKey, type QuotaObservationContext } from './provider-quota.js';
 
 // ── Model discovery on a user's own custom endpoint (#488) ──────────────────
 //
@@ -480,6 +481,9 @@ function upstreamMessage(bodyText: string): string | null {
 export interface EndpointRouteOptions {
   proxyUrl?: string;
   egress?: ModelEgress | null;
+  /** Quota attribution for the endpoint's discovery/probe traffic. Without a
+   *  real key id no quota observation is recorded (#158). */
+  quotaContext?: QuotaObservationContext;
 }
 
 function withEndpointRoute<T>(options: EndpointRouteOptions | undefined, fn: () => T): T {
@@ -504,7 +508,7 @@ export async function discoverEndpointModels(
     // inherit the 120s custom-provider chat timeout.
     timeoutMs: 30_000,
   });
-  return withEndpointRoute(options, () => discoverProviderModels(provider, apiKey, baseUrl));
+  return withEndpointRoute(options, () => discoverProviderModels(provider, apiKey, baseUrl, options?.quotaContext));
 }
 
 /**
@@ -518,10 +522,11 @@ export async function discoverProviderModels(
   provider: OpenAICompatProvider,
   apiKey: string,
   label: string,
+  quotaContext?: QuotaObservationContext,
 ): Promise<DiscoveredModel[]> {
   let res: Response;
   try {
-    res = await provider.fetchModelCatalog(apiKey);
+    res = await provider.fetchModelCatalog(apiKey, quotaContext);
   } catch (err) {
     const reason = isAbortLikeError(err) ? 'timed out' : ((err as Error)?.message ?? 'unknown error');
     throw new ModelDiscoveryError(502, `Could not reach ${label}/models: ${reason}`);
@@ -633,6 +638,13 @@ export async function probeEndpointModel(
   });
 
   const startedAt = Date.now();
+  const quotaContext = options?.quotaContext
+    ? {
+        ...options.quotaContext,
+        modelId,
+        quotaPoolKey: inferQuotaPoolKey(options.quotaContext.platform, modelId, options.quotaContext.endpointScope),
+      }
+    : undefined;
   let response: ChatCompletionResponse;
   try {
     response = await withEndpointRoute(options, () => provider.chatCompletion(
@@ -646,6 +658,7 @@ export async function probeEndpointModel(
       // the budget a reasoning model spends before any visible text, and
       // still costs a rounding error.
       { max_tokens: PROBE_MAX_TOKENS },
+      quotaContext,
     ));
   } catch (err) {
     const reason = isAbortLikeError(err) ? 'timed out' : ((err as Error)?.message ?? 'unknown error');
@@ -663,7 +676,7 @@ export async function probeEndpointModel(
   // operator gets a capability snapshot on the same "probe now" click. Neither
   // can fail the whole probe: the ping's success is the sample-of-record, and a
   // relay that 500s on tools but answers chat still gets its cooldown lifted.
-  const capabilities = await withEndpointRoute(options, () => probeModelCapabilities(provider, apiKey, modelId)).catch(() => {
+  const capabilities = await withEndpointRoute(options, () => probeModelCapabilities(provider, apiKey, modelId, options?.quotaContext)).catch(() => {
     // A capability probe that throws (timeout, non-OpenAI error, …) is not a
     // probe failure — the ping already succeeded. Swallow and leave flags unset.
     return {} as ProbeCapabilities;
@@ -729,7 +742,15 @@ export async function probeModelCapabilities(
   provider: OpenAICompatProvider,
   apiKey: string,
   modelId: string,
+  quotaContext?: QuotaObservationContext,
 ): Promise<ProbeCapabilities> {
+  const context = quotaContext
+    ? {
+        ...quotaContext,
+        modelId,
+        quotaPoolKey: inferQuotaPoolKey(quotaContext.platform, modelId, quotaContext.endpointScope),
+      }
+    : undefined;
   // Reasoning probe: a deterministic arithmetic puzzle. A reply containing the
   // expected answer token is counted as "reasons". The budget
   // (REASONING_PROBE_MAX_TOKENS) leaves room for a reasoning model's hidden
@@ -744,7 +765,7 @@ export async function probeModelCapabilities(
     const reasoningRes = await provider.chatCompletion(apiKey, reasoningMessages, modelId, {
       max_tokens: REASONING_PROBE_MAX_TOKENS,
       temperature: 0,
-    });
+    }, context);
     const text = textOfCompletion(reasoningRes);
     reasoning = text.includes(REASONING_PROBE_ANSWER_TOKEN);
   } catch {
@@ -768,7 +789,7 @@ export async function probeModelCapabilities(
       temperature: 0,
       tools: [TOOL_PROBE],
       tool_choice: 'auto',
-    });
+    }, context);
     const finishReason = toolRes.choices?.[0]?.finish_reason;
     toolCalls = finishReason === 'tool_calls';
   } catch {

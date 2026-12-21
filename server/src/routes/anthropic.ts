@@ -36,6 +36,7 @@ import { routedViaValue, safeHeaderValue } from '../lib/header-value.js';
 import { isFusionModel, runFusion, fusionConfigSchema, FusionError, FUSION_MODEL_ID, type FusionConfig } from '../services/fusion.js';
 import type { CompletionOptions } from '../providers/base.js';
 import { startStreamKeepalive, streamKeepaliveMs } from '../lib/stream-keepalive.js';
+import { quotaContextForRoute } from '../services/provider-quota.js';
 import { applyTokenBudget, tokenBudgetMessage } from '../lib/guardrails.js';
 import { resolveAnthropicModel, classifyClaudeFamily, claudeFamilyDiscoveryEntries } from '../services/anthropic-map.js';
 import { isUnifyEnabled, getModelGroups, resolveRequestedIdForDispatch } from '../services/model-groups.js';
@@ -1103,7 +1104,7 @@ export async function handleMessages(req: Request, res: Response): Promise<void>
         }
       }
 
-      const result = await route.provider.chatCompletion(route.apiKey, messages, route.modelId, routeOptions);
+      const result = await route.provider.chatCompletion(route.apiKey, messages, route.modelId, routeOptions, quotaContextForRoute(route, 'messages'));
       // Raw upstream-reported model, captured before the contract exposes the routed id (#160).
       const upstreamModel = typeof result.model === 'string' ? result.model : null;
       const respMsg = result.choices?.[0]?.message;
@@ -1557,7 +1558,7 @@ async function streamCompletion(
   };
 
   try {
-    const gen = route.provider.streamChatCompletion(route.apiKey, messages, route.modelId, options);
+    const gen = route.provider.streamChatCompletion(route.apiKey, messages, route.modelId, options, quotaContextForRoute(route, 'messages'));
 
     for await (const chunk of withStreamCeiling(gen, ceiling)) {
       if (ctx.clientGone()) break; // client hung up: stop pulling; reader.cancel() aborts upstream

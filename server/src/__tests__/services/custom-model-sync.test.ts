@@ -159,7 +159,10 @@ describe('custom model sync', () => {
 
     expect(result.failures).toEqual([]);
     expect(result.added).toBe(1);
-    expect(discoverEndpointModels).toHaveBeenCalledWith('http://localhost:9999', 'working-secret', { proxyUrl: '' });
+    expect(discoverEndpointModels).toHaveBeenCalledWith('http://localhost:9999', 'working-secret', expect.objectContaining({
+      proxyUrl: '',
+      quotaContext: expect.objectContaining({ platform: 'custom', keyId: goodKeyId, endpoint: 'models' }),
+    }));
     const model = getDb().prepare(
       "SELECT key_id FROM models WHERE platform = 'custom' AND model_id = 'model-a'",
     ).get() as { key_id: number };
@@ -167,14 +170,17 @@ describe('custom model sync', () => {
   });
 
   it('keeps the genuine no-key placeholder for anonymous endpoints (#233)', async () => {
-    addCustomEndpointRow('http://localhost:9999', 'no-key-cipher', 'keyless');
+    const keyId = addCustomEndpointRow('http://localhost:9999', 'no-key-cipher', 'keyless');
     vi.mocked(decrypt).mockImplementation((encrypted) => encrypted === 'no-key-cipher' ? 'no-key' : 'mocked-api-key');
     (discoverEndpointModels as unknown as ReturnType<typeof vi.fn>).mockResolvedValue([]);
 
     const result = await runCustomModelSync(getDb());
 
     expect(result.failures).toEqual([]);
-    expect(discoverEndpointModels).toHaveBeenCalledWith('http://localhost:9999', 'no-key', { proxyUrl: '' });
+    expect(discoverEndpointModels).toHaveBeenCalledWith('http://localhost:9999', 'no-key', expect.objectContaining({
+      proxyUrl: '',
+      quotaContext: expect.objectContaining({ platform: 'custom', keyId, endpoint: 'models' }),
+    }));
   });
 
   it('records a failure without discovery when every enabled credential is undecryptable (#233)', async () => {

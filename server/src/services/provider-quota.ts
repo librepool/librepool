@@ -349,6 +349,32 @@ export function inferQuotaPoolKey(platform: Platform, modelId?: string | null, e
   return inferPoolForPlatform(platform, modelId, endpointScope);
 }
 
+export interface QuotaRouteRef {
+  platform: string;
+  keyId: number | null;
+  modelId?: string | null;
+  endpointScope?: string | null;
+}
+
+/** Build the quota attribution for one routed provider call. Shared by every
+ *  inference surface so observations always land on the key that served the
+ *  request instead of the synthetic key_id = 0 bucket. */
+export function quotaContextForRoute(
+  route: QuotaRouteRef,
+  endpoint: string,
+  origin: QuotaObservationContext['origin'] = 'proxy',
+): QuotaObservationContext {
+  const platform = route.platform as Platform;
+  return {
+    platform,
+    keyId: route.keyId ?? undefined,
+    modelId: route.modelId ?? null,
+    quotaPoolKey: inferQuotaPoolKey(platform, route.modelId ?? null, route.endpointScope ?? null),
+    endpoint,
+    origin,
+  };
+}
+
 export function parseQuotaObservationsFromResponse(
   response: Response,
   opts: Pick<QuotaObservationInput, 'platform' | 'modelId' | 'endpointScope' | 'quotaPoolKey' | 'keyId' | 'providerAccountId' | 'endpoint'> = {},
@@ -418,8 +444,12 @@ export function parseQuotaObservationsFromResponse(
 export function recordQuotaObservation(input: QuotaObservationInput): ProviderQuotaObservation | null {
   const platform = input.platform;
   if (!platform) return null;
+  // A quota observation belongs to a concrete stored key. Callers without a
+  // real key id are internal/probe paths with nothing to attribute to; skip
+  // them rather than writing a phantom key_id = 0 row (#158).
+  const keyId = input.keyId;
+  if (keyId == null || keyId <= 0) return null;
 
-  const keyId = input.keyId ?? 0;
   const quotaPoolKey = input.quotaPoolKey ?? inferPoolForPlatform(platform, input.modelId, input.endpointScope);
   const metric = input.metric ?? 'requests';
   const source = input.source ?? 'probe';

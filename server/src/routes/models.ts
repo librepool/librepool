@@ -32,6 +32,7 @@ import { sanitizeNullableLabel } from '../lib/label.js';
 import { providerTimeoutMs } from '../lib/provider-timeout.js';
 import { markKeyHealthyFromRequest } from '../services/health.js';
 import { forgetLearnedOutputCap } from '../lib/output-cap.js';
+import { quotaContextForRoute } from '../services/provider-quota.js';
 
 export const modelsRouter = Router();
 
@@ -584,6 +585,7 @@ modelsRouter.post('/:id/test', async (req: Request, res: Response) => {
     const response = await withModelEgress(route.egress, () => withKeyProxy(route.proxyUrl, () => route.provider.chatCompletion(
       route.apiKey, [{ role: 'user', content: 'ping' }], route.modelId,
       { max_tokens: outputLimit, timeoutMs: providerTimeoutMs(route.platform, MODEL_TEST_TIMEOUT_MS) },
+      quotaContextForRoute(route, 'chat', 'manual'),
     )));
     const latencyMs = Date.now() - startTime;
     const message = response.choices?.[0]?.message;

@@ -5,6 +5,7 @@ import { registerCustomModels, type CustomModelEntry } from './custom-model-regi
 import { isCustomModelTombstoned } from './custom-model-tombstone.js';
 import { listCustomEndpoints } from './custom-endpoint.js';
 import { endpointScopeForBaseUrl } from '../lib/endpoint-scope.js';
+import { quotaContextForRoute } from './provider-quota.js';
 
 // ── Scheduled custom-model sync (#674/#663/#656) ─────────────────────────────
 //
@@ -88,11 +89,19 @@ export async function runCustomModelSync(db: Db): Promise<CustomModelSyncResult>
       if (endpoint.apiKey === null) {
         throw new Error('no decryptable credential for endpoint');
       }
+      const scope = endpointScopeForBaseUrl(endpoint.baseUrl);
+      const quotaContext = endpoint.keyId != null
+        ? quotaContextForRoute({
+            platform: 'custom',
+            keyId: endpoint.keyId,
+            modelId: null,
+            endpointScope: scope,
+          }, 'models', 'probe')
+        : undefined;
       const discovered = await discoverEndpointModels(endpoint.baseUrl, endpoint.apiKey, {
         proxyUrl: endpoint.proxyUrl,
+        quotaContext,
       });
-
-      const scope = endpointScopeForBaseUrl(endpoint.baseUrl);
       const registeredIds = new Set(
         (db.prepare("SELECT model_id FROM models WHERE platform = 'custom' AND endpoint_scope = ?").all(scope) as { model_id: string }[])
           .map(row => row.model_id),
