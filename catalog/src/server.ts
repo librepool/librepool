@@ -105,12 +105,19 @@ export function createFeedHandler(deps: FeedServiceDeps): (req: http.IncomingMes
   const rateLimiter = new TokenBucketLimiter(undefined, deps.now ?? Date.now);
 
   return async (req, res) => {
-    const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
     const sendJson = (status: number, body: unknown, extraHeaders: Record<string, string> = {}): void => {
       const bytes = Buffer.from(JSON.stringify(body));
       res.writeHead(status, { 'Content-Type': 'application/json', ...extraHeaders });
       res.end(bytes);
     };
+
+    let url: URL;
+    try {
+      url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
+    } catch {
+      sendJson(400, { error: 'bad_request' });
+      return;
+    }
 
     try {
       // Rate-limit the public POST route classes before reading their bodies
@@ -248,7 +255,28 @@ export function createFeedHandler(deps: FeedServiceDeps): (req: http.IncomingMes
 }
 
 export function startFeedService(deps: FeedServiceDeps, port: number, host: string): http.Server {
-  const server = http.createServer(createFeedHandler(deps));
+  const handler = createFeedHandler(deps);
+  // The handler is async and Node ignores a RequestListener's returned promise;
+  // catch at the createServer boundary so a future throw outside a route's try
+  // answers 500 (when possible) instead of becoming an unhandled rejection that
+  // exits the process.
+  const server = http.createServer((req, res) => {
+    void Promise.resolve()
+      .then(() => handler(req, res))
+      .catch((err: unknown) => {
+        console.error(`[catalog] unhandled ${req.method ?? 'REQUEST'} error:`, err instanceof Error ? err.message : err);
+        if (!res.headersSent) {
+          try {
+            res.writeHead(500, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: 'internal_error' }));
+          } catch {
+            res.destroy();
+          }
+        } else if (!res.writableEnded) {
+          res.end();
+        }
+      });
+  });
   server.listen(port, host, () => {
     console.log(`[catalog] LibrePool feed service listening on http://${host}:${port} (catalog v${deps.catalogStore.version})`);
   });
