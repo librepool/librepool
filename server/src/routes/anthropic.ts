@@ -1480,6 +1480,9 @@ async function streamCompletion(
   // message_delta.delta verbatim (#2011 moved them into `delta`).
   let upstreamSafeguardResults: unknown;
   let sawSafeguardResults = false;
+  // #159: first-token time-to-first-byte for analytics; set on the first
+  // content or reasoning chunk, backfilled if the stream commits without one.
+  let ttfbMs: number | null = null;
   // #2241: ToolCallAccumulator routes each tool_call entry (missing, repeated
   // or garbage index; several complete calls packed into one delta).
   const toolAcc = new ToolCallAccumulator();
@@ -1489,6 +1492,7 @@ async function streamCompletion(
 
   const ensureMessageStart = () => {
     if (messageStarted) return;
+    if (ttfbMs === null) ttfbMs = Date.now() - ctx.start;
     ctx.onCommit?.();
     sendSseHeaders();
     // Committed: the answer is on its way, so the retry budget must no longer
@@ -1565,7 +1569,7 @@ async function streamCompletion(
         if (!messageStarted) throw new Error(`in-band provider error from ${route.displayName}: ${msg}`);
         writeSse(res, 'error', { type: 'error', error: { type: 'api_error', message: `Provider error (${route.displayName}): ${sanitizeProviderErrorMessage(String(msg))}` } });
         res.end();
-        logRequest(route.platform, route.modelId, route.keyId, 'error', ctx.estimatedInputTokens, outputChars, Date.now() - ctx.start, `in-band error frame: ${sanitizeProviderErrorMessage(String(msg))}`, null, ctx.pinnedModelId, null, 'http', failureAttributionFor({ message: String(msg) }));
+        logRequest(route.platform, route.modelId, route.keyId, 'error', ctx.estimatedInputTokens, outputChars, Date.now() - ctx.start, `in-band error frame: ${sanitizeProviderErrorMessage(String(msg))}`, ttfbMs, ctx.pinnedModelId, null, 'http', failureAttributionFor({ message: String(msg) }));
         throw new StreamAlreadyStarted();
       }
 
@@ -1590,7 +1594,10 @@ async function streamCompletion(
       // Reasoning deltas: providers emit reasoning_content (or Ollama-style
       // `reasoning`); the shared <think> extractor emits reasoning_content.
       const reasoningDelta = choice.delta?.reasoning_content ?? choice.delta?.reasoning;
-      if (typeof reasoningDelta === 'string' && reasoningDelta.length > 0) reasoningBuf += reasoningDelta;
+      if (typeof reasoningDelta === 'string' && reasoningDelta.length > 0) {
+        reasoningBuf += reasoningDelta;
+        if (ttfbMs === null) ttfbMs = Date.now() - ctx.start;
+      }
       // #1642: long reasoning with nothing streamed yet: commit and ping.
       if (reasoningBuf.length > 0 && !textBlockOpen && Date.now() - quietSince >= REASONING_HOLD_MAX_MS) {
         ensureMessageStart();
@@ -1600,6 +1607,7 @@ async function streamCompletion(
 
       const text = typeof choice.delta?.content === 'string' ? choice.delta.content : '';
       if (text.length === 0) continue;
+      if (ttfbMs === null) ttfbMs = Date.now() - ctx.start;
 
       const visible = inline.push(text);
       if (visible) emitText(visible);
@@ -1731,7 +1739,7 @@ async function streamCompletion(
 
     recordUpstreamSuccess(route, upstreamUsage?.total_tokens ?? inputTokens + outputTokens, ctx.state);
     if (!ctx.pinned || ctx.stickyScope) setStickyModel(ctx.auth, ctx.sessionMessages, route.modelDbId, ctx.sessionId, ctx.stickyScope ?? ctx.strategyKey);
-    logRequest(route.platform, route.modelId, route.keyId, 'success', inputTokens, outputTokens, Date.now() - ctx.start, null, null, ctx.pinnedModelId, null, 'http');
+    logRequest(route.platform, route.modelId, route.keyId, 'success', inputTokens, outputTokens, Date.now() - ctx.start, null, ttfbMs, ctx.pinnedModelId, null, 'http');
   } catch (err: any) {
     if (err instanceof StreamAlreadyStarted) throw err;
     // Client abort mid-stream: the pump's own `if (ctx.clientGone()) break`
@@ -1748,7 +1756,7 @@ async function streamCompletion(
       // honestly instead of leaving Claude Code hanging, and stop the retry loop.
       writeSse(res, 'error', { type: 'error', error: { type: 'api_error', message: `Provider error (${route.displayName}): stream interrupted` } });
       try { res.end(); } catch { /* socket gone */ }
-      logRequest(route.platform, route.modelId, route.keyId, 'error', ctx.estimatedInputTokens, outputChars, Date.now() - ctx.start, sanitizeProviderErrorMessage(err.message), null, ctx.pinnedModelId, null, 'http', failureAttributionFor(err));
+      logRequest(route.platform, route.modelId, route.keyId, 'error', ctx.estimatedInputTokens, outputChars, Date.now() - ctx.start, sanitizeProviderErrorMessage(err.message), ttfbMs, ctx.pinnedModelId, null, 'http', failureAttributionFor(err));
       throw new StreamAlreadyStarted();
     }
     // No message_start sent yet — bubble to the outer loop for failover.
