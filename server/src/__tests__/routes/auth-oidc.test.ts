@@ -505,4 +505,44 @@ describe('OIDC dashboard authentication (#2008)', () => {
     const status = await (await fetch(`${appOrigin}/api/auth/status`)).json() as { oidc: { providerName: string; enabled: boolean } };
     expect(status.oidc).toMatchObject({ enabled: true, providerName: 'Pocket ID' });
   });
+
+  it('keeps login and reauth return paths local, rejecting backslash and protocol-relative redirects (#137)', async () => {
+    process.env.OIDC_ISSUER_URL = idpIssuer;
+    process.env.OIDC_CLIENT_ID = 'librepool-test';
+    process.env.OIDC_ALLOWED_EMAILS = 'admin@example.com';
+
+    for (const returnTo of ['/\\evil.com', '/%5cevil.com', '//evil.com', 'https://evil.com']) {
+      const { status, location } = await runBrowserOidcFlow(`/api/auth/oidc/login?returnTo=${encodeURIComponent(returnTo)}`);
+      expect(status).toBe(302);
+      expect(location).toMatch(/^\/#oidc_code=/);
+      expect(location).not.toContain('evil.com');
+    }
+
+    const normal = await runBrowserOidcFlow(`/api/auth/oidc/login?returnTo=${encodeURIComponent('/keys')}`);
+    expect(normal.status).toBe(302);
+    expect(normal.location).toMatch(/^\/keys#oidc_code=/);
+
+    const code = new URL(`http://local${normal.location}`).hash.replace(/^#oidc_code=/, '');
+    const { token } = await (await fetch(`${appOrigin}/api/auth/oidc/exchange`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code }),
+    })).json() as { token: string };
+
+    const startRes = await fetch(`${appOrigin}/api/auth/oidc/reauth/start`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ returnPath: '/%5cevil.com' }),
+    });
+    expect(startRes.status).toBe(200);
+    const { authorizeUrl } = await startRes.json() as { authorizeUrl: string };
+    const cookiePair = startRes.headers.get('set-cookie')!.split(';')[0];
+    const idpRes = await fetch(authorizeUrl, { redirect: 'manual' });
+    const cbRes = await fetch(idpRes.headers.get('location')!, {
+      redirect: 'manual',
+      headers: { Cookie: cookiePair },
+    });
+    expect(cbRes.status).toBe(302);
+    expect(cbRes.headers.get('location')).toBe('/#oidc_reauth=ok');
+  });
 });

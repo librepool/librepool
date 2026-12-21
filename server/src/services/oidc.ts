@@ -285,11 +285,29 @@ function pruneMap<T extends { expiresAtMs: number }>(map: Map<string, T>, now: n
   }
 }
 
+function hasControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
+
 function safeReturnPath(raw: string | undefined): string {
   if (!raw) return '/';
-  // Strictly allow local relative paths (never protocol-relative //evil.com).
-  if (!raw.startsWith('/') || raw.startsWith('//')) return '/';
-  return raw.split('#')[0] || '/';
+  const path = raw.split('#')[0] || '/';
+  // Strictly allow local relative paths (never protocol-relative //evil.com,
+  // nor backslash paths that browsers normalize to //evil.com — including the
+  // percent-encoded %5c form from a JSON returnPath).
+  if (!path.startsWith('/') || path.startsWith('//')) return '/';
+  if (path.includes('\\') || /%5c/i.test(path) || hasControlChar(path)) return '/';
+  const local = 'http://local.invalid';
+  try {
+    if (new URL(path, local).origin !== local) return '/';
+  } catch {
+    return '/';
+  }
+  return path;
 }
 
 export function sanitizeRedirectUri(cfg: OidcConfig, derivedOrigin: string): string {
