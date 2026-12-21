@@ -526,6 +526,9 @@ export function storeCachedResponse(cacheKey: string, input: StoreInput, now = D
   } catch {
     return;
   }
+  // Same per-entry ceiling as the streaming store: an oversized completion is
+  // cheap to regenerate relative to pinning megabytes in memory and SQLite.
+  if (Buffer.byteLength(bodyJson) > STREAM_CACHE_MAX_BYTES) return;
 
   // Delete-then-set so an overwrite also refreshes recency order. Any hits
   // still waiting to be flushed counted the old answer, not this one.
