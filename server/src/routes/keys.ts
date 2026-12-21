@@ -963,23 +963,47 @@ keysRouter.post('/', (req: Request, res: Response) => {
       try { return decrypt(r.encrypted_key, r.iv, r.auth_tag); } catch { return null; }
     };
     const sentinel = rows.find(r => isAnonymousCredential(plaintext(r)));
-    const respond = (id: number, maskedKey: string) => res.status(200).json({
-      id,
-      platform,
-      label: label ?? '',
-      maskedKey,
-      status: 'unknown',
-      enabled: true,
-      modelsAvailable: enabledModelCount(platform),
-      notice: noModelsNotice(platform),
-    });
+    const respond = (id: number, maskedKey: string) => {
+      const stored = db.prepare(
+        'SELECT label, proxy_encrypted, proxy_iv, proxy_auth_tag FROM api_keys WHERE id = ?',
+      ).get(id) as {
+        label: string;
+        proxy_encrypted: string | null;
+        proxy_iv: string | null;
+        proxy_auth_tag: string | null;
+      } | undefined;
+      res.status(200).json({
+        id,
+        platform,
+        label: stored?.label ?? '',
+        maskedProxyUrl: maskProxyUrl(decryptProxyUrl(stored)),
+        maskedKey,
+        status: 'unknown',
+        enabled: true,
+        modelsAvailable: enabledModelCount(platform),
+        notice: noModelsNotice(platform),
+      });
+    };
 
     if (!rawKey) {
       // Only one sentinel row is needed: re-enable an existing row instead of
       // piling up duplicates each time the user clicks "Enable".
       const existing = sentinel ?? rows[0];
       if (existing) {
-        db.prepare("UPDATE api_keys SET enabled = 1, status = 'unknown' WHERE id = ?").run(existing.id);
+        const updates = [
+          'enabled = 1',
+          "status = 'unknown'",
+          'last_checked_at = NULL',
+          'last_health_error = NULL',
+        ];
+        const values: (string | number | null)[] = [];
+        if (label !== undefined) { updates.push('label = ?'); values.push(label); }
+        if (parsed.data.proxyUrl !== undefined) {
+          const proxy = encryptProxyUrl(proxyUrl);
+          updates.push('proxy_encrypted = ?', 'proxy_iv = ?', 'proxy_auth_tag = ?');
+          values.push(proxy.encrypted, proxy.iv, proxy.authTag);
+        }
+        db.prepare(`UPDATE api_keys SET ${updates.join(', ')} WHERE id = ?`).run(...values, existing.id);
         respond(existing.id, maskKey(plaintext(existing) ?? keyToStore));
         return;
       }
