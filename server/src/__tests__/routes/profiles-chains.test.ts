@@ -444,4 +444,42 @@ describe('named fallback chains', () => {
     expect(denied.status).toBe(403);
     expect(denied.body.error.message).toMatch(/built-in/i);
   });
+
+  it('rejects malformed active profile ids without changing the stored setting (#234)', async () => {
+    const db = getDb();
+    db.prepare("INSERT INTO profiles (id, name, type) VALUES (100, 'hundred', 'custom')").run();
+    db.prepare(`
+      INSERT INTO settings (key, value) VALUES ('active_profile_id', '1')
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value
+    `).run();
+    const stored = () => (db.prepare("SELECT value FROM settings WHERE key = 'active_profile_id'").get() as { value: string } | undefined)?.value;
+
+    for (const profileId of [true, [1], {}, '1e2', '0x1', ' 1', 1.5, 'abc', 0, -1]) {
+      const res = await request('POST', '/api/profiles/active', { profileId });
+      expect(res.status, JSON.stringify(profileId)).toBe(400);
+      expect(stored(), JSON.stringify(profileId)).toBe('1');
+    }
+    const unknown = await request('POST', '/api/profiles/active', { profileId: 9999 });
+    expect(unknown.status).toBe(404);
+    expect(stored()).toBe('1');
+  });
+
+  it('stores a valid active profile id canonically and GET returns it (#234)', async () => {
+    const db = getDb();
+    const created = (await request('POST', '/api/profiles', { name: 'second', empty: true })).body;
+    const res = await request('POST', '/api/profiles/active', { profileId: created.id });
+    expect(res.status).toBe(200);
+    expect(res.body.activeProfileId).toBe(created.id);
+    expect((db.prepare("SELECT value FROM settings WHERE key = 'active_profile_id'").get() as { value: string }).value).toBe(String(created.id));
+    expect((await request('GET', '/api/profiles/active')).body.activeProfileId).toBe(created.id);
+  });
+
+  it('accepts digit-string active profile ids and stores the canonical number (#234)', async () => {
+    const db = getDb();
+    db.prepare("INSERT INTO profiles (id, name, type) VALUES (100, 'hundred', 'custom')").run();
+    const res = await request('POST', '/api/profiles/active', { profileId: '0100' });
+    expect(res.status).toBe(200);
+    expect(res.body.activeProfileId).toBe(100);
+    expect((db.prepare("SELECT value FROM settings WHERE key = 'active_profile_id'").get() as { value: string }).value).toBe('100');
+  });
 });
