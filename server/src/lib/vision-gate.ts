@@ -95,7 +95,7 @@ export function checkVisionCapacity(
 ): string | null {
   const placement = imagePlacement(messages);
   if (placement.images === 0) return null;
-  const { enabledInChain, routable } = visionModelAvailability();
+  const { enabledInChain, routable } = visionModelAvailability({ earlyExit: true });
   if (routable > 0) return null;
   logVisionBlocked({
     surface, stage: 'precheck', requestId, placement,

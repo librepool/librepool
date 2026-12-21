@@ -36,7 +36,7 @@ import { checkMonthlyBudget, reserveMonthlyBudget } from './key-budget.js';
 import { cloudflareNeuronsAvailable } from './cloudflare-neurons.js';
 import { applyModelWeightOverride, getModelWeightOverrides } from './model-weight-overrides.js';
 import { modelsWithOverriddenField, retiredUpstreamSwitchedOffSql } from './model-state.js';
-import { usableKeyCountsByPlatform } from './key-counts.js';
+import { listUsableKeys, usableKeyCountsByPlatform } from './key-counts.js';
 import { parseBudget } from '../lib/budget.js';
 import { platformDropsResponseFormat } from '../lib/sampling-params.js';
 import { passesContextWindowFloor } from '../lib/min-context-window.js';
@@ -3036,18 +3036,59 @@ export function hasEnabledVisionModel(): boolean {
  * is never refused here; a chain with no vision model still gets the 422 at
  * routing time (routingExhaustionBody).
  */
-export function visionModelAvailability(): { enabledInChain: number; routable: number } {
+export function visionModelAvailability(options: { earlyExit?: boolean } = {}): { enabledInChain: number; routable: number } {
   const db = getDb();
   const enabledInChain = getActiveChain(db)
     .filter(entry => entry.enabled === 1 && entry.supports_vision === 1).length;
-  const keyCounts = usableKeyCountsByPlatform(db);
   const candidates = db.prepare(
-    'SELECT id, platform FROM models WHERE enabled = 1 AND supports_vision = 1',
-  ).all() as { id: number; platform: string }[];
+    'SELECT id, platform, model_id, key_id FROM models WHERE enabled = 1 AND supports_vision = 1',
+  ).all() as { id: number; platform: string; model_id: string; key_id: number | null }[];
+  if (candidates.length === 0) return { enabledInChain, routable: 0 };
+
+  // One pass over the usable keys with scopes parsed once per key, instead of
+  // two queries + a parse per vision model on every image request (#167).
+  const keysByPlatform = new Map<string, Array<{ id: number; scope: Set<string> | null }>>();
+  for (const row of listUsableKeys(db)) {
+    let entries = keysByPlatform.get(row.platform);
+    if (!entries) keysByPlatform.set(row.platform, entries = []);
+    entries.push({ id: row.id, scope: parseModelScope(row.model_scope_json) });
+  }
+
+  // Resolve each custom endpoint's key group once; candidate models of the same
+  // endpoint share it.
+  let customIdsByKeyId: Map<number, Set<number>> | null = null;
+  if (candidates.some(m => m.platform === 'custom' && m.key_id != null)) {
+    customIdsByKeyId = new Map();
+    const keyRows = db.prepare('SELECT id, platform, base_url FROM api_keys')
+      .all() as { id: number; platform: string; base_url: string | null }[];
+    const customIdsByBaseUrl = new Map<string, Set<number>>();
+    for (const row of keyRows) {
+      if (row.platform !== 'custom' || !row.base_url) continue;
+      let ids = customIdsByBaseUrl.get(row.base_url);
+      if (!ids) customIdsByBaseUrl.set(row.base_url, ids = new Set());
+      ids.add(row.id);
+    }
+    for (const row of keyRows) {
+      customIdsByKeyId.set(
+        row.id,
+        row.base_url ? customIdsByBaseUrl.get(row.base_url) ?? new Set() : new Set([row.id]),
+      );
+    }
+  }
+
   let routable = 0;
   for (const m of candidates) {
-    if ((keyCounts.get(m.platform) ?? 0) === 0) continue;
-    if (routableKeyIdsForModel(m.id).length > 0) routable++;
+    const keys = keysByPlatform.get(m.platform);
+    if (!keys || keys.length === 0) continue;
+    const endpointIds = m.platform === 'custom' && m.key_id != null
+      ? customIdsByKeyId?.get(m.key_id) ?? new Set([m.key_id])
+      : null;
+    const hasRoutableKey = keys.some(
+      k => (!endpointIds || endpointIds.has(k.id)) && scopeAllows(k.scope, m.model_id),
+    );
+    if (!hasRoutableKey) continue;
+    routable++;
+    if (options.earlyExit) break;
   }
   return { enabledInChain, routable };
 }
