@@ -153,5 +153,5 @@ export async function runCustomModelSync(db: Db): Promise<CustomModelSyncResult>
 export function startCustomModelSync(db: Db, scheduler: Scheduler): (() => void) | null {
   const intervalMs = customModelSyncIntervalMs();
   if (intervalMs <= 0) return null;
-  return scheduler.every(intervalMs, () => { void runCustomModelSync(db); }, { name: 'custom-model-sync' });
+  return scheduler.every(intervalMs, async () => { await runCustomModelSync(db); }, { name: 'custom-model-sync' });
 }
