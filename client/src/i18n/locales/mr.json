@@ -1058,6 +1058,7 @@
     "dictationWindowsShortcut": "बोलून टाइप करण्यासाठी Win + H दाबा.",
     "dictationModel": "श्रुतलेखन मॉडेल",
     "dictationFailed": "लिहिणे अयशस्वी: {reason}",
+    "dictationLimitReached": "Dictation stopped at the length limit. Transcribing what was captured.",
     "artifactOpen": "पूर्वावलोकन उघडा",
     "artifactPreview": "पूर्वावलोकन",
     "artifactCode": "कोड",

@@ -1058,6 +1058,7 @@
     "dictationWindowsShortcut": "बोलकर टाइप करना शुरू करने के लिए Win + H दबाएँ।",
     "dictationModel": "श्रुतलेख मॉडल",
     "dictationFailed": "लिखने में विफल: {reason}",
+    "dictationLimitReached": "Dictation stopped at the length limit. Transcribing what was captured.",
     "artifactOpen": "पूर्वावलोकन खोलें",
     "artifactPreview": "पूर्वावलोकन",
     "artifactCode": "कोड",

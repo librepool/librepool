@@ -3,7 +3,7 @@ import { Loader2, Mic, Square } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { useI18n } from '@/i18n'
 import { toast } from '@/lib/toast'
-import { pickRecordingMimeType, recordingFilename } from '@/lib/transcription'
+import { DICTATION_MAX_RECORDING_BYTES, pickRecordingMimeType, recordingFilename } from '@/lib/transcription'
 
 // The mic in the composer. One click records, the next stops and sends the
 // clip to /v1/audio/transcriptions — the gateway's own speech-to-text route,
@@ -40,6 +40,8 @@ export function DictationButton({ onUnavailable, model, apiKey, disabled, onText
   const startingRef = useRef(false)
   const mountedRef = useRef(true)
   const chunksRef = useRef<BlobPart[]>([])
+  const recordedBytesRef = useRef(0)
+  const limitReachedRef = useRef(false)
   const setPhase = (next: DictationPhase) => { setPhaseState(next); onPhaseChange?.(next) }
 
   // Never leave a microphone open behind an unmounted button, including a
@@ -83,7 +85,17 @@ export function DictationButton({ onUnavailable, model, apiKey, disabled, onText
       const mimeType = pickRecordingMimeType(type => MediaRecorder.isTypeSupported(type))
       recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined)
       chunksRef.current = []
-      recorder.ondataavailable = e => { if (e.data.size > 0) chunksRef.current.push(e.data) }
+      recordedBytesRef.current = 0
+      limitReachedRef.current = false
+      recorder.ondataavailable = e => {
+        if (e.data.size <= 0) return
+        chunksRef.current.push(e.data)
+        recordedBytesRef.current += e.data.size
+        if (recordedBytesRef.current < DICTATION_MAX_RECORDING_BYTES || limitReachedRef.current) return
+        limitReachedRef.current = true
+        if (mountedRef.current) toast.info(t('playground.dictationLimitReached'))
+        stop()
+      }
       recorder.onstop = () => {
         recorder.stream.getTracks().forEach(track => track.stop())
         if (streamRef.current === recorder.stream) streamRef.current = null
@@ -91,8 +103,8 @@ export function DictationButton({ onUnavailable, model, apiKey, disabled, onText
         onStreamChange?.(null)
         void transcribe(new Blob(chunksRef.current, { type: recorder.mimeType || mimeType || 'audio/webm' }))
       }
-      recorder.start()
       recorderRef.current = recorder
+      recorder.start()
       onStreamChange?.(stream)
       setPhase('recording')
     } catch (err: unknown) {

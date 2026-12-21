@@ -1058,6 +1058,7 @@
     "dictationWindowsShortcut": "Нажмите Win + H, чтобы начать голосовой ввод.",
     "dictationModel": "Модель диктовки",
     "dictationFailed": "Ошибка расшифровки: {reason}",
+    "dictationLimitReached": "Dictation stopped at the length limit. Transcribing what was captured.",
     "artifactOpen": "Открыть предпросмотр",
     "artifactPreview": "Предпросмотр",
     "artifactCode": "Код",

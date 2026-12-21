@@ -1058,6 +1058,7 @@
     "dictationWindowsShortcut": "Tryk på Win + H for at starte stemmeskrivning.",
     "dictationModel": "Dikteringsmodel",
     "dictationFailed": "Transskription mislykkedes: {reason}",
+    "dictationLimitReached": "Dictation stopped at the length limit. Transcribing what was captured.",
     "artifactOpen": "Åbn forhåndsvisning",
     "artifactPreview": "Forhåndsvisning",
     "artifactCode": "Kode",

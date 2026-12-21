@@ -1058,6 +1058,7 @@
     "dictationWindowsShortcut": "குரல் வழியாகத் தட்டச்சு செய்ய Win + H அழுத்தவும்.",
     "dictationModel": "பேச்சு எழுத்தாக்க மாதிரி",
     "dictationFailed": "எழுத்தாக்கம் தோல்வி: {reason}",
+    "dictationLimitReached": "Dictation stopped at the length limit. Transcribing what was captured.",
     "artifactOpen": "முன்னோட்டத்தைத் திற",
     "artifactPreview": "முன்னோட்டம்",
     "artifactCode": "குறியீடு",

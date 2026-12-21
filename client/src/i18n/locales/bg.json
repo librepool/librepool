@@ -1058,6 +1058,7 @@
     "dictationWindowsShortcut": "Натиснете Win + H, за да започнете гласово въвеждане.",
     "dictationModel": "Модел за диктуване",
     "dictationFailed": "Транскрипцията се провали: {reason}",
+    "dictationLimitReached": "Dictation stopped at the length limit. Transcribing what was captured.",
     "artifactOpen": "Отвори предварителен преглед",
     "artifactPreview": "Преглед",
     "artifactCode": "Код",

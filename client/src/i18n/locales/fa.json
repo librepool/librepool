@@ -1058,6 +1058,7 @@
     "dictationWindowsShortcut": "برای شروع تایپ صوتی، Win + H را فشار دهید.",
     "dictationModel": "مدل دیکته",
     "dictationFailed": "رونویسی ناموفق بود: {reason}",
+    "dictationLimitReached": "Dictation stopped at the length limit. Transcribing what was captured.",
     "artifactOpen": "باز کردن پیش‌نمایش",
     "artifactPreview": "پیش‌نمایش",
     "artifactCode": "کد",

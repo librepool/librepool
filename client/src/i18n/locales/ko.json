@@ -1058,6 +1058,7 @@
     "dictationWindowsShortcut": "Win + H를 눌러 음성 입력을 시작하세요.",
     "dictationModel": "받아쓰기 모델",
     "dictationFailed": "변환 실패: {reason}",
+    "dictationLimitReached": "Dictation stopped at the length limit. Transcribing what was captured.",
     "artifactOpen": "미리보기 열기",
     "artifactPreview": "미리보기",
     "artifactCode": "코드",

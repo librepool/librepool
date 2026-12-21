@@ -1058,6 +1058,7 @@
     "dictationWindowsShortcut": "Ovoz bilan yozishni boshlash uchun Win + H tugmalarini bosing.",
     "dictationModel": "Diktovka modeli",
     "dictationFailed": "Matnga o‘girish amalga oshmadi: {reason}",
+    "dictationLimitReached": "Dictation stopped at the length limit. Transcribing what was captured.",
     "artifactOpen": "Ko‘rishni ochish",
     "artifactPreview": "Ko‘rish",
     "artifactCode": "Kod",

@@ -1058,6 +1058,7 @@
     "dictationWindowsShortcut": "按 Win + H 開始語音輸入。",
     "dictationModel": "語音輸入模型",
     "dictationFailed": "轉寫失敗：{reason}",
+    "dictationLimitReached": "Dictation stopped at the length limit. Transcribing what was captured.",
     "artifactOpen": "開啟預覽",
     "artifactPreview": "預覽",
     "artifactCode": "程式碼",

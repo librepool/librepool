@@ -1058,6 +1058,7 @@
     "dictationWindowsShortcut": "Win + H を押すと音声入力が始まります。",
     "dictationModel": "音声入力モデル",
     "dictationFailed": "文字起こしに失敗しました: {reason}",
+    "dictationLimitReached": "Dictation stopped at the length limit. Transcribing what was captured.",
     "artifactOpen": "プレビューを開く",
     "artifactPreview": "プレビュー",
     "artifactCode": "コード",

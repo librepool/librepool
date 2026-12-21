@@ -1117,6 +1117,7 @@
     "dictationWindowsShortcut": "Press Win + H to start voice typing.",
     "dictationModel": "Dictation model",
     "dictationFailed": "Transcription failed: {reason}",
+    "dictationLimitReached": "Dictation stopped at the length limit. Transcribing what was captured.",
     "artifactOpen": "Open preview",
     "artifactPreview": "Preview",
     "artifactCode": "Code",

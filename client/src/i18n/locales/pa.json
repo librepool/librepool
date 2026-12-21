@@ -1058,6 +1058,7 @@
     "dictationWindowsShortcut": "ਬੋਲ ਕੇ ਟਾਈਪ ਕਰਨਾ ਸ਼ੁਰੂ ਕਰਨ ਲਈ Win + H ਦਬਾਓ।",
     "dictationModel": "ਬੋਲ ਕੇ ਲਿਖਣ ਦਾ ਮਾਡਲ",
     "dictationFailed": "ਲਿਖਣਾ ਅਸਫਲ: {reason}",
+    "dictationLimitReached": "Dictation stopped at the length limit. Transcribing what was captured.",
     "artifactOpen": "ਪੂਰਵਦਰਸ਼ਨ ਖੋਲ੍ਹੋ",
     "artifactPreview": "ਪੂਰਵਦਰਸ਼ਨ",
     "artifactCode": "ਕੋਡ",

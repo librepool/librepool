@@ -1058,6 +1058,7 @@
     "dictationWindowsShortcut": "Naciśnij Win + H, aby rozpocząć pisanie głosowe.",
     "dictationModel": "Model dyktowania",
     "dictationFailed": "Transkrypcja nie powiodła się: {reason}",
+    "dictationLimitReached": "Dictation stopped at the length limit. Transcribing what was captured.",
     "artifactOpen": "Otwórz podgląd",
     "artifactPreview": "Podgląd",
     "artifactCode": "Kod",

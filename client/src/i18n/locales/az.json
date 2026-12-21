@@ -1058,6 +1058,7 @@
     "dictationWindowsShortcut": "Səslə yazmağa başlamaq üçün Win + H düymələrini basın.",
     "dictationModel": "Diktə modeli",
     "dictationFailed": "Transkripsiya alınmadı: {reason}",
+    "dictationLimitReached": "Dictation stopped at the length limit. Transcribing what was captured.",
     "artifactOpen": "Önizləməni aç",
     "artifactPreview": "Önizləmə",
     "artifactCode": "Kod",

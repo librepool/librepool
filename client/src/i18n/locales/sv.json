@@ -1058,6 +1058,7 @@
     "dictationWindowsShortcut": "Tryck på Win + H för att börja skriva med rösten.",
     "dictationModel": "Dikteringsmodell",
     "dictationFailed": "Transkriberingen misslyckades: {reason}",
+    "dictationLimitReached": "Dictation stopped at the length limit. Transcribing what was captured.",
     "artifactOpen": "Öppna förhandsvisning",
     "artifactPreview": "Förhandsvisning",
     "artifactCode": "Kod",

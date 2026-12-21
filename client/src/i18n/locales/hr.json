@@ -1058,6 +1058,7 @@
     "dictationWindowsShortcut": "Pritisnite Win + H za početak glasovnog unosa.",
     "dictationModel": "Model diktiranja",
     "dictationFailed": "Transkripcija nije uspjela: {reason}",
+    "dictationLimitReached": "Dictation stopped at the length limit. Transcribing what was captured.",
     "artifactOpen": "Otvori pretpregled",
     "artifactPreview": "Pretpregled",
     "artifactCode": "Kod",

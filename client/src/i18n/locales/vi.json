@@ -1058,6 +1058,7 @@
     "dictationWindowsShortcut": "Nhấn Win + H để bắt đầu nhập bằng giọng nói.",
     "dictationModel": "Mô hình đọc chính tả",
     "dictationFailed": "Chuyển văn bản thất bại: {reason}",
+    "dictationLimitReached": "Dictation stopped at the length limit. Transcribing what was captured.",
     "artifactOpen": "Mở bản xem trước",
     "artifactPreview": "Xem trước",
     "artifactCode": "Mã",

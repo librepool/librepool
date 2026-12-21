@@ -1058,6 +1058,7 @@
     "dictationWindowsShortcut": "మాట్లాడి టైప్ చేయడం ప్రారంభించడానికి Win + H నొక్కండి.",
     "dictationModel": "డిక్టేషన్ మోడల్",
     "dictationFailed": "లిఖితం విఫలమైంది: {reason}",
+    "dictationLimitReached": "Dictation stopped at the length limit. Transcribing what was captured.",
     "artifactOpen": "ప్రివ్యూ తెరువు",
     "artifactPreview": "ప్రివ్యూ",
     "artifactCode": "కోడ్",

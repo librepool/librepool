@@ -1058,6 +1058,7 @@
     "dictationWindowsShortcut": "Druk op Win + H om spraakgestuurd typen te starten.",
     "dictationModel": "Dicteermodel",
     "dictationFailed": "Transcriptie mislukt: {reason}",
+    "dictationLimitReached": "Dictation stopped at the length limit. Transcribing what was captured.",
     "artifactOpen": "Voorbeeld openen",
     "artifactPreview": "Voorbeeld",
     "artifactCode": "Code",

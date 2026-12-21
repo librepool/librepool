@@ -1058,6 +1058,7 @@
     "dictationWindowsShortcut": "અવાજથી ટાઇપ કરવાનું શરૂ કરવા માટે Win + H દબાવો.",
     "dictationModel": "શ્રુતલેખન મોડેલ",
     "dictationFailed": "લખવામાં નિષ્ફળ: {reason}",
+    "dictationLimitReached": "Dictation stopped at the length limit. Transcribing what was captured.",
     "artifactOpen": "પૂર્વાવલોકન ખોલો",
     "artifactPreview": "પૂર્વાવલોકન",
     "artifactCode": "કોડ",

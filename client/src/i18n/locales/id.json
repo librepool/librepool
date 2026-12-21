@@ -1058,6 +1058,7 @@
     "dictationWindowsShortcut": "Tekan Win + H untuk mulai mengetik dengan suara.",
     "dictationModel": "Model dikte",
     "dictationFailed": "Transkripsi gagal: {reason}",
+    "dictationLimitReached": "Dictation stopped at the length limit. Transcribing what was captured.",
     "artifactOpen": "Buka pratinjau",
     "artifactPreview": "Pratinjau",
     "artifactCode": "Kode",

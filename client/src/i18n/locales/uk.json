@@ -1058,6 +1058,7 @@
     "dictationWindowsShortcut": "Натисніть Win + H, щоб почати голосове введення.",
     "dictationModel": "Модель диктування",
     "dictationFailed": "Помилка розшифрування: {reason}",
+    "dictationLimitReached": "Dictation stopped at the length limit. Transcribing what was captured.",
     "artifactOpen": "Відкрити перегляд",
     "artifactPreview": "Перегляд",
     "artifactCode": "Код",

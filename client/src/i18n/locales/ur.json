@@ -1058,6 +1058,7 @@
     "dictationWindowsShortcut": "بول کر ٹائپ کرنا شروع کرنے کے لیے Win + H دبائیں۔",
     "dictationModel": "املا ماڈل",
     "dictationFailed": "تحریر ناکام: {reason}",
+    "dictationLimitReached": "Dictation stopped at the length limit. Transcribing what was captured.",
     "artifactOpen": "پیش منظر کھولیں",
     "artifactPreview": "پیش منظر",
     "artifactCode": "کوڈ",

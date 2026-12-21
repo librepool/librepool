@@ -1058,6 +1058,7 @@
     "dictationWindowsShortcut": "Pindutin ang Win + H para magsimulang mag-type gamit ang boses.",
     "dictationModel": "Modelo ng pagdidikta",
     "dictationFailed": "Nabigo ang transkripsyon: {reason}",
+    "dictationLimitReached": "Dictation stopped at the length limit. Transcribing what was captured.",
     "artifactOpen": "Buksan ang preview",
     "artifactPreview": "Preview",
     "artifactCode": "Code",

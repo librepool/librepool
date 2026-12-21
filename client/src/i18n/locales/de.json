@@ -1058,6 +1058,7 @@
     "dictationWindowsShortcut": "Drücken Sie Win + H, um die Spracheingabe zu starten.",
     "dictationModel": "Diktiermodell",
     "dictationFailed": "Transkription fehlgeschlagen: {reason}",
+    "dictationLimitReached": "Dictation stopped at the length limit. Transcribing what was captured.",
     "artifactOpen": "Vorschau öffnen",
     "artifactPreview": "Vorschau",
     "artifactCode": "Code",

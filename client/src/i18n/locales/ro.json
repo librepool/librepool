@@ -1058,6 +1058,7 @@
     "dictationWindowsShortcut": "Apasă Win + H pentru a începe tastarea vocală.",
     "dictationModel": "Model de dictare",
     "dictationFailed": "Transcrierea a eșuat: {reason}",
+    "dictationLimitReached": "Dictation stopped at the length limit. Transcribing what was captured.",
     "artifactOpen": "Deschide previzualizarea",
     "artifactPreview": "Previzualizare",
     "artifactCode": "Cod",
