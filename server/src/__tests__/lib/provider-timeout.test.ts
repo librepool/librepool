@@ -52,6 +52,17 @@ describe('providerTimeoutMs', () => {
     expect(warn).toHaveBeenCalledTimes(1);
   });
 
+  it('ignores values above the 32-bit timer ceiling back to the default (#183)', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    process.env.PROVIDER_TIMEOUT_NVIDIA = '2147483647';
+    expect(providerTimeoutMs('nvidia', 90_000)).toBe(2_147_483_647);
+    process.env.PROVIDER_TIMEOUT_NVIDIA = '3000000000';
+    expect(providerTimeoutMs('nvidia', 90_000)).toBe(90_000);
+    expect(warn).toHaveBeenCalledTimes(1);
+    process.env.PROVIDER_TIMEOUT_NVIDIA = '0';
+    expect(providerTimeoutMs('nvidia', 90_000)).toBe(0);
+  });
+
   it('warns on sub-second values that would abort nearly every request, but honors them', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     process.env.PROVIDER_TIMEOUT_GROQ = '500';
@@ -94,6 +105,16 @@ describe('streamStallTimeoutMs', () => {
     process.env.PROVIDER_STREAM_STALL_TIMEOUT_NVIDIA = '0';
     expect(streamStallTimeoutMs('nvidia')).toBe(0);
     expect(streamStallTimeoutMs('groq')).toBe(DEFAULT_STREAM_STALL_TIMEOUT_MS);
+  });
+
+  it('ignores values above the 32-bit timer ceiling back to the global/default chain (#183)', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    process.env.PROVIDER_STREAM_STALL_TIMEOUT_NVIDIA = '3000000000';
+    expect(streamStallTimeoutMs('nvidia')).toBe(DEFAULT_STREAM_STALL_TIMEOUT_MS);
+    process.env.PROVIDER_STREAM_STALL_TIMEOUT_MS = '240000';
+    process.env.PROVIDER_STREAM_STALL_TIMEOUT_NVIDIA = '3000000000';
+    expect(streamStallTimeoutMs('nvidia')).toBe(240_000);
+    expect(warn).toHaveBeenCalled();
   });
 
   it('a malformed per-platform value warns and falls back to the global/default chain', () => {

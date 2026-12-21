@@ -3,7 +3,7 @@ import os from 'os';
 import path from 'path';
 import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { _renameRetry, _resetDbBackupStateForTesting, backupDbNow, parseHuggingFaceTarget, restoreDbBackupIfNeeded } from '../../lib/db-backup.js';
+import { _renameRetry, _resetDbBackupStateForTesting, backupDbNow, parseHuggingFaceTarget, restoreDbBackupIfNeeded, startDbBackupPump } from '../../lib/db-backup.js';
 import { aclEntries } from '../helpers/acl.js';
 
 const ORIGINAL_BACKUP_PATH = process.env.LIBREPOOL_DB_BACKUP_PATH;
@@ -12,6 +12,7 @@ const ORIGINAL_BACKUP_URL = process.env.LIBREPOOL_DB_BACKUP_URL;
 const ORIGINAL_BACKUP_KEY = process.env.LIBREPOOL_DB_BACKUP_KEY;
 const ORIGINAL_BACKUP_TOKEN = process.env.LIBREPOOL_DB_BACKUP_TOKEN;
 const ORIGINAL_ENCRYPTION_KEY = process.env.ENCRYPTION_KEY;
+const ORIGINAL_BACKUP_INTERVAL_MS = process.env.LIBREPOOL_DB_BACKUP_INTERVAL_MS;
 
 function restoreEnv() {
   if (ORIGINAL_BACKUP_PATH === undefined) delete process.env.LIBREPOOL_DB_BACKUP_PATH;
@@ -26,6 +27,8 @@ function restoreEnv() {
   else process.env.LIBREPOOL_DB_BACKUP_TOKEN = ORIGINAL_BACKUP_TOKEN;
   if (ORIGINAL_ENCRYPTION_KEY === undefined) delete process.env.ENCRYPTION_KEY;
   else process.env.ENCRYPTION_KEY = ORIGINAL_ENCRYPTION_KEY;
+  if (ORIGINAL_BACKUP_INTERVAL_MS === undefined) delete process.env.LIBREPOOL_DB_BACKUP_INTERVAL_MS;
+  else process.env.LIBREPOOL_DB_BACKUP_INTERVAL_MS = ORIGINAL_BACKUP_INTERVAL_MS;
 }
 
 describe('encrypted SQLite backup', () => {
@@ -54,6 +57,22 @@ describe('encrypted SQLite backup', () => {
     const restored = new Database(dbPath);
     expect((restored.prepare('SELECT name FROM items').get() as { name: string }).name).toBe('survived');
     restored.close();
+  });
+
+  it('caps LIBREPOOL_DB_BACKUP_INTERVAL_MS at the 32-bit timer ceiling and falls back to the default (#183)', () => {
+    process.env.LIBREPOOL_DB_BACKUP_PATH = path.join(os.tmpdir(), 'librepool-interval-cap.bin');
+    process.env.LIBREPOOL_DB_BACKUP_INTERVAL_MS = '3000000000';
+    const every = vi.fn(() => () => {});
+    const stop = startDbBackupPump({} as any, { every, after: vi.fn() } as any, ':memory:');
+    expect(stop).toBeTypeOf('function');
+    expect(every).toHaveBeenCalledWith(5 * 60 * 1000, expect.any(Function));
+    stop?.();
+
+    process.env.LIBREPOOL_DB_BACKUP_INTERVAL_MS = '2147483647';
+    const everyAtCeiling = vi.fn(() => () => {});
+    const stop2 = startDbBackupPump({} as any, { every: everyAtCeiling, after: vi.fn() } as any, ':memory:');
+    expect(everyAtCeiling).toHaveBeenCalledWith(2_147_483_647, expect.any(Function));
+    stop2?.();
   });
 
   it('captures committed WAL frames when another reader blocks a checkpoint (#310)', async () => {

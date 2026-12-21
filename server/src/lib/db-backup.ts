@@ -10,6 +10,8 @@ import { restrictToOwner } from './file-permissions.js';
 import { normalizeHostname } from './url-guard.js';
 
 const MAGIC = Buffer.from('FAPIBK1\0');
+// Node timers clamp delays above 2^31-1 ms to 1 ms (TimeoutOverflowWarning).
+const MAX_TIMER_MS = 2_147_483_647;
 const DEFAULT_INTERVAL_MS = 5 * 60 * 1000;
 const FETCH_TIMEOUT_MS = 30 * 1000;
 const PLACEHOLDER_KEY = 'replace-with-64-char-hex';
@@ -35,7 +37,7 @@ function backupIntervalMs(): number {
   const raw = process.env.LIBREPOOL_DB_BACKUP_INTERVAL_MS;
   if (!raw) return DEFAULT_INTERVAL_MS;
   const n = Number(raw);
-  return Number.isFinite(n) && n > 0 ? Math.floor(n) : DEFAULT_INTERVAL_MS;
+  return Number.isFinite(n) && n > 0 && n <= MAX_TIMER_MS ? Math.floor(n) : DEFAULT_INTERVAL_MS;
 }
 
 function isHttpTarget(target: string): boolean {

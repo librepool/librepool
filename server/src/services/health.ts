@@ -15,6 +15,8 @@ import { triggerBuiltinModelDiscovery } from './builtin-model-discovery.js';
 import { probeCustomDecisionEndpoint } from './decision.js';
 
 const DEFAULT_CHECK_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
+// Node timers clamp delays above 2^31-1 ms to 1 ms (TimeoutOverflowWarning).
+const MAX_TIMER_MS = 2_147_483_647;
 // Floor of 60s: a misconfigured tiny interval turns the health pass into a
 // self-inflicted abuse-shaped flood, which is the exact traffic #553/#1599 are
 // about. Anything below the floor falls back to the default.
@@ -136,7 +138,7 @@ function getMinSpacingMs(): number {
   return positiveIntEnv(process.env.HEALTH_CHECK_MIN_SPACING_MS, DEFAULT_MIN_SPACING_MS);
 }
 
-function positiveIntEnv(raw: string | undefined, fallback: number, max = Infinity): number {
+function positiveIntEnv(raw: string | undefined, fallback: number, max = MAX_TIMER_MS): number {
   if (raw !== undefined && raw.trim() !== '') {
     const n = Number(raw);
     if (Number.isInteger(n) && n > 0 && n <= max) return n;
