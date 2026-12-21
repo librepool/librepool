@@ -9,6 +9,7 @@ import { decrypt } from '../lib/crypto.js';
 import { decryptProxyUrl } from '../lib/key-proxy.js';
 import { withKeyProxy } from '../lib/proxy.js';
 import { discoverProviderModels, type DiscoveredModel } from './model-discovery.js';
+import { FREE_POLICIES, acceptsModel, isNonChatFamily, patternMatches, policyCanAccept } from './free-policy.js';
 import type { QuotaObservationContext } from './provider-quota.js';
 import { appliedCatalogPlatforms, DISCOVERED_MODEL_SOURCE } from './catalog-sync.js';
 import { clearCatalogModelTombstone, isCatalogModelTombstoned } from './model-state.js';
@@ -30,7 +31,8 @@ import { customModelSyncFreePatterns, customModelSyncIntervalMs } from './custom
 //    discovered rows.
 //  - The dashboard's Fetch models action works for every other built-in
 //    OpenAI-compatible provider: the operator sees the list and picks.
-//    Automatic passes, where nobody looks, stay limited to an allowlist.
+//    Automatic passes, where nobody looks, stay limited to providers with a
+//    free policy (services/free-policy.ts); a provider without one adds nothing.
 //  - Rows are written with models.source = 'discovered', never 'user': a
 //    'user' row outranks the catalog on a collision, a discovered row never
 //    does. Writes are INSERT-only: an existing row (catalog, user or an earlier
@@ -39,12 +41,12 @@ import { customModelSyncFreePatterns, customModelSyncIntervalMs } from './custom
 //    catalog-managed, see isCatalogManagedModel), and every automatic pass
 //    honors it. Only an explicit pick in the dashboard lifts it.
 
-/** Platforms an AUTOMATIC pass may register models for. */
-export const BUILTIN_DISCOVERY_PLATFORMS: readonly Platform[] = ['longcat', 'siliconflow'];
+/** Platforms with a free policy; an AUTOMATIC pass may register models only for these. */
+export const BUILTIN_DISCOVERY_PLATFORMS: readonly Platform[] = Object.keys(FREE_POLICIES) as Platform[];
 
 /** `BUILTIN_MODEL_DISCOVERY`: 'manual' (default) keeps only the dashboard's
  *  Fetch models action, so nothing is registered without the operator picking
- *  it; 'auto' also discovers for the allowlisted platforms on key save, after
+ *  it; 'auto' also discovers for policy-covered platforms on key save, after
  *  a healthy check and on the custom-model sync cadence; 'off' disables both.
  *  Manual is the default because providers bill funded accounts and label
  *  paid models inconsistently, so an automatic pass could route traffic
@@ -85,8 +87,7 @@ export function isBuiltinDiscoveryEligible(db: Db, platform: string): boolean {
 
 /** Whether an automatic pass may register `platform` models without the operator picking them. */
 export function isAutoDiscoveryEligible(db: Db, platform: string): boolean {
-  return (BUILTIN_DISCOVERY_PLATFORMS as readonly string[]).includes(platform)
-    && isBuiltinDiscoveryEligible(db, platform);
+  return policyCanAccept(platform) && isBuiltinDiscoveryEligible(db, platform);
 }
 
 /** A human sentence for an ineligible platform, for route errors. */
@@ -230,18 +231,13 @@ export function registerDiscoveredModels(
   })();
 }
 
-/** Glob match where `*` matches any run of chars (incl. empty). */
-function patternMatches(pattern: string, id: string): boolean {
-  const escaped = pattern.split('*').map(seg => seg.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-  return new RegExp(`^${escaped.join('.*')}$`).test(id);
-}
-
 /**
  * Which discovered models an AUTOMATIC pass may register. Stricter than a
  * dashboard pick, because nobody looked at the list:
  *  - chat only: embedding, image, audio, transcription and video ids are
  *    skipped (#1051), as in the custom-model sync;
- *  - an upstream that prices a model and says it is not free is skipped;
+ *  - the platform's free policy (services/free-policy.ts) decides what counts
+ *    as free; a provider with no rule accepts nothing;
  *  - CUSTOM_MODEL_SYNC_FREE_PATTERNS, when set, applies here too (#746).
  */
 export function autoRegistrable(models: DiscoveredModel[], platform?: string): { accepted: DiscoveredModel[]; nonChat: number; paid: number } {
@@ -250,8 +246,8 @@ export function autoRegistrable(models: DiscoveredModel[], platform?: string): {
   let nonChat = 0;
   let paid = 0;
   for (const model of models) {
-    if (model.kind !== undefined || specialistTask(model.id, platform) || isToolcallDecision(platform,model.id)) { nonChat += 1; continue; }
-    if (model.priceNote !== undefined && model.isFree !== true) { paid += 1; continue; }
+    if (model.kind !== undefined || specialistTask(model.id, platform) || isToolcallDecision(platform, model.id) || isNonChatFamily(model.id)) { nonChat += 1; continue; }
+    if (!acceptsModel(platform, model)) { paid += 1; continue; }
     if (freePatterns.length > 0 && !freePatterns.some(p => patternMatches(p, model.id))) { paid += 1; continue; }
     accepted.push(model);
   }
