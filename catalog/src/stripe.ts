@@ -180,6 +180,12 @@ export interface StripePortalSessionLike {
   url: string;
 }
 
+export interface StripeCustomerLike {
+  id?: string;
+  email?: string | null;
+  deleted?: boolean | void;
+}
+
 export interface StripeEventLike {
   type: string;
   /** Event creation time in Unix seconds (StripeEvent.created). */
@@ -201,6 +207,7 @@ export interface StripeClient {
     };
   };
   subscriptions: { retrieve(subscriptionId: string): Promise<StripeSubscriptionLike> };
+  customers: { retrieve(customerId: string): Promise<StripeCustomerLike> };
   billingPortal: {
     sessions: {
       create(params: { customer: string; return_url?: string }): Promise<StripePortalSessionLike>;
@@ -399,6 +406,55 @@ export function mapSubscriptionStatus(status: string | null): LicenseStatusValue
   return 'active';
 }
 
+function isSettledPaymentStatus(status: string | null): boolean {
+  return status === 'paid' || status === 'no_payment_required';
+}
+
+function isActiveSubscriptionStatus(status: string | null): boolean {
+  return status === 'active' || status === 'trialing';
+}
+
+type LicenseDelivery =
+  | { kind: 'issued'; email: 'sent' | 'missing' }
+  | { kind: 'email_failed'; detail: string };
+
+async function issueLicenseAndDeliver(
+  subscriptionId: string,
+  opts: { customerId: string | null; email: string | null; periodEnd: number | null },
+  store: LicenseStore,
+  deps: StripeWebhookDeps,
+): Promise<LicenseDelivery> {
+  if (opts.periodEnd === null) {
+    console.warn(`[catalog] stripe webhook: subscription ${subscriptionId} has no billing period on its items; issuing with the default 1-year expiry.`);
+  }
+  const { key, record } = store.issue({
+    ...(opts.customerId ? { stripeCustomerId: opts.customerId } : {}),
+    stripeSubscriptionId: subscriptionId,
+    ...(opts.periodEnd !== null ? { expiresAt: new Date(opts.periodEnd * 1000).toISOString() } : {}),
+  });
+  if (!opts.email) {
+    console.error(`[catalog] stripe webhook: no buyer email for subscription ${subscriptionId}; license issued but the key could not be delivered.`);
+    return { kind: 'issued', email: 'missing' };
+  }
+  const sendEmail = deps.sendEmail
+    ?? ((input: PurchaseEmailInput) => sendPurchaseEmail(deps.emailConfig ?? loadEmailConfig(), input));
+  try {
+    await sendEmail({ to: opts.email, key, expiresAt: record.expiresAt });
+  } catch (err) {
+    // Single-shot delivery: the plaintext key exists only in memory here
+    // (the store keeps a hash), so a failed email cannot be retried from
+    // the store. Fail loudly (non-2xx) so Stripe retries and the failure
+    // is visible; the retry hits the idempotency branch above and
+    // returns 200. The undelivered key must be replaced manually.
+    console.error(`[catalog] stripe webhook: purchase email failed for subscription ${subscriptionId} (buyer ${opts.email}): ${errorMessage(err)}. License was issued; the key was NOT delivered and cannot be re-sent from the store.`);
+    return {
+      kind: 'email_failed',
+      detail: `License issued for subscription ${subscriptionId}, but the purchase email to ${opts.email} failed: ${errorMessage(err)}. The key cannot be re-sent from the store (hash-only); issue a replacement key manually.`,
+    };
+  }
+  return { kind: 'issued', email: 'sent' };
+}
+
 async function handleCheckoutCompleted(
   event: StripeEventLike,
   store: LicenseStore,
@@ -425,53 +481,94 @@ async function handleCheckoutCompleted(
     console.error(`[catalog] stripe webhook: could not retrieve subscription ${subscriptionId}: ${errorMessage(err)}`);
     return { status: 502, body: { error: 'stripe_subscription_lookup_failed', detail: `Could not retrieve subscription ${subscriptionId} from Stripe: ${errorMessage(err)}` } };
   }
+  const paymentStatus = asString(session.payment_status);
+  if (!isSettledPaymentStatus(paymentStatus) || !isActiveSubscriptionStatus(subscription.status)) {
+    console.log(
+      `[catalog] stripe webhook: checkout.session.completed for subscription ${subscriptionId} is not settled yet `
+      + `(payment_status=${paymentStatus ?? 'unknown'}, subscription=${subscription.status}); waiting for payment before issuing a license.`,
+    );
+    return { status: 200, body: { received: true, issued: false, pending_payment: true } };
+  }
   const customerId = idOf(subscription.customer) ?? idOf(session.customer);
   const details = asRecord(session.customer_details);
   const email = (details ? asString(details.email) : null) ?? asString(session.customer_email);
   const periodEnd = subscriptionPeriodEnd(subscription);
-  if (periodEnd === null) {
-    console.warn(`[catalog] stripe webhook: subscription ${subscriptionId} has no billing period on its items; issuing with the default 1-year expiry.`);
+  const delivery = await issueLicenseAndDeliver(
+    subscriptionId,
+    { customerId, email, periodEnd },
+    store,
+    deps,
+  );
+  if (delivery.kind === 'email_failed') {
+    return { status: 500, body: { error: 'purchase_email_failed', detail: delivery.detail } };
   }
-  const { key, record } = store.issue({
-    ...(customerId ? { stripeCustomerId: customerId } : {}),
-    stripeSubscriptionId: subscriptionId,
-    ...(periodEnd !== null ? { expiresAt: new Date(periodEnd * 1000).toISOString() } : {}),
-  });
-  if (!email) {
-    console.error(`[catalog] stripe webhook: no buyer email on the checkout session for subscription ${subscriptionId}; license issued but the key could not be delivered.`);
+  if (delivery.email === 'missing') {
     return { status: 200, body: { received: true, issued: true, email: 'missing' } };
-  }
-  const sendEmail = deps.sendEmail
-    ?? ((input: PurchaseEmailInput) => sendPurchaseEmail(deps.emailConfig ?? loadEmailConfig(), input));
-  try {
-    await sendEmail({ to: email, key, expiresAt: record.expiresAt });
-  } catch (err) {
-    // Single-shot delivery: the plaintext key exists only in memory here
-    // (the store keeps a hash), so a failed email cannot be retried from
-    // the store. Fail loudly (non-2xx) so Stripe retries and the failure
-    // is visible; the retry hits the idempotency branch above and
-    // returns 200. The undelivered key must be replaced manually.
-    console.error(`[catalog] stripe webhook: purchase email failed for subscription ${subscriptionId} (buyer ${email}): ${errorMessage(err)}. License was issued; the key was NOT delivered and cannot be re-sent from the store.`);
-    return {
-      status: 500,
-      body: {
-        error: 'purchase_email_failed',
-        detail: `License issued for subscription ${subscriptionId}, but the purchase email to ${email} failed: ${errorMessage(err)}. The key cannot be re-sent from the store (hash-only); issue a replacement key manually.`,
-      },
-    };
   }
   return { status: 200, body: { received: true, issued: true } };
 }
 
-function handleSubscriptionUpdated(
+async function handleSubscriptionUpdated(
   event: StripeEventLike,
   store: LicenseStore,
-): WebhookResult {
+  client: StripeClient,
+  deps: StripeWebhookDeps,
+): Promise<WebhookResult> {
   const sub = asRecord(event.data.object);
   const subscriptionId = sub ? asString(sub.id) : null;
   if (!sub || !subscriptionId) {
     console.error('[catalog] stripe webhook: customer.subscription.updated without a subscription id; ignoring.');
     return { status: 200, body: { received: true, ignored: 'customer.subscription.updated without subscription id' } };
+  }
+  if (!store.findByStripeSubscriptionId(subscriptionId)) {
+    if (!isActiveSubscriptionStatus(asString(sub.status))) {
+      // Diagnostic only: findByStripeCustomerId returns the customer's most
+      // recent license, which may belong to a different subscription — it
+      // tells ops whether this customer is known at all.
+      const customerId = idOf(sub.customer);
+      const knownCustomer = customerId ? store.findByStripeCustomerId(customerId) : null;
+      console.warn(`[catalog] stripe webhook: customer.subscription.updated for unknown subscription ${subscriptionId} (customer ${customerId ?? 'unknown'}${knownCustomer ? ' has a license' : ' has no license'}); nothing updated.`);
+      return { status: 200, body: { received: true, updated: false } };
+    }
+    // Deferred issuance (#236): async payment methods complete Checkout
+    // before the first invoice settles, so the license is issued here once
+    // the subscription becomes active/trialing. The subscription event has
+    // no buyer email, so retrieve the customer for delivery.
+    const customerId = idOf(sub.customer);
+    let email: string | null = null;
+    if (customerId) {
+      try {
+        const customer = asRecord(await client.customers.retrieve(customerId));
+        email = customer ? asString(customer.email) : null;
+      } catch (err) {
+        console.error(`[catalog] stripe webhook: could not retrieve customer ${customerId} for subscription ${subscriptionId}: ${errorMessage(err)}`);
+        return {
+          status: 502,
+          body: {
+            error: 'stripe_customer_lookup_failed',
+            detail: `Could not retrieve customer ${customerId} from Stripe: ${errorMessage(err)}`,
+          },
+        };
+      }
+    }
+    const delivery = await issueLicenseAndDeliver(
+      subscriptionId,
+      { customerId, email, periodEnd: eventPeriodEnd(sub) },
+      store,
+      deps,
+    );
+    if (delivery.kind === 'email_failed') {
+      return { status: 500, body: { error: 'purchase_email_failed', detail: delivery.detail } };
+    }
+    return {
+      status: 200,
+      body: {
+        received: true,
+        updated: true,
+        issued: true,
+        ...(delivery.email === 'missing' ? { email: 'missing' } : {}),
+      },
+    };
   }
   const patch: {
     status?: LicenseStatusValue;
@@ -486,14 +583,6 @@ function handleSubscriptionUpdated(
   if (periodEnd !== null) patch.expiresAt = new Date(periodEnd * 1000).toISOString();
   if (typeof event.created === 'number') patch.eventCreated = event.created;
   const ok = store.updateBySubscription(subscriptionId, patch);
-  if (!ok) {
-    // Diagnostic only: findByStripeCustomerId returns the customer's most
-    // recent license, which may belong to a different subscription — it
-    // tells ops whether this customer is known at all.
-    const customerId = idOf(sub.customer);
-    const knownCustomer = customerId ? store.findByStripeCustomerId(customerId) : null;
-    console.warn(`[catalog] stripe webhook: customer.subscription.updated for unknown subscription ${subscriptionId} (customer ${customerId ?? 'unknown'}${knownCustomer ? ' has a license' : ' has no license'}); nothing updated.`);
-  }
   return { status: 200, body: { received: true, updated: ok } };
 }
 
@@ -554,7 +643,7 @@ export async function handleStripeWebhook(
     case 'checkout.session.completed':
       return handleCheckoutCompleted(event, store, client, deps);
     case 'customer.subscription.updated':
-      return handleSubscriptionUpdated(event, store);
+      return handleSubscriptionUpdated(event, store, client, deps);
     case 'customer.subscription.deleted':
       return handleSubscriptionDeleted(event, store);
     case 'invoice.payment_failed': {

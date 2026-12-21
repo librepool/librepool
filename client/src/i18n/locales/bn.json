@@ -1319,7 +1319,19 @@
       "intro": "জেনারেট করা, ব্যাকআপ-নিরাপদ কনফিগারেশন সহ কোডিং টুলগুলিকে একটি ফ্রি-মডেল গেটওয়েতে সংযুক্ত করুন।",
       "all": "এজেন্ট",
       "find": "Search",
-      "cursor": "The AI-first editor; it calls through Cursor's cloud, so it needs a public URL."
+      "cursor": "The AI-first editor; it calls through Cursor's cloud, so it needs a public URL.",
+      "surfaces": {
+        "editor": "এডিটর",
+        "api": "API",
+        "editorCli": "এডিটর / CLI",
+        "cliDesktop": "CLI / ডেস্কটপ",
+        "desktopCli": "ডেস্কটপ / CLI",
+        "agent": "এজেন্ট",
+        "desktop": "ডেস্কটপ",
+        "terminal": "টার্মিনাল"
+      },
+      "cursorSteps": "Cursor সেটিংস → মডেল → OpenAI বেস URL ওভাররাইড করুন",
+      "rooImport": "Roo সেটিংস → আমদানি করুন"
     },
     "descriptions": {
       "claude": "Anthropic's terminal agent: it plans, edits files, and runs commands in your repo.",

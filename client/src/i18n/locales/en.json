@@ -874,7 +874,19 @@
       "intro": "Connect your coding tools to your LibrePool gateway.",
       "all": "All agents",
       "find": "Find an agent…",
-      "cursor": "Cursor reaches your gateway from its cloud service. Enter your own publicly reachable HTTPS endpoint."
+      "cursor": "Cursor reaches your gateway from its cloud service. Enter your own publicly reachable HTTPS endpoint.",
+      "surfaces": {
+        "editor": "Editor",
+        "api": "API",
+        "editorCli": "Editor / CLI",
+        "cliDesktop": "CLI / Desktop",
+        "desktopCli": "Desktop / CLI",
+        "agent": "Agent",
+        "desktop": "Desktop",
+        "terminal": "Terminal"
+      },
+      "cursorSteps": "Cursor Settings → Models → Override OpenAI Base URL",
+      "rooImport": "Roo Settings → Import"
     },
     "descriptions": {
       "claude": "Anthropic's terminal agent: it plans, edits files, and runs commands in your repo.",

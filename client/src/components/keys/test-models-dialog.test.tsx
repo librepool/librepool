@@ -247,4 +247,56 @@ describe('TestModelsDialog', () => {
     expect(container.querySelector('[data-testid="test-models-list"]')).toBeNull()
     expect(container.textContent).toContain('No models configured for this provider.')
   })
+
+  it('shows a failed models read instead of claiming this provider has no models, then recovers', async () => {
+    let failing = true
+    vi.mocked(apiFetch).mockImplementation(async (path: string) => {
+      if (path === '/api/models') {
+        if (failing) throw new Error('models down')
+        return []
+      }
+      if (path === '/api/search/engines') return []
+      if (path === '/api/decisions/models') return []
+      return []
+    })
+    await mount('groq')
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('models down')
+    expect(container.textContent).not.toContain('No models configured for this provider.')
+
+    failing = false
+    const retry = [...container.querySelectorAll('button')].find(b => b.textContent?.includes('Try again'))
+    expect(retry).toBeDefined()
+    await act(async () => { retry!.click() })
+    await flush()
+    expect(container.querySelector('[role="alert"]')).toBeNull()
+    expect(container.textContent).toContain('No models configured for this provider.')
+  })
+
+  it.each([
+    ['/api/search/engines', 'engines down'],
+    ['/api/decisions/models', 'decisions down'],
+  ])('shows a failed %s read instead of a silently shortened list, then recovers', async (failingPath, message) => {
+    let failing = true
+    vi.mocked(apiFetch).mockImplementation(async (path: string) => {
+      if (path === '/api/models') return MODELS
+      if (path === failingPath) {
+        if (failing) throw new Error(message)
+        return []
+      }
+      if (path === '/api/search/engines') return []
+      if (path === '/api/decisions/models') return []
+      return []
+    })
+    await mount('groq')
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain(message)
+    expect(container.querySelector('[data-testid="test-models-list"]')).toBeNull()
+
+    failing = false
+    const retry = [...container.querySelectorAll('button')].find(b => b.textContent?.includes('Try again'))
+    expect(retry).toBeDefined()
+    await act(async () => { retry!.click() })
+    await flush()
+    expect(container.querySelector('[role="alert"]')).toBeNull()
+    expect(container.querySelector('[data-testid="test-models-list"]')).not.toBeNull()
+  })
 })

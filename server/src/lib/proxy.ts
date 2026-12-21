@@ -817,7 +817,9 @@ function socksFetch(
       port,
       path: url.pathname + url.search,
       method,
-      headers: { ...headers, host: url.hostname },
+      // URL.host keeps a non-default port (and omits default 80/443), matching
+      // normal fetch Host semantics; hostname still drives the socket/SNI.
+      headers: { ...headers, host: url.host },
       agent,
       servername: isTls ? url.hostname : undefined,
       rejectUnauthorized: true,

@@ -1319,7 +1319,19 @@
       "intro": "உருவாக்கப்பட்ட, காப்புப்பிரதி-பாதுகாப்பான உள்ளமைவுடன் கோடிங் கருவிகளை ஒரே இலவச-மாதிரி கேட்வேயுடன் இணைக்கவும்.",
       "all": "முகவர்கள்",
       "find": "Search",
-      "cursor": "The AI-first editor; it calls through Cursor's cloud, so it needs a public URL."
+      "cursor": "The AI-first editor; it calls through Cursor's cloud, so it needs a public URL.",
+      "surfaces": {
+        "editor": "எடிட்டர்",
+        "api": "API",
+        "editorCli": "எடிட்டர் / CLI",
+        "cliDesktop": "CLI / டெஸ்க்டாப்",
+        "desktopCli": "டெஸ்க்டாப் / CLI",
+        "agent": "முகவர்",
+        "desktop": "டெஸ்க்டாப்",
+        "terminal": "டெர்மினல்"
+      },
+      "cursorSteps": "Cursor அமைப்புகள் → மாடல்கள் → OpenAI அடிப்படை URL ஐ மேலெழுதவும்",
+      "rooImport": "Roo அமைப்புகள் → இறக்குமதி செய்"
     },
     "descriptions": {
       "claude": "Anthropic's terminal agent: it plans, edits files, and runs commands in your repo.",
