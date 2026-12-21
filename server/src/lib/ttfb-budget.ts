@@ -19,6 +19,11 @@ const MAX_BUDGET_MULTIPLIER = 3;
 // large share of the base counts as slow; with the 45s default this changes
 // nothing, because a P95 under 22.5s plus the buffer already fits the base.
 const SLOW_P95_BASE_FRACTION = 0.5;
+// #133: bound a refresh to the most recent successes per endpoint instead of
+// loading the whole configurable window. The exponential decay already makes
+// older history weigh less, and the cap keeps the synchronous scan in the
+// request path O(N) per endpoint even on a busy gateway.
+export const MAX_TTFB_SAMPLES_PER_ENDPOINT = 5_000;
 
 export interface EndpointTtfbStats {
   p50Ms: number;
@@ -44,8 +49,13 @@ let cache: {
   time: number;
   windowMs: number;
   halfLifeMs: number;
-  stats: Map<string, EndpointTtfbStats>;
+  stats: Map<string, EndpointTtfbStats | null>;
 } | undefined;
+
+interface RequestRow {
+  ttfb_ms: number;
+  created_at: string;
+}
 
 /** Clear the derived cache; the request log remains the source of truth. */
 export function invalidateTtfbBudgetCache(): void {
@@ -97,48 +107,133 @@ function percentile(samples: Sample[], totalWeight: number, quantile: number): n
   return samples[samples.length - 1].ttfbMs;
 }
 
-function statsFor(db: Db, config: Config, now: number): Map<string, EndpointTtfbStats> {
-  if (cache?.db === db && cache.windowMs === config.windowMs && cache.halfLifeMs === config.halfLifeMs
-    && now >= cache.time && now - cache.time < CACHE_TTL_MS) return cache.stats;
-
+function requestLowerBound(now: number, windowMs: number): string {
   // Keep the created_at range index usable despite SQLite/ISO timestamp
   // formats. Read one extra UTC day for offset-bearing ISO timestamps, then
   // enforce the precise sliding window after parsing all timestamps as UTC.
-  const earliest = new Date(now - config.windowMs - 24 * 60 * 60 * 1000);
-  const since = Number.isFinite(earliest.getTime()) ? earliest.toISOString().slice(0, 10) : '';
-  const rows = db.prepare(`
-    SELECT r.platform, r.ttfb_ms, r.created_at, k.base_url
-    FROM requests r
-    LEFT JOIN api_keys k ON k.id = r.key_id AND k.platform = 'custom'
-    WHERE r.created_at >= ? AND r.status = 'success' AND r.ttfb_ms IS NOT NULL
-  `).all(since) as { platform: string; ttfb_ms: number; created_at: string; base_url: string | null }[];
+  const earliest = new Date(now - windowMs - 24 * 60 * 60 * 1000);
+  return Number.isFinite(earliest.getTime()) ? earliest.toISOString().slice(0, 10) : '';
+}
 
-  const buckets = new Map<string, Sample[]>();
-  for (const row of rows) {
+function recentPlatformRows(db: Db, platform: string, since: string): RequestRow[] {
+  return db.prepare(`
+    SELECT ttfb_ms, created_at
+    FROM requests
+    WHERE platform = ? AND status = 'success' AND ttfb_ms IS NOT NULL AND created_at >= ?
+    ORDER BY created_at DESC
+    LIMIT ?
+  `).all(platform, since, MAX_TTFB_SAMPLES_PER_ENDPOINT) as RequestRow[];
+}
+
+function recentCustomKeyRows(db: Db, keyId: number | null, since: string): RequestRow[] {
+  const keyFilter = keyId === null ? 'key_id IS NULL' : 'key_id = ?';
+  const params: (string | number)[] = keyId === null
+    ? [since, MAX_TTFB_SAMPLES_PER_ENDPOINT]
+    : [keyId, since, MAX_TTFB_SAMPLES_PER_ENDPOINT];
+  return db.prepare(`
+    SELECT ttfb_ms, created_at
+    FROM requests
+    WHERE platform = 'custom' AND ${keyFilter}
+      AND status = 'success' AND ttfb_ms IS NOT NULL AND created_at >= ?
+    ORDER BY created_at DESC
+    LIMIT ?
+  `).all(...params) as RequestRow[];
+}
+
+function recentOrphanCustomRows(db: Db, since: string): RequestRow[] {
+  // Rows whose key was deleted (or never belonged to a custom endpoint) are
+  // the legacy unscoped endpoint, matching the old LEFT JOIN's NULL base_url.
+  return db.prepare(`
+    SELECT ttfb_ms, created_at
+    FROM requests
+    WHERE platform = 'custom' AND key_id IS NOT NULL
+      AND key_id NOT IN (SELECT id FROM api_keys WHERE platform = 'custom')
+      AND status = 'success' AND ttfb_ms IS NOT NULL AND created_at >= ?
+    ORDER BY created_at DESC
+    LIMIT ?
+  `).all(since, MAX_TTFB_SAMPLES_PER_ENDPOINT) as RequestRow[];
+}
+
+function recentRowsForEndpoint(
+  db: Db,
+  config: Config,
+  now: number,
+  platform: string,
+  endpointScope: string,
+): RequestRow[] {
+  const since = requestLowerBound(now, config.windowMs);
+  if (platform !== 'custom') return recentPlatformRows(db, platform, since);
+
+  const scope = endpointScopeForBaseUrl(endpointScope);
+  const customKeys = db.prepare("SELECT id, base_url FROM api_keys WHERE platform = 'custom'")
+    .all() as { id: number; base_url: string | null }[];
+  const pooledKeyIds = customKeys
+    .filter(key => endpointScopeForBaseUrl(key.base_url) === scope)
+    .map(key => key.id);
+
+  const rows: RequestRow[] = [];
+  for (const keyId of pooledKeyIds) rows.push(...recentCustomKeyRows(db, keyId, since));
+  if (scope === '') {
+    rows.push(...recentCustomKeyRows(db, null, since));
+    rows.push(...recentOrphanCustomRows(db, since));
+  }
+  if (rows.length <= MAX_TTFB_SAMPLES_PER_ENDPOINT) return rows;
+
+  // Pooled keys (and the unscoped orphan bucket) each return their own cap.
+  // Merge them and keep the endpoint's most recent cap overall.
+  rows.sort((a, b) => {
+    const at = typeof a.created_at === 'string' ? timestampMs(a.created_at) : Number.NaN;
+    const bt = typeof b.created_at === 'string' ? timestampMs(b.created_at) : Number.NaN;
+    const av = Number.isFinite(at) ? at : Number.NEGATIVE_INFINITY;
+    const bv = Number.isFinite(bt) ? bt : Number.NEGATIVE_INFINITY;
+    return bv - av;
+  });
+  return rows.slice(0, MAX_TTFB_SAMPLES_PER_ENDPOINT);
+}
+
+function computeEndpointStats(
+  db: Db,
+  config: Config,
+  now: number,
+  platform: string,
+  endpointScope: string,
+): EndpointTtfbStats | null {
+  const samples: Sample[] = [];
+  for (const row of recentRowsForEndpoint(db, config, now, platform, endpointScope)) {
     if (typeof row.ttfb_ms !== 'number' || !Number.isFinite(row.ttfb_ms) || row.ttfb_ms < 0
       || typeof row.created_at !== 'string') continue;
     const age = now - timestampMs(row.created_at);
     if (!Number.isFinite(age) || age < 0 || age > config.windowMs) continue;
     const weight = Math.pow(0.5, age / config.halfLifeMs);
     if (!(weight > 0)) continue;
-    const key = endpointKey(row.platform, row.base_url ?? '');
-    let bucket = buckets.get(key);
-    if (!bucket) buckets.set(key, bucket = []);
-    bucket.push({ ttfbMs: row.ttfb_ms, weight });
+    samples.push({ ttfbMs: row.ttfb_ms, weight });
   }
+  if (samples.length === 0) return null;
+  samples.sort((a, b) => a.ttfbMs - b.ttfbMs);
+  const weightedSamples = samples.reduce((total, sample) => total + sample.weight, 0);
+  return {
+    p50Ms: percentile(samples, weightedSamples, 0.5),
+    p95Ms: percentile(samples, weightedSamples, 0.95),
+    sampleCount: samples.length,
+    weightedSamples,
+  };
+}
 
-  const stats = new Map<string, EndpointTtfbStats>();
-  for (const [key, samples] of buckets) {
-    samples.sort((a, b) => a.ttfbMs - b.ttfbMs);
-    const weightedSamples = samples.reduce((total, sample) => total + sample.weight, 0);
-    stats.set(key, {
-      p50Ms: percentile(samples, weightedSamples, 0.5),
-      p95Ms: percentile(samples, weightedSamples, 0.95),
-      sampleCount: samples.length,
-      weightedSamples,
-    });
+function statsFor(
+  db: Db,
+  config: Config,
+  now: number,
+  platform: string,
+  endpointScope: string,
+): EndpointTtfbStats | null {
+  if (!cache || cache.db !== db || cache.windowMs !== config.windowMs || cache.halfLifeMs !== config.halfLifeMs
+    || now < cache.time || now - cache.time >= CACHE_TTL_MS) {
+    cache = { db, time: now, windowMs: config.windowMs, halfLifeMs: config.halfLifeMs, stats: new Map() };
   }
-  cache = { db, time: now, windowMs: config.windowMs, halfLifeMs: config.halfLifeMs, stats };
+  const key = endpointKey(platform, endpointScope);
+  if (cache.stats.has(key)) return cache.stats.get(key) ?? null;
+  const stats = computeEndpointStats(db, config, cache.time, platform, endpointScope);
+  cache.stats.set(key, stats);
   return stats;
 }
 
@@ -151,7 +246,7 @@ export function getEndpointTtfbStats(
   if (!Number.isFinite(now)) return null;
   try {
     const db = getDb();
-    const stats = statsFor(db, readConfig(db), now).get(endpointKey(platform, endpointScope));
+    const stats = statsFor(db, readConfig(db), now, platform, endpointScope);
     return stats ? { ...stats } : null;
   } catch {
     invalidateTtfbBudgetCache();
@@ -171,7 +266,7 @@ export function getEndpointTimeBudgetMs(
   try {
     const db = getDb();
     const config = readConfig(db);
-    const stats = statsFor(db, config, now).get(endpointKey(platform, endpointScope));
+    const stats = statsFor(db, config, now, platform, endpointScope);
     if (!stats || stats.p95Ms <= 0 || stats.sampleCount < config.minSamples
       || stats.p95Ms < baseBudgetMs * SLOW_P95_BASE_FRACTION) return baseBudgetMs;
     const adaptiveBudget = stats.p95Ms + config.bufferMs;

@@ -4,6 +4,7 @@ import {
   getEndpointTimeBudgetMs,
   getEndpointTtfbStats,
   invalidateTtfbBudgetCache,
+  MAX_TTFB_SAMPLES_PER_ENDPOINT,
 } from '../../lib/ttfb-budget.js';
 
 const NOW = Date.parse('2026-09-19T12:00:00Z');
@@ -196,5 +197,78 @@ describe('endpoint TTFB budgets (#1262)', () => {
     vi.spyOn(getDb(), 'prepare').mockImplementation(() => { throw new Error('busy'); });
     expect(getEndpointTimeBudgetMs(45_000, 'google', '', NOW)).toBe(45_000);
     expect(getEndpointTtfbStats('google', '', NOW)).toBeNull();
+  });
+});
+
+describe('bounded TTFB history (#133)', () => {
+  const CAP = MAX_TTFB_SAMPLES_PER_ENDPOINT;
+
+  beforeEach(() => {
+    vi.stubEnv('DEV_MODE', 'true');
+    vi.stubEnv('NODE_ENV', 'test');
+    vi.stubEnv('TTFB_BUDGET_DISABLED', '');
+    vi.stubEnv('TTFB_BUDGET_MIN_SAMPLES', '1');
+    vi.stubEnv('SLOW_ENDPOINT_BUFFER_MS', '');
+    vi.stubEnv('TTFB_BUDGET_WINDOW_MS', '');
+    vi.stubEnv('TTFB_BUDGET_HALF_LIFE_MS', '');
+    initDb(':memory:');
+    invalidateTtfbBudgetCache();
+  });
+
+  afterEach(() => {
+    getDb().close?.();
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    invalidateTtfbBudgetCache();
+  });
+
+  it('only evaluates the most recent capped sample set for an endpoint', () => {
+    const insert = getDb().prepare(`
+      INSERT INTO requests (platform, model_id, key_id, status, ttfb_ms, created_at)
+      VALUES ('google', 'model', NULL, 'success', ?, ?)
+    `);
+    const tx = getDb().transaction(() => {
+      for (let i = 0; i < CAP + 75; i++) {
+        const ttfb = i < CAP ? 200 : 500_000;
+        insert.run(ttfb, new Date(NOW - i * 1000).toISOString());
+      }
+    });
+    tx();
+
+    const stats = getEndpointTtfbStats('google', '', NOW);
+    expect(stats?.sampleCount).toBe(CAP);
+    expect(stats?.p50Ms).toBe(200);
+    expect(stats?.p95Ms).toBe(200);
+  });
+
+  it('caps pooled custom-relay samples per endpoint, not just per key', () => {
+    const a1 = addCustomKey('https://a.example/v1');
+    const a2 = addCustomKey('https://a.example/v1/');
+    const insert = getDb().prepare(`
+      INSERT INTO requests (platform, model_id, key_id, status, ttfb_ms, created_at)
+      VALUES ('custom', 'model', ?, 'success', ?, ?)
+    `);
+    const tx = getDb().transaction(() => {
+      for (let i = 0; i < CAP + 25; i++) {
+        insert.run(a1, i < CAP ? 300 : 500_000, new Date(NOW - i * 1000).toISOString());
+      }
+      for (let i = 0; i < 10; i++) {
+        insert.run(a2, 300, new Date(NOW - (i + 1) * 1000).toISOString());
+      }
+    });
+    tx();
+
+    const stats = getEndpointTtfbStats('custom', 'https://a.example/v1', NOW);
+    expect(stats?.sampleCount).toBe(CAP);
+    expect(stats?.p50Ms).toBe(300);
+    expect(stats?.p95Ms).toBe(300);
+  });
+
+  it('serves a repeated lookup from cache without preparing another query', () => {
+    addRequest(1_000);
+    expect(getEndpointTtfbStats('google', '', NOW)?.sampleCount).toBe(1);
+    const prepare = vi.spyOn(getDb(), 'prepare');
+    expect(getEndpointTtfbStats('google', '', NOW + 1_000)?.sampleCount).toBe(1);
+    expect(prepare.mock.calls.filter(([sql]) => /FROM requests/i.test(sql))).toHaveLength(0);
   });
 });
