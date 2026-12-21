@@ -1,8 +1,65 @@
 # Actions are pinned to commit SHAs in .github/workflows, so nothing floats to a
 # new release on its own. Dependabot is what moves those pins forward.
+#
+# npm updates cover the root lockfile (which includes the server, client, cli
+# and shared workspaces), catalog/, and desktop/ (the latter two each keep
+# their own package-lock.json). Minor and patch updates are grouped per
+# directory so PR volume stays reviewable; security updates are never grouped
+# by Dependabot and still open individually.
+#
+# Docker watches the base image tags referenced by Dockerfile (NODE_IMAGE
+# defaults to node:24.22.2-alpine3.24).
 version: 2
 updates:
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "weekly"
+
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      root-npm-minor-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+
+  - package-ecosystem: "npm"
+    directory: "/catalog"
+    schedule:
+      interval: "weekly"
+    groups:
+      catalog-npm-minor-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+
+  - package-ecosystem: "npm"
+    directory: "/desktop"
+    schedule:
+      interval: "weekly"
+    groups:
+      desktop-npm-minor-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      docker-minor-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
