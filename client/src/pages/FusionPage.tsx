@@ -358,6 +358,9 @@ export default function FusionPage() {
       )}
 
       <FloatingBar show={hasChanges}>
+        {saveMutation.isError && (
+          <span role="alert" className="text-xs text-destructive">{saveMutation.error.message}</span>
+        )}
         <span className="text-xs text-muted-foreground">{t('fusion.unsavedChanges')}</span>
         <Button size="sm" onClick={() => saveMutation.mutate(draft)} disabled={saveMutation.isPending}>
           {saveMutation.isPending ? t('common.loading') : t('fusion.save')}
