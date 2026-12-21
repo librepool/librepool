@@ -117,6 +117,63 @@ test('sendPurchaseEmail with the resend transport throws without RESEND_API_KEY 
   );
 });
 
+test('sendPurchaseEmail with the resend transport rejects when the provider hangs', async () => {
+  // A wedged Resend endpoint must not hold the Stripe webhook open. The fake
+  // honours the request's AbortSignal like real fetch does, and fails fast if
+  // no timeout signal was passed at all.
+  let sawSignal = false;
+  const hangingFetch = (async (_url: string, init?: RequestInit) => {
+    const signal = init?.signal ?? null;
+    if (!signal) throw new Error('no timeout signal passed');
+    sawSignal = true;
+    return await new Promise((_resolve, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason));
+    });
+  }) as unknown as typeof fetch;
+  const started = Date.now();
+  await assert.rejects(
+    sendPurchaseEmail(
+      { transport: 'resend', from: 'LibrePool <billing@librepool.com>', resendApiKey: 're_test_key', resendApiUrl: 'https://api.resend.com/emails', replyTo: null },
+      { to: 'buyer@example.com', key: 'lp_key_once', expiresAt: '2027-11-07T00:00:00.000Z' },
+      { fetchFn: hangingFetch, timeoutMs: 20 },
+    ),
+    (err: unknown) => {
+      assert.equal((err as { name?: string }).name, 'TimeoutError');
+      return true;
+    },
+  );
+  assert.equal(sawSignal, true);
+  assert.ok(Date.now() - started < 2_000, 'timeout must fire promptly');
+});
+
+test('sendPurchaseEmail with the resend transport fails when the response body hangs', async () => {
+  // The fetch resolves headers but never finishes the JSON body; the timeout
+  // must reject rather than be swallowed by the best-effort JSON parse.
+  const hangingBodyFetch = (async (_url: string, init?: RequestInit) => {
+    const signal = init?.signal ?? null;
+    if (!signal) throw new Error('no timeout signal passed');
+    return {
+      ok: true,
+      status: 200,
+      json: () => new Promise((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason));
+      }),
+      text: async () => '',
+    };
+  }) as unknown as typeof fetch;
+  await assert.rejects(
+    sendPurchaseEmail(
+      { transport: 'resend', from: 'LibrePool <billing@librepool.com>', resendApiKey: 're_test_key', resendApiUrl: 'https://api.resend.com/emails', replyTo: null },
+      { to: 'buyer@example.com', key: 'lp_key_once', expiresAt: '2027-11-07T00:00:00.000Z' },
+      { fetchFn: hangingBodyFetch, timeoutMs: 20 },
+    ),
+    (err: unknown) => {
+      assert.equal((err as { name?: string }).name, 'TimeoutError');
+      return true;
+    },
+  );
+});
+
 test('sendPurchaseEmail with the resend transport throws on a non-2xx response', async () => {
   const failingFetch = (async () => ({
     ok: false, status: 401,

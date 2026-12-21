@@ -51,6 +51,27 @@ export interface EmailConfig {
 
 export const DEFAULT_EMAIL_FROM = 'LibrePool <noreply@librepool.com>';
 export const DEFAULT_RESEND_API_URL = 'https://api.resend.com/emails';
+/** Wall-clock bound for one Resend HTTP request (including body read), so a
+ *  wedged provider cannot stall Stripe webhook handling indefinitely. */
+export const DEFAULT_EMAIL_TIMEOUT_MS = 20_000;
+
+function isAbortReason(signal: AbortSignal, err: unknown): boolean {
+  return signal.aborted || (err instanceof Error && (err.name === 'AbortError' || err.name === 'TimeoutError'));
+}
+
+/** Reject as soon as the signal aborts, even if a fetch implementation ignores
+ *  `init.signal` or its body-read promise never settles. */
+function raceAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      value => { signal.removeEventListener('abort', onAbort); resolve(value); },
+      err => { signal.removeEventListener('abort', onAbort); reject(err); },
+    );
+  });
+}
 
 export function loadEmailConfig(env: NodeJS.ProcessEnv = process.env): EmailConfig {
   const pick = (name: string): string | null => {
@@ -141,7 +162,7 @@ export interface EmailSendResult {
 export async function sendPurchaseEmail(
   config: EmailConfig,
   input: PurchaseEmailInput,
-  deps: { fetchFn?: typeof fetch; log?: (...args: unknown[]) => void } = {},
+  deps: { fetchFn?: typeof fetch; log?: (...args: unknown[]) => void; timeoutMs?: number } = {},
 ): Promise<EmailSendResult> {
   const email = buildPurchaseEmail(input, config.from ?? DEFAULT_EMAIL_FROM);
   if (config.transport === 'log') {
@@ -162,7 +183,8 @@ export async function sendPurchaseEmail(
     );
   }
   const fetchFn = deps.fetchFn ?? fetch;
-  const res = await fetchFn(config.resendApiUrl, {
+  const signal = AbortSignal.timeout(deps.timeoutMs ?? DEFAULT_EMAIL_TIMEOUT_MS);
+  const res = await raceAbort(fetchFn(config.resendApiUrl, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${config.resendApiKey}`,
@@ -175,14 +197,24 @@ export async function sendPurchaseEmail(
       text: email.text,
       ...(config.replyTo ? { reply_to: config.replyTo } : {}),
     }),
-  });
+    signal,
+  }), signal);
   if (!res.ok) {
-    const body = await res.text().catch(() => '');
+    const body = await raceAbort(res.text(), signal).catch((err: unknown) => {
+      if (isAbortReason(signal, err)) throw err instanceof Error ? err : signal.reason;
+      return '';
+    });
     throw new Error(
       `Email provider error (HTTP ${res.status} from ${config.resendApiUrl}): ${body.slice(0, 500)}`,
     );
   }
-  const data: unknown = await res.json().catch(() => ({}));
+  let data: unknown;
+  try {
+    data = await raceAbort(res.json(), signal);
+  } catch (err) {
+    if (isAbortReason(signal, err)) throw err;
+    data = {};
+  }
   const messageId =
     data && typeof data === 'object' && 'id' in data && typeof data.id === 'string' ? data.id : undefined;
   return { transport: 'resend', ...(messageId ? { messageId } : {}) };
