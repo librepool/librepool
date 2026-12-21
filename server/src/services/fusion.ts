@@ -10,7 +10,10 @@ import {
   learnLimitFromError, learnContextWindowFromError,
 } from './ratelimit.js';
 import { logRequest } from '../lib/request-log.js';
-import { applyCooldownForError, newFallbackState, recordAuthFailure } from '../lib/fallback-loop.js';
+import {
+  applyCooldownForError, newFallbackState, recordAuthFailure,
+  emptyCompletionSkipBench, resetEmptyCompletionStreak,
+} from '../lib/fallback-loop.js';
 import {
   isRetryableError, isRateLimitSignal, isPaymentRequiredError, isKeyAuthError,
   isModelNotFoundError, isModelAccessForbiddenError, isKeyScopedFailure,
@@ -322,6 +325,7 @@ interface CallOutcome {
   usage?: TokenUsage;
   error?: string;
   failure?: CallFailure;
+  finishReason?: string | null;
 }
 
 function classifyCallFailure(err: any): CallFailure {
@@ -438,13 +442,18 @@ export async function runModelCall(
       const text = contentToString(choice?.message?.content ?? '');
       const toolCalls = choice?.message?.tool_calls;
       const hasToolCalls = Array.isArray(toolCalls) && toolCalls.length > 0;
+      const finishReason = choice?.finish_reason ?? null;
 
       if (!text && !hasToolCalls) {
-        // Empty completion — fail over like the main proxy path does.
+        // Empty completion — fail over like the main proxy path does. A
+        // reasoning-truncated (finish_reason 'length') empty keeps the shared
+        // skipBench exemption for its first two consecutive attempts (#572).
         logRequest(route.platform, route.modelId, route.keyId, 'error', 0, 0, Date.now() - startedAt, 'empty completion (fusion)', null, FUSION_TAG, null, 'http');
         skipKeys.add(`${route.platform}:${route.modelId}:${route.keyId}`);
-        setCooldown(route.platform, route.modelId, route.keyId, getCooldownDurationForLimit(route.platform, route.modelId, route.keyId, { rpd: route.rpdLimit, tpd: route.tpdLimit }));
-        recordRateLimitHit(route.modelDbId);
+        if (!emptyCompletionSkipBench(route, finishReason)) {
+          setCooldown(route.platform, route.modelId, route.keyId, getCooldownDurationForLimit(route.platform, route.modelId, route.keyId, { rpd: route.rpdLimit, tpd: route.tpdLimit }));
+          recordRateLimitHit(route.modelDbId);
+        }
         lastError = `empty completion from ${route.displayName}`;
         failure = mergeCallFailure(failure, 'error');
         continue;
@@ -476,6 +485,7 @@ export async function runModelCall(
       recordRequest(route.platform, route.modelId, route.keyId);
       recordTokens(route.platform, route.modelId, route.keyId, totalTokens);
       recordSuccess(route.modelDbId);
+      resetEmptyCompletionStreak(route);
       logRequest(route.platform, route.modelId, route.keyId, 'success', promptTokens, completionTokens, Date.now() - startedAt, null, null, FUSION_TAG, null, 'http');
       return {
         ok: true,
@@ -484,6 +494,7 @@ export async function runModelCall(
         toolCalls: hasToolCalls ? toolCalls : undefined,
         rawChoice: hasToolCalls ? choice : undefined,
         usage,
+        finishReason,
       };
     } catch (caught: any) {
       // The judge watchdog fired: whatever the provider threw (or would
@@ -611,6 +622,7 @@ async function runJudgeStreaming(
     let started = false;
     let iterator: AsyncIterator<unknown> | undefined;
     let finished = false;
+    let finishReason: string | null = null;
     // Before the first text the wait is also capped by the judge budget;
     // after it, only the quiet window applies.
     const armWatchdog = () => {
@@ -631,7 +643,9 @@ async function runJudgeStreaming(
         while (true) {
           const step = await guard.race(iterator.next());
           if (step.done) { finished = true; break; }
-          const delta = (step.value as any)?.choices?.[0]?.delta?.content;
+          const choice = (step.value as any)?.choices?.[0];
+          const delta = choice?.delta?.content;
+          if (typeof choice?.finish_reason === 'string') finishReason = choice.finish_reason;
           if (typeof delta === 'string' && delta.length > 0) {
             if (!started) { started = true; cb.onStart?.({ platform: route.platform, model: route.modelId }); }
             text += delta;
@@ -643,8 +657,10 @@ async function runJudgeStreaming(
         if (!text) {
           logRequest(route.platform, route.modelId, route.keyId, 'error', 0, 0, Date.now() - startedAt, 'empty completion (fusion judge)', null, FUSION_TAG, null, 'http');
           skipKeys.add(`${route.platform}:${route.modelId}:${route.keyId}`);
-          setCooldown(route.platform, route.modelId, route.keyId, getCooldownDurationForLimit(route.platform, route.modelId, route.keyId, { rpd: route.rpdLimit, tpd: route.tpdLimit }));
-          recordRateLimitHit(route.modelDbId);
+          if (!emptyCompletionSkipBench(route, finishReason)) {
+            setCooldown(route.platform, route.modelId, route.keyId, getCooldownDurationForLimit(route.platform, route.modelId, route.keyId, { rpd: route.rpdLimit, tpd: route.tpdLimit }));
+            recordRateLimitHit(route.modelDbId);
+          }
           lastError = `empty judge completion from ${route.displayName}`;
           return { emptyAttempt: true };
         }
@@ -653,8 +669,9 @@ async function runJudgeStreaming(
         recordRequest(route.platform, route.modelId, route.keyId);
         recordTokens(route.platform, route.modelId, route.keyId, usage.total_tokens);
         recordSuccess(route.modelDbId);
+        resetEmptyCompletionStreak(route);
         logRequest(route.platform, route.modelId, route.keyId, 'success', estimatedTokens, out, Date.now() - startedAt, null, null, FUSION_TAG, null, 'http');
-        return { ok: true, route, text, usage };
+        return { ok: true, route, text, usage, finishReason };
       });
       if ('emptyAttempt' in outcome) continue;
       return outcome;
