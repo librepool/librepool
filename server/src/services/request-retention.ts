@@ -136,8 +136,88 @@ export function getDecisionLogRetentionConfig(): DecisionLogRetentionConfig {
 // sweep that runs out of budget is resumed on the next 60s tick rather than
 // tomorrow. The chunk is the smallest unit of stall: 20k rows took ~870ms on a
 // 2-vCPU box under load, 5k keeps each tick near the budget.
-const QUOTA_OBSERVATIONS_PRUNE_CHUNK = 5_000;
-const QUOTA_OBSERVATIONS_PRUNE_BUDGET_MS = 250;
+const RETENTION_PRUNE_CHUNK = 5_000;
+const RETENTION_PRUNE_BUDGET_MS = 250;
+
+interface PruneBudget {
+  deadline: number;
+  exhausted: boolean;
+}
+
+function createPruneBudget(budgetMs: number): PruneBudget {
+  return { deadline: Date.now() + budgetMs, exhausted: false };
+}
+
+/**
+ * Run a `DELETE ... WHERE rowid IN (SELECT rowid ... LIMIT ?)` statement in
+ * chunks until it finishes or the wall-clock budget runs out. Returns whether
+ * the sweep finished; `done: false` means the caller should come back soon.
+ */
+function chunkedDelete(
+  db: RetentionDb,
+  sql: string,
+  params: (chunk: number) => unknown[],
+  budget: PruneBudget,
+): { deleted: number; done: boolean } {
+  if (budget.exhausted) return { deleted: 0, done: false };
+  const statement = db.prepare(sql);
+  let deleted = 0;
+  for (;;) {
+    const changes = statement.run(...params(RETENTION_PRUNE_CHUNK)).changes;
+    deleted += changes;
+    if (changes < RETENTION_PRUNE_CHUNK) return { deleted, done: true };
+    if (Date.now() >= budget.deadline) {
+      budget.exhausted = true;
+      return { deleted, done: false };
+    }
+  }
+}
+
+function pruneQuotaObservationsSweep(
+  db: RetentionDb,
+  nowMs: number,
+  budget: PruneBudget,
+): { deleted: number; done: boolean } {
+  const hasTable = !!db
+    .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='provider_quota_observations'")
+    .get();
+  if (!hasTable) return { deleted: 0, done: true };
+
+  const { retentionDays, maxRows } = getQuotaObservationRetentionConfig();
+  let deleted = 0;
+  let done = true;
+
+  if (retentionDays > 0) {
+    const cutoff = toSqliteTimestamp(new Date(nowMs - retentionDays * DAY_MS));
+    const sweep = chunkedDelete(db, `
+      DELETE FROM provider_quota_observations
+      WHERE rowid IN (
+        SELECT rowid FROM provider_quota_observations
+        WHERE created_at < ?
+        ORDER BY created_at ASC
+        LIMIT ?
+      )
+    `, chunk => [cutoff, chunk], budget);
+    deleted += sweep.deleted;
+    done = done && sweep.done;
+  }
+
+  if (maxRows > 0) {
+    const sweep = chunkedDelete(db, `
+      DELETE FROM provider_quota_observations
+      WHERE rowid IN (
+        SELECT rowid
+        FROM provider_quota_observations
+        ORDER BY created_at DESC, rowid DESC
+        LIMIT ? OFFSET ?
+      )
+    `, chunk => [chunk, maxRows], budget);
+    deleted += sweep.deleted;
+    done = done && sweep.done;
+  }
+
+  return { deleted, done };
+}
 
 /**
  * Age- and count-bound the provider quota observation log.
@@ -155,56 +235,55 @@ const QUOTA_OBSERVATIONS_PRUNE_BUDGET_MS = 250;
 export function pruneQuotaObservations(
   db: RetentionDb,
   nowMs: number,
-  budgetMs = QUOTA_OBSERVATIONS_PRUNE_BUDGET_MS,
+  budgetMs = RETENTION_PRUNE_BUDGET_MS,
+): { deleted: number; done: boolean } {
+  return pruneQuotaObservationsSweep(db, nowMs, createPruneBudget(budgetMs));
+}
+
+function pruneServerLogsSweep(
+  db: RetentionDb,
+  nowMs: number,
+  budget: PruneBudget,
 ): { deleted: number; done: boolean } {
   const hasTable = !!db
-    .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='provider_quota_observations'")
+    .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='server_logs'")
     .get();
   if (!hasTable) return { deleted: 0, done: true };
 
-  const { retentionDays, maxRows } = getQuotaObservationRetentionConfig();
-  const started = Date.now();
-  const inBudget = () => Date.now() - started < budgetMs;
+  const { retentionDays, maxRows } = getServerLogRetentionConfig();
   let deleted = 0;
+  let done = true;
 
   if (retentionDays > 0) {
-    const cutoff = toSqliteTimestamp(new Date(nowMs - retentionDays * DAY_MS));
-    const byAge = db.prepare(`
-      DELETE FROM provider_quota_observations
+    const cutoff = nowMs - retentionDays * DAY_MS;
+    const sweep = chunkedDelete(db, `
+      DELETE FROM server_logs
       WHERE rowid IN (
-        SELECT rowid FROM provider_quota_observations
-        WHERE created_at < ?
-        ORDER BY created_at ASC
+        SELECT rowid FROM server_logs
+        WHERE created_at_ms < ?
+        ORDER BY created_at_ms ASC
         LIMIT ?
       )
-    `);
-    for (;;) {
-      const changes = byAge.run(cutoff, QUOTA_OBSERVATIONS_PRUNE_CHUNK).changes;
-      deleted += changes;
-      if (changes < QUOTA_OBSERVATIONS_PRUNE_CHUNK) break;
-      if (!inBudget()) return { deleted, done: false };
-    }
+    `, chunk => [cutoff, chunk], budget);
+    deleted += sweep.deleted;
+    done = done && sweep.done;
   }
 
   if (maxRows > 0) {
-    const byCount = db.prepare(`
-      DELETE FROM provider_quota_observations
+    const sweep = chunkedDelete(db, `
+      DELETE FROM server_logs
       WHERE rowid IN (
         SELECT rowid
-        FROM provider_quota_observations
-        ORDER BY created_at DESC, rowid DESC
+        FROM server_logs
+        ORDER BY created_at_ms DESC, rowid DESC
         LIMIT ? OFFSET ?
       )
-    `);
-    for (;;) {
-      const changes = byCount.run(QUOTA_OBSERVATIONS_PRUNE_CHUNK, maxRows).changes;
-      deleted += changes;
-      if (changes < QUOTA_OBSERVATIONS_PRUNE_CHUNK) break;
-      if (!inBudget()) return { deleted, done: false };
-    }
+    `, chunk => [chunk, maxRows], budget);
+    deleted += sweep.deleted;
+    done = done && sweep.done;
   }
 
-  return { deleted, done: true };
+  return { deleted, done };
 }
 
 /**
@@ -219,34 +298,38 @@ export function pruneQuotaObservations(
  * loop. Rows are deleted by created_at_ms, never by id: the id space is shared
  * with the in-memory ring and is not a timestamp.
  */
-export function pruneServerLogs(db: RetentionDb, nowMs: number): number {
-  const hasTable = !!db
-    .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='server_logs'")
-    .get();
-  if (!hasTable) return 0;
+export function pruneServerLogs(
+  db: RetentionDb,
+  nowMs: number,
+  budgetMs = RETENTION_PRUNE_BUDGET_MS,
+): number {
+  return pruneServerLogsSweep(db, nowMs, createPruneBudget(budgetMs)).deleted;
+}
 
-  const { retentionDays, maxRows } = getServerLogRetentionConfig();
+function pruneExpiredClaimsSweep(
+  db: RetentionDb,
+  nowMs: number,
+  budget: PruneBudget,
+): { deleted: number; done: boolean } {
   let deleted = 0;
-
-  if (retentionDays > 0) {
-    deleted += db
-      .prepare('DELETE FROM server_logs WHERE created_at_ms < ?')
-      .run(nowMs - retentionDays * DAY_MS).changes;
-  }
-
-  if (maxRows > 0) {
-    deleted += db.prepare(`
-      DELETE FROM server_logs
-      WHERE id IN (
-        SELECT id
-        FROM server_logs
-        ORDER BY created_at_ms DESC, id DESC
-        LIMIT -1 OFFSET ?
+  let done = true;
+  for (const table of ['idempotency_claims', 'response_cache', 'sessions'] as const) {
+    const present = db
+      .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name = ?")
+      .get(table);
+    if (!present) continue;
+    const sweep = chunkedDelete(db, `
+      DELETE FROM ${table}
+      WHERE rowid IN (
+        SELECT rowid FROM ${table}
+        WHERE expires_at_ms <= ?
+        LIMIT ?
       )
-    `).run(maxRows).changes;
+    `, chunk => [nowMs, chunk], budget);
+    deleted += sweep.deleted;
+    done = done && sweep.done;
   }
-
-  return deleted;
+  return { deleted, done };
 }
 
 /**
@@ -275,16 +358,58 @@ export function pruneServerLogs(db: RetentionDb, nowMs: number): number {
  * so cost scales with what is actually expired. Guarded against the tables
  * being absent the same way every other prune here is.
  */
-export function pruneExpiredClaims(db: RetentionDb, nowMs: number): number {
+export function pruneExpiredClaims(
+  db: RetentionDb,
+  nowMs: number,
+  budgetMs = RETENTION_PRUNE_BUDGET_MS,
+): number {
+  return pruneExpiredClaimsSweep(db, nowMs, createPruneBudget(budgetMs)).deleted;
+}
+
+function pruneSearchLogsSweep(
+  db: RetentionDb,
+  nowMs: number,
+  budget: PruneBudget,
+): { deleted: number; done: boolean } {
+  const hasTable = !!db
+    .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='search_requests'")
+    .get();
+  if (!hasTable) return { deleted: 0, done: true };
+
+  const { retentionDays, maxRows } = getSearchLogRetentionConfig();
   let deleted = 0;
-  for (const table of ['idempotency_claims', 'response_cache', 'sessions'] as const) {
-    const present = db
-      .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name = ?")
-      .get(table);
-    if (!present) continue;
-    deleted += db.prepare(`DELETE FROM ${table} WHERE expires_at_ms <= ?`).run(nowMs).changes;
+  let done = true;
+
+  if (retentionDays > 0) {
+    const cutoff = toSqliteTimestamp(new Date(nowMs - retentionDays * DAY_MS));
+    const sweep = chunkedDelete(db, `
+      DELETE FROM search_requests
+      WHERE rowid IN (
+        SELECT rowid FROM search_requests
+        WHERE created_at < ?
+        ORDER BY created_at ASC
+        LIMIT ?
+      )
+    `, chunk => [cutoff, chunk], budget);
+    deleted += sweep.deleted;
+    done = done && sweep.done;
   }
-  return deleted;
+
+  if (maxRows > 0) {
+    const sweep = chunkedDelete(db, `
+      DELETE FROM search_requests
+      WHERE rowid IN (
+        SELECT rowid
+        FROM search_requests
+        ORDER BY created_at DESC, id DESC
+        LIMIT ? OFFSET ?
+      )
+    `, chunk => [chunk, maxRows], budget);
+    deleted += sweep.deleted;
+    done = done && sweep.done;
+  }
+
+  return { deleted, done };
 }
 
 /**
@@ -295,33 +420,58 @@ export function pruneExpiredClaims(db: RetentionDb, nowMs: number): number {
  * answer windows up to 90d ('all' included), so older rows are pure disk
  * growth. Guarded against the table being absent like every other prune here.
  */
-export function pruneSearchLogs(db: RetentionDb, nowMs: number): number {
-  const hasTable = !!db
-    .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='search_requests'")
-    .get();
-  if (!hasTable) return 0;
+export function pruneSearchLogs(
+  db: RetentionDb,
+  nowMs: number,
+  budgetMs = RETENTION_PRUNE_BUDGET_MS,
+): number {
+  return pruneSearchLogsSweep(db, nowMs, createPruneBudget(budgetMs)).deleted;
+}
 
-  const { retentionDays, maxRows } = getSearchLogRetentionConfig();
+function pruneDecisionLogsSweep(
+  db: RetentionDb,
+  nowMs: number,
+  budget: PruneBudget,
+): { deleted: number; done: boolean } {
+  const hasTable = !!db
+    .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='decision_requests'")
+    .get();
+  if (!hasTable) return { deleted: 0, done: true };
+
+  const { retentionDays, maxRows } = getDecisionLogRetentionConfig();
   let deleted = 0;
+  let done = true;
 
   if (retentionDays > 0) {
     const cutoff = toSqliteTimestamp(new Date(nowMs - retentionDays * DAY_MS));
-    deleted += db.prepare('DELETE FROM search_requests WHERE created_at < ?').run(cutoff).changes;
+    const sweep = chunkedDelete(db, `
+      DELETE FROM decision_requests
+      WHERE rowid IN (
+        SELECT rowid FROM decision_requests
+        WHERE created_at < ?
+        ORDER BY created_at ASC
+        LIMIT ?
+      )
+    `, chunk => [cutoff, chunk], budget);
+    deleted += sweep.deleted;
+    done = done && sweep.done;
   }
 
   if (maxRows > 0) {
-    deleted += db.prepare(`
-      DELETE FROM search_requests
-      WHERE id IN (
-        SELECT id
-        FROM search_requests
+    const sweep = chunkedDelete(db, `
+      DELETE FROM decision_requests
+      WHERE rowid IN (
+        SELECT rowid
+        FROM decision_requests
         ORDER BY created_at DESC, id DESC
-        LIMIT -1 OFFSET ?
+        LIMIT ? OFFSET ?
       )
-    `).run(maxRows).changes;
+    `, chunk => [chunk, maxRows], budget);
+    deleted += sweep.deleted;
+    done = done && sweep.done;
   }
 
-  return deleted;
+  return { deleted, done };
 }
 
 /**
@@ -333,80 +483,98 @@ export function pruneSearchLogs(db: RetentionDb, nowMs: number): number {
  * matches the other attempt logs. Guarded against the table being absent like
  * every other prune here.
  */
-export function pruneDecisionLogs(db: RetentionDb, nowMs: number): number {
-  const hasTable = !!db
-    .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='decision_requests'")
-    .get();
-  if (!hasTable) return 0;
-
-  const { retentionDays, maxRows } = getDecisionLogRetentionConfig();
-  let deleted = 0;
-
-  if (retentionDays > 0) {
-    const cutoff = toSqliteTimestamp(new Date(nowMs - retentionDays * DAY_MS));
-    deleted += db.prepare('DELETE FROM decision_requests WHERE created_at < ?').run(cutoff).changes;
-  }
-
-  if (maxRows > 0) {
-    deleted += db.prepare(`
-      DELETE FROM decision_requests
-      WHERE id IN (
-        SELECT id
-        FROM decision_requests
-        ORDER BY created_at DESC, id DESC
-        LIMIT -1 OFFSET ?
-      )
-    `).run(maxRows).changes;
-  }
-
-  return deleted;
+export function pruneDecisionLogs(
+  db: RetentionDb,
+  nowMs: number,
+  budgetMs = RETENTION_PRUNE_BUDGET_MS,
+): number {
+  return pruneDecisionLogsSweep(db, nowMs, createPruneBudget(budgetMs)).deleted;
 }
+
+// Which 60s retention task to start with on the next tick when the previous
+// tick ran out of budget. Keeps a large backlog in one table from starving the
+// others; keyed by the DB handle so tests with fresh in-memory DBs start at 0.
+const nextTaskByDb = new WeakMap<RetentionDb, number>();
 
 export function pruneRequestAnalytics(options: {
   db?: RetentionDb;
   force?: boolean;
   now?: Date;
-} = {}): { deleted: number; skipped: boolean } {
+  budgetMs?: number;
+} = {}): { deleted: number; skipped: boolean; done: boolean } {
   const now = options.now ?? new Date();
   const nowMs = now.getTime();
 
   if (!options.force && nowMs < nextPruneAtMs) {
-    return { deleted: 0, skipped: true };
+    return { deleted: 0, skipped: true, done: true };
   }
   nextPruneAtMs = nowMs + PRUNE_INTERVAL_MS;
 
   const db = options.db ?? getDb();
-  const { retentionDays, maxRows } = getRequestAnalyticsRetentionConfig();
+  const { retentionDays } = getRequestAnalyticsRetentionConfig();
+  const budget = createPruneBudget(options.budgetMs ?? RETENTION_PRUNE_BUDGET_MS);
   let deleted = 0;
 
-  if (retentionDays > 0) {
-    const cutoff = toSqliteTimestamp(new Date(nowMs - retentionDays * DAY_MS));
-    deleted += db.prepare('DELETE FROM requests WHERE created_at < ?').run(cutoff).changes;
+  const pruneRequests = () => {
+    const { retentionDays: days, maxRows } = getRequestAnalyticsRetentionConfig();
+    let taskDeleted = 0;
+    let taskDone = true;
+    if (days > 0) {
+      const cutoff = toSqliteTimestamp(new Date(nowMs - days * DAY_MS));
+      const sweep = chunkedDelete(db, `
+        DELETE FROM requests
+        WHERE rowid IN (
+          SELECT rowid FROM requests
+          WHERE created_at < ?
+          ORDER BY created_at ASC
+          LIMIT ?
+        )
+      `, chunk => [cutoff, chunk], budget);
+      taskDeleted += sweep.deleted;
+      taskDone = taskDone && sweep.done;
+    }
+    if (maxRows > 0) {
+      const sweep = chunkedDelete(db, `
+        DELETE FROM requests
+        WHERE rowid IN (
+          SELECT rowid
+          FROM requests
+          ORDER BY created_at DESC, id DESC
+          LIMIT ? OFFSET ?
+        )
+      `, chunk => [chunk, maxRows], budget);
+      taskDeleted += sweep.deleted;
+      taskDone = taskDone && sweep.done;
+    }
+    return { deleted: taskDeleted, done: taskDone };
+  };
+
+  // Ordered 60s tasks. Each one is resumable: if the wall-clock budget runs
+  // out mid-sweep, the next tick starts with the following task so no table's
+  // backlog can starve the others.
+  const tasks: Array<() => { deleted: number; done: boolean }> = [
+    pruneRequests,
+    () => pruneServerLogsSweep(db, nowMs, budget),
+    () => pruneExpiredClaimsSweep(db, nowMs, budget),
+    () => pruneSearchLogsSweep(db, nowMs, budget),
+    () => pruneDecisionLogsSweep(db, nowMs, budget),
+  ];
+
+  const start = nextTaskByDb.get(db) ?? 0;
+  let done = true;
+  let visitedAll = true;
+  for (let offset = 0; offset < tasks.length; offset++) {
+    const index = (start + offset) % tasks.length;
+    const sweep = tasks[index]();
+    deleted += sweep.deleted;
+    done = done && sweep.done;
+    if (!sweep.done) {
+      nextTaskByDb.set(db, (index + 1) % tasks.length);
+      visitedAll = false;
+      break;
+    }
   }
-
-  if (maxRows > 0) {
-    deleted += db.prepare(`
-      DELETE FROM requests
-      WHERE id IN (
-        SELECT id
-        FROM requests
-        ORDER BY created_at DESC, id DESC
-        LIMIT -1 OFFSET ?
-      )
-    `).run(maxRows).changes;
-  }
-
-  // Persisted server logs, on the same 60s gate as the requests prune above.
-  deleted += pruneServerLogs(db, nowMs);
-
-  // Expired idempotency claims, cache rows and dashboard sessions, on the
-  // same 60s gate. All are TTL'd stores with no reader past expiry and no
-  // other sweeper.
-  deleted += pruneExpiredClaims(db, nowMs);
-  // Web-search attempt log, same gate (see pruneSearchLogs).
-  deleted += pruneSearchLogs(db, nowMs);
-  // Decision-model attempt log, same gate (see pruneDecisionLogs).
-  deleted += pruneDecisionLogs(db, nowMs);
+  if (visitedAll) nextTaskByDb.delete(db);
 
   // Hourly aggregate prune (gated once per day). It shares the raw table's age
   // bound so the windowed totals never lose days the raw rows still cover — the
@@ -419,6 +587,7 @@ export function pruneRequestAnalytics(options: {
   if (nowMs >= nextQuotaObservationsPruneAtMs) {
     const sweep = pruneQuotaObservations(db, nowMs);
     deleted += sweep.deleted;
+    done = done && sweep.done;
     nextQuotaObservationsPruneAtMs = nowMs + (sweep.done ? HOURLY_PRUNE_INTERVAL_MS : PRUNE_INTERVAL_MS);
   }
 
@@ -443,7 +612,7 @@ export function pruneRequestAnalytics(options: {
     }
   }
 
-  return { deleted, skipped: false };
+  return { deleted, skipped: false, done };
 }
 
 // Every prune above is driven from logRequest, so a server that proxies
