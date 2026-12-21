@@ -65,14 +65,20 @@ export function escapeHtml(text: string): string {
   return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 }
 
+/** Blocks longer than this stay plain escaped text (#100): highlight.js
+ *  tokenises the whole block synchronously, and streamed replies re-render as
+ *  tokens arrive, so an uncapped large block costs O(n²) on the main thread.
+ *  The same ceiling applies to both the tagged grammar and auto-detection. */
+export const MAX_HIGHLIGHT_CHARS = 20_000
+
 /** Highlight with the tagged grammar; an unknown or missing tag falls back to
  *  auto-detection over the registered set, and anything hljs cannot place is
- *  returned escaped, never styled wrong. */
+ *  returned escaped, never styled wrong. Oversized blocks skip highlighting. */
 export function highlightCode(code: string, tag?: string | null): Highlighted {
   const language = resolveLanguage(tag)
   try {
-    if (language) return { html: hljs.highlight(code, { language, ignoreIllegals: true }).value, language }
-    if (code.length <= 20_000) {
+    if (code.length <= MAX_HIGHLIGHT_CHARS) {
+      if (language) return { html: hljs.highlight(code, { language, ignoreIllegals: true }).value, language }
       const auto = hljs.highlightAuto(code)
       if (auto.language && auto.relevance >= 5) return { html: auto.value, language: auto.language }
     }
