@@ -114,6 +114,17 @@ describe('AIHordeProvider', () => {
     expect(finish).toBe('stop');
   });
 
+  it.each([404, 429, 503])('validateKey treats HTTP %i as inconclusive, not healthy (#152)', async (status) => {
+    vi.spyOn(global, 'fetch').mockResolvedValueOnce(
+      new Response('{}', { status, headers: { 'content-type': 'application/json' } }),
+    );
+    const err = await provider.validateKey('no-key').catch((e) => e);
+    expect(err).toMatchObject({
+      status,
+      message: expect.stringMatching(/temporarily inconclusive/),
+    });
+  });
+
   it('surfaces AI Horde\'s {detail} error shape', async () => {
     vi.spyOn(global, 'fetch').mockImplementationOnce(async () => ({
       ok: false,

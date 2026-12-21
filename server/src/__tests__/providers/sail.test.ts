@@ -176,6 +176,18 @@ describe('SailProvider', () => {
     expect(calls.map(c => [c.index, c.id])).toEqual([[0, 'call_a'], [1, 'call_b']]);
   });
 
+  it.each([404, 429, 503])('validateKey treats HTTP %i as inconclusive, not healthy (#152)', async (status) => {
+    vi.spyOn(global, 'fetch').mockResolvedValueOnce(
+      jsonResponse({ error: { message: 'upstream unavailable' } }, status),
+    );
+    const provider = new SailProvider();
+    const err = await provider.validateKey('key').catch((e) => e);
+    expect(err).toMatchObject({
+      status,
+      message: expect.stringMatching(/temporarily inconclusive/),
+    });
+  });
+
   it('validates keys against the authenticated model roster and preserves errors', async () => {
     vi.spyOn(global, 'fetch')
       .mockResolvedValueOnce(jsonResponse({ object: 'list', data: [] }))
