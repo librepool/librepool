@@ -81,6 +81,7 @@ import {
   updateConversation,
   writeActiveConversationId,
   type ChatMessage,
+  type Conversation,
   type WebSearchMeta,
   type ConversationSummary,
   type FusionPanelEntry,
@@ -319,6 +320,10 @@ export default function PlaygroundPage() {
   // Cancels the in-flight completion when the user clears the chat, sends
   // again, or navigates away mid-stream.
   const abortRef = useRef<AbortController | null>(null)
+  // Generation token for conversation opens: a slow GET /api/conversations/:id
+  // from an earlier selection (or before New chat / delete) must not overwrite
+  // the conversation the person actually chose (#379).
+  const openRequestRef = useRef(0)
 
   // ---- Saved conversations -------------------------------------------------
   // The transcript lives on the server now. `conversationId` is the row this
@@ -636,6 +641,7 @@ export default function PlaygroundPage() {
   // Drop everything tied to the current conversation. Shared by "new
   // conversation", "clear", and a stored id that no longer exists.
   const resetConversationState = () => {
+    openRequestRef.current += 1
     abortRef.current?.abort()
     abortRef.current = null
     conversationIdRef.current = null
@@ -660,11 +666,23 @@ export default function PlaygroundPage() {
 
   // Switch to a saved conversation: transcript, model and system prompt all
   // come back, so you land exactly where you left it.
-  const openConversation = async (id: number) => {
+  const openConversation = async (id: number, onError?: (err: unknown) => void) => {
+    const requestId = ++openRequestRef.current
     abortRef.current?.abort()
     abortRef.current = null
-    const conversation = await getConversation(id)
+    // Clear any pending create before the read starts so a create landing
+    // later cannot adopt over the conversation being opened (#379).
     createRef.current = null
+    let conversation: Conversation
+    try {
+      conversation = await getConversation(id)
+    } catch (err) {
+      // Only the current open reports failure; a stale read rejected after a
+      // newer selection, New chat, or delete stays silent (#379).
+      if (openRequestRef.current === requestId) onError?.(err)
+      return
+    }
+    if (openRequestRef.current !== requestId) return
     setMessages(conversation.messages)
     clearStagedAttachments()
     pickModel(conversation.model ?? 'auto')
@@ -677,7 +695,7 @@ export default function PlaygroundPage() {
   const handleSelectConversation = (id: number) => {
     if (id === conversationIdRef.current) return
     flushCurrentConversation()
-    openConversation(id).catch(err => {
+    void openConversation(id, err => {
       console.error('[playground] could not open the conversation', err)
       toast.error(t('playgroundSessions.loadFailed'))
       refreshConversations()
@@ -736,6 +754,9 @@ export default function PlaygroundPage() {
   }
 
   const handleDeleteConversation = (id: number) => {
+    // A read of the conversation being deleted may already be in flight; make
+    // sure it cannot adopt the row back after the delete (#379).
+    openRequestRef.current += 1
     deleteConversation(id)
       .then(() => {
         // Deleting the open one leaves the Playground on a blank slate, the
@@ -770,8 +791,7 @@ export default function PlaygroundPage() {
     if (stored === null) return
     // The state it sets lands after the fetch resolves, not during this body —
     // restoring the session IS synchronising React with an external system.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    openConversation(stored).catch(() => writeActiveConversationId(null))
+    void openConversation(stored, () => writeActiveConversationId(null))
     // Mount only: this restores the session, it does not track later changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
