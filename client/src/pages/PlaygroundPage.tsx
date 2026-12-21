@@ -358,11 +358,20 @@ export default function PlaygroundPage() {
   // Speech-to-text for the composer's mic: which transcription models can
   // route right now, and which one the user asked for (Auto by default,
   // remembered in localStorage like the chat model).
-  const { data: mediaData } = useQuery<{ models: TranscriptionModelRow[] }>({
+  const {
+    data: mediaData,
+    isLoading: mediaLoading,
+    isError: mediaError,
+    error: mediaErrorDetail,
+    refetch: refetchMedia,
+    isFetching: mediaFetching,
+  } = useQuery<{ models: TranscriptionModelRow[] }>({
     queryKey: ['media'],
     queryFn: () => apiFetch('/api/media'),
   })
   const mediaModels = mediaData?.models ?? []
+  const mediaPending = mediaLoading && mediaData === undefined
+  const mediaFailed = mediaError && mediaData === undefined
 
   const searchReadiness = useSearchReadiness()
   const usableEngines = searchReadiness.readyEngines
@@ -371,7 +380,11 @@ export default function PlaygroundPage() {
   const webSearchOn = webSearch && webSearchAvailable
   const transcriptionAvailable = hasTranscription(mediaModels)
   const shortcutHintKey = systemDictationHintKey(mediaData?.models)
-  const dictationUnavailableHint = transcriptionAvailable ? undefined : t(shortcutHintKey ?? 'playground.dictationUnavailable')
+  // A loading or failed /api/media read says nothing about available models;
+  // do not render "add audio providers" (or an empty picker) instead of the error.
+  const dictationUnavailableHint = mediaPending || mediaFailed || transcriptionAvailable
+    ? undefined
+    : t(shortcutHintKey ?? 'playground.dictationUnavailable')
   const [dictationChoice, setDictationChoice] = useState<string>(
     () => localStorage.getItem(DICTATION_MODEL_STORAGE_KEY) ?? DICTATION_AUTO,
   )
@@ -442,20 +455,38 @@ export default function PlaygroundPage() {
     return () => clearTimeout(timer)
   }, [loading, messages])
 
-  const { data: fallbackEntries = [] } = useQuery<FallbackEntry[]>({
+  const {
+    data: fallbackData,
+    isLoading: fallbackLoading,
+    isError: fallbackError,
+    error: fallbackErrorDetail,
+    refetch: refetchFallback,
+    isFetching: fallbackFetching,
+  } = useQuery<FallbackEntry[]>({
     queryKey: ['fallback'],
     queryFn: () => apiFetch('/api/fallback'),
   })
+  const fallbackEntries = fallbackData ?? []
+  const fallbackPending = fallbackLoading && fallbackData === undefined
+  const fallbackFailed = fallbackError && fallbackData === undefined
 
   // Named fallback chains (#1021). Every custom chain is served as an
   // `auto:<name>` model — /v1/models lists them and the send path already
   // routes them — but the picker only ever offered 'auto', so the one place
   // you could try a chain you had just built was a curl command. The id is
   // derived exactly as the server derives it (routes/proxy.ts).
-  const { data: chains = [] } = useQuery<Chain[]>({
+  const {
+    data: chainsData,
+    isError: chainsError,
+    error: chainsErrorDetail,
+    refetch: refetchChains,
+    isFetching: chainsFetching,
+  } = useQuery<Chain[]>({
     queryKey: ['profiles'],
     queryFn: () => apiFetch('/api/profiles'),
   })
+  const chains = chainsData ?? []
+  const chainsFailed = chainsError && chainsData === undefined
   const chainOptions = chains
     .filter(c => c.type === 'custom')
     .map(c => ({
@@ -498,6 +529,7 @@ export default function PlaygroundPage() {
   // chooses a vision-capable member for an image request, so the hint would be
   // guesswork about a model that has not been picked yet.
   const modelBlindToImages = pendingImages.length > 0
+    && !fallbackPending && !fallbackFailed
     && selectedModel !== 'auto' && selectedModel !== 'fusion'
     && !selectedModel.startsWith('auto:')
     && !visionValues.has(selectedModel)
@@ -1551,10 +1583,24 @@ export default function PlaygroundPage() {
         modelOptions={pickerOptions}
         onSelectModel={pickModel}
         noModels={availableModels.length === 0}
+        modelsLoading={fallbackPending}
+        modelsFailed={fallbackFailed}
+        modelsError={fallbackErrorDetail}
+        onRetryModels={() => refetchFallback()}
+        modelsRetrying={fallbackFetching}
+        chainsFailed={chainsFailed}
+        chainsError={chainsErrorDetail}
+        onRetryChains={() => refetchChains()}
+        chainsRetrying={chainsFetching}
         dictationValue={dictationModel}
         dictationOptions={dictationOptions}
         onSelectDictation={pickDictationModel}
         dictationUnavailableHint={dictationUnavailableHint}
+        dictationLoading={mediaPending}
+        dictationFailed={mediaFailed}
+        dictationError={mediaErrorDetail}
+        onRetryDictation={() => refetchMedia()}
+        dictationRetrying={mediaFetching}
         systemPrompt={systemPrompt}
         onSystemPromptChange={updateSystemPrompt}
         sampling={sampling}
