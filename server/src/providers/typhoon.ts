@@ -1,9 +1,11 @@
 import { providerHttpError, type KeyValidationResult } from './base.js';
 import { OpenAICompatProvider } from './openai-compat.js';
 import { providerTimeoutMs } from '../lib/provider-timeout.js';
+import { readCappedText } from '../lib/capped-body.js';
 import { recordQuotaObservationsFromResponse, type QuotaObservationContext } from '../services/provider-quota.js';
 
 export const TYPHOON_BASE_URL = 'https://api.opentyphoon.ai/v1';
+const MAX_VALIDATION_BODY_BYTES = 16 * 1024;
 
 /** Ongoing free, rate-limited research API, not a monthly credit grant.
  * Model rows arrive only through the signed catalog; OCR is not included.
@@ -25,7 +27,13 @@ export class TyphoonProvider extends OpenAICompatProvider {
     recordQuotaObservationsFromResponse(res, { ...quotaContext, platform: 'typhoon', endpoint: 'key-validation' });
     if ([401, 403].includes(res.status)) return this.validationResult(res);
     if (res.status === 400) {
-      const body = await res.clone().json().catch(() => null) as { detail?: unknown } | null;
+      let body: { detail?: unknown } | null = null;
+      try {
+        const text = await readCappedText(res, MAX_VALIDATION_BODY_BYTES, () => new Error('Typhoon validation response body too large'));
+        body = JSON.parse(text) as { detail?: unknown } | null;
+      } catch {
+        // Malformed or oversized: fall through to inconclusive.
+      }
       if (body?.detail === 'Model not found') return true;
     }
     throw providerHttpError(res, 'Typhoon key validation is temporarily inconclusive');

@@ -15,7 +15,7 @@
 import { app, BrowserWindow, dialog, Notification, shell } from 'electron';
 import electronUpdater from 'electron-updater';
 import { dt, type NativeLocale } from './i18n.js';
-import { updateSupport, updaterProxy, type UpdateState } from './update-support.js';
+import { updateFeedUrl, updateSupport, updaterProxy, type UpdateState } from './update-support.js';
 
 export type { UpdateState };
 
@@ -129,12 +129,21 @@ function readyBody(locale: NativeLocale): string {
 
 export function initUpdater(options: UpdaterHooks): void {
   hooks = options;
+  const rawFeed = process.env.LIBREPOOL_UPDATE_FEED;
+  const feed = updateFeedUrl(rawFeed, app.isPackaged);
+  if (rawFeed) {
+    if (app.isPackaged) {
+      console.warn('[updater] ignoring LIBREPOOL_UPDATE_FEED in a packaged build; updates use the release feed only.');
+    } else if (!feed) {
+      console.warn('[updater] ignoring LIBREPOOL_UPDATE_FEED: development feeds must use https or loopback http.');
+    }
+  }
   const unsupported = updateSupport({
     isPackaged: app.isPackaged,
     platform: process.platform,
     execPath: process.execPath,
     appImage: process.env.APPIMAGE,
-    feed: process.env.LIBREPOOL_UPDATE_FEED,
+    feed,
     productName: app.getName(),
     // Electron sets this when the app runs from an MSIX/AppX package.
     windowsStore: process.windowsStore === true,
@@ -144,9 +153,9 @@ export function initUpdater(options: UpdaterHooks): void {
     return;
   }
 
-  if (process.env.LIBREPOOL_UPDATE_FEED) {
+  if (feed) {
     autoUpdater.forceDevUpdateConfig = true;
-    autoUpdater.setFeedURL({ provider: 'generic', url: process.env.LIBREPOOL_UPDATE_FEED });
+    autoUpdater.setFeedURL({ provider: 'generic', url: feed });
   }
   autoUpdater.logger = console;
   autoUpdater.autoDownload = false;

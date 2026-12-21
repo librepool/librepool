@@ -333,6 +333,67 @@ describe('native Gemini /v1beta surface', () => {
     expect(generate.body.error).toMatchObject({ code: expect.any(Number), status: expect.any(String) });
   });
 
+  it('heals JSON-wrapped generateContent output when responseMimeType is application/json (#219)', async () => {
+    const originalFetch = global.fetch;
+    vi.spyOn(global, 'fetch').mockImplementation(async (url, init) => {
+      if (String(url).includes('api.groq.com/openai/v1/chat/completions')) {
+        return Response.json({
+          ...completion,
+          choices: [{
+            index: 0,
+            message: { role: 'assistant', content: 'Here is your JSON: {"healed":true}' },
+            finish_reason: 'stop',
+          }],
+        });
+      }
+      return originalFetch(url, init);
+    });
+    const response = await request(
+      app,
+      'POST',
+      '/v1beta/models/gemini-2.5-flash:generateContent',
+      {
+        contents: [{ role: 'user', parts: [{ text: 'give json' }] }],
+        generationConfig: { responseMimeType: 'application/json' },
+      },
+      { 'x-goog-api-key': getUnifiedApiKey() },
+    );
+    expect(response.status).toBe(200);
+    expect(response.body.candidates[0].content.parts).toEqual([{ text: '{"healed":true}' }]);
+  });
+
+  it('fails over generateContent to a JSON answer when the first response is prose (#219)', async () => {
+    const originalFetch = global.fetch;
+    let upstreamCalls = 0;
+    vi.spyOn(global, 'fetch').mockImplementation(async (url, init) => {
+      if (String(url).includes('api.groq.com/openai/v1/chat/completions')) {
+        upstreamCalls++;
+        return Response.json({
+          ...completion,
+          choices: [{
+            index: 0,
+            message: { role: 'assistant', content: upstreamCalls === 1 ? 'Just prose, no JSON here.' : '{"ok":true}' },
+            finish_reason: 'stop',
+          }],
+        });
+      }
+      return originalFetch(url, init);
+    });
+    const response = await request(
+      app,
+      'POST',
+      '/v1beta/models/gemini-2.5-flash:generateContent',
+      {
+        contents: [{ role: 'user', parts: [{ text: 'give json' }] }],
+        generationConfig: { responseMimeType: 'application/json' },
+      },
+      { 'x-goog-api-key': getUnifiedApiKey() },
+    );
+    expect(response.status).toBe(200);
+    expect(upstreamCalls).toBeGreaterThanOrEqual(2);
+    expect(response.body.candidates[0].content.parts).toEqual([{ text: '{"ok":true}' }]);
+  });
+
   it('rejects malformed tools and numeric toolConfig mode with 400 instead of 500 (#648)', async () => {
     const originalFetch = global.fetch;
     let upstreamCalls = 0;

@@ -94,6 +94,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseEnv } from 'node:util';
+import { writeTextFileAtomic } from './atomic-write.ts';
 import type { BenchmarkInputs, SeedCatalog } from './types.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -444,9 +445,8 @@ export function loadBudget(budgetPath: string, nowMs: number = Date.now()): Budg
 }
 
 export function saveBudget(budgetPath: string, state: BudgetState): void {
-  fs.mkdirSync(path.dirname(budgetPath), { recursive: true });
   const toWrite: BudgetState = { ...state, updatedAt: new Date().toISOString() };
-  fs.writeFileSync(budgetPath, JSON.stringify(toWrite, null, 2) + '\n');
+  writeTextFileAtomic(budgetPath, JSON.stringify(toWrite, null, 2) + '\n');
 }
 
 function utcMonth(nowMs: number): string {
@@ -993,8 +993,7 @@ function loadBudgetHandle(source: 'aa' | 'benchlm', opts: FetchOptions): BudgetH
 function writeCache(cachePath: string | undefined, payload: unknown): void {
   if (!cachePath) return;
   try {
-    fs.mkdirSync(path.dirname(cachePath), { recursive: true });
-    fs.writeFileSync(cachePath, JSON.stringify(payload, null, 2) + '\n');
+    writeTextFileAtomic(cachePath, JSON.stringify(payload, null, 2) + '\n');
   } catch (err) {
     // A failed cache write must not fail the fetch — the in-memory result
     // is still valid; the operator just loses the offline fallback.
@@ -1299,40 +1298,8 @@ export function mergeBenchmarks(seed: SeedCatalog, results: SourceResult[]): Mer
   return { seed: { ...seed, models }, changed, matched, coverage };
 }
 
-/**
- * Next seed version after a benchmarks change. The router's same-as-applied
- * guard keys on `version` (string compare), so a benchmarks-only edit MUST
- * bump it or routers never re-apply. Format stays lexicographically
- * sortable (the router compares versions as strings): today's
- * `YYYY.MM.DD`, plus a `.HHMMSS` suffix on repeat bumps the same UTC day
- * (`2026.12.13` < `2026.12.13.041700` < `2026.12.13.235959` < `2026.12.14`).
- */
-export function nextSeedVersion(current: string, nowMs: number = Date.now()): string {
-  const d = new Date(nowMs);
-  const p2 = (n: number): string => String(n).padStart(2, '0');
-  const today = `${d.getUTCFullYear()}.${p2(d.getUTCMonth() + 1)}.${p2(d.getUTCDate())}`;
-  if (current < today) return today;
-  let candidate = `${today}.${p2(d.getUTCHours())}${p2(d.getUTCMinutes())}${p2(d.getUTCSeconds())}`;
-  if (candidate > current) return candidate;
-  // Same-second rerun, or the clock is behind the last bump's suffix:
-  // increment the 6-digit suffix numerically (appending '~' alone never
-  // overtakes a later-time suffix like .235959). On overflow past 999999
-  // (or nonstandard suffixes), lengthen with '~' — that only needs to beat
-  // a prefix-equal string, so it terminates.
-  const m = /^\d{4}\.\d{2}\.\d{2}\.(\d{6})(~*)$/.exec(current);
-  if (!m || !current.startsWith(`${today}.`)) {
-    // Nonstandard/future-dated current (skewed producer clock): appending
-    // '~' to TODAY's candidate can never overtake it — lengthening current
-    // itself always can (prefix rule), and stays monotonic.
-    return `${current}~`;
-  }
-  const n = Number(m[1]) + 1;
-  candidate = n <= 999999
-    ? `${today}.${String(n).padStart(6, '0')}${m[2]}`
-    : `${today}.999999${m[2]}`;
-  while (candidate <= current) candidate += '~';
-  return candidate;
-}
+// Shared strictly-increasing version bump (also used by scraper apply).
+export { nextSeedVersion } from './seed-version.ts';
 
 function benchmarksEqual(a: BenchmarkInputs | undefined, b: BenchmarkInputs): boolean {
   return (

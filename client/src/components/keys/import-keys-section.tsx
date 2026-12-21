@@ -98,6 +98,11 @@ export function ImportKeysSection({ onImported }: { onImported?: () => void } = 
       platform: row.platform,
       ...(row.baseUrl ? { baseUrl: row.baseUrl } : {}),
       ...(row.models?.length ? { models: row.models } : {}),
+      ...(row.proxyUrl ? { proxyUrl: row.proxyUrl } : {}),
+      ...(row.modelScope?.length ? { modelScope: row.modelScope } : {}),
+      ...(row.groupLabel ? { groupLabel: row.groupLabel } : {}),
+      ...(row.monthlyRequestCap !== undefined ? { monthlyRequestCap: row.monthlyRequestCap } : {}),
+      ...(row.monthlyTokenCap !== undefined ? { monthlyTokenCap: row.monthlyTokenCap } : {}),
     }))
 
   function updateRow(index: number, patch: Partial<ImportRow>) {

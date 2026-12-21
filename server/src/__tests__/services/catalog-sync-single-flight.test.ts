@@ -73,7 +73,7 @@ describe('syncCatalog single-flight (#671)', () => {
 
     const first = syncCatalog(false);
     const second = syncCatalog(false);
-    expect(calls).toHaveLength(1);
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
     release();
     const [a, b] = await Promise.all([first, second]);
     expect(a).toMatchObject({ ok: true, action: 'applied', version: '2099.01.01' });

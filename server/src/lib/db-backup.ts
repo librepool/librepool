@@ -9,6 +9,7 @@ import { getDefaultDbPath } from '../db/index.js';
 import { restrictToOwner } from './file-permissions.js';
 import { normalizeHostname } from './url-guard.js';
 import { safeDecodeURIComponent } from './safe-decode.js';
+import { proxyFetch } from './proxy.js';
 
 const MAGIC = Buffer.from('FAPIBK1\0');
 const DEFAULT_INTERVAL_MS = 5 * 60 * 1000;
@@ -135,7 +136,7 @@ async function uploadToHuggingFace(
     { key: 'header', value: { summary: `chore: update ${filePath}` } },
     { key: 'file', value: { path: filePath, content: payload.toString('base64'), encoding: 'utf-8' } },
   ];
-  const res = await fetch(commitUrl, {
+  const res = await proxyFetch(commitUrl, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/x-ndjson',
@@ -143,7 +144,7 @@ async function uploadToHuggingFace(
     },
     body: lines.map(line => JSON.stringify(line)).join('\n'),
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-  });
+  }, 'backup', 'unknown', FETCH_TIMEOUT_MS);
   if (!res.ok) {
     const detail = await res.text().catch(() => '');
     throw new Error(`backup upload failed: HF commit HTTP ${res.status}${detail ? ` — ${detail.slice(0, 200)}` : ''}`);
@@ -164,7 +165,7 @@ async function readTarget(target: string): Promise<Buffer | null> {
     const headers: Record<string, string> = {};
     const token = process.env.LIBREPOOL_DB_BACKUP_TOKEN?.trim();
     if (token) headers.Authorization = `Bearer ${token}`;
-    const res = await fetch(target, { method: 'GET', headers, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+    const res = await proxyFetch(target, { method: 'GET', headers, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) }, 'backup', 'unknown', FETCH_TIMEOUT_MS);
     if (res.status === 404 || res.status === 204) return null;
     if (!res.ok) throw new Error(`backup restore failed: HTTP ${res.status}`);
     const raw = Buffer.from(await res.arrayBuffer());
@@ -189,12 +190,12 @@ async function writeTarget(target: string, payload: Buffer): Promise<void> {
 
     const headers: Record<string, string> = { 'Content-Type': 'application/octet-stream' };
     if (token) headers.Authorization = `Bearer ${token}`;
-    const res = await fetch(target, {
+    const res = await proxyFetch(target, {
       method: 'PUT',
       headers,
       body: payload,
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-    });
+    }, 'backup', 'unknown', FETCH_TIMEOUT_MS);
     if (!res.ok) throw new Error(`backup upload failed: HTTP ${res.status}`);
     return;
   }
@@ -308,16 +309,14 @@ export async function restoreDbBackupIfNeeded(dbPath = getDefaultDbPath()): Prom
     throw new Error(`could not restore SQLite backup from ${target}: ${detail}`);
   }
 
-  fs.mkdirSync(path.dirname(path.resolve(dbPath)), { recursive: true });
   // This is the decrypted database — provider keys and the dashboard password
   // hash in the clear. connectDb hardens it too, but that is a later call and
   // sometimes a later process; the file must not be readable in between.
-  // Written beside it and renamed into place: a crash mid-write must not leave
-  // a partial file, which the size check above would then take for a real
-  // database and never restore over again.
-  const tmpPath = `${dbPath}.restoring`;
-  fs.writeFileSync(tmpPath, restored, { mode: 0o600 });
-  fs.renameSync(tmpPath, dbPath);
+  // Written through a unique owner-only temp file beside it, fsynced, and
+  // renamed into place: a crash mid-write must not leave a partial file, which
+  // the size check above would then take for a real database and never restore
+  // over again (#587).
+  await writeFileAtomic(dbPath, restored);
   if (!restrictToOwner(dbPath)) {
     console.warn(`[db-backup] could not restrict permissions on the restored database at ${dbPath}`);
   }

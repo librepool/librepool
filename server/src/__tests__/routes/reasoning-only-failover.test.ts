@@ -295,6 +295,44 @@ describe('long reasoning commits and keeps the stream alive (#1642)', () => {
       expect(raw).not.toContain('stream_error');
     });
 
+    it('/v1/chat/completions: held inline tool-call text does not commit during a long reasoning hold (#551)', async () => {
+      function* longReasoningThenUnparseableDialect() {
+        yield { choices: [{ delta: { reasoning_content: 'deep thought ' } }] };
+        skew += 16_000;
+        yield { choices: [{ delta: {
+          reasoning_content: 'still thinking',
+          content: '<|tool_call_begin|>chatcmpl-tool-abc<|tool_call_argument_begin|>{"a":1}<|tool_call_end|>',
+        } }] };
+        yield { choices: [{ delta: {}, finish_reason: 'stop' }] };
+      }
+      streamChatCompletion
+        .mockImplementationOnce(() => longReasoningThenUnparseableDialect())
+        .mockImplementationOnce(() => textTurn('recovered answer'));
+      const tools = [{ type: 'function', function: { name: 'lookup', description: 'find', parameters: schema } }];
+      const { status, raw } = await post(app(), { ...req, tools }, '/v1/chat/completions', auth());
+      expect(status).toBe(200);
+      expect(streamChatCompletion).toHaveBeenCalledTimes(2);
+      expect(raw).toContain('recovered answer');
+      expect(raw).not.toContain('deep thought');
+      expect(raw).not.toContain('stream_error');
+    });
+
+    it('/v1/chat/completions: a reasoning_content chunk with ordinary text still flushes and streams', async () => {
+      function* longReasoningThenMixedText() {
+        yield { choices: [{ delta: { reasoning_content: 'deep thought ' } }] };
+        skew += 16_000;
+        yield { choices: [{ delta: { reasoning_content: 'still thinking', content: 'the answer' } }] };
+        yield { choices: [{ delta: {}, finish_reason: 'stop' }] };
+      }
+      streamChatCompletion.mockImplementation(() => longReasoningThenMixedText());
+      const { status, raw } = await post(app(), req, '/v1/chat/completions', auth());
+      expect(status).toBe(200);
+      expect(streamChatCompletion).toHaveBeenCalledTimes(1);
+      expect(raw).toContain('still thinking');
+      expect(raw).toContain('the answer');
+      expect(raw).not.toContain('stream_error');
+    });
+
     it.each(['/v1/messages', '/v1/chat/completions'])('%s: a client that leaves after the early commit is not logged as a provider failure', async (path) => {
       // The upstream stalls until the server has seen the hang-up, then ends empty.
       let hungUp!: () => void;

@@ -1319,7 +1319,19 @@
       "intro": "Jikọọ ngwaọrụ koodu na otu ọnụ ụzọ ụdị n'efu nwere nhazi emepụtara nke dị mma maka ndabere.",
       "all": "Ndị ejenti",
       "find": "Search",
-      "cursor": "The AI-first editor; it calls through Cursor's cloud, so it needs a public URL."
+      "cursor": "The AI-first editor; it calls through Cursor's cloud, so it needs a public URL.",
+      "surfaces": {
+        "editor": "Ndezi",
+        "api": "API",
+        "editorCli": "Ndezi / CLI",
+        "cliDesktop": "CLI / Desktọpụ",
+        "desktopCli": "Desktọpụ / CLI",
+        "agent": "Onye nnọchite",
+        "desktop": "Desktọpụ",
+        "terminal": "Terminal"
+      },
+      "cursorSteps": "Ntọala Cursor → Ụdị → Ghara URL ntọala OpenAI",
+      "rooImport": "Ntọala Roo → Bute"
     },
     "descriptions": {
       "claude": "Anthropic's terminal agent: it plans, edits files, and runs commands in your repo.",

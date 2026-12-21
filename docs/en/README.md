@@ -27,6 +27,4 @@ This is the user entry point — start here to install the gateway, call the Ope
 ## Website assets in this directory
 
 - [`index.html`](../index.html) — redirect page to librepool.com.
-- [`install.sh`](../install.sh) — shim that runs the Unix installer from librepool.com/install.sh.
-- [`install.ps1`](../install.ps1) — shim that runs the PowerShell installer from librepool.com/install.ps1.
 - [`success.html`](../success.html) — redirect page to librepool.com/success.

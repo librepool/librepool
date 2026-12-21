@@ -54,4 +54,36 @@ describe('GET /api/analytics/by-client', () => {
       successRate: 100,
     });
   });
+
+  it('coalesces NULL and literal unknown client_agent into a single unknown row (#215)', async () => {
+    const db = getDb();
+    const sqliteAt = (ms: number) => new Date(ms).toISOString().replace('T', ' ').slice(0, 19);
+    const earlier = sqliteAt(Date.now() - 2 * 60 * 60 * 1000);
+    const later = sqliteAt(Date.now() - 60 * 60 * 1000);
+    const insert = db.prepare(`
+      INSERT INTO requests
+        (platform, model_id, status, input_tokens, output_tokens, latency_ms, client_agent, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    // Rows logged with no client context (SQL NULL) and unrecognised User-Agents
+    // (the literal string 'unknown' from classifyClientAgent) are both real.
+    insert.run('groq', 'coder', 'success', 11, 3, 100, null, earlier);
+    insert.run('groq', 'coder', 'success', 22, 4, 100, 'unknown', later);
+
+    const response = await get(app, '/api/analytics/by-client?range=7d', token);
+    expect(response.status).toBe(200);
+
+    const unknownRows = response.body.filter((r: any) => r.clientAgent === 'unknown');
+    expect(unknownRows).toHaveLength(1);
+    expect(unknownRows[0]).toMatchObject({
+      requests: 2,
+      totalInputTokens: 33,
+      totalOutputTokens: 7,
+    });
+    expect(unknownRows[0].lastSeenAt).toBe(later.replace(' ', 'T') + 'Z');
+
+    // A recognised agent remains its own group.
+    const claude = response.body.find((r: any) => r.clientAgent === 'claude-code');
+    expect(claude).toMatchObject({ requests: 2 });
+  });
 });
