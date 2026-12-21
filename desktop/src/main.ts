@@ -18,6 +18,9 @@ import { initUpdater, getUpdateState, checkForUpdates, downloadUpdate, installUp
 import { gatewayBaseUrl, parseBaseUrlKind } from './base-urls.js';
 import { attachExternalLinkHandlers } from './external-links.js';
 import { resolveSessionToken } from './session-token.js';
+import { externalUrlFor, isAllowedInWindowUrl, type NavigationPolicy } from './navigation.js';
+import { guardIpcHandler, isTrustedIpcSender, type IpcTrustContext } from './ipc-guard.js';
+import { POPOVER_FILE_URL, getPopoverWindow } from './popover.js';
 
 // Deprecated FreeLLMAPI-era names for the desktop-only variables, accepted
 // for one release (new LIBREPOOL_* name wins when both are set).
@@ -100,28 +103,44 @@ if (!app.requestSingleInstanceLock()) {
   // The app lives in the tray; closing the dashboard window must not quit.
   app.on('window-all-closed', () => {});
 
-  // Every window is a view onto the local dashboard, so anything that isn't
-  // the local server belongs in the system browser. Without a window-open
-  // handler, target="_blank" links (e.g. "Get API key" on the Keys page)
-  // spawn a bare child window that inherits our preload and renders blank
-  // (#304) — deny the window and hand the URL to the OS instead. Only
-  // http(s) ever reaches openExternal.
-  const isExternal = (url: string) => {
-    try {
-      const u = new URL(url);
-      return (u.protocol === 'http:' || u.protocol === 'https:') && u.hostname !== '127.0.0.1';
-    } catch {
-      return false;
-    }
-  };
+  // Every window is a view onto the local dashboard (or the popover file), so
+  // anything outside that exact policy belongs in the system browser. Without
+  // a window-open handler, target="_blank" links (e.g. "Get API key" on the Keys
+  // page) spawn a bare child window that inherits our preload and renders blank
+  // (#304) — deny the window and hand the URL to the OS instead. Only http(s)
+  // ever reaches openExternal.
+  const navigationPolicy = (): NavigationPolicy => ({
+    dashboardOrigin: `http://127.0.0.1:${resolvedPort}`,
+    popoverFileUrl: POPOVER_FILE_URL,
+  });
   app.on('web-contents-created', (_event, contents) => {
-    attachExternalLinkHandlers(contents, isExternal);
+    attachExternalLinkHandlers(
+      contents,
+      (url) => externalUrlFor(url, navigationPolicy()) !== null,
+      (url) => isAllowedInWindowUrl(url, navigationPolicy()),
+    );
   });
 
   registerAgentSetup({ port: () => resolvedPort, key: getUnifiedApiKey, dashboard: getDashboardWindow });
 
+  // Privileged IPC must come from the expected window's main frame on the exact
+  // dashboard origin or popover file URL; preloads are attached to whatever
+  // loads in a window, so the handler trusts the sender, not the bridge.
+  const ipcTrust: IpcTrustContext = {
+    dashboardOrigin: () => `http://127.0.0.1:${resolvedPort}`,
+    popoverFileUrl: POPOVER_FILE_URL,
+    dashboardWebContents: () => {
+      const win = getDashboardWindow();
+      return win && !win.isDestroyed() ? win.webContents : null;
+    },
+    popoverWebContents: () => {
+      const win = getPopoverWindow();
+      return win && !win.isDestroyed() ? win.webContents : null;
+    },
+  };
+
   // ── popover IPC ──────────────────────────────────────────────────────────
-  ipcMain.handle('librepool:snapshot', () => {
+  ipcMain.handle('librepool:snapshot', guardIpcHandler('popover', ipcTrust, () => {
     const s = todaySummary();
     return {
       port: resolvedPort,
@@ -138,8 +157,9 @@ if (!app.requestSingleInstanceLock()) {
       // i18n module, so ship it the resolved string bundle for the active locale.
       strings: nativeStrings(locale),
     };
-  });
-  ipcMain.on('librepool:theme-changed', async (_e, raw: unknown) => {
+  }));
+  ipcMain.on('librepool:theme-changed', async (event, raw: unknown) => {
+    if (!isTrustedIpcSender(event, 'dashboard', ipcTrust)) return;
     // Older preloads sent the bare resolved string; current ones send
     // { resolved, choice } so a 'system' choice can reach nativeTheme.
     const payload = typeof raw === 'string' ? { resolved: raw } : (raw ?? {}) as { resolved?: unknown; choice?: unknown };
@@ -156,7 +176,8 @@ if (!app.requestSingleInstanceLock()) {
     const { getPopoverWindow } = await import('./popover.js');
     getPopoverWindow()?.webContents.send('librepool:refresh');
   });
-  ipcMain.on('librepool:locale-changed', async (_e, raw: unknown) => {
+  ipcMain.on('librepool:locale-changed', async (event, raw: unknown) => {
+    if (!isTrustedIpcSender(event, 'dashboard', ipcTrust)) return;
     const next = normalizeLocale(raw);
     if (next === locale) return;
     locale = next;
@@ -166,28 +187,37 @@ if (!app.requestSingleInstanceLock()) {
     const { getPopoverWindow } = await import('./popover.js');
     getPopoverWindow()?.webContents.send('librepool:refresh');
   });
-  ipcMain.handle('librepool:open-dashboard', () => openDashboard(resolvedPort, sessionToken));
-  ipcMain.handle('librepool:copy-base-url', (_e, kind: unknown) =>
-    clipboard.writeText(gatewayBaseUrl(resolvedPort, parseBaseUrlKind(kind))));
-  ipcMain.handle('librepool:copy-api-key', () => clipboard.writeText(getUnifiedApiKey()));
-  ipcMain.handle('librepool:get-login-item', () => app.getLoginItemSettings().openAtLogin);
-  ipcMain.handle('librepool:set-login-item', (_e, open: boolean) => app.setLoginItemSettings({ openAtLogin: open }));
-  ipcMain.handle('librepool:quit', () => app.quit());
+  ipcMain.handle('librepool:open-dashboard', guardIpcHandler('popover', ipcTrust,
+    () => openDashboard(resolvedPort, sessionToken)));
+  ipcMain.handle('librepool:copy-base-url', guardIpcHandler('popover', ipcTrust,
+    (_e, kind: unknown) => clipboard.writeText(gatewayBaseUrl(resolvedPort, parseBaseUrlKind(kind)))));
+  ipcMain.handle('librepool:copy-api-key', guardIpcHandler('popover', ipcTrust,
+    () => clipboard.writeText(getUnifiedApiKey())));
+  ipcMain.handle('librepool:get-login-item', guardIpcHandler('dashboard', ipcTrust,
+    () => app.getLoginItemSettings().openAtLogin));
+  ipcMain.handle('librepool:set-login-item', guardIpcHandler('either', ipcTrust,
+    (_e, open: boolean) => app.setLoginItemSettings({ openAtLogin: open })));
+  ipcMain.handle('librepool:quit', guardIpcHandler('popover', ipcTrust,
+    () => app.quit()));
   // Dashboard → the in-app updater (preload __LIBREPOOL_UPDATER__). Each call
   // returns the new state; progress arrives as 'librepool:update-state' events.
-  ipcMain.handle('librepool:update-state', () => getUpdateState());
-  ipcMain.handle('librepool:update-check', () => checkForUpdates());
-  ipcMain.handle('librepool:update-download', () => downloadUpdate());
-  ipcMain.handle('librepool:update-install', () => installUpdate());
+  ipcMain.handle('librepool:update-state', guardIpcHandler('dashboard', ipcTrust,
+    () => getUpdateState()));
+  ipcMain.handle('librepool:update-check', guardIpcHandler('dashboard', ipcTrust,
+    () => checkForUpdates()));
+  ipcMain.handle('librepool:update-download', guardIpcHandler('dashboard', ipcTrust,
+    () => downloadUpdate()));
+  ipcMain.handle('librepool:update-install', guardIpcHandler('dashboard', ipcTrust,
+    () => installUpdate()));
   // Dashboard → the session for the hidden machine account (preload
   // __LIBREPOOL_SESSION__). The window never shows a login form: its account has
   // a random password nobody knows, so when the boot-time session is gone the
   // only sane answer is a new one. Later windows reuse the cached token instead
   // of minting another permanent sessions row (#151).
-  ipcMain.handle('librepool:session-token', () => {
+  ipcMain.handle('librepool:session-token', guardIpcHandler('dashboard', ipcTrust, () => {
     sessionToken = resolveSessionToken(sessionToken, ensureSessionToken);
     return sessionToken;
-  });
+  }));
 
   // Flip the LAN-access flag and relaunch so the server rebinds (127.0.0.1 ↔
   // 0.0.0.0). Enabling shows a one-time warning: the API becomes reachable by
