@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { escapeHtml, highlightCode, resolveLanguage } from './highlight'
+import { escapeHtml, highlightCode, MAX_HIGHLIGHT_CHARS, resolveLanguage } from './highlight'
 
 describe('resolveLanguage', () => {
   it('maps the tags models write onto registered grammars', () => {
@@ -40,6 +40,39 @@ describe('highlightCode', () => {
   it('falls back to plain escaped text rather than a wrong grammar', () => {
     const out = highlightCode('just a sentence <with> a bracket', 'brainfuck')
     expect(out.html).toBe('just a sentence &lt;with&gt; a bracket')
+  })
+})
+
+describe('tagged highlighting size cap (#100)', () => {
+  it('returns escaped plain text above the threshold without running the grammar', () => {
+    const code = `const x = 1;\n${'a'.repeat(MAX_HIGHLIGHT_CHARS)}\nfunction f() { return 2 }`
+    expect(code.length).toBeGreaterThan(MAX_HIGHLIGHT_CHARS)
+    const out = highlightCode(code, 'js')
+    expect(out.language).toBeNull()
+    expect(out.html).toBe(escapeHtml(code))
+    expect(out.html).not.toContain('hljs-keyword')
+  })
+
+  it('still highlights a tagged block exactly at the threshold', () => {
+    const prefix = 'const x = 1;\n'
+    const code = prefix + 'a'.repeat(MAX_HIGHLIGHT_CHARS - prefix.length)
+    expect(code.length).toBe(MAX_HIGHLIGHT_CHARS)
+    const out = highlightCode(code, 'js')
+    expect(out.language).toBe('javascript')
+    expect(out.html).toContain('hljs-keyword')
+  })
+
+  it('leaves the untagged auto-detect cap unchanged and keeps growing tagged code plain', () => {
+    const untagged = 'const x = 1;\n'.repeat(Math.ceil((MAX_HIGHLIGHT_CHARS + 1) / 13))
+    const untaggedOut = highlightCode(untagged, null)
+    expect(untaggedOut).toEqual({ html: escapeHtml(untagged), language: null })
+
+    for (const extra of [1, 1000, 50_000]) {
+      const code = `const y = ${extra};\n` + 'b'.repeat(MAX_HIGHLIGHT_CHARS + extra)
+      const out = highlightCode(code, 'ts')
+      expect(out.language).toBeNull()
+      expect(out.html).toBe(escapeHtml(code))
+    }
   })
 })
 
