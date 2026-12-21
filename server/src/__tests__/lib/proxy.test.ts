@@ -572,23 +572,28 @@ describe('proxyFetch routing', () => {
 
   it('bypasses only the custom endpoint named by a scoped entry (#452)', async () => {
     // Custom-provider URLs must resolve before the URL guard lets them through.
-    stubPublicDns();
+    stubPublicDns('93.184.216.34');
     applyProxyUrl('http://127.0.0.1:9');
     applyProxyBypass('custom:https://relay-a.example/v1');
     const spy = vi.spyOn(global, 'fetch').mockResolvedValue(okResponse());
-    // The named endpoint goes direct (no dispatcher).
+    // The named endpoint goes direct through the pinned custom Agent, not a
+    // proxy dispatcher.
+    const expectDirectPinned = (init: any): void => {
+      expect(init?.dispatcher).toBeDefined();
+      expect(init?.dispatcher?.constructor?.name).toBe('Agent');
+    };
     await proxyFetch('https://relay-a.example/v1/chat/completions', { method: 'POST' }, 'custom');
     const [, init] = spy.mock.calls[0];
-    expect((init as any)?.dispatcher).toBeUndefined();
+    expectDirectPinned(init);
     spy.mockClear();
     // Trailing slash, spaces and uppercase variants from the editable setting match too.
     applyProxyBypass('custom: HTTPS://RELAY-A.EXAMPLE/v1/ ');
     await proxyFetch('https://relay-a.example/v1/chat/completions', { method: 'POST' }, 'custom');
-    expect((spy.mock.calls[0][1] as any)?.dispatcher).toBeUndefined();
+    expectDirectPinned(spy.mock.calls[0][1]);
     spy.mockClear();
     applyProxyBypass('custom:https://relay-a.example/v1');
     await proxyFetch('https://relay-a.example/v1/chat/completions', { method: 'POST' }, 'custom');
-    expect((spy.mock.calls[0][1] as any)?.dispatcher).toBeUndefined();
+    expectDirectPinned(spy.mock.calls[0][1]);
     spy.mockClear();
     // A sibling endpoint of the same platform still routes through the proxy
     // (which is 127.0.0.1:9, so the undici attempt fails).
@@ -603,7 +608,7 @@ describe('proxyFetch routing', () => {
     // And the platform-wide entry still bypasses every custom endpoint.
     applyProxyBypass('custom');
     await proxyFetch('https://relay-b.example/v1/chat/completions', { method: 'POST' }, 'custom');
-    expect((spy.mock.calls[0][1] as any)?.dispatcher).toBeUndefined();
+    expectDirectPinned(spy.mock.calls[0][1]);
   });
 
   it('bypasses the proxy globally when disabled', async () => {
@@ -736,7 +741,8 @@ describe('local and LAN destinations bypass the proxy (#951)', () => {
     }
     // Direct means no proxy dispatcher was injected. *.localhost names get a
     // plain undici Agent that only pins DNS to loopback (RFC 6761), driven by
-    // npm-undici fetch (#2155) so the global spy does not see them.
+    // npm-undici fetch (#2155) so the global spy does not see them. Other
+    // custom destinations go direct through the per-request pinned Agent.
     if (new URL(url).hostname.replace(/\.$/, '').endsWith('.localhost')) {
       expect(fetchSpy).not.toHaveBeenCalled();
       expect(String((fetchError as Error)?.message ?? '')).toMatch(/fetch failed|ECONNREFUSED/i);
@@ -744,7 +750,8 @@ describe('local and LAN destinations bypass the proxy (#951)', () => {
     }
     expect(fetchError).toBeUndefined();
     expect(fetchSpy).toHaveBeenCalledTimes(1);
-    expect((fetchSpy.mock.calls[0]?.[1] as { dispatcher?: unknown })?.dispatcher).toBeUndefined();
+    const dispatcher = (fetchSpy.mock.calls[0]?.[1] as { dispatcher?: { constructor?: { name?: string } } })?.dispatcher;
+    expect(dispatcher?.constructor?.name).toBe('Agent');
     return 'direct';
   };
 
@@ -794,7 +801,7 @@ describe('local and LAN destinations bypass the proxy (#951)', () => {
     expect(httpsSpy).not.toHaveBeenCalled();
     expect(httpSpy).not.toHaveBeenCalled();
     expect(fetchSpy).toHaveBeenCalledTimes(1);
-    expect((fetchSpy.mock.calls[0]?.[1] as any)?.dispatcher).toBeUndefined();
+    expect((fetchSpy.mock.calls[0]?.[1] as any)?.dispatcher?.constructor?.name).toBe('Agent');
   });
 
   // The `ssh -D` case: the tunnel's far end is where 127.0.0.1:11434 is meant
