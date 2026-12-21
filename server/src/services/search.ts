@@ -591,10 +591,6 @@ function logSearch(row: SearchEngineRow, keyId: number | null, status: 'ok' | 'e
 
 /** Bench this key for this engine according to what the upstream said. */
 function coolDown(row: SearchEngineRow, keyId: number, e: SearchError): void {
-  if (row.platform === 'custom') {
-    if (e.status === 429) setCooldown(row.platform, row.model_id, keyId, e.retryAfterMs ?? RATE_LIMIT_COOLDOWN_MS);
-    return;
-  }
   if (e.status === 401 || e.status === 403) {
     setCooldown(row.platform, row.model_id, keyId, BAD_KEY_COOLDOWN_MS);
   } else if (e.status === 402 || e.status === 432 || e.status === 433) {
