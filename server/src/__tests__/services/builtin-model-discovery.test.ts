@@ -171,7 +171,7 @@ describe('built-in model discovery (#1348)', () => {
         { id: 'black-forest-labs/FLUX.1-schnell', ownedBy: null, kind: 'image' },
         { id: 'paid-chat', ownedBy: null, priceNote: '$1/M in $2/M out', isFree: false },
         { id: 'free-chat', ownedBy: null, priceNote: 'free', isFree: true },
-      ]);
+      ], 'siliconflow');
       expect(accepted.map(m => m.id)).toEqual(['chat-a', 'free-chat']);
       expect(nonChat).toBe(2);
       expect(paid).toBe(1);
@@ -179,8 +179,49 @@ describe('built-in model discovery (#1348)', () => {
 
     it('applies CUSTOM_MODEL_SYNC_FREE_PATTERNS when set', () => {
       process.env.CUSTOM_MODEL_SYNC_FREE_PATTERNS = '*:free';
-      const { accepted } = autoRegistrable([{ id: 'a:free', ownedBy: null }, { id: 'b', ownedBy: null }]);
+      const { accepted } = autoRegistrable([{ id: 'a:free', ownedBy: null }, { id: 'b', ownedBy: null }], 'siliconflow');
       expect(accepted.map(m => m.id)).toEqual(['a:free']);
+    });
+
+    it('adds nothing for a provider with no free policy', () => {
+      const { accepted } = autoRegistrable([
+        { id: 'a:free', ownedBy: null, priceNote: 'free', isFree: true },
+        { id: 'plain', ownedBy: null },
+      ], 'routeway');
+      expect(accepted).toEqual([]);
+    });
+
+    it('adds only zero-priced routes for a priced-listing provider and never a paid model', () => {
+      const models = [
+        { id: 'free-route', ownedBy: null, priceNote: 'free', isFree: true },
+        { id: 'paid-route', ownedBy: null, priceNote: '$1/M in $2/M out', isFree: false },
+        { id: 'unpriced-route', ownedBy: null },
+      ];
+      expect(autoRegistrable(models, 'openrouter').accepted.map(m => m.id)).toEqual(['free-route']);
+      expect(autoRegistrable([{ id: 'paid', ownedBy: null, priceNote: '$1/M in', isFree: false }], 'longcat').accepted).toEqual([]);
+    });
+
+    it('applies per-provider id patterns such as unorouter :free and bazaarlink auto:free', () => {
+      const models = [
+        { id: 'glm-5.3-flash:free', ownedBy: null },
+        { id: 'glm-5.3-flash', ownedBy: null },
+        { id: 'auto:free', ownedBy: null },
+      ];
+      expect(autoRegistrable(models, 'unorouter').accepted.map(m => m.id)).toEqual(['glm-5.3-flash:free', 'auto:free']);
+      expect(autoRegistrable(models, 'bazaarlink').accepted.map(m => m.id)).toEqual(['auto:free']);
+    });
+
+    it('registers a policy-covered provider on auto passes only when BUILTIN_MODEL_DISCOVERY=auto', async () => {
+      addKey('unorouter', 'sk-uno');
+      const mock = stubModels(['glm-5.3-flash:free', 'glm-5.3-flash']);
+      process.env.BUILTIN_MODEL_DISCOVERY = 'manual';
+      expect((await runBuiltinModelDiscovery(getDb(), 'unorouter')).platforms).toBe(0);
+      expect(mock).not.toHaveBeenCalled();
+
+      process.env.BUILTIN_MODEL_DISCOVERY = 'auto';
+      const result = await runBuiltinModelDiscovery(getDb(), 'unorouter');
+      expect(result.added).toBe(1);
+      expect(rows('unorouter').map(r => r.model_id)).toEqual(['glm-5.3-flash:free']);
     });
   });
 
