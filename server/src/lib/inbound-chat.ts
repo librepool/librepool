@@ -37,7 +37,7 @@ import { routedViaValue } from './header-value.js';
 import { applyTokenBudget, tokenBudgetMessage } from './guardrails.js';
 import {
   contentToString,
-  estimateInputTokens,
+  estimatePromptTokens,
   messageHasImage,
 } from './content.js';
 import { routeOutputBudget } from './output-cap.js';
@@ -51,8 +51,10 @@ import { logRequest } from './request-log.js';
 import { startStreamKeepalive, streamKeepaliveMs } from './stream-keepalive.js';
 import { StreamCeiling, withStreamCeiling } from './stream-ceiling.js';
 import { getStickyModel, setStickyModel } from '../routes/proxy.js';
+import type { ResolvedAuth } from './system-prompt.js';
 import type { CompletionOptions } from '../providers/base.js';
 import { ToolCallAccumulator, type ToolCallAcc } from './tool-call-accumulator.js';
+import { enforceJsonContent } from './structured-output.js';
 
 /** #368: once a stream has committed, the retained text/reasoning copy kept
  * for the final result is bounded to this prefix in characters. The client
@@ -89,6 +91,8 @@ export interface InboundChatRequest {
   responseFormat?: CompletionOptions['response_format'];
   reasoningEffort?: CompletionOptions['reasoning_effort'];
   sessionId?: string;
+  /** Authenticated caller credential; scopes sticky-session routing (#246). */
+  auth: ResolvedAuth;
   endpoint: string;
 }
 
@@ -129,7 +133,7 @@ interface ResolvedPin {
   strategyOverride?: import('../services/router.js').ResolvedChain['strategyOverride'];
 }
 
-function resolvePin(model: string | undefined, messages: ChatMessage[], sessionId?: string): ResolvedPin {
+function resolvePin(auth: ResolvedAuth, model: string | undefined, messages: ChatMessage[], sessionId?: string): ResolvedPin {
   const requested = model?.trim();
   const auto = !requested || requested.toLowerCase() === 'auto' || requested.toLowerCase().startsWith('auto:');
   if (auto) {
@@ -141,7 +145,7 @@ function resolvePin(model: string | undefined, messages: ChatMessage[], sessionI
     const resolvedChain = resolveRoutingChain(requested);
     const strategyKey = resolvedChain.strategyKey === 'auto' ? undefined : resolvedChain.strategyKey;
     return {
-      preferredModel: resolveStickyPreference(getStickyModel(messages, sessionId, strategyKey), resolvedChain.chain),
+      preferredModel: resolveStickyPreference(getStickyModel(auth, messages, sessionId, strategyKey), resolvedChain.chain),
       strictChain: resolvedChain.chain,
       pinnedLabel: null,
       stickyKey: strategyKey,
@@ -172,7 +176,7 @@ function resolvePin(model: string | undefined, messages: ChatMessage[], sessionI
       err.code = 'no_providers_configured';
       throw err;
     }
-    const sticky = getStickyModel(messages, sessionId, requested);
+    const sticky = getStickyModel(auth, messages, sessionId, requested);
     return {
       preferredModel: sticky != null && strictChain.some(row => row.model_db_id === sticky)
         ? sticky
@@ -229,7 +233,9 @@ export async function runInboundChat(
   // token budgets, payload limits, and upstream transfers all see the shrunk
   // bytes (see lib/image-normalize.ts). Mutates the image blocks in place.
   await normalizeMessageImages(input.messages);
-  const estimatedInputTokens = estimateInputTokens(input.messages, input.tools);
+  // Includes the shared flat per-image estimate so budgets, routing, context
+  // budget, and provider-omitted-usage accounting all agree.
+  const estimatedInputTokens = estimatePromptTokens(input.messages, input.tools);
   const budget = applyTokenBudget(estimatedInputTokens, input.maxTokens);
   if (budget.rejection) {
     wire.sendError(res, 413, tokenBudgetMessage(budget.rejection), 'request_token_budget');
@@ -241,7 +247,7 @@ export async function runInboundChat(
 
   let pin: ResolvedPin;
   try {
-    pin = resolvePin(input.model, input.messages, input.sessionId);
+    pin = resolvePin(input.auth, input.model, input.messages, input.sessionId);
   } catch (error: any) {
     wire.sendError(res, error.status ?? 404, error.message, error.code ?? 'model_not_found');
     return;
@@ -250,6 +256,10 @@ export async function runInboundChat(
   const state = newFallbackState();
   const attemptLog: AttemptRecord[] = [];
   const wantsTools = (input.tools?.length ?? 0) > 0;
+  // Structured-output mode: text must satisfy enforceJsonContent before it is
+  // returned or streamed, and streaming text is held until the turn ends so a
+  // format violation can still fail over invisibly (#219).
+  const jsonMode = input.responseFormat !== undefined;
   // Lets the failover loop learn which models reject tool calls (#1230).
   state.wantsTools = wantsTools;
   const imageRequest = messageHasImage(input.messages);
@@ -405,6 +415,22 @@ export async function runInboundChat(
           const invalid = invalidToolCallReasons(toolCalls, schemas);
           if (invalid.length > 0) throw invalidToolArgumentsError(route.displayName, invalid);
         }
+        // Structured-output enforcement (#219), matching /v1/chat/completions:
+        // heal fenced/prose-wrapped JSON in place, otherwise fail over without
+        // benching the key (the model ignored response_format, not the key).
+        if (input.responseFormat && text && toolCalls.length === 0) {
+          const enforced = enforceJsonContent(text);
+          if (!enforced.ok) {
+            const truncated = result.choices?.[0]?.finish_reason === 'length';
+            throw Object.assign(
+              new Error(truncated
+                ? `truncated JSON from ${route.displayName} (finish_reason=length — raise max_tokens for this ${input.responseFormat.type} request)`
+                : `${route.displayName} ignored response_format (returned non-JSON despite ${input.responseFormat.type})`),
+              { skipBench: true, skipModelForRequest: true },
+            );
+          }
+          if (enforced.healed) text = enforced.content;
+        }
         const promptTokens = result.usage?.prompt_tokens ?? estimatedInputTokens;
         const completionTokens = result.usage?.completion_tokens
           ?? Math.ceil((text.length + reasoning.length + toolCalls.reduce(
@@ -421,7 +447,7 @@ export async function runInboundChat(
           completionTokens,
         };
         recordUpstreamSuccess(route, result.usage?.total_tokens ?? promptTokens + completionTokens, state);
-        if (pin.pinnedLabel == null || pin.stickyKey) setStickyModel(input.messages, route.modelDbId, input.sessionId, pin.stickyKey);
+        if (pin.pinnedLabel == null || pin.stickyKey) setStickyModel(input.auth, input.messages, route.modelDbId, input.sessionId, pin.stickyKey);
         res.setHeader('X-Routed-Via', routedViaValue(route.platform, route.modelId));
         setFallbackHeaders(res, attempt, attemptLog);
         logRequest(
@@ -520,7 +546,7 @@ export async function runInboundChat(
             text = keptText.value;
             if (keptText.truncated) textTruncated = true;
             const visible = inline.push(deltaText);
-            if (visible) {
+            if (visible && !jsonMode) {
               commit();
               wire.sendTextDelta(res, route, visible);
             }
@@ -530,7 +556,8 @@ export async function runInboundChat(
             const keptReasoning = retainCommittedPrefix(reasoning, deltaReasoning, committed);
             reasoning = keptReasoning.value;
             // #1642: long reasoning with nothing sent yet: commit, then stream it live.
-            if (!committed && wire.sendReasoningDelta && Date.now() - attemptStart >= REASONING_HOLD_MAX_MS) commit();
+            // In JSON mode no bytes may go out before the format is validated.
+            if (!jsonMode && !committed && wire.sendReasoningDelta && Date.now() - attemptStart >= REASONING_HOLD_MAX_MS) commit();
             if (committed) {
               wire.sendReasoningDelta?.(res, route, deltaReasoning);
             } else {
@@ -557,12 +584,12 @@ export async function runInboundChat(
             if (!textTruncated) {
               text = text.slice(0, Math.max(0, text.length - heldText.length)) + rescue.cleanText;
             }
-            if (rescue.cleanText) {
+            if (rescue.cleanText && !jsonMode) {
               commit();
               wire.sendTextDelta(res, route, rescue.cleanText);
             }
             for (const call of rescue.calls) rescuedCalls.push({ name: call.name, args: call.arguments });
-          } else {
+          } else if (!jsonMode) {
             commit();
             wire.sendTextDelta(res, route, heldText);
           }
@@ -592,14 +619,6 @@ export async function runInboundChat(
           const invalid = invalidToolCallReasons(toolCalls, schemas);
           if (invalid.length > 0) throw invalidToolArgumentsError(route.displayName, invalid);
         }
-        if (toolCalls.length) {
-          commit();
-          wire.sendToolCalls?.(res, route, toolCalls);
-          outputTokens += Math.ceil(toolCalls.reduce(
-            (n, call) => n + call.function.name.length + call.function.arguments.length,
-            0,
-          ) / 4);
-        }
         // Reasoning-only is an empty turn to the caller (#1184) — same rule as
         // the non-streaming path above; nothing was committed, so the failover
         // hop is invisible to the client.
@@ -621,6 +640,34 @@ export async function runInboundChat(
             finishReason === 'length' ? { skipBench: true } : {},
           );
         }
+        // Structured-output enforcement for streams (#219), mirroring
+        // /v1/chat/completions: in JSON mode no text was committed, so a prose
+        // answer still fails over invisibly; a healed answer is sent once.
+        if (input.responseFormat && toolCalls.length === 0) {
+          const enforced = enforceJsonContent(text);
+          if (!enforced.ok) {
+            const truncated = finishReason === 'length';
+            throw Object.assign(
+              new Error(truncated
+                ? `truncated JSON from ${route.displayName} (finish_reason=length — raise max_tokens for this ${input.responseFormat.type} request)`
+                : `${route.displayName} ignored response_format (returned non-JSON despite ${input.responseFormat.type})`),
+              { skipBench: true, skipModelForRequest: true },
+            );
+          }
+          if (enforced.healed) text = enforced.content;
+        }
+        if (jsonMode && text) {
+          commit();
+          wire.sendTextDelta(res, route, text);
+        }
+        if (toolCalls.length) {
+          commit();
+          wire.sendToolCalls?.(res, route, toolCalls);
+          outputTokens += Math.ceil(toolCalls.reduce(
+            (n, call) => n + call.function.name.length + call.function.arguments.length,
+            0,
+          ) / 4);
+        }
 
         const promptTokens = upstreamUsage?.prompt_tokens ?? estimatedInputTokens;
         const completionTokens = upstreamUsage?.completion_tokens ?? outputTokens;
@@ -635,7 +682,7 @@ export async function runInboundChat(
         };
         wire.finishStream(res, normalized);
         recordUpstreamSuccess(route, upstreamUsage?.total_tokens ?? promptTokens + completionTokens, state);
-        if (pin.pinnedLabel == null || pin.stickyKey) setStickyModel(input.messages, route.modelDbId, input.sessionId, pin.stickyKey);
+        if (pin.pinnedLabel == null || pin.stickyKey) setStickyModel(input.auth, input.messages, route.modelDbId, input.sessionId, pin.stickyKey);
         logRequest(
           route.platform,
           route.modelId,

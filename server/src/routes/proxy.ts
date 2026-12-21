@@ -19,7 +19,7 @@ import { retiredUpstreamSwitchedOffSql } from '../services/model-state.js';
 import { getActiveProfileId } from '../services/profile-models.js';
 import { resolveAuth, prependSystemPrompt, invalidApiKeyMessage, type ResolvedAuth } from '../lib/system-prompt.js';
 import { maybeInjectSystemDate } from '../lib/system-date.js';
-import { contentToString, estimateInputTokens, messageHasImage, normalizeOutboundContent, sanitizeResponse } from '../lib/content.js';
+import { contentToString, estimatePromptTokens, messageHasImage, normalizeOutboundContent, sanitizeResponse } from '../lib/content.js';
 import { checkVisionCapacity } from '../lib/vision-gate.js';
 import { routeOutputBudget } from '../lib/output-cap.js';
 import { resolveTaskType } from '../lib/task-type.js';
@@ -39,7 +39,7 @@ import { logger } from '../lib/logger.js';
 import { formatLogArgs } from '../lib/server-logs.js';
 import { observeServedModel } from '../lib/served-model.js';
 import { parseCacheDirective, cacheActive, isCacheableTemperature, computeCacheKey, getCachedResponse, storeCachedResponse, getCachedStreamResponse, storeCachedStreamResponse, STREAM_CACHE_MAX_BYTES } from '../services/cache.js';
-import { normalizeIdempotencyKey, hashIdempotencyKey, computeIdempotencyFingerprint, lookupIdempotencyReplay, storeIdempotencyResult } from '../services/idempotency.js';
+import { normalizeIdempotencyKey, hashScopedIdempotencyKey, computeIdempotencyFingerprint, lookupIdempotencyReplay, storeIdempotencyResult } from '../services/idempotency.js';
 import { runFallbackLoop, newFallbackState, fallbackRoutingTokens, recordUpstreamSuccess, exhaustedRetryError, setFallbackHeaders, exhaustionErrorPayload, setExhaustionHeaders, type AttemptRecord, REASONING_HOLD_MAX_MS } from '../lib/fallback-loop.js';
 import { routedViaValue, safeHeaderValue } from '../lib/header-value.js';
 import { applyTokenBudget, tokenBudgetMessage } from '../lib/guardrails.js';
@@ -49,6 +49,7 @@ import type { Platform } from '@librepool/shared/types.js';
 import { inferQuotaPoolKey, type QuotaObservationContext } from '../services/provider-quota.js';
 import { isUnifyEnabled, getModelGroups, resolveRequestedIdForDispatch } from '../services/model-groups.js';
 import { advertisedContextWindow, autoMaxContextWindow, buildModelListing, readyNowFilter, servableContextWindow, wantsReadyOnlyListing, type NormalizedModel } from '../services/model-listing.js';
+import { keyBelongsToModelPoolSql } from '../services/custom-endpoint.js';
 import { buildCodexCatalog } from '../services/codex-catalog.js';
 import { claudeFamilyDiscoveryEntries, resolveListedClaudeAlias } from '../services/anthropic-map.js';
 import { compressRequest, formatCompressionHeader } from '../services/compression/pipeline.js';
@@ -263,7 +264,16 @@ function restoreSessionReasoning(messages: ChatMessage[], reasoning: string, pla
     const m = messages[i];
     if (m.role !== 'assistant') continue;
     // The client kept the field — nothing was dropped, leave it alone.
-    if (typeof m.reasoning_content === 'string' && m.reasoning_content.length > 0) continue;
+    if (typeof m.reasoning_content === 'string' && m.reasoning_content.length > 0) {
+      // This is the newest assistant turn; mark it handled so an older blank
+      // turn is never mistaken for the latest and given this trace. Echo
+      // platforms still need older blanks filled with ""; elsewhere stop.
+      if (!restoredLatest) {
+        restoredLatest = true;
+        if (!fillOlderTurns) break;
+      }
+      continue;
+    }
     restored ??= [...messages];
     restored[i] = { ...m, reasoning_content: restoredLatest ? '' : reasoning };
     if (!restoredLatest && !fillOlderTurns) break;
@@ -313,11 +323,11 @@ function callerScopedSessionKey(auth: ResolvedAuth, sessionKey: string): string 
   return auth.kind === 'profile' ? `profile:${auth.profileId}:${sessionKey}` : `unified:${sessionKey}`;
 }
 
-export function getStickyModel(messages: ChatMessage[], sessionIdHeader?: string, strategyKey?: string): number | undefined {
+export function getStickyModel(auth: ResolvedAuth, messages: ChatMessage[], sessionIdHeader?: string, strategyKey?: string): number | undefined {
   const hasAssistant = messages.some(m => m.role === 'assistant');
   if (!hasAssistant) return undefined;
 
-  const key = getSessionKey(messages, sessionIdHeader, strategyKey);
+  const key = callerScopedSessionKey(auth, getSessionKey(messages, sessionIdHeader, strategyKey));
   if (!key) return undefined;
 
   const entry = stickySessionMap.get(key);
@@ -330,8 +340,8 @@ export function getStickyModel(messages: ChatMessage[], sessionIdHeader?: string
   return entry.modelDbId;
 }
 
-export function setStickyModel(messages: ChatMessage[], modelDbId: number, sessionIdHeader?: string, strategyKey?: string) {
-  const key = getSessionKey(messages, sessionIdHeader, strategyKey);
+export function setStickyModel(auth: ResolvedAuth, messages: ChatMessage[], modelDbId: number, sessionIdHeader?: string, strategyKey?: string) {
+  const key = callerScopedSessionKey(auth, getSessionKey(messages, sessionIdHeader, strategyKey));
   if (!key) return;
   stickySessionMap.set(key, { modelDbId, lastUsed: Date.now() });
 
@@ -467,15 +477,20 @@ function buildCatalogEntries(filters: {
              WHERE pm.profile_id = p.id AND pm.enabled = 1
                AND EXISTS (
                  SELECT 1 FROM api_keys k
-                 WHERE k.platform = m.platform AND k.enabled = 1
+                 WHERE ${keyBelongsToModelPoolSql('k', 'm')} AND k.enabled = 1
                    AND k.status IN ('healthy', 'unknown')
-                   AND (m.key_id IS NULL OR k.id = m.key_id)
                )
            ) AS usable,
            (SELECT json_group_array(m2.context_window)
             FROM profile_models pm2
             JOIN models m2 ON m2.id = pm2.model_db_id AND m2.enabled = 1
-            WHERE pm2.profile_id = p.id AND pm2.enabled = 1) AS ctxs
+            WHERE pm2.profile_id = p.id AND pm2.enabled = 1
+              AND EXISTS (
+                SELECT 1 FROM api_keys k
+                WHERE k.platform = m2.platform AND k.enabled = 1
+                  AND k.status IN ('healthy', 'unknown')
+                  AND (m2.key_id IS NULL OR k.id = m2.key_id)
+              )) AS ctxs
     FROM profiles p
     WHERE p.type = 'custom'
     ORDER BY p.sort_order, p.id
@@ -536,6 +551,7 @@ function buildCatalogEntries(filters: {
     }
   };
 
+  const autoAvailable = autoContextWindow != null;
   const autoEntry = {
     id: AUTO_MODEL_ID,
     object: 'model',
@@ -551,8 +567,8 @@ function buildCatalogEntries(filters: {
     // (#2122, #2087). Additive and opt-in: clients size to context_window by
     // default; `librepool setup-claude --context-window max` sizes to this.
     max_context_window: autoMaxContextWindow(),
-    available: true,
-    unavailable_reason: null,
+    available: autoAvailable,
+    unavailable_reason: autoAvailable ? null : 'no_models',
   };
   const fusionEntry = {
     id: FUSION_MODEL_ID,
@@ -563,8 +579,8 @@ function buildCatalogEntries(filters: {
     context_window: autoContextWindow,
     context_length: autoContextWindow,
     // Available whenever auto is — fusion needs at least one routable model.
-    available: autoContextWindow != null,
-    unavailable_reason: autoContextWindow != null ? null : 'no_models',
+    available: autoAvailable,
+    unavailable_reason: autoAvailable ? null : 'no_models',
   };
 
   return [
@@ -572,7 +588,9 @@ function buildCatalogEntries(filters: {
     ...(chainReady(AUTO_MODEL_ID) ? [autoEntry, fusionEntry] : []),
     ...claudeFamilyEntries,
     ...profileRows.filter(p => chainReady(`auto:${p.name.toLowerCase()}`)).map(p => {
-      const ctx = advertisedContextWindow(servableContextWindow(JSON.parse(p.ctxs ?? '[]') as (number | null)[]));
+      const ctx = servableContextWindow(
+        (JSON.parse(p.ctxs ?? '[]') as (number | null)[]).map(advertisedContextWindow),
+      );
       return {
         id: `auto:${p.name.toLowerCase()}`,
         object: 'model',
@@ -2204,14 +2222,13 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
   // streaming bookkeeping where the provider doesn't echo a final usage count.
   // Non-streaming requests reconcile against the provider's real `usage` block;
   // streaming does the same when stream_options.include_usage produces a final
-  // usage frame, and otherwise falls back to this estimate.
-  const estimatedInputTokens = estimateInputTokens(messages, tools);
+  // usage frame, and otherwise falls back to this estimate. Images count at
+  // the shared flat per-image estimate.
+  const estimatedInputTokens = estimatePromptTokens(messages, tools);
 
   // Image requests must route to a vision-capable model. Reject up front with a
   // clear message when none is enabled, rather than silently dropping the image
-  // or surfacing the generic "all models exhausted" error (#118, #125). Add a
-  // rough per-image token cost so budget routing isn't skewed by content the
-  // heuristic above (text-only) can't see.
+  // or surfacing the generic "all models exhausted" error (#118, #125).
   // The gate scans EVERY message, so an image re-sent in history on a
   // follow-up turn is caught too, and it counts only vision models that have a
   // usable key: "enabled" alone let a keyless default install through to a
@@ -2229,15 +2246,12 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
     });
     return;
   }
-  const IMAGE_TOKEN_ESTIMATE = 1000;
-  const imageCount = messages.reduce((n, m) =>
-    n + (Array.isArray(m.content) ? m.content.filter(b => (b as { type?: string })?.type === 'image_url' || (b as { type?: string })?.type === 'image').length : 0), 0);
   // The reserved output is capped (routingReserveTokens, #470) so an oversized
-  // client max_tokens can't starve routing; input + images count in full. The
-  // reserve is threaded to the router separately: it is exact and must not be
-  // inflated by the context-window safety margin (#956 review).
+  // client max_tokens can't starve routing; input (incl. images) counts in
+  // full. The reserve is threaded to the router separately: it is exact and
+  // must not be inflated by the context-window safety margin (#956 review).
   const outputReserve = routingReserveTokens(max_tokens);
-  const estimatedTotal = estimatedInputTokens + imageCount * IMAGE_TOKEN_ESTIMATE + outputReserve;
+  const estimatedTotal = estimatedInputTokens + outputReserve;
 
   // Tool-bearing requests must route to a model that emits STRUCTURED
   // tool_calls. A model without real function-calling support serializes the
@@ -2262,7 +2276,7 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
   // ceiling; a request with no max_tokens gets its output capped to the
   // remainder instead. Sits before the Fusion branch so fan-out inherits the
   // capped max_tokens too.
-  const budgetCheck = applyTokenBudget(estimatedInputTokens + imageCount * IMAGE_TOKEN_ESTIMATE, max_tokens);
+  const budgetCheck = applyTokenBudget(estimatedInputTokens, max_tokens);
   if (budgetCheck.rejection) {
     res.status(413).json({
       error: { message: tokenBudgetMessage(budgetCheck.rejection), type: 'invalid_request_error', code: 'request_token_budget' },
@@ -2426,8 +2440,9 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
         })
       : null;
     let fusionIdemPending: { fingerprint: string; settled: Promise<void>; release: () => void } | null = null;
+    const fusionIdemCallerScope = auth.kind === 'profile' ? `profile:${auth.profileId}` : 'unified';
     const fusionIdemKeyHash = fusionIdemKey && fusionIdemFingerprint
-      ? hashIdempotencyKey(fusionIdemKey)
+      ? hashScopedIdempotencyKey('chat-completions', fusionIdemCallerScope, fusionIdemKey)
       : null;
     if (fusionIdemKeyHash && fusionIdemFingerprint) {
       const keyHash = fusionIdemKeyHash;
@@ -2514,12 +2529,12 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
       const fusionResponse: Record<string, unknown> = { ...response };
       delete fusionResponse.execution_id;
       if (
-        fusionIdemKey
+        fusionIdemKeyHash
         && fusionIdemFingerprint
         && response.choices?.[0]?.finish_reason !== 'length'
       ) {
         storeIdempotencyResult(
-          hashIdempotencyKey(fusionIdemKey),
+          fusionIdemKeyHash,
           fusionIdemFingerprint,
           200,
           fusionResponse,
@@ -2656,9 +2671,16 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
         generationOptions: { stop, parallel_tool_calls, ...samplingParams },
       })
     : null;
-  if (idemKey && idemFingerprint) {
-    const keyHash = hashIdempotencyKey(idemKey);
-    const claim = lookupIdempotencyReplay(keyHash, idemFingerprint);
+  // Claims are bound to the authenticated principal and route surface (same
+  // callerScope split as the response cache and the /v1/responses, /v1/messages
+  // paths): a shared Idempotency-Key value must never replay or 409-wedge
+  // another caller's request. Kado stays in idempotency, covered by this
+  // caller binding rather than excluded, so a sponsored answer replays only to
+  // the principal that received it.
+  const idemCallerScope = auth.kind === 'profile' ? `profile:${auth.profileId}` : 'unified';
+  const idemKeyHash = idemKey ? hashScopedIdempotencyKey('chat-completions', idemCallerScope, idemKey) : null;
+  if (idemKeyHash && idemFingerprint) {
+    const claim = lookupIdempotencyReplay(idemKeyHash, idemFingerprint);
     if (claim.kind === 'replay') {
       // Replay consumes NO provider quota — same zero-cost rationale as a
       // cache hit, so request/usage bookkeeping is skipped here too.
@@ -2748,10 +2770,10 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
     // empty tier falls through to plain auto, as on /v1/messages.
     groupChain = aliasTierChain;
     stickyStrategyKey = `tier:${aliasTierChain[0]!.model_db_id}`;
-    const sticky = getStickyModel(sessionMessages, sessionIdHeader, stickyStrategyKey);
+    const sticky = getStickyModel(auth, sessionMessages, sessionIdHeader, stickyStrategyKey);
     preferredModel = (sticky != null && groupChain.some(r => r.model_db_id === sticky)) ? sticky : undefined;
   } else if (isAutoModel(requestedModel)) {
-    preferredModel = resolveStickyPreference(getStickyModel(sessionMessages, sessionIdHeader, strategyKey), resolvedChain?.chain);
+    preferredModel = resolveStickyPreference(getStickyModel(auth, sessionMessages, sessionIdHeader, strategyKey), resolvedChain?.chain);
   } else if (requestedModel) {
     const db = getDb();
     // Unify ON: a requested id (canonical slug OR any provider's model_id) maps
@@ -2791,7 +2813,7 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
       }
       stickyStrategyKey = requestedModel;
       strictPinnedModel = requestedModel;
-      const sticky = getStickyModel(sessionMessages, sessionIdHeader, stickyStrategyKey);
+      const sticky = getStickyModel(auth, sessionMessages, sessionIdHeader, stickyStrategyKey);
       // Only prefer the sticky member if it's actually IN this group — passing a
       // non-member as preferredModelDbId would make routeRequest inject an
       // off-group model and break strict pinning.
@@ -2816,7 +2838,7 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
       }
     }
   } else {
-    preferredModel = resolveStickyPreference(getStickyModel(sessionMessages, sessionIdHeader, strategyKey), resolvedChain?.chain);
+    preferredModel = resolveStickyPreference(getStickyModel(auth, sessionMessages, sessionIdHeader, strategyKey), resolvedChain?.chain);
   }
 
   // For analytics: the model id the client pinned, null when auto-routed
@@ -2904,7 +2926,6 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
       return routeRequest(routingEstimate, state.skipKeys.size > 0 ? state.skipKeys : undefined, preferredModel, hasImage, wantsTools, state.skipModels.size > 0 ? state.skipModels : undefined, groupChain ?? resolvedChain?.chain, samplingParams.response_format !== undefined, state.skipPlatforms.size > 0 ? state.skipPlatforms : undefined, outputReserve, taskType, resolvedChain?.strategyOverride);
     },
     dispatch: async (route, attempt, ctx) => {
-    const contextBudget = routeOutputBudget(route, estimatedInputTokens);
     const modelKey = `${route.platform}:${route.modelId}`;
     traceRouteEvent('Proxy', {
       event: attempt === 0 ? 'start' : 'next',
@@ -2920,9 +2941,9 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
     // can have it restored (see restore block above).
     let streamReasoning = '';
     // Extra input tokens the injected handoff adds on this turn (0 when not
-    // injected). Folded into the streaming success accounting, where token
-    // counts are estimated; the non-stream path uses the provider's usage,
-    // which already counts the injected message.
+    // injected). Folded into the streaming and non-stream fallback accounting
+    // and into the per-route context budget; provider-reported `usage`
+    // already counts the injected message when present.
     let injectedHandoffTokens = 0;
     if (handoffMode !== 'off' && sessionKey) {
       const handoff = maybeInjectContextHandoff({ mode: handoffMode, sessionKey, messages, selectedModelKey: modelKey });
@@ -2930,6 +2951,9 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
       outboundMessages = handoff.messages;
       injectedHandoffTokens = handoff.injectedTokens;
     }
+    // Computed after handoff injection so the output budget subtracts the
+    // actual prompt (images + injected handoff) this attempt will send.
+    const contextBudget = routeOutputBudget(route, estimatedInputTokens + injectedHandoffTokens);
 
     // #797: restore the thinking trace this proxy emitted last turn, for THIS
     // model, when the client dropped it on replay. Scoped to the outbound copy
@@ -3271,9 +3295,8 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
           // One prompt-token estimate for both the injected usage frame below
           // and the accounting fallback after it, so a client that reads the
           // frame and the row this request writes can never disagree. Images
-          // are billed at the same flat per-image estimate the routing budget
-          // uses (the chars/4 pass sees text only).
-          const estimatedPromptTokens = estimatedInputTokens + injectedHandoffTokens + imageCount * IMAGE_TOKEN_ESTIMATE;
+          // are already included in the shared input estimate.
+          const estimatedPromptTokens = estimatedInputTokens + injectedHandoffTokens;
           if (usageChunk) {
             writeChunk(usageChunk);
           } else {
@@ -3334,7 +3357,7 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
             });
           }
 
-          setStickyModel(sessionMessages, route.modelDbId, sessionIdHeader, stickyStrategyKey);
+          setStickyModel(auth, sessionMessages, route.modelDbId, sessionIdHeader, stickyStrategyKey);
           if (handoffMode !== 'off' && sessionKey) recordSuccessfulModel({ sessionKey, modelKey });
           // #797: remember this turn's thinking trace so the next request from
           // the same session can restore it (clients strip it on replay).
@@ -3521,7 +3544,7 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
         // reasoning tokens included too, so thinking models aren't
         // undercounted — #764).
         const respToolArgChars = (respMsg?.tool_calls ?? []).reduce((n, tc) => n + (tc?.function?.arguments?.length ?? 0), 0);
-        const promptTokens = result.usage?.prompt_tokens ?? estimatedInputTokens;
+        const promptTokens = result.usage?.prompt_tokens ?? estimatedInputTokens + injectedHandoffTokens;
         const completionTokens = result.usage?.completion_tokens
           ?? Math.ceil((contentToString(respMsg?.content ?? '').length + completionReasoningText(result).length + respToolArgChars) / 4);
         const totalTokens = result.usage?.total_tokens ?? (promptTokens + completionTokens);
@@ -3538,7 +3561,7 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
         // from (set to the requested model id at the top of the loop). Matches the
         // streaming success path; without it, "prefer last successful provider"
         // is lost for non-streaming group-pinned sessions. (#341 review)
-        setStickyModel(sessionMessages, route.modelDbId, sessionIdHeader, stickyStrategyKey);
+        setStickyModel(auth, sessionMessages, route.modelDbId, sessionIdHeader, stickyStrategyKey);
         if (handoffMode !== 'off' && sessionKey) recordSuccessfulModel({ sessionKey, modelKey });
 
         res.setHeader('X-Routed-Via', routedViaValue(route.platform, route.modelId));
@@ -3566,12 +3589,12 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
         // (finish_reason 'length') is NOT stored — replaying a cut-off answer
         // would be worse than regenerating, matching the cache policy below.
         if (
-          idemKey
+          idemKeyHash
           && idemFingerprint
           && result.choices?.[0]?.finish_reason !== 'length'
         ) {
           storeIdempotencyResult(
-            hashIdempotencyKey(idemKey),
+            idemKeyHash,
             idemFingerprint,
             200,
             outboundBody,

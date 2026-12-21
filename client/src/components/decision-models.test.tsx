@@ -78,6 +78,16 @@ it('turns a model off with PATCH', async () => {
   expect(vi.mocked(apiFetch)).toHaveBeenCalledWith('/api/decisions/models/1', { method: 'PATCH', body: JSON.stringify({ enabled: false }) })
 })
 
+it('shows the server message when a toggle PATCH fails (#576)', async () => {
+  await mount([model({})])
+  vi.mocked(apiFetch).mockRejectedValueOnce(new Error('HTTP 500 decision model update failed'))
+  const toggle = container.querySelector('[role="switch"]') as HTMLElement
+  await act(async () => { toggle.click() })
+  await flush()
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain('HTTP 500 decision model update failed')
+  expect(toggle.getAttribute('aria-checked')).toBe('true')
+})
+
 it('runs a test decision and shows the answer with probabilities', async () => {
   await mount([model({})])
   const run = [...container.querySelectorAll('button')].find(b => b.textContent === 'Decide') as HTMLButtonElement

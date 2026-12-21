@@ -9,6 +9,28 @@ describe('updateSupport', () => {
     expect(updateSupport({ ...base, isPackaged: false, platform: 'darwin', feed: 'http://127.0.0.1:8099/' })).toBeNull();
   });
 
+  it('ignores the dev feed override in a packaged build and keeps packaged support rules (#372)', () => {
+    const linux = { ...base, platform: 'linux' as const, execPath: '/opt/LibrePool/librepool-desktop' };
+    expect(updateSupport({ ...linux, feed: 'http://127.0.0.1:8099/' })).toEqual({ phase: 'unsupported', reason: 'package' });
+    expect(updateSupport({ ...linux, appImage: '/home/me/LibrePool.AppImage', feed: 'http://127.0.0.1:8099/' })).toBeNull();
+    expect(updateSupport({
+      ...base,
+      platform: 'darwin',
+      execPath: '/Volumes/LibrePool/LibrePool.app/Contents/MacOS/LibrePool',
+      feed: 'https://updates.example.test/',
+    })).toEqual({ phase: 'unsupported', reason: 'package' });
+  });
+
+  it('accepts only https or loopback http feeds in an unpackaged build (#372)', () => {
+    const dev = { ...base, isPackaged: false, platform: 'darwin' as const };
+    expect(updateSupport({ ...dev, feed: 'http://localhost:8099/' })).toBeNull();
+    expect(updateSupport({ ...dev, feed: 'http://[::1]:8099/' })).toBeNull();
+    expect(updateSupport({ ...dev, feed: 'https://updates.example.test/' })).toBeNull();
+    expect(updateSupport({ ...dev, feed: 'http://updates.example.test/' })).toEqual({ phase: 'unsupported', reason: 'dev' });
+    expect(updateSupport({ ...dev, feed: 'ftp://127.0.0.1:8099/' })).toEqual({ phase: 'unsupported', reason: 'dev' });
+    expect(updateSupport({ ...dev, feed: 'not a url' })).toEqual({ phase: 'unsupported', reason: 'dev' });
+  });
+
   it('updates an installed mac app but not one running from the mounted dmg', () => {
     expect(updateSupport({ ...base, platform: 'darwin' })).toBeNull();
     expect(updateSupport({ ...base, platform: 'darwin', execPath: '/Volumes/LibrePool/LibrePool.app/Contents/MacOS/LibrePool' }))

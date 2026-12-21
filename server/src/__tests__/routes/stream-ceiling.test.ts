@@ -317,6 +317,7 @@ describe('committed stream total duration/byte ceiling (#368)', () => {
     };
 
     await runInboundChat({ headers: {} } as any, res as any, {
+      auth: { kind: 'unified', systemPrompt: null },
       model: 'auto',
       messages: [{ role: 'user', content: 'multi-MB stream' }],
       stream: true,
