@@ -1228,6 +1228,11 @@ export function isProxyActive(): boolean {
 export function flushProxyCache(): void {
   // Outbound-proxy dispatcher (only in play when a proxy URL is configured).
   cached = null;
+  // Per-key and model-egress proxy dispatchers share this cache; successful
+  // entries never expire, so they must be dropped on wake alongside `cached`.
+  perKeyCached.clear();
+  // The *.localhost loopback Agent keeps its own pooled sockets.
+  _localhostDispatcher = null;
   // The default no-proxy path is bare fetch() on Node's GLOBAL undici
   // dispatcher — exactly the pool the headline laptop-lid scenario rides — so
   // nulling the proxy cache alone left the flush a no-op for most
