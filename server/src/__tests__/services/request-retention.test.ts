@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { initDb, getDb } from '../../db/index.js';
-import { getRequestAnalyticsRetentionConfig, pruneRequestAnalytics } from '../../services/request-retention.js';
+import { getRequestAnalyticsRetentionConfig, pruneRequestAnalytics, pruneServerLogs } from '../../services/request-retention.js';
 
 const ORIGINAL_RETENTION_DAYS = process.env.REQUEST_ANALYTICS_RETENTION_DAYS;
 const ORIGINAL_MAX_ROWS = process.env.REQUEST_ANALYTICS_MAX_ROWS;
@@ -259,6 +259,62 @@ describe('request analytics retention', () => {
     expect(result.deleted).toBe(2);
     const remaining = db.prepare(`SELECT created_at FROM decision_requests ORDER BY created_at`).all() as Array<{ created_at: string }>;
     expect(remaining.map(r => r.created_at)).toEqual(['2026-05-07 23:00:00', '2026-05-08 00:00:00']);
+  });
+
+  it('stops a large requests sweep at its budget and resumes on the next call (#141)', () => {
+    process.env.REQUEST_ANALYTICS_RETENTION_DAYS = '1';
+    process.env.REQUEST_ANALYTICS_MAX_ROWS = '0';
+    const db = getDb();
+    const insert = db.prepare(`
+      INSERT INTO requests (platform, model_id, key_id, status, input_tokens, output_tokens, latency_ms, error, created_at)
+      VALUES ('groq', 'groq/compound', 1, 'error', 0, 0, 10, 'old', '2026-05-01 00:00:00')
+    `);
+    db.transaction(() => {
+      for (let i = 0; i < 5_100; i++) insert.run();
+    })();
+
+    const first = pruneRequestAnalytics({
+      db,
+      force: true,
+      now: new Date('2026-05-08T12:00:00Z'),
+      budgetMs: 0,
+    });
+    expect(first.deleted).toBe(5_000);
+    expect(first.done).toBe(false);
+    expect((db.prepare('SELECT COUNT(*) AS n FROM requests').get() as { n: number }).n).toBe(100);
+
+    const second = pruneRequestAnalytics({
+      db,
+      force: true,
+      now: new Date('2026-05-08T12:00:00Z'),
+      budgetMs: 60_000,
+    });
+    expect(second.deleted).toBe(100);
+    expect(second.done).toBe(true);
+    expect((db.prepare('SELECT COUNT(*) AS n FROM requests').get() as { n: number }).n).toBe(0);
+  });
+
+  it('chunks a large server_logs sweep and resumes on the next call (#141)', () => {
+    process.env.SERVER_LOGS_RETENTION_DAYS = '7';
+    process.env.SERVER_LOGS_MAX_ROWS = '0';
+    const db = getDb();
+    const now = new Date('2026-05-08T12:00:00Z').getTime();
+    const insert = db.prepare(`
+      INSERT INTO server_logs (level, source, message, created_at_ms)
+      VALUES ('warn', 'test', 'old', ?)
+    `);
+    db.transaction(() => {
+      for (let i = 0; i < 5_100; i++) insert.run(now - 30 * 24 * 60 * 60 * 1000);
+    })();
+    try {
+      expect(pruneServerLogs(db, now, 0)).toBe(5_000);
+      expect((db.prepare('SELECT COUNT(*) AS n FROM server_logs').get() as { n: number }).n).toBe(100);
+      expect(pruneServerLogs(db, now, 60_000)).toBe(100);
+      expect((db.prepare('SELECT COUNT(*) AS n FROM server_logs').get() as { n: number }).n).toBe(0);
+    } finally {
+      delete process.env.SERVER_LOGS_RETENTION_DAYS;
+      delete process.env.SERVER_LOGS_MAX_ROWS;
+    }
   });
 
   it('keeps decision rows when both knobs are 0', () => {
