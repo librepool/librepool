@@ -18,7 +18,7 @@ import { recordMonthlyUsage, secondsUntilNextMonth } from './key-budget.js';
 import { noteBudgetAlerts } from './budget-alerts.js';
 import { reserveProviderCredential, type ReservedProviderCredential } from './provider-credential.js';
 import { parseModelScope, scopeAllows } from '../lib/model-scope.js';
-import { customEndpointKeyIds, customEndpointKeys } from './custom-endpoint.js';
+import { customEndpointKeyIds } from './custom-endpoint.js';
 import { meterCloudflare, roughTokens, type CloudflareNeuronCapError } from './cloudflare-neurons.js';
 import { isOnCooldown, setCooldown } from './ratelimit.js';
 import { benchCloudflareAccountForDailyQuota } from './cloudflare-daily-quota.js';
@@ -919,19 +919,55 @@ function hasUsableKey(platform: string, modelId: string): boolean {
 }
 
 /** True when at least one enabled decision model has a usable key. A custom
- *  row is bound to its own endpoint key (like search's custom relays), not to
- *  any key of platform 'custom', so it checks that key specifically. */
+ *  row is bound to its endpoint's key pool (like search's custom relays), not
+ *  to any key of platform 'custom', so it checks the keys sharing the bound
+ *  key's base_url (or just the bound key when it has none). One batched
+ *  key query answers every candidate row (#89). */
 export function decisionsAvailable(): boolean {
-  return allDecisionRows().some(r => {
-    if (r.enabled !== 1 || r.platform === 'nyckel' || isClairic(r.model_id) || !ADAPTERS[r.platform]) return false;
-    if (r.platform === 'custom') {
-      if (r.key_id == null) return false;
-      const keys = customEndpointKeys(getDb(), r.key_id).filter(k =>
-        k.enabled === 1 && (k.status === 'healthy' || k.status === 'unknown'));
-      return keys.some(k => scopeAllows(parseModelScope(k.model_scope_json), r.model_id));
+  const rows = allDecisionRows().filter(r =>
+    r.enabled === 1 && r.platform !== 'nyckel' && !isClairic(r.model_id) && ADAPTERS[r.platform]);
+  if (rows.length === 0) return false;
+  const keys = getDb().prepare(`
+    SELECT id, platform, base_url, enabled, status, model_scope_json
+      FROM api_keys
+  `).all() as Array<{
+    id: number;
+    platform: string;
+    base_url: string | null;
+    enabled: number;
+    status: string;
+    model_scope_json: string | null;
+  }>;
+  const baseUrlById = new Map(keys.map(k => [k.id, k.base_url]));
+  const scopesById = new Map<number, Set<string> | null>();
+  const scopesByPlatform = new Map<string, Array<Set<string> | null>>();
+  const scopesByCustomBaseUrl = new Map<string, Array<Set<string> | null>>();
+  const addScope = (map: Map<string, Array<Set<string> | null>>, key: string, scope: Set<string> | null) => {
+    const list = map.get(key);
+    if (list) list.push(scope);
+    else map.set(key, [scope]);
+  };
+  for (const key of keys) {
+    if (key.enabled !== 1 || (key.status !== 'healthy' && key.status !== 'unknown')) continue;
+    const scope = parseModelScope(key.model_scope_json);
+    scopesById.set(key.id, scope);
+    addScope(scopesByPlatform, key.platform, scope);
+    if (key.platform === 'custom' && key.base_url) addScope(scopesByCustomBaseUrl, key.base_url, scope);
+  }
+  for (const row of rows) {
+    if (row.platform === 'custom') {
+      if (row.key_id == null) continue;
+      const baseUrl = baseUrlById.get(row.key_id);
+      const scopes = baseUrl
+        ? scopesByCustomBaseUrl.get(baseUrl) ?? []
+        : (scopesById.has(row.key_id) ? [scopesById.get(row.key_id)!] : []);
+      if (scopes.some(scope => scopeAllows(scope, row.model_id))) return true;
+      continue;
     }
-    return hasUsableKey(r.platform, r.model_id);
-  });
+    const scopes = scopesByPlatform.get(row.platform) ?? [];
+    if (scopes.some(scope => scopeAllows(scope, row.model_id))) return true;
+  }
+  return false;
 }
 
 // ── Health of custom decision endpoints (#2148) ─────────────────────────────
