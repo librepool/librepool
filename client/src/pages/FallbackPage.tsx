@@ -163,11 +163,18 @@ export default function FallbackPage() {
     refetchInterval: 30_000,
   })
 
-  const { data: routing } = useQuery<RoutingData>({
+  const {
+    data: routing,
+    isError: routingError,
+    error: routingErrorDetail,
+    refetch: refetchRouting,
+    isFetching: routingFetching,
+  } = useQuery<RoutingData>({
     queryKey: ['fallback', 'routing'],
     queryFn: () => apiFetch('/api/fallback/routing'),
     refetchInterval: 15_000,
   })
+  const routingFailed = routingError && routing === undefined
 
   // Time-window rate-limit usage (#876). One observer and one poll timer for the
   // whole table — the row component reads it from a map instead of subscribing
@@ -436,6 +443,9 @@ export default function FallbackPage() {
         <section className="rounded-3xl border bg-card p-5">
           <div className="flex items-baseline justify-between mb-3">
             <h2 className="text-sm font-medium">{t('strategies.title')}</h2>
+            {routing === undefined && !routingFailed && (
+              <span className="text-xs text-muted-foreground">{t('common.loading')}</span>
+            )}
             {routing?.weights && (
               <span className="text-xs text-muted-foreground tabular-nums">
                 {t('strategies.weightsSummary', {
@@ -456,6 +466,10 @@ export default function FallbackPage() {
             )}
           </div>
 
+          {routingFailed ? (
+            <QueryError compact error={routingErrorDetail} onRetry={() => refetchRouting()} retrying={routingFetching} />
+          ) : (
+          <>
           {/* Pills left, the quiet "More options" disclosure right. Everything
               secondary hangs off that toggle so the card reads as one choice. */}
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -611,6 +625,8 @@ export default function FallbackPage() {
                   against the model's reliability. Off by default. */}
               <ProviderMomentControl />
             </div>
+          )}
+          </>
           )}
 
         </section>
