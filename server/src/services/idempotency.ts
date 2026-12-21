@@ -96,20 +96,15 @@ function fingerprintPayload(input: IdempotencyFingerprintInput): Record<string, 
   };
 }
 
-/** Canonical fingerprint of the request content that produced a response. */
+/** Canonical fingerprint of the request content that produced a response (#231). */
 export function computeIdempotencyFingerprint(input: IdempotencyFingerprintInput): string {
-  const stable = JSON.stringify(fingerprintPayload(input));
+  const stable = stableStringify(fingerprintPayload(input));
   return crypto.createHash('sha256').update(stable).digest('hex');
 }
 
-/**
- * Canonical fingerprint that ignores object property order (#231) for the
- * routes added in #299. Existing chat-completions fingerprints stay on the
- * legacy serializer until #231 migrates that surface too.
- */
+/** Alias kept for routes added in #299; same order-independent fingerprint. */
 export function computeCanonicalIdempotencyFingerprint(input: IdempotencyFingerprintInput): string {
-  const stable = stableStringify(fingerprintPayload(input));
-  return crypto.createHash('sha256').update(stable).digest('hex');
+  return computeIdempotencyFingerprint(input);
 }
 
 // ── Claim / replay ──
