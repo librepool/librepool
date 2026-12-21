@@ -187,82 +187,60 @@ analyticsRouter.get('/summary', (req: Request, res: Response) => {
   const decidedRequests = (aggregate.success_count ?? 0) + (aggregate.error_count ?? 0);
   const successRate = decidedRequests > 0 ? (aggregate.success_count / decidedRequests) * 100 : 0;
 
-  // Avg latency is only meaningful at the raw row level; the hourly bucket
-  // doesn't preserve it. Fall back to a 0/null when no recent raw rows exist.
-  const latencyRow = db.prepare(`
-    SELECT AVG(latency_ms) as avg_latency_ms FROM requests WHERE created_at >= ?
-  `).get(since) as { avg_latency_ms: number | null } | undefined;
-
-  // Estimated savings is a per-request priced value, so it lives on the raw
-  // rows. For ranges where the raw table is empty we report 0 (no recent
-  // activity to price).
-  const savings = db.prepare(`
-    SELECT COALESCE(SUM(
-      CASE WHEN r.status = 'success' THEN
+  // Every raw-row aggregate for /summary in one conditional-aggregation pass:
+  // avg latency, estimated savings (priced via the endpoint-scoped model join),
+  // pin-honor counts, avg TTFT, and the chat/embedding split. The hourly
+  // aggregate keeps neither latency nor a per-type breakdown, so these stay on
+  // the raw table and are bounded by retention for `all` too.
+  const raw = db.prepare(`
+    SELECT
+      AVG(r.latency_ms) as avg_latency_ms,
+      COALESCE(SUM(CASE WHEN r.status = 'success' THEN
         r.input_tokens  * COALESCE(m.paid_input_per_m,  ?) / 1000000.0 +
         r.output_tokens * COALESCE(m.paid_output_per_m, ?) / 1000000.0
-      ELSE 0 END
-    ), 0) as est_savings
+      ELSE 0 END), 0) as est_savings,
+      SUM(CASE WHEN r.requested_model IS NOT NULL THEN 1 ELSE 0 END) as pinned_count,
+      SUM(CASE WHEN r.requested_model = r.model_id THEN 1 ELSE 0 END) as pin_honored_count,
+      AVG(r.ttfb_ms) as avg_ttfb_ms,
+      SUM(CASE WHEN r.request_type = 'chat' THEN 1 ELSE 0 END) as chat_count,
+      SUM(CASE WHEN r.request_type = 'embedding' THEN 1 ELSE 0 END) as embedding_count
     FROM requests r
     LEFT JOIN api_keys k ON k.id = r.key_id
     LEFT JOIN models m
       ON m.platform = r.platform AND m.model_id = r.model_id
      AND m.endpoint_scope = ${ENDPOINT_ID_SQL}
     WHERE r.created_at >= ?
-  `).get(FALLBACK_INPUT_PER_M, FALLBACK_OUTPUT_PER_M, since) as { est_savings: number };
+  `).get(FALLBACK_INPUT_PER_M, FALLBACK_OUTPUT_PER_M, since) as {
+    avg_latency_ms: number | null;
+    est_savings: number;
+    pinned_count: number | null;
+    pin_honored_count: number | null;
+    avg_ttfb_ms: number | null;
+    chat_count: number | null;
+    embedding_count: number | null;
+  };
 
-  // Pin-honor stats are also raw-row scoped. We still report them when present
-  // (typically 24h/7d) and gracefully drop them when the raw window is empty.
-  const pinRow = db.prepare(`
-    SELECT
-      SUM(CASE WHEN requested_model IS NOT NULL THEN 1 ELSE 0 END) as pinned_count,
-      SUM(CASE WHEN requested_model = model_id THEN 1 ELSE 0 END) as pin_honored_count
-    FROM requests WHERE created_at >= ?
-  `).get(since) as { pinned_count: number | null; pin_honored_count: number | null };
-
-  // Latency percentiles, time-to-first-token, and the chat/embedding split all
-  // live on the raw rows (the hourly aggregate keeps neither latency nor a
-  // per-type breakdown). When the raw window is empty (older than the prune
-  // horizon) we report null, not 0, so the UI can render a placeholder instead
-  // of a misleading zero. Percentiles use nearest-rank via ORDER BY/OFFSET.
-  // Only rows that actually recorded a latency participate in the percentile.
-  // The IS NOT NULL guard must be on BOTH the offset-denominator count and the
-  // ordered selection so they range over the same set: a NULL sorts first under
-  // ORDER BY latency_ms ASC, so if it were counted but not filtered the offset
-  // math would shift and a NULL could be selected (rendered as 0).
-  const rawCount = (db.prepare(
-    `SELECT COUNT(*) as c FROM requests WHERE created_at >= ? AND latency_ms IS NOT NULL`
-  ).get(since) as { c: number }).c;
+  // Latency percentiles use nearest-rank over the non-null latency rows. Fetch
+  // the sorted column once instead of running two OFFSET queries over the same
+  // window. NULLs are excluded so they neither shift the offset nor get picked.
+  const latencies = db.prepare(`
+    SELECT latency_ms FROM requests
+    WHERE created_at >= ? AND latency_ms IS NOT NULL
+    ORDER BY latency_ms ASC
+  `).pluck().all(since) as number[];
   const percentileAt = (fraction: number): number | null => {
-    if (rawCount === 0) return null;
-    const offset = Math.floor((rawCount - 1) * fraction);
-    const row = db.prepare(`
-      SELECT latency_ms FROM requests
-      WHERE created_at >= ? AND latency_ms IS NOT NULL
-      ORDER BY latency_ms ASC
-      LIMIT 1 OFFSET ?
-    `).get(since, offset) as { latency_ms: number } | undefined;
-    return row ? Math.round(row.latency_ms) : null;
+    if (latencies.length === 0) return null;
+    const offset = Math.floor((latencies.length - 1) * fraction);
+    return latencies[offset] != null ? Math.round(latencies[offset]) : null;
   };
   const p50LatencyMs = percentileAt(0.5);
   const p95LatencyMs = percentileAt(0.95);
 
-  const ttfbRow = db.prepare(`
-    SELECT AVG(ttfb_ms) as avg_ttfb_ms FROM requests
-    WHERE created_at >= ? AND ttfb_ms IS NOT NULL
-  `).get(since) as { avg_ttfb_ms: number | null } | undefined;
-  const avgTtfbMs = ttfbRow?.avg_ttfb_ms != null ? Math.round(ttfbRow.avg_ttfb_ms) : null;
-
-  const typeRows = db.prepare(`
-    SELECT request_type, COUNT(*) as count FROM requests
-    WHERE created_at >= ?
-    GROUP BY request_type
-  `).all(since) as Array<{ request_type: string; count: number }>;
-  const requestTypeCounts = { chat: 0, embedding: 0 };
-  for (const row of typeRows) {
-    if (row.request_type === 'embedding') requestTypeCounts.embedding = row.count;
-    else if (row.request_type === 'chat') requestTypeCounts.chat = row.count;
-  }
+  const avgTtfbMs = raw.avg_ttfb_ms != null ? Math.round(raw.avg_ttfb_ms) : null;
+  const requestTypeCounts = {
+    chat: raw.chat_count ?? 0,
+    embedding: raw.embedding_count ?? 0,
+  };
 
   const lifetimeFirst = readLifetimeSettings();
 
@@ -271,7 +249,7 @@ analyticsRouter.get('/summary', (req: Request, res: Response) => {
     successRate: Math.round(successRate * 10) / 10,
     totalInputTokens,
     totalOutputTokens,
-    avgLatencyMs: Math.round(latencyRow?.avg_latency_ms ?? 0),
+    avgLatencyMs: Math.round(raw.avg_latency_ms ?? 0),
     // Latency spread (raw rows): p50 typical, p95 tail. Null when the raw
     // window is empty.
     p50LatencyMs,
@@ -281,12 +259,12 @@ analyticsRouter.get('/summary', (req: Request, res: Response) => {
     avgTtfbMs,
     // Chat vs embedding request split for the selected window.
     requestTypeCounts,
-    estimatedCostSavings: Math.round((savings.est_savings ?? 0) * 100) / 100,
+    estimatedCostSavings: Math.round((raw.est_savings ?? 0) * 100) / 100,
     // Pinned = requests where the client named a specific model (not 'auto').
     // Honored = the pinned model actually served it; the difference is
     // failovers that overrode the pin.
-    pinnedRequests: pinRow.pinned_count ?? 0,
-    pinHonoredRequests: pinRow.pin_honored_count ?? 0,
+    pinnedRequests: raw.pinned_count ?? 0,
+    pinHonoredRequests: raw.pin_honored_count ?? 0,
     // First-ever request timestamp (lifetime, never pruned). Falls back to
     // the oldest hour in the current window when lifetime is not yet seeded.
     firstRequestAt: lifetimeFirst ?? aggregate.first_request_at ?? null,
@@ -351,22 +329,36 @@ analyticsRouter.get('/by-model', (req: Request, res: Response) => {
   `).all(FALLBACK_INPUT_PER_M, FALLBACK_OUTPUT_PER_M, since) as any[];
 
   // TTFT percentiles are per-group nearest-rank values over the non-null
-  // ttfb_ms rows, same pattern /by-platform uses for p95 latency: one small
-  // ORDER BY/OFFSET query per group (the group count is tiny). The WHERE must
-  // match the grouping exactly — platform AND endpoint AND model — or one
-  // model's percentiles would bleed in another model's first-byte times.
-  const ttfbStmt = db.prepare(`
-    SELECT r.ttfb_ms FROM requests r
+  // ttfb_ms rows. Fetch the (group, value) pairs once, ordered by group and
+  // value, and pick each group's nearest-rank rows in a single pass instead of
+  // re-scanning the whole window with an ORDER BY/OFFSET query per group.
+  const ttfbRows = db.prepare(`
+    SELECT r.platform, ${ENDPOINT_ID_SQL} as base_url, r.model_id, r.ttfb_ms
+    FROM requests r
     LEFT JOIN api_keys k ON k.id = r.key_id
-    WHERE r.created_at >= ? AND r.platform = ? AND ${ENDPOINT_ID_SQL} = ? AND r.model_id = ? AND r.ttfb_ms IS NOT NULL
-    ORDER BY r.ttfb_ms ASC
-    LIMIT 1 OFFSET ?
-  `);
-  const ttfbAt = (r: any, fraction: number): number | null => {
+    WHERE r.created_at >= ? AND r.ttfb_ms IS NOT NULL
+    ORDER BY r.platform, ${ENDPOINT_ID_SQL}, r.model_id, r.ttfb_ms ASC
+  `).all(since) as Array<{ platform: string; base_url: string; model_id: string; ttfb_ms: number }>;
+
+  const groupKey = (platform: string, baseUrl: string, modelId: string) =>
+    JSON.stringify([platform, baseUrl ?? '', modelId]);
+  const ttfbStats = new Map<string, { count: number; seen: number; p50: number | null; p95: number | null }>();
+  for (const r of rows) {
     const count = r.ttfb_count ?? 0;
-    if (count === 0) return null;
-    const row = ttfbStmt.get(since, r.platform, r.base_url, r.model_id, Math.floor((count - 1) * fraction)) as { ttfb_ms: number } | undefined;
-    return row ? Math.round(row.ttfb_ms) : null;
+    if (count > 0) {
+      ttfbStats.set(groupKey(r.platform, r.base_url, r.model_id), { count, seen: 0, p50: null, p95: null });
+    }
+  }
+  for (const row of ttfbRows) {
+    const state = ttfbStats.get(groupKey(row.platform, row.base_url, row.model_id));
+    if (!state || state.seen > Math.floor((state.count - 1) * 0.95)) continue;
+    if (state.seen === Math.floor((state.count - 1) * 0.5)) state.p50 = Math.round(row.ttfb_ms);
+    if (state.seen === Math.floor((state.count - 1) * 0.95)) state.p95 = Math.round(row.ttfb_ms);
+    state.seen++;
+  }
+  const ttfbAt = (r: any, fraction: 0.5 | 0.95): number | null => {
+    const state = ttfbStats.get(groupKey(r.platform, r.base_url, r.model_id));
+    return state ? state[fraction === 0.5 ? 'p50' : 'p95'] : null;
   };
 
   res.json(rows.map(r => ({
@@ -419,7 +411,6 @@ analyticsRouter.get('/by-platform', (req: Request, res: Response) => {
       r.platform,
       ${ENDPOINT_ID_SQL} as base_url,
       COUNT(*) as requests,
-      COUNT(r.latency_ms) as latency_count,
       SUM(CASE WHEN r.status = 'success' THEN 1 ELSE 0 END) * 100.0 / NULLIF(SUM(CASE WHEN r.status <> 'canceled' THEN 1 ELSE 0 END), 0) as success_rate,
       AVG(r.latency_ms) as avg_latency_ms,
       AVG(r.ttfb_ms) as avg_ttfb_ms,
@@ -435,30 +426,39 @@ analyticsRouter.get('/by-platform', (req: Request, res: Response) => {
     ORDER BY requests DESC
   `).all(since) as any[];
 
-  // P95 latency is a per-group percentile; SQLite has no native percentile
-  // aggregate, so we take the nearest-rank value per group with a small
-  // ORDER BY/OFFSET query. The group count is tiny (one row per provider /
-  // custom endpoint), so the extra round-trips are negligible and keep the SQL
-  // readable. The WHERE must match the grouping exactly — platform AND the
-  // endpoint's base_url — or a custom endpoint's p95 would bleed in latency
-  // from every other custom endpoint.
-  const p95Stmt = db.prepare(`
-    SELECT r.latency_ms FROM requests r
+  // P95 latency is a per-group nearest-rank value over non-null latency rows.
+  // Fetch the (group, value) pairs once, ordered by group and value, and pick
+  // each group's nearest-rank row in one pass instead of re-scanning the
+  // window per provider/endpoint.
+  const latencyRows = db.prepare(`
+    SELECT r.platform, ${ENDPOINT_ID_SQL} as base_url, r.latency_ms
+    FROM requests r
     LEFT JOIN api_keys k ON k.id = r.key_id
-    WHERE r.created_at >= ? AND r.platform = ? AND ${ENDPOINT_ID_SQL} = ? AND r.latency_ms IS NOT NULL
-    ORDER BY r.latency_ms ASC
-    LIMIT 1 OFFSET ?
-  `);
+    WHERE r.created_at >= ? AND r.latency_ms IS NOT NULL
+    ORDER BY r.platform, ${ENDPOINT_ID_SQL}, r.latency_ms ASC
+  `).all(since) as Array<{ platform: string; base_url: string; latency_ms: number }>;
+
+  const platformKey = (platform: string, baseUrl: string) => JSON.stringify([platform, baseUrl ?? '']);
+  // Group the ordered non-null latency values by (platform, endpoint) so each
+  // group's nearest-rank p95 is picked directly from its own value list. NULL
+  // latencies never enter the list, so they cannot inflate the count or be
+  // selected as the p95 value.
+  const latencyByGroup = new Map<string, number[]>();
+  for (const row of latencyRows) {
+    const key = platformKey(row.platform, row.base_url);
+    const values = latencyByGroup.get(key);
+    if (values) values.push(row.latency_ms);
+    else latencyByGroup.set(key, [row.latency_ms]);
+  }
+  const p95Latency = new Map<string, number>();
+  for (const [key, values] of latencyByGroup) {
+    if (values.length === 0) continue;
+    p95Latency.set(key, Math.round(values[Math.floor((values.length - 1) * 0.95)]!));
+  }
 
   res.json(rows.map(r => {
-    // Offset math and the ordered selection both range over the non-null
-    // latency rows (latency_count), so a NULL can neither be counted into the
-    // denominator nor selected as the p95 value.
-    const latencyCount = r.latency_count ?? 0;
     const baseUrl: string | null = r.base_url || null;
-    const p95Row = latencyCount > 0
-      ? (p95Stmt.get(since, r.platform, r.base_url, Math.floor((latencyCount - 1) * 0.95)) as { latency_ms: number } | undefined)
-      : undefined;
+    const p95LatencyMs = p95Latency.get(platformKey(r.platform, r.base_url)) ?? null;
     return {
       platform: r.platform,
       // Stable, unique id for this row: the platform slug for catalog providers,
@@ -472,7 +472,7 @@ analyticsRouter.get('/by-platform', (req: Request, res: Response) => {
       requests: r.requests,
       successRate: Math.round((r.success_rate ?? 0) * 10) / 10,
       avgLatencyMs: Math.round(r.avg_latency_ms),
-      p95LatencyMs: p95Row ? Math.round(p95Row.latency_ms) : null,
+      p95LatencyMs,
       avgTtfbMs: r.avg_ttfb_ms != null ? Math.round(r.avg_ttfb_ms) : null,
       errorCount: r.error_count ?? 0,
       avgTokensPerSecond: r.avg_tokens_per_second != null

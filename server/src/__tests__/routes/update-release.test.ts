@@ -71,6 +71,72 @@ function createTestApp(overrides: Parameters<typeof createUpdateRouter>[0] = {})
 // without being asked, so both halves of that are pinned here: the request is
 // made by the server (the CSP blocks the browser from making it), and it is
 // only made once an operator has opted in.
+describe('latest release response body ceiling (#353)', () => {
+  function oversizedStream() {
+    const chunk = new Uint8Array(512 * 1024).fill(97);
+    let pulls = 0;
+    let cancelled = false;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulls += 1;
+        if (pulls >= 20) {
+          controller.close();
+          return;
+        }
+        controller.enqueue(chunk);
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    return {
+      response: new Response(stream, {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+      pulls: () => pulls,
+      cancelled: () => cancelled,
+    };
+  }
+
+  it('refuses an oversized release body on the declared length, before reading it', async () => {
+    const oversized = new Response(JSON.stringify(releaseBody()), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json', 'Content-Length': String(3_000_000) },
+    });
+    const textSpy = vi.spyOn(oversized, 'text');
+    const fetchMock = vi.fn(async () => oversized);
+    const { app } = createTestApp({ fetch: fetchMock, autoCheckEnabled: () => true });
+
+    const result = await httpGet(app, '/api/update/release');
+
+    expect(result.status).toBe(502);
+    expect(textSpy).not.toHaveBeenCalled();
+  });
+
+  it('refuses a release body that exceeds the ceiling mid-stream', async () => {
+    const body = oversizedStream();
+    const fetchMock = vi.fn(async () => body.response);
+    const { app } = createTestApp({ fetch: fetchMock, autoCheckEnabled: () => true });
+
+    const result = await httpGet(app, '/api/update/release');
+
+    expect(result.status).toBe(502);
+    expect(body.cancelled()).toBe(true);
+    expect(body.pulls()).toBeLessThan(10);
+  });
+
+  it('still accepts a release body within the ceiling', async () => {
+    const fetchMock = vi.fn(async () => response(releaseBody({ body: 'notes '.repeat(50_000) })));
+    const { app } = createTestApp({ fetch: fetchMock, autoCheckEnabled: () => true });
+
+    const result = await httpGet(app, '/api/update/release');
+
+    expect(result.status).toBe(200);
+    expect(result.body.tagName).toBe('v0.7.0');
+  });
+});
+
 describe('GET /api/update/release', () => {
   beforeAll(() => {
     process.env.ENCRYPTION_KEY = '0'.repeat(64);

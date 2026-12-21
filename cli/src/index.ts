@@ -7,7 +7,7 @@ import spawn from 'cross-spawn';
 import { Writable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { applyGeneratedFiles, printDryRunDiff } from './config-files.js';
-import { readCappedText } from './capped-body.js';
+import { readCappedText, readCappedTextPrefix } from './capped-body.js';
 import { detectChatGptClient } from './detect.js';
 import { getTool, providerSlug, tools } from './tools.js';
 import { credentialSyncNote, nodeSqliteOpener, opencodeDbPath, syncOpencodeCredential } from './opencode-credential.js';
@@ -236,6 +236,8 @@ async function promptForKey(provider = false): Promise<string> {
   }
 }
 
+/** A catalog error body only needs a status/back-off prefix, not the whole body. */
+const MAX_CATALOG_ERROR_BYTES = 4 * 1024;
 /** Model catalogs are bounded by the gateway; refuse hostile/oversized bodies. */
 const MAX_CATALOG_RESPONSE_BYTES = 10 * 1024 * 1024;
 
@@ -257,7 +259,8 @@ async function catalog(url: string, apiKey: string, availableOnly = true): Promi
     );
   }
   if (!response.ok) {
-    const detail = (await response.text()).slice(0, 200);
+    const prefix = await readCappedTextPrefix(response, MAX_CATALOG_ERROR_BYTES);
+    const detail = prefix.slice(0, 200);
     throw new Error(`Catalog request failed (HTTP ${response.status}): ${detail}`);
   }
   const bodyText = await readCappedText(response, MAX_CATALOG_RESPONSE_BYTES, () => new Error(

@@ -21,6 +21,7 @@ import { resolveTaskType } from '../lib/task-type.js';
 import { normalizeMessageImages } from '../lib/image-normalize.js';
 import { repairToolArguments, toolSchemaMap } from '../lib/tool-args.js';
 import { invalidToolArgumentsError, invalidToolCallReasons, isToolArgumentValidationEnabled } from '../lib/tool-validate.js';
+import { stringifyJsonSafe as safeJsonStringify } from '../lib/deep-json.js';
 import { InlineToolCallStream, rescueInlineToolCalls } from '../lib/tool-call-rescue.js';
 import { newRescuedToolCallId } from '../lib/rescue-tool-call-ids.js';
 import {
@@ -42,6 +43,7 @@ import { samplingParamSchemaFields, pickSamplingParams, type ResponseFormat } fr
 import { enforceJsonContent } from '../lib/structured-output.js';
 import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
 import { isClientAbortError, newClientAbortError, newHedgeAbortError, isUpstreamClassificationOutput } from '../lib/error-classify.js';
+import { StreamCeiling, withStreamCeiling } from '../lib/stream-ceiling.js';
 import { inferQuotaPoolKey, type QuotaObservationContext } from '../services/provider-quota.js';
 import { compressRequest, formatCompressionHeader } from '../services/compression/pipeline.js';
 import { maybeServeResponsesWebSearch, webSearchCallToText } from '../lib/responses-web-search.js';
@@ -460,7 +462,7 @@ export function toChatMessages(req: ResponsesRequest): ChatMessage[] {
         ? item.output
         : Array.isArray(item.output)
           ? partsToString(item.output as any)
-          : JSON.stringify(item.output);
+          : safeJsonStringify(item.output);
       messages.push({ role: 'tool', tool_call_id: item.call_id, content: output });
       continue;
     }
@@ -715,7 +717,7 @@ function quotaContextForRoute(route: RouteResult, endpoint: string): QuotaObserv
     platform: route.platform as Platform,
     keyId: route.keyId,
     modelId: route.modelId,
-    quotaPoolKey: inferQuotaPoolKey(route.platform as Platform, route.modelId),
+    quotaPoolKey: inferQuotaPoolKey(route.platform as Platform, route.modelId, route.endpointScope),
     endpoint,
     origin: 'responses',
   };
@@ -1533,16 +1535,18 @@ export async function handleResponses(req: Request, res: Response): Promise<void
           msgText += text;
         };
 
+        const ceiling = new StreamCeiling();
+        const streamOpts = { ...routeOpts, signal: AbortSignal.any([routeOpts.signal, ceiling.signal]) };
         try {
           const gen = route.provider.streamChatCompletion(
             route.apiKey,
             messages,
             route.modelId,
-            routeOpts,
+            streamOpts,
             quotaContextForRoute(route, 'responses'),
           );
 
-          for await (const chunk of gen) {
+          for await (const chunk of withStreamCeiling(gen, ceiling)) {
             if (clientGone) break; // client hung up: stop pulling; reader.cancel() aborts upstream
             // In-band upstream error frame ({"error":...} inside a 200 SSE
             // stream — observed live from Groq). Throwing hands it to the catch
@@ -1784,6 +1788,8 @@ export async function handleResponses(req: Request, res: Response): Promise<void
             return 'committed';
           }
           throw streamErr;
+        } finally {
+          ceiling.dispose();
         }
       }
 

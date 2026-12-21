@@ -860,6 +860,241 @@ export function canUseProviderTokens(
   return used + providerBilledTokens(platform, modelId, estimatedTokens) <= cap;
 }
 
+/**
+ * Snapshot of the rate/quota gates for a batch of platforms (and one model id
+ * per call). /v1/providers evaluates every candidate model x key against the
+ * router's gates; doing that through the individual helpers costs a handful of
+ * synchronous SQLite queries per pair. A snapshot loads the cooldowns and rate
+ * usage rows for the candidate platforms once, then answers each gate in
+ * memory, while keeping the exact same verdicts as the per-key helpers.
+ */
+export interface RateGateSnapshot {
+  isOnCooldown(platform: string, modelId: string, keyId: number): boolean;
+  canUseProvider(platform: string, keyId: number): boolean;
+  canUseProviderMinute(platform: string, keyId: number): boolean;
+  canMakeRequest(
+    platform: string,
+    modelId: string,
+    keyId: number,
+    limits: { rpm: number | null; rpd: number | null; tpm: number | null; tpd: number | null },
+  ): boolean;
+  canUseTokens(
+    platform: string,
+    modelId: string,
+    keyId: number,
+    estimatedTokens: number,
+    limits: { tpm: number | null; tpd: number | null },
+  ): boolean;
+  canUseProviderTokens(
+    platform: string,
+    keyId: number,
+    modelId: string,
+    estimatedTokens: number,
+  ): boolean;
+}
+
+export function createRateGateSnapshot(platformsInput: readonly string[], now = Date.now()): RateGateSnapshot {
+  const platforms = [...new Set(platformsInput)];
+  const fallback = (): RateGateSnapshot => ({
+    isOnCooldown: (platform, modelId, keyId) => isOnCooldown(platform, modelId, keyId),
+    canUseProvider: (platform, keyId) => canUseProvider(platform, keyId),
+    canUseProviderMinute: (platform, keyId) => canUseProviderMinute(platform, keyId),
+    canMakeRequest: (platform, modelId, keyId, limits) => canMakeRequest(platform, modelId, keyId, limits),
+    canUseTokens: (platform, modelId, keyId, estimatedTokens, limits) =>
+      canUseTokens(platform, modelId, keyId, estimatedTokens, limits),
+    canUseProviderTokens: (platform, keyId, modelId, estimatedTokens) =>
+      canUseProviderTokens(platform, keyId, modelId, estimatedTokens),
+  });
+  if (platforms.length === 0) return fallback();
+
+  try {
+    const db = getDb();
+    const placeholders = platforms.map(() => '?').join(',');
+    const modelKey = (platform: string, modelId: string, keyId: number) => `${platform}\u0000${modelId}\u0000${keyId}`;
+    const providerKey = (platform: string, keyId: number) => `${platform}\u0000${keyId}`;
+
+    // Active/expired persisted cooldowns for the candidate platforms. The
+    // per-key helper treats a persisted row as authoritative (and clears an
+    // expired one); a missing row falls back to the in-memory copy.
+    const cooldownRows = db.prepare(`
+      SELECT platform, model_id, key_id, expires_at_ms
+        FROM rate_limit_cooldowns
+       WHERE platform IN (${placeholders})
+    `).all(...platforms) as Array<{ platform: string; model_id: string; key_id: number; expires_at_ms: number }>;
+    const persistedCooldowns = new Map<string, number>();
+    for (const row of cooldownRows) {
+      persistedCooldowns.set(modelKey(row.platform, row.model_id, row.key_id), row.expires_at_ms);
+    }
+
+    // One grouped scan of rate_limit_usage for all candidate platforms, wide
+    // enough to cover the per-model windows (sliding day / Google's Pacific
+    // day), the provider UTC-day windows and the minute windows. Aggregating
+    // in SQL keeps materialization O(platform x model x key groups) rather
+    // than O(usage rows in the last day) on this hard-polled endpoint (#190).
+    const midnightUtc = new Date(now).setUTCHours(0, 0, 0, 0);
+    const pacMid = pacificMidnight(now);
+    const lowest = Math.min(now - DAY, now - MINUTE, midnightUtc, pacMid);
+    const minuteThreshold = now - MINUTE;
+    const day = dailyWindowSql(now);
+    const usageRows = db.prepare(`
+      SELECT platform, model_id, key_id,
+             SUM(CASE WHEN kind = 'request' AND created_at_ms > ? THEN 1 ELSE 0 END) AS model_req_minute,
+             SUM(CASE WHEN kind = 'request' AND ${day.sql} THEN 1 ELSE 0 END) AS model_req_day,
+             SUM(CASE WHEN kind = 'tokens' AND created_at_ms > ? THEN tokens ELSE 0 END) AS model_tok_minute,
+             SUM(CASE WHEN kind = 'tokens' AND ${day.sql} THEN tokens ELSE 0 END) AS model_tok_day,
+             SUM(CASE WHEN kind = 'request' AND created_at_ms > ? THEN 1 ELSE 0 END) AS provider_req_day,
+             SUM(CASE WHEN kind = 'tokens' AND created_at_ms > ? THEN tokens ELSE 0 END) AS provider_tok_day
+        FROM rate_limit_usage
+       WHERE created_at_ms > ?
+         AND platform IN (${placeholders})
+       GROUP BY platform, model_id, key_id
+    `).all(
+      minuteThreshold, ...day.params,
+      minuteThreshold, ...day.params,
+      midnightUtc,
+      midnightUtc,
+      lowest, ...platforms,
+    ) as Array<{
+      platform: string; model_id: string; key_id: number;
+      model_req_minute: number; model_req_day: number;
+      model_tok_minute: number; model_tok_day: number;
+      provider_req_day: number; provider_tok_day: number;
+    }>;
+
+    const modelReqMinute = new Map<string, number>();
+    const modelReqDay = new Map<string, number>();
+    const modelTokMinute = new Map<string, number>();
+    const modelTokDay = new Map<string, number>();
+    const providerReqMinute = new Map<string, number>();
+    const providerReqDay = new Map<string, number>();
+    const providerTokRaw = new Map<string, { platform: string; keyId: number; modelId: string; tokens: number }>();
+
+    for (const row of usageRows) {
+      const mk = modelKey(row.platform, row.model_id, row.key_id);
+      const pk = providerKey(row.platform, row.key_id);
+      const reqMinute = Number(row.model_req_minute);
+      const reqDay = Number(row.model_req_day);
+      const tokMinute = Number(row.model_tok_minute);
+      const tokDay = Number(row.model_tok_day);
+      const providerReqToday = Number(row.provider_req_day);
+      const providerTokToday = Number(row.provider_tok_day);
+      if (reqMinute) {
+        modelReqMinute.set(mk, reqMinute);
+        providerReqMinute.set(pk, (providerReqMinute.get(pk) ?? 0) + reqMinute);
+      }
+      if (reqDay) modelReqDay.set(mk, reqDay);
+      if (tokMinute) modelTokMinute.set(mk, tokMinute);
+      if (tokDay) modelTokDay.set(mk, tokDay);
+      if (providerReqToday) {
+        providerReqDay.set(pk, (providerReqDay.get(pk) ?? 0) + providerReqToday);
+      }
+      if (providerTokToday) {
+        const tk = `${pk}\u0000${row.model_id}`;
+        const entry = providerTokRaw.get(tk);
+        if (entry) entry.tokens += providerTokToday;
+        else providerTokRaw.set(tk, {
+          platform: row.platform, keyId: row.key_id, modelId: row.model_id, tokens: providerTokToday,
+        });
+      }
+    }
+
+    // In-flight leases, snapshotted once per request instead of scanning the
+    // lease map from every gate.
+    pruneLeases(now);
+    const leaseModelReq = new Map<string, number>();
+    const leaseModelTok = new Map<string, number>();
+    const leaseProviderReq = new Map<string, number>();
+    const leaseProviderTok = new Map<string, number>();
+    for (const lease of leases.values()) {
+      const mk = modelKey(lease.platform, lease.modelId, lease.keyId);
+      const pk = providerKey(lease.platform, lease.keyId);
+      leaseModelReq.set(mk, (leaseModelReq.get(mk) ?? 0) + 1);
+      leaseModelTok.set(mk, (leaseModelTok.get(mk) ?? 0) + lease.tokens);
+      leaseProviderReq.set(pk, (leaseProviderReq.get(pk) ?? 0) + 1);
+      leaseProviderTok.set(pk, (leaseProviderTok.get(pk) ?? 0) + lease.tokens);
+    }
+
+    const dailyTokenCapByPlatform = new Map<string, number | null>();
+    for (const platform of platforms) dailyTokenCapByPlatform.set(platform, getProviderDailyTokenCap(platform));
+    const quotaByPlatform = new Map<string, Map<string, ModelQuotaRow>>();
+    for (const platform of platforms) {
+      if (dailyTokenCapByPlatform.get(platform) === null) continue;
+      const rows = db.prepare(`
+        SELECT model_id, tpd_limit, monthly_token_budget FROM models WHERE platform = ?
+      `).all(platform) as Array<ModelQuotaRow & { model_id: string }>;
+      const map = new Map<string, ModelQuotaRow>();
+      for (const row of rows) if (!map.has(row.model_id)) map.set(row.model_id, row);
+      quotaByPlatform.set(platform, map);
+    }
+
+    const providerTokPersisted = new Map<string, number>();
+    const multiplierFor = (platform: string, modelId: string, dailyCap: number): number => {
+      if (platform !== 'navy') return 1;
+      return multiplierFromQuotaRow(quotaByPlatform.get(platform)?.get(modelId), dailyCap);
+    };
+    for (const entry of providerTokRaw.values()) {
+      const cap = dailyTokenCapByPlatform.get(entry.platform);
+      if (cap === null || cap === undefined) continue;
+      const billed = Math.ceil(entry.tokens * multiplierFor(entry.platform, entry.modelId, cap));
+      const pk = providerKey(entry.platform, entry.keyId);
+      providerTokPersisted.set(pk, (providerTokPersisted.get(pk) ?? 0) + billed);
+    }
+    const billedTokens = (platform: string, modelId: string, rawTokens: number): number => {
+      if (rawTokens <= 0) return 0;
+      const cap = dailyTokenCapByPlatform.get(platform);
+      if (cap === null || cap === undefined) return rawTokens;
+      return Math.ceil(rawTokens * multiplierFor(platform, modelId, cap));
+    };
+
+    return {
+      isOnCooldown(platform, modelId, keyId) {
+        const persisted = persistedCooldowns.get(modelKey(platform, modelId, keyId));
+        if (persisted !== undefined) return persisted > now;
+        const expiry = cooldowns.get(`${platform}:${modelId}:${keyId}:cooldown`);
+        return !!expiry && now <= expiry;
+      },
+      canUseProvider(platform, keyId) {
+        const cap = getProviderDailyRequestCap(platform);
+        if (cap === null) return true;
+        const pk = providerKey(platform, keyId);
+        const used = (providerReqDay.get(pk) ?? 0) + (leaseProviderReq.get(pk) ?? 0);
+        return used < cap;
+      },
+      canUseProviderMinute(platform, keyId) {
+        const cap = getProviderMinuteRequestCap(platform);
+        if (cap === null) return true;
+        const pk = providerKey(platform, keyId);
+        const used = (providerReqMinute.get(pk) ?? 0) + (leaseProviderReq.get(pk) ?? 0);
+        return used < cap;
+      },
+      canMakeRequest(platform, modelId, keyId, limits) {
+        const mk = modelKey(platform, modelId, keyId);
+        const inFlight = leaseModelReq.get(mk) ?? 0;
+        if (limits.rpm !== null && (modelReqMinute.get(mk) ?? 0) + inFlight >= limits.rpm) return false;
+        if (limits.rpd !== null && (modelReqDay.get(mk) ?? 0) + inFlight >= limits.rpd) return false;
+        return true;
+      },
+      canUseTokens(platform, modelId, keyId, estimatedTokens, limits) {
+        const mk = modelKey(platform, modelId, keyId);
+        const inFlight = leaseModelTok.get(mk) ?? 0;
+        if (limits.tpm !== null && (modelTokMinute.get(mk) ?? 0) + inFlight + estimatedTokens > limits.tpm) return false;
+        if (limits.tpd !== null && (modelTokDay.get(mk) ?? 0) + inFlight + estimatedTokens > limits.tpd) return false;
+        return true;
+      },
+      canUseProviderTokens(platform, keyId, modelId, estimatedTokens) {
+        const cap = dailyTokenCapByPlatform.get(platform);
+        if (cap === null || cap === undefined) return true;
+        const pk = providerKey(platform, keyId);
+        const used = (providerTokPersisted.get(pk) ?? 0)
+          + billedTokens(platform, modelId, leaseProviderTok.get(pk) ?? 0);
+        return used + billedTokens(platform, modelId, estimatedTokens) <= cap;
+      },
+    };
+  } catch {
+    return fallback();
+  }
+}
+
 // ── Degraded-mode memory windows ─────────────────────────────────────────────
 // The in-memory windows are a FALLBACK for the persisted counters: requestCount
 // / tokenCount / providerDailyRequestCount all prefer the DB and only consult

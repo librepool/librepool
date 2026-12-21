@@ -1178,3 +1178,36 @@ test('cache: an interrupted cache write keeps the old cache, cleans up, and does
   assert.equal(fs.readFileSync(cachePath, 'utf8'), oldCache);
   assert.deepEqual(fs.readdirSync(dir).filter((name) => name.includes('cache-aa.json')), ['cache-aa.json']);
 });
+
+test('ranking-fetch: default fetch is bounded by an AbortSignal timeout and classifies it as network_error', async () => {
+  const dir = tmpDir();
+  const budgetPath = path.join(dir, 'budget.json');
+  const originalFetch = globalThis.fetch;
+  let sawSignal = false;
+  globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+    const signal = init?.signal;
+    if (!(signal instanceof AbortSignal)) {
+      throw new Error('fetch was called without a signal');
+    }
+    sawSignal = true;
+    signal.throwIfAborted();
+    return await new Promise<Response>((_resolve, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason ?? new Error('aborted')), { once: true });
+    });
+  }) as typeof fetch;
+  const startedAt = Date.now();
+  try {
+    await assert.rejects(
+      () => fetchAa('test-key', TEST_MAP, { budgetPath, timeoutMs: 25, nowMs: NOW_MS }),
+      (err: unknown) => err instanceof RankingFetchError
+        && err.code === 'network_error'
+        && /timeout|abort/i.test(err.message),
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  assert.equal(sawSignal, true);
+  assert.ok(Date.now() - startedAt < 2_000, 'timeout bound fired promptly');
+  // A timeout never reached AA, so no request quota unit is consumed.
+  assert.equal(fs.existsSync(budgetPath), false);
+});

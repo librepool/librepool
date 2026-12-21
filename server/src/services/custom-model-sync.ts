@@ -88,7 +88,9 @@ export async function runCustomModelSync(db: Db): Promise<CustomModelSyncResult>
       if (endpoint.apiKey === null) {
         throw new Error('no decryptable credential for endpoint');
       }
-      const discovered = await discoverEndpointModels(endpoint.baseUrl, endpoint.apiKey);
+      const discovered = await discoverEndpointModels(endpoint.baseUrl, endpoint.apiKey, {
+        proxyUrl: endpoint.proxyUrl,
+      });
 
       const scope = endpointScopeForBaseUrl(endpoint.baseUrl);
       const registeredIds = new Set(

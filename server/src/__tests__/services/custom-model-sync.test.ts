@@ -158,7 +158,7 @@ describe('custom model sync', () => {
 
     expect(result.failures).toEqual([]);
     expect(result.added).toBe(1);
-    expect(discoverEndpointModels).toHaveBeenCalledWith('http://localhost:9999', 'working-secret');
+    expect(discoverEndpointModels).toHaveBeenCalledWith('http://localhost:9999', 'working-secret', { proxyUrl: '' });
     const model = getDb().prepare(
       "SELECT key_id FROM models WHERE platform = 'custom' AND model_id = 'model-a'",
     ).get() as { key_id: number };
@@ -173,7 +173,7 @@ describe('custom model sync', () => {
     const result = await runCustomModelSync(getDb());
 
     expect(result.failures).toEqual([]);
-    expect(discoverEndpointModels).toHaveBeenCalledWith('http://localhost:9999', 'no-key');
+    expect(discoverEndpointModels).toHaveBeenCalledWith('http://localhost:9999', 'no-key', { proxyUrl: '' });
   });
 
   it('records a failure without discovery when every enabled credential is undecryptable (#233)', async () => {

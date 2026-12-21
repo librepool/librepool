@@ -308,7 +308,9 @@ async function probeChat(candidate: ProbeCandidate): Promise<void> {
   } as any, {
     platform: candidate.platform as any,
     keyId: candidate.keyId,
-    quotaPoolKey: inferQuotaPoolKey(candidate.platform as any, candidate.modelId),
+    modelId: candidate.modelId,
+    endpointScope: candidate.endpointScope,
+    quotaPoolKey: inferQuotaPoolKey(candidate.platform as any, candidate.modelId, candidate.endpointScope),
     endpoint: 'chat',
     origin: 'probe',
   } as any)));

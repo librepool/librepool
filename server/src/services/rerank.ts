@@ -6,8 +6,10 @@ import { parseModelScope, scopeAllows } from '../lib/model-scope.js';
 import { checkMonthlyBudget, reserveMonthlyBudget, secondsUntilNextMonth } from './key-budget.js';
 import { markKeyHealthyFromRequest } from './health.js';
 import { logAuxRequest } from '../lib/request-log.js';
-import { proxyFetch } from '../lib/proxy.js';
+import { proxyFetch, withKeyProxy } from '../lib/proxy.js';
+import { decryptProxyUrl } from '../lib/key-proxy.js';
 import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
+import { readCappedText } from '../lib/capped-body.js';
 import {
   isOnCooldown, setCooldown, canMakeRequest, canUseTokens,
   canUseProvider, canUseProviderMinute, canUseProviderTokens,
@@ -40,6 +42,8 @@ interface RerankCandidate {
   platform: string;
   key: string;
   baseUrl: string | null;
+  /** Decrypted per-key proxy override (#590/#562); '' means no override. */
+  proxyUrl: string;
   /** Parsed api_keys.model_scope_json (#657) — null = unscoped, serves any rerank model. */
   scope: Set<string> | null;
 }
@@ -52,6 +56,8 @@ function effectiveModel(cand: Pick<RerankCandidate, 'platform'>, model?: string)
 
 const FETCH_TIMEOUT_MS = 30_000;
 const MAX_DOCUMENTS = 100;
+/** Rerank answers only rank indices/scores (at most MAX_DOCUMENTS rows). */
+const MAX_RERANK_RESPONSE_BYTES = 2 * 1024 * 1024;
 const RATE_LIMIT_COOLDOWN_MS = 60_000;
 const BAD_KEY_COOLDOWN_MS = 60 * 60_000;
 const NO_CREDIT_COOLDOWN_MS = 12 * 60 * 60_000;
@@ -66,13 +72,13 @@ function candidates(model?: string): RerankCandidate[] {
     ? "platform = 'meganova' AND EXISTS (SELECT 1 FROM media_models WHERE platform='meganova' AND model_id=? AND modality='decision' AND enabled=1 AND source='catalog')"
     : "platform IN ('cohere', 'custom')";
   const rows = getDb().prepare(
-    "SELECT id, platform, base_url, encrypted_key, iv, auth_tag, model_scope_json FROM api_keys WHERE enabled = 1 AND status IN ('healthy', 'unknown') AND " + predicate + " ORDER BY platform, created_at",
-  ).all(...(model === megaRankId ? [model] : [])) as { id: number; platform: string; base_url: string | null; encrypted_key: string; iv: string; auth_tag: string; model_scope_json: string | null }[];
+    "SELECT id, platform, base_url, encrypted_key, iv, auth_tag, model_scope_json, proxy_encrypted, proxy_iv, proxy_auth_tag FROM api_keys WHERE enabled = 1 AND status IN ('healthy', 'unknown') AND " + predicate + " ORDER BY platform, created_at",
+  ).all(...(model === megaRankId ? [model] : [])) as { id: number; platform: string; base_url: string | null; encrypted_key: string; iv: string; auth_tag: string; model_scope_json: string | null; proxy_encrypted: string | null; proxy_iv: string | null; proxy_auth_tag: string | null }[];
   const out: RerankCandidate[] = [];
   for (const row of rows) {
     if (row.platform === 'custom' && !row.base_url) continue;
     try {
-      out.push({ id: row.id, platform: row.platform, key: decrypt(row.encrypted_key, row.iv, row.auth_tag), baseUrl: row.base_url, scope: parseModelScope(row.model_scope_json) });
+      out.push({ id: row.id, platform: row.platform, key: decrypt(row.encrypted_key, row.iv, row.auth_tag), baseUrl: row.base_url, proxyUrl: decryptProxyUrl(row), scope: parseModelScope(row.model_scope_json) });
     } catch { /* undecryptable row is not a candidate */ }
   }
   // Custom endpoints (the operator's explicit rerank relays) go first.
@@ -128,12 +134,17 @@ async function callProvider(cand: RerankCandidate, model: string | undefined, qu
   }, cand.platform, 'unknown', FETCH_TIMEOUT_MS);
   if (cand.platform === 'meganova') {
     if (!res.ok) {await res.body?.cancel(); throw new RerankError('MegaNova rerank HTTP '+res.status,res.status);}
-    const ranks=parseMegaRanks(await res.json(),documents.length);
+    const text=await readCappedText(res,MAX_RERANK_RESPONSE_BYTES,()=>new RerankError('MegaNova rerank response body too large',502));
+    let parsed: unknown=null;
+    try{parsed=JSON.parse(text);}catch{parsed=null;}
+    const ranks=parseMegaRanks(parsed,documents.length);
     if (!ranks) throw new RerankError('Invalid MegaNova ranking',502);
     return {modelId, results:ranks.slice(0,topN).map(r=>({...r,document:documents[r.index]!}))};
   }
   if (!res.ok) throw await upstreamError(res);
-  const body = await res.json() as { results?: { index?: number; relevance_score?: number; document?: { text?: string } | string }[] };
+  const text = await readCappedText(res, MAX_RERANK_RESPONSE_BYTES, () =>
+    new RerankError('upstream rerank response body too large', 502));
+  const body = JSON.parse(text) as { results?: { index?: number; relevance_score?: number; document?: { text?: string } | string }[] };
   if (!Array.isArray(body.results)) throw new RerankError('upstream returned malformed rerank results', 502);
   const results = body.results.map(r => ({
     index: r.index ?? -1,
@@ -220,7 +231,7 @@ export async function runRerank(model: string | undefined, query: string, docume
     const leaseId = acquireLease(cand.platform, modelId, cand.id, estTokens);
     const started = Date.now();
     try {
-      const out = await callProvider(cand, model, query, documents, n, signal);
+      const out = await withKeyProxy(cand.proxyUrl, () => callProvider(cand, model, query, documents, n, signal));
       // A served rerank is evidence the key works, the same as a served chat
       // request (#1493) or a served search (#1612). Rerank candidates come
       // from the same 'healthy'/'unknown' pool, so a key that only ever

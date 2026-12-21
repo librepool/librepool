@@ -1034,6 +1034,7 @@
     "dictationWindowsShortcut": "Danna Win + H don fara rubutu da murya.",
     "dictationModel": "Samfurin faɗa a rubuta",
     "dictationFailed": "Rubutawa ta gaza: {reason}",
+    "dictationLimitReached": "Dictation stopped at the length limit. Transcribing what was captured.",
     "artifactOpen": "Buɗe samfoti",
     "artifactPreview": "Samfoti",
     "artifactCode": "Lamba",

@@ -4,6 +4,7 @@ import { createApp } from '../../app.js';
 import { initDb, getDb } from '../../db/index.js';
 import { decrypt } from '../../lib/crypto.js';
 import { mintDashboardToken, isGatedApiPath } from '../helpers/auth.js';
+import { setCooldown, isOnCooldown } from '../../services/ratelimit.js';
 
 let dashToken = '';
 
@@ -627,6 +628,33 @@ describe('Keys API', () => {
     expect(getDb().prepare("SELECT COUNT(*) AS n FROM api_keys WHERE platform = 'ovh'").get()).toEqual({ n: 1 });
   });
 
+  it('POST /api/keys upgrades the anonymous row and clears its stale verification trail and cooldowns (#458)', async () => {
+    const { body: anon } = await request(app, 'POST', '/api/keys', { platform: 'ovh' });
+    const db = getDb();
+    db.prepare(`
+      UPDATE api_keys
+         SET status = 'healthy', last_checked_at = '2026-01-01 00:00:00',
+             last_health_error = 'old error', last_healthy_at = '2026-01-01 00:00:00',
+             verification_basis = 'inference_verified'
+       WHERE id = ?
+    `).run(anon.id);
+    setCooldown('ovh', 'some-model', anon.id, 60_000);
+
+    const { status, body } = await request(app, 'POST', '/api/keys', { platform: 'ovh', key: 'ovh-real-key' });
+
+    expect(status).toBe(200);
+    expect(body.id).toBe(anon.id);
+    const row = db.prepare(`
+      SELECT status, last_checked_at, last_health_error, last_healthy_at, verification_basis
+        FROM api_keys WHERE id = ?
+    `).get(anon.id);
+    expect(row).toEqual({
+      status: 'unknown', last_checked_at: null, last_health_error: null,
+      last_healthy_at: null, verification_basis: null,
+    });
+    expect(isOnCooldown('ovh', 'some-model', anon.id)).toBe(false);
+  });
+
   describe('POST /api/keys keyless re-enable (#245)', () => {
     const selectRow = (id: number) => getDb()
       .prepare('SELECT label, status, enabled, last_checked_at, last_health_error, proxy_encrypted FROM api_keys WHERE id = ?')
@@ -780,6 +808,81 @@ describe('Keys API', () => {
       ]);
       expect(malformed.status).toBe(400);
       expect(malformed.body.error.message).toBe('Invalid JSON format');
+    });
+
+    it('skips duplicate keys on repeated and within-file /import uploads (#244)', async () => {
+      const exportFile = JSON.stringify({
+        version: 1,
+        exportedAt: '2026-08-02T00:00:00Z',
+        source: 'librepool',
+        keys: [
+          { platform: 'groq', key: 'gsk_same_secret', label: 'Groq copy' },
+          { platform: 'mistral', key: 'gsk_same_secret', label: 'Mistral copy' },
+          { platform: 'groq', key: 'gsk_same_secret', label: 'Groq again' },
+        ],
+      });
+      const first = await multipartRequest(app, '/api/keys/import', 'file', [
+        { filename: 'librepool-keys.json', content: exportFile },
+      ]);
+      expect(first.status).toBe(200);
+      expect(first.body.imported).toBe(2);
+      expect(first.body.errors).toEqual([
+        { key: 'Groq again', error: 'Duplicate key — already exists' },
+      ]);
+      expect(getDb().prepare('SELECT COUNT(*) AS n FROM api_keys').get()).toEqual({ n: 2 });
+
+      const second = await multipartRequest(app, '/api/keys/import', 'file', [
+        { filename: 'librepool-keys.json', content: JSON.stringify({
+          version: 1,
+          exportedAt: '2026-08-02T00:00:00Z',
+          source: 'librepool',
+          keys: [
+            { platform: 'groq', key: 'gsk_same_secret', label: 'Groq copy' },
+            { platform: 'mistral', key: 'gsk_same_secret', label: 'Mistral copy' },
+          ],
+        }) },
+      ]);
+      expect(second.status).toBe(200);
+      expect(second.body.imported).toBe(0);
+      expect(second.body.errors).toEqual([
+        { key: 'Groq copy', error: 'Duplicate key — already exists' },
+        { key: 'Mistral copy', error: 'Duplicate key — already exists' },
+      ]);
+      expect(getDb().prepare('SELECT COUNT(*) AS n FROM api_keys').get()).toEqual({ n: 2 });
+    });
+
+    it('sanitizes imported labels on both /import and /import-selected (#244)', async () => {
+      const rawLabel = `  bad\nGOOGLE_KEY=injected\u0000${'x'.repeat(300)}  `;
+      const exportFile = JSON.stringify({
+        version: 1,
+        exportedAt: '2026-08-02T00:00:00Z',
+        source: 'librepool',
+        keys: [{ platform: 'groq', key: 'gsk_import_label', label: rawLabel }],
+      });
+      const uploaded = await multipartRequest(app, '/api/keys/import', 'file', [
+        { filename: 'librepool-keys.json', content: exportFile },
+      ]);
+      expect(uploaded.status).toBe(200);
+      expect(uploaded.body.imported).toBe(1);
+
+      const selected = await request(app, 'POST', '/api/keys/import-selected', {
+        keys: [{
+          keyName: rawLabel,
+          keyValue: 'gsk_selected_label',
+          platform: 'groq',
+        }],
+      });
+      expect(selected.status).toBe(200);
+      expect(selected.body.imported).toBe(1);
+
+      const rows = getDb().prepare('SELECT label FROM api_keys ORDER BY id').all() as Array<{ label: string }>;
+      expect(rows).toHaveLength(2);
+      for (const { label } of rows) {
+        expect(label).not.toBe(rawLabel);
+        expect([...label].every(ch => { const code = ch.charCodeAt(0); return code > 0x1f && code !== 0x7f; })).toBe(true);
+        expect(label.length).toBeLessThanOrEqual(200);
+        expect(label.startsWith('bad GOOGLE_KEY=injected ')).toBe(true);
+      }
     });
 
     // path.extname('.env') is '' (a leading dot belongs to the basename), so a

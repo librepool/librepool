@@ -12,6 +12,7 @@ import {
   canUseProvider,
   canUseProviderMinute,
   canUseProviderTokens,
+  createRateGateSnapshot,
   canUseKeyConcurrency,
   acquireLease,
   releaseLease,
@@ -32,11 +33,11 @@ import {
 } from './scoring.js';
 import { isLiveSignalProbeDisabled } from './model-probe.js';
 import { TIMEOUT_ERROR_MARKERS, isProviderMomentFailure, isKeyScopedFailure } from '../lib/error-classify.js';
-import { checkMonthlyBudget, reserveMonthlyBudget } from './key-budget.js';
+import { checkMonthlyBudget, checkMonthlyBudgets, reserveMonthlyBudget } from './key-budget.js';
 import { cloudflareNeuronsAvailable } from './cloudflare-neurons.js';
 import { applyModelWeightOverride, getModelWeightOverrides } from './model-weight-overrides.js';
 import { modelsWithOverriddenField, retiredUpstreamSwitchedOffSql } from './model-state.js';
-import { usableKeyCountsByPlatform, usableKeyCountsByEndpointScope } from './key-counts.js';
+import { listUsableKeys, usableKeyCountsByEndpointScope, usableKeyCountsByPlatform } from './key-counts.js';
 import { parseBudget } from '../lib/budget.js';
 import { platformDropsResponseFormat } from '../lib/sampling-params.js';
 import { passesContextWindowFloor } from '../lib/min-context-window.js';
@@ -1872,7 +1873,7 @@ const UNKNOWN_QUOTA_HEADROOM = 0.5;
  */
 function quotaWeightingApplies(entry: ChainRow): boolean {
   if (getKeySelectionStrategy() !== 'least-remaining') return false;
-  return !inferQuotaPoolKey(entry.platform as Platform, entry.model_id).endsWith('::account');
+  return !inferQuotaPoolKey(entry.platform as Platform, entry.model_id, entry.endpoint_scope).endsWith('::account');
 }
 
 /**
@@ -2179,6 +2180,105 @@ export function hasOtherUsableKey(modelDbId: number, excludingKeyId: number, ski
 export function hasUsableKeyForModel(modelDbId: number): boolean {
   // Key ids are AUTOINCREMENT and start at 1, so -1 excludes nothing.
   return hasOtherUsableKey(modelDbId, -1);
+}
+
+export interface ModelGateSpec {
+  id: number;
+  platform: string;
+  model_id: string;
+  rpm_limit: number | null;
+  rpd_limit: number | null;
+  tpm_limit: number | null;
+  tpd_limit: number | null;
+  key_id: number | null;
+}
+
+export interface ModelGateVerdict {
+  /** Same answer as hasUsableKeyForModel for this model. */
+  hasUsableKey: boolean;
+  /** Same answer as routableKeyIdsForModel for this model. */
+  routableKeyIds: number[];
+}
+
+/**
+ * Batch counterpart of hasUsableKeyForModel + routableKeyIdsForModel: loads
+ * each platform's keys once, snapshots the cooldown/rate/budget state once for
+ * the candidate platforms, and evaluates every candidate model's gates in
+ * memory. /v1/providers calls this for its full candidate scan (#190).
+ */
+export function evaluateModelGateFanout(
+  models: ReadonlyArray<ModelGateSpec>,
+  now = Date.now(),
+): Map<number, ModelGateVerdict> {
+  const result = new Map<number, ModelGateVerdict>();
+  if (models.length === 0) return result;
+
+  const db = getDb();
+  const platforms = [...new Set(models.map(m => m.platform))];
+  const placeholders = platforms.map(() => '?').join(',');
+  const keyRows = db.prepare(`
+    SELECT id, platform, model_scope_json
+      FROM api_keys
+     WHERE enabled = 1 AND status IN ('healthy', 'unknown')
+       AND platform IN (${placeholders})
+     ORDER BY id
+  `).all(...platforms) as Array<{ id: number; platform: string; model_scope_json: string | null }>;
+  const keysByPlatform = new Map<string, Array<{ id: number; scope: Set<string> | null }>>();
+  for (const row of keyRows) {
+    const list = keysByPlatform.get(row.platform) ?? [];
+    list.push({ id: row.id, scope: parseModelScope(row.model_scope_json) });
+    keysByPlatform.set(row.platform, list);
+  }
+
+  // customEndpointKeyIds works off the model's bound key's raw base_url and
+  // the sibling custom keys sharing it (including disabled ones, which the
+  // enabled/healthy key list above then filters out).
+  const customById = new Map<number, string | null>();
+  const customByBaseUrl = new Map<string, Set<number>>();
+  if (platforms.includes('custom')) {
+    const customRows = db.prepare("SELECT id, base_url FROM api_keys WHERE platform = 'custom'")
+      .all() as Array<{ id: number; base_url: string | null }>;
+    for (const row of customRows) {
+      customById.set(row.id, row.base_url);
+      if (row.base_url) {
+        const ids = customByBaseUrl.get(row.base_url) ?? new Set<number>();
+        ids.add(row.id);
+        customByBaseUrl.set(row.base_url, ids);
+      }
+    }
+  }
+
+  const gates = createRateGateSnapshot(platforms, now);
+  const allKeyIds = keyRows.map(k => k.id);
+  const monthlyAllowed = checkMonthlyBudgets(allKeyIds, 1, now);
+
+  for (const m of models) {
+    const keys = keysByPlatform.get(m.platform) ?? [];
+    let endpointKeyIds: Set<number> | null = null;
+    if (m.platform === 'custom' && m.key_id != null) {
+      const baseUrl = customById.get(m.key_id);
+      endpointKeyIds = baseUrl ? (customByBaseUrl.get(baseUrl) ?? new Set<number>()) : new Set<number>([m.key_id]);
+    }
+    const limits = { rpm: m.rpm_limit, rpd: m.rpd_limit, tpm: m.tpm_limit, tpd: m.tpd_limit };
+    const routableKeyIds: number[] = [];
+    let hasUsableKey = false;
+    for (const k of keys) {
+      if (endpointKeyIds && !endpointKeyIds.has(k.id)) continue;
+      if (!scopeAllows(k.scope, m.model_id)) continue;
+      routableKeyIds.push(k.id);
+      if (hasUsableKey) continue;
+      if (gates.isOnCooldown(m.platform, m.model_id, k.id)) continue;
+      if (!gates.canUseProvider(m.platform, k.id)) continue;
+      if (!gates.canUseProviderMinute(m.platform, k.id)) continue;
+      if (!gates.canMakeRequest(m.platform, m.model_id, k.id, limits)) continue;
+      if (!gates.canUseTokens(m.platform, m.model_id, k.id, 1, limits)) continue;
+      if (!gates.canUseProviderTokens(m.platform, k.id, m.model_id, 1)) continue;
+      if (!monthlyAllowed.get(k.id)) continue;
+      hasUsableKey = true;
+    }
+    result.set(m.id, { hasUsableKey, routableKeyIds });
+  }
+  return result;
 }
 
 /**
@@ -3091,18 +3191,59 @@ export function hasEnabledVisionModel(): boolean {
  * is never refused here; a chain with no vision model still gets the 422 at
  * routing time (routingExhaustionBody).
  */
-export function visionModelAvailability(): { enabledInChain: number; routable: number } {
+export function visionModelAvailability(options: { earlyExit?: boolean } = {}): { enabledInChain: number; routable: number } {
   const db = getDb();
   const enabledInChain = getActiveChain(db)
     .filter(entry => entry.enabled === 1 && entry.supports_vision === 1).length;
-  const keyCounts = usableKeyCountsByPlatform(db);
   const candidates = db.prepare(
-    'SELECT id, platform FROM models WHERE enabled = 1 AND supports_vision = 1',
-  ).all() as { id: number; platform: string }[];
+    'SELECT id, platform, model_id, key_id FROM models WHERE enabled = 1 AND supports_vision = 1',
+  ).all() as { id: number; platform: string; model_id: string; key_id: number | null }[];
+  if (candidates.length === 0) return { enabledInChain, routable: 0 };
+
+  // One pass over the usable keys with scopes parsed once per key, instead of
+  // two queries + a parse per vision model on every image request (#167).
+  const keysByPlatform = new Map<string, Array<{ id: number; scope: Set<string> | null }>>();
+  for (const row of listUsableKeys(db)) {
+    let entries = keysByPlatform.get(row.platform);
+    if (!entries) keysByPlatform.set(row.platform, entries = []);
+    entries.push({ id: row.id, scope: parseModelScope(row.model_scope_json) });
+  }
+
+  // Resolve each custom endpoint's key group once; candidate models of the same
+  // endpoint share it.
+  let customIdsByKeyId: Map<number, Set<number>> | null = null;
+  if (candidates.some(m => m.platform === 'custom' && m.key_id != null)) {
+    customIdsByKeyId = new Map();
+    const keyRows = db.prepare('SELECT id, platform, base_url FROM api_keys')
+      .all() as { id: number; platform: string; base_url: string | null }[];
+    const customIdsByBaseUrl = new Map<string, Set<number>>();
+    for (const row of keyRows) {
+      if (row.platform !== 'custom' || !row.base_url) continue;
+      let ids = customIdsByBaseUrl.get(row.base_url);
+      if (!ids) customIdsByBaseUrl.set(row.base_url, ids = new Set());
+      ids.add(row.id);
+    }
+    for (const row of keyRows) {
+      customIdsByKeyId.set(
+        row.id,
+        row.base_url ? customIdsByBaseUrl.get(row.base_url) ?? new Set() : new Set([row.id]),
+      );
+    }
+  }
+
   let routable = 0;
   for (const m of candidates) {
-    if ((keyCounts.get(m.platform) ?? 0) === 0) continue;
-    if (routableKeyIdsForModel(m.id).length > 0) routable++;
+    const keys = keysByPlatform.get(m.platform);
+    if (!keys || keys.length === 0) continue;
+    const endpointIds = m.platform === 'custom' && m.key_id != null
+      ? customIdsByKeyId?.get(m.key_id) ?? new Set([m.key_id])
+      : null;
+    const hasRoutableKey = keys.some(
+      k => (!endpointIds || endpointIds.has(k.id)) && scopeAllows(k.scope, m.model_id),
+    );
+    if (!hasRoutableKey) continue;
+    routable++;
+    if (options.earlyExit) break;
   }
   return { enabledInChain, routable };
 }

@@ -1034,6 +1034,7 @@
     "dictationWindowsShortcut": "Aloita äänikirjoitus painamalla Win + H.",
     "dictationModel": "Sanelumalli",
     "dictationFailed": "Litterointi epäonnistui: {reason}",
+    "dictationLimitReached": "Dictation stopped at the length limit. Transcribing what was captured.",
     "artifactOpen": "Avaa esikatselu",
     "artifactPreview": "Esikatselu",
     "artifactCode": "Koodi",

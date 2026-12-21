@@ -63,6 +63,8 @@ export function credentialRedactionPatterns(
     [/\balv2_[A-Za-z0-9]{16,}/g, REDACTED_KEY],              // Aion Labs
     [/\brqsty-sk-[A-Za-z0-9_\-/+=]{16,}/g, REDACTED_KEY],    // Requesty
     [/\b(?:librepool|freellmapi)-[A-Za-z0-9_\-]{8,}/g, REDACTED_KEY],      // Keys this gateway issues (freellmapi- is the pre-rebrand prefix)
+    [/\blp_[A-Za-z0-9_\-]{20,}/g, REDACTED_KEY],                          // Premium license keys (lp_<base64url>)
+    [/\bflmurl_[A-Za-z0-9_\-]{16,}/g, REDACTED_KEY],                      // Shareable URL tokens (flmurl_<base64url>)
 
     // JWTs and other three-segment tokens.
     [/\b[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\b/g, REDACTED_TOKEN],

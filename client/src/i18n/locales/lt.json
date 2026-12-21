@@ -1034,6 +1034,7 @@
     "dictationWindowsShortcut": "Norėdami pradėti rašyti balsu, paspauskite Win + H.",
     "dictationModel": "Diktavimo modelis",
     "dictationFailed": "Transkripcija nepavyko: {reason}",
+    "dictationLimitReached": "Dictation stopped at the length limit. Transcribing what was captured.",
     "artifactOpen": "Atverti peržiūrą",
     "artifactPreview": "Peržiūra",
     "artifactCode": "Kodas",

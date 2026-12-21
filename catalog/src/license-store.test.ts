@@ -229,6 +229,34 @@ test('updateBySubscription: terminal states cannot be resurrected and stale even
   assert.ok(record.keyHash);
 });
 
+test('pending subscription patches persist across reopen and apply when issue() creates the license (#371)', () => {
+  const { store, dir, file } = tmpStore();
+  try {
+    // No license yet: the patch is held for the in-flight checkout issuance.
+    assert.equal(store.updateBySubscription('sub_pending', { status: 'canceled', eventCreated: 20 }), false);
+    // A stale active update cannot revive the pending cancellation.
+    assert.equal(store.updateBySubscription('sub_pending', { status: 'active', expiresAt: '2031-01-01T00:00:00.000Z', eventCreated: 10 }), false);
+    store.close();
+
+    const reopened = new LicenseStore(file);
+    try {
+      const { key, record } = reopened.issue({ stripeCustomerId: 'cus_pending', stripeSubscriptionId: 'sub_pending' });
+      assert.equal(record.status, 'canceled');
+      assert.equal(record.lastStripeEventCreated, 20);
+      assert.equal(reopened.activate(key).valid, false);
+      const events = auditEvents(file).filter((e) => e.key_hash === record.keyHash);
+      assert.deepEqual(events.map((e) => e.event), ['issue', 'cancel']);
+      // The pending patch was consumed; later updates now hit the license.
+      assert.equal(reopened.updateBySubscription('sub_pending', { status: 'active', eventCreated: 30 }), true);
+      assert.equal(reopened.findByStripeSubscriptionId('sub_pending')!.status, 'canceled');
+    } finally {
+      reopened.close();
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('opens a pre-watermark licenses table and backfills the new column (#676)', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'librepool-licenses-legacy-'));
   const file = path.join(dir, 'licenses.db');

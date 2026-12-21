@@ -1,10 +1,13 @@
 import { openProviderWebSocket, proxyFetch } from '../lib/proxy.js';
+import { readCappedText } from '../lib/capped-body.js';
 import { normalizeHostname } from '../lib/url-guard.js';
 import { parseRetryAfterMs } from '../providers/base.js';
 import type { TranscriptionParams } from './media.js';
 import { rimePcm, RimeMediaError as AudioError } from './media-rime.js';
 
 const host = 'oai.endpoints.kepler.ai.cloud.ovh.net';
+/** The bootstrap session reply carries only an id and a URL. */
+const MAX_SESSION_RESPONSE_BYTES = 64 * 1024;
 /** OVH exposes Solaria through Gladia Live, not the Whisper file endpoint. */
 export async function solariaTranscription(p: TranscriptionParams, clientSignal?: AbortSignal) {
   if ((p.language && p.language !== 'en') || p.prompt || (p.temperature != null && p.temperature !== 0) || !['json', 'verbose_json', 'text'].includes(p.responseFormat)) {
@@ -25,7 +28,8 @@ export async function solariaTranscription(p: TranscriptionParams, clientSignal?
   }
   let target: URL;
   try {
-    const session = await response.json() as { url?: unknown; id?: unknown };
+    const sessionText = await readCappedText(response, MAX_SESSION_RESPONSE_BYTES, () => Error('Session response body too large'));
+    const session = JSON.parse(sessionText) as { url?: unknown; id?: unknown };
     if (typeof session?.url !== 'string' || typeof session.id !== 'string' || !session.id) throw Error();
     target = new URL(session.url);
     if (target.protocol !== 'wss:' || normalizeHostname(target.hostname) !== normalizeHostname(host) || target.port !== new URL('wss://' + host).port || target.username || target.password || target.hash) throw Error();

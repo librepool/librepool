@@ -4,6 +4,7 @@ import { truncateUnits } from '../lib/truncate.js';
 import { resolveMaxTokens } from '../lib/sampling-params.js';
 import { providerTimeoutMs } from '../lib/provider-timeout.js';
 import { recordQuotaObservationsFromResponse, type QuotaObservationContext } from '../services/provider-quota.js';
+import { readCappedText } from '../lib/capped-body.js';
 
 const BASE_URL = 'https://api.moondream.ai/v1';
 const unsupported = (message: string) => Object.assign(new Error(`Moondream ${message}`), { status: 422 });
@@ -73,7 +74,8 @@ export class MoondreamProvider extends BaseProvider {
     this.record(res, 'models', quotaContext);
     if ([401, 403].includes(res.status)) return this.validationResult(res);
     if (!res.ok) throw providerHttpError(res, 'Moondream key validation is temporarily inconclusive');
-    const roster = await res.json() as { data?: unknown };
+    const text = await readCappedText(res, 2 * 1024 * 1024, () => upstreamError('returned an invalid model roster'));
+    const roster = JSON.parse(text) as { data?: unknown };
     if (!Array.isArray(roster.data)) throw upstreamError('returned an invalid model roster');
     return true;
   }

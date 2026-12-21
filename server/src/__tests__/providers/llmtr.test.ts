@@ -108,3 +108,40 @@ describe('LLMTR provider', () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 });
+
+// #187: LLMTR's validation-path body reads are byte-capped instead of cloning
+// and buffering whole documents.
+describe('LLMTR validation body caps (#187)', () => {
+  afterEach(() => vi.restoreAllMocks());
+  it('caps the 404 model-resolution body and keeps the inconclusive verdict', async () => {
+    let pulls = 0, cancelled = false;
+    const chunk = new Uint8Array(8 * 1024).fill(120);
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (pulls >= 20) { controller.close(); return; }
+        pulls += 1; controller.enqueue(chunk);
+      },
+      cancel() { cancelled = true; },
+    });
+    vi.spyOn(global, 'fetch').mockResolvedValue(new Response(stream, { status: 404 }));
+    await expect(unpaced().validateKey('test-key')).rejects.toMatchObject({ status: 404 });
+    expect(cancelled).toBe(true);
+    expect(pulls).toBeLessThan(10);
+  });
+
+  it('caps the 403 validation body without changing the plain-403 verdict', async () => {
+    let pulls = 0, cancelled = false;
+    const chunk = new Uint8Array(8 * 1024).fill(120);
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (pulls >= 20) { controller.close(); return; }
+        pulls += 1; controller.enqueue(chunk);
+      },
+      cancel() { cancelled = true; },
+    });
+    vi.spyOn(global, 'fetch').mockResolvedValue(new Response(stream, { status: 403 }));
+    await expect(unpaced().validateKey('bad-key')).resolves.toMatchObject({ valid: false });
+    expect(cancelled).toBe(true);
+    expect(pulls).toBeLessThan(10);
+  });
+});

@@ -38,6 +38,7 @@
 import crypto from 'crypto';
 import { getSetting, getDb } from '../db/index.js';
 import type { ChatMessage } from '@librepool/shared/types.js';
+import { MAX_JSON_WALK_DEPTH } from '../lib/deep-json.js';
 
 // ── Config (read on each call so tests and the dashboard can toggle live) ──
 
@@ -155,14 +156,28 @@ export function cacheActive(directive: CacheDirective): boolean {
 // two requests that differ only in key order or omitted-vs-undefined fields
 // hash identically. (JSON.stringify alone preserves insertion order, which
 // varies between clients and would scatter otherwise-identical requests.)
-function stableStringify(value: unknown): string {
+// Returns null once nesting exceeds MAX_JSON_WALK_DEPTH: the caller treats the
+// request as uncacheable rather than overflowing the stack (#366).
+function stableStringify(value: unknown, depth = 0): string | null {
+  if (depth > MAX_JSON_WALK_DEPTH) return null;
   if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'null';
-  if (Array.isArray(value)) return `[${value.map(stableStringify).join(',')}]`;
+  if (Array.isArray(value)) {
+    const items: string[] = [];
+    for (const item of value) {
+      const serialized = stableStringify(item, depth + 1);
+      if (serialized === null) return null;
+      items.push(serialized);
+    }
+    return `[${items.join(',')}]`;
+  }
   const obj = value as Record<string, unknown>;
-  const parts = Object.keys(obj)
-    .sort()
-    .filter(k => obj[k] !== undefined)
-    .map(k => `${JSON.stringify(k)}:${stableStringify(obj[k])}`);
+  const parts: string[] = [];
+  for (const key of Object.keys(obj).sort()) {
+    if (obj[key] === undefined) continue;
+    const serialized = stableStringify(obj[key], depth + 1);
+    if (serialized === null) return null;
+    parts.push(`${JSON.stringify(key)}:${serialized}`);
+  }
   return `{${parts.join(',')}}`;
 }
 
@@ -216,7 +231,7 @@ function normModel(model: string | undefined): string {
   return !model || model === 'auto' ? 'auto' : model;
 }
 
-export function computeCacheKey(input: CacheKeyInput): string {
+export function computeCacheKey(input: CacheKeyInput): string | null {
   const canonical = stableStringify({
     v: 6, // v6: stream_options folded in (#667) so persisted v5 entries keyed
           // without it are not served across the fix
@@ -259,6 +274,8 @@ export function computeCacheKey(input: CacheKeyInput): string {
       : undefined,
     compression: input.compression,
   });
+  // Too-deep client JSON cannot be canonicalized safely: skip caching.
+  if (canonical === null) return null;
   return crypto.createHash('sha256').update(canonical).digest('hex');
 }
 
@@ -612,11 +629,15 @@ export function loadCacheFromDb(now = Date.now()): void {
     // Hydration only when the operator actually wants the cache (and its
     // on-disk half). Off by default, so this is inert on an untouched install.
     if (!cachePersistenceEnabled()) return;
+    const cap = cacheMaxEntries();
+    // Bound the read itself to the cap: newest entries win, then reverse so
+    // insertion into the LRU stays oldest-first like before.
     const rows = db.prepare(
       `SELECT cache_key, body_json, platform, model_id, key_id, prompt_tokens, completion_tokens, hit_count, created_at_ms, last_hit_at_ms
          FROM response_cache
-        ORDER BY COALESCE(last_hit_at_ms, created_at_ms) ASC, created_at_ms ASC, cache_key ASC`,
-    ).all() as Array<{
+        ORDER BY COALESCE(last_hit_at_ms, created_at_ms) DESC, created_at_ms DESC, cache_key DESC
+        LIMIT ?`,
+    ).all(cap) as Array<{
       cache_key: string;
       body_json: string;
       platform: string;
@@ -628,12 +649,19 @@ export function loadCacheFromDb(now = Date.now()): void {
       created_at_ms: number;
       last_hit_at_ms: number | null;
     }>;
-    const cap = cacheMaxEntries();
-    // Newest last use wins: drop rows past the cap from the FRONT (least
-    // recently used first). The remaining rows stay in last-use order, which
-    // is the LRU order the in-memory map and eviction expect.
-    const keep = rows.length > cap ? rows.slice(rows.length - cap) : rows;
-    for (const row of keep) {
+    rows.reverse();
+    // Trim rows past the cap (including all rows when cap is 0) so the table
+    // converges to the configured bound instead of carrying overshoot to TTL.
+    // Keep the most recently used entries: LRU order matches the in-memory map.
+    db.prepare(
+      `DELETE FROM response_cache
+        WHERE cache_key NOT IN (
+          SELECT cache_key FROM response_cache
+           ORDER BY COALESCE(last_hit_at_ms, created_at_ms) DESC, created_at_ms DESC, cache_key DESC
+           LIMIT ?
+        )`,
+    ).run(cap);
+    for (const row of rows) {
       if (now - row.created_at_ms > cacheTtlMs()) continue; // aged between purge and read
       try {
         store.set(row.cache_key, {

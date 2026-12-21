@@ -1034,6 +1034,7 @@
     "dictationWindowsShortcut": "A hangalapú gépelés indításához nyomja meg a Win + H billentyűkombinációt.",
     "dictationModel": "Diktálási modell",
     "dictationFailed": "Az átírás nem sikerült: {reason}",
+    "dictationLimitReached": "Dictation stopped at the length limit. Transcribing what was captured.",
     "artifactOpen": "Előnézet megnyitása",
     "artifactPreview": "Előnézet",
     "artifactCode": "Kód",

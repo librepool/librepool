@@ -97,10 +97,18 @@ export default function ModelDetailPage() {
     enabled: active !== undefined && !activeError,
   })
   const isLoading = activePending || entriesLoading
-  const { data: routing } = useQuery<RoutingData>({
+  const {
+    data: routing,
+    isError: routingError,
+    error: routingErrorDetail,
+    refetch: refetchRouting,
+    isFetching: routingFetching,
+  } = useQuery<RoutingData>({
     queryKey: ['fallback', 'routing'],
     queryFn: () => apiFetch('/api/fallback/routing'),
   })
+  const routingLoaded = routing !== undefined
+  const routingUnavailable = routingError && !routingLoaded
   const {
     data: keyData,
     isError: keyError,
@@ -228,7 +236,9 @@ export default function ModelDetailPage() {
     }
   }
 
-  const isManual = (routing?.strategy ?? 'balanced') === 'priority'
+  // Never default an unanswered/failed routing read to Balanced (#376): until
+  // it loads, keep the chain's read order instead of presenting a score sort.
+  const isManual = routing?.strategy === 'priority'
   const scoreById = new Map((routing?.scores ?? []).map(s => [s.modelDbId, s]))
 
   // Providers serving this model: configured rows whose group matches the id
@@ -236,7 +246,10 @@ export default function ModelDetailPage() {
   const members: Row[] = entries
     .filter(e => e.keyCount > 0 && (e.canonicalId ?? e.modelId) === canonicalId)
     .map(e => ({ ...(scoreById.get(e.modelDbId) ?? {}), ...e }))
-    .sort((a, b) => (isManual ? a.priority - b.priority : (b.score ?? 0) - (a.score ?? 0)))
+    .sort((a, b) => {
+      if (!routingLoaded) return 0
+      return isManual ? a.priority - b.priority : (b.score ?? 0) - (a.score ?? 0)
+    })
   // Endpoint disambiguation keys on (platform, model_id) across EVERY configured
   // row — a relay whose copy was renamed sits in a DIFFERENT display group, so
   // `members` is not a complete sibling set and scoping to it would hide the
@@ -245,12 +258,24 @@ export default function ModelDetailPage() {
 
   // What "inherit" means for one provider today (#1947): the global proxy
   // unless it is off or the platform bypasses it.
-  const { data: proxy } = useQuery<{ proxyUrl: string; enabled: boolean; bypassPlatforms: string[] }>({
+  const {
+    data: proxy,
+    isError: proxyError,
+    error: proxyErrorDetail,
+    refetch: refetchProxy,
+    isFetching: proxyFetching,
+  } = useQuery<{ proxyUrl: string; enabled: boolean; bypassPlatforms: string[] }>({
     queryKey: ['proxy-url'],
     queryFn: () => apiFetch('/api/settings/proxy'),
   })
+  const proxyUnavailable = proxyError && proxy === undefined
   function inheritRouteFor(m: Row): string {
-    if (proxy?.enabled && proxy.proxyUrl && !proxy.bypassPlatforms.includes(m.platform)) {
+    // A failed or pending proxy read is unknown, never "Direct" (#376): the
+    // page's remaining route claims come only from a successful read.
+    if (proxy === undefined) {
+      return proxyUnavailable ? t('keys.proxyLoadFailed') : t('common.loading')
+    }
+    if (proxy.enabled && proxy.proxyUrl && !proxy.bypassPlatforms.includes(m.platform)) {
       return t('models.egressViaProxy', { host: proxyHost(proxy.proxyUrl) })
     }
     return t('models.egressDirect')
@@ -332,6 +357,23 @@ export default function ModelDetailPage() {
               {vision && <span title={t('models.visionTitle')} className="text-[11px] rounded-full px-2 py-0.5 bg-cyan-600/15 text-cyan-700 dark:bg-cyan-400/15 dark:text-cyan-400">{t('models.vision')}</span>}
               {tools && <span title={t('models.toolsTitle')} className="text-[11px] rounded-full px-2 py-0.5 bg-violet-600/15 text-violet-700 dark:bg-violet-400/15 dark:text-violet-400">{t('models.tools')}</span>}
             </div>
+
+            {routingUnavailable && (
+              <QueryError
+                compact
+                error={routingErrorDetail}
+                onRetry={() => refetchRouting()}
+                retrying={routingFetching}
+              />
+            )}
+            {proxyUnavailable && (
+              <QueryError
+                compact
+                error={proxyErrorDetail}
+                onRetry={() => refetchProxy()}
+                retrying={proxyFetching}
+              />
+            )}
 
             {/* Per-provider stats (same columns as the Models table) */}
             <div className="rounded-2xl border overflow-x-auto">

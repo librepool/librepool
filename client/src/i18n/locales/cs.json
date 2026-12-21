@@ -1034,6 +1034,7 @@
     "dictationWindowsShortcut": "Hlasové zadávání spustíte stisknutím Win + H.",
     "dictationModel": "Model diktování",
     "dictationFailed": "Přepis se nezdařil: {reason}",
+    "dictationLimitReached": "Dictation stopped at the length limit. Transcribing what was captured.",
     "artifactOpen": "Otevřít náhled",
     "artifactPreview": "Náhled",
     "artifactCode": "Kód",

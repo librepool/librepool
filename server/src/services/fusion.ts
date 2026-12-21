@@ -18,10 +18,11 @@ import {
   isRetryableError, isRateLimitSignal, isPaymentRequiredError, isKeyAuthError,
   isModelNotFoundError, isModelAccessForbiddenError, isKeyScopedFailure,
   isContextTooLargeError, isDailyQuotaExhaustedError, isClientAbortError,
+  isUpstreamClassificationOutput,
 } from '../lib/error-classify.js';
 import { contentToString, stripImagesFromMessages } from '../lib/content.js';
 import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
-import { withModelEgress } from '../lib/proxy.js';
+import { withKeyProxy, withModelEgress } from '../lib/proxy.js';
 import { getSetting, setSetting } from '../db/index.js';
 import type { CompletionOptions } from '../providers/base.js';
 import { routeOutputBudget } from '../lib/output-cap.js';
@@ -351,6 +352,34 @@ function noteContextTooLarge(route: RouteResult, err: any, skipModels: Set<numbe
   skipModels.add(route.modelDbId);
 }
 
+// While a judge stream is still short, its text may yet turn into an upstream
+// classification verdict ('safe'/'unsafe' on kilo) or an in-band quota notice
+// (any relay). Hold those leading deltas back so a rejected turn never reaches
+// the client before the failover; flush as soon as the text can no longer be
+// one of those notices.
+function couldBeUpstreamClassificationOutput(text: string, platform: string): boolean {
+  const trimmed = text.trim();
+  if (trimmed.length === 0) return true;
+  // Already a complete match: keep holding in case later text turns it into a
+  // real answer (e.g. "safe and sound").
+  if (isUpstreamClassificationOutput(trimmed, platform)) return true;
+  const lower = trimmed.toLowerCase();
+  if (platform.toLowerCase() === 'kilo' && ('safe'.startsWith(lower) || 'unsafe'.startsWith(lower))) return true;
+  const noticePrefixes = ['to prevent abuse of free resources', 'accounts that have not been recharged'];
+  // A quota notice may open with "Sorry" and separators before either phrase,
+  // and streaming can split anywhere inside that shell. Hold partial "sorry"
+  // input and the bare "Sorry, " / "Sorry." shell (empty remainder) until the
+  // text actually diverges from the notice prefix.
+  let rest = lower;
+  if (lower.startsWith('sorry')) {
+    rest = lower.replace(/^sorry[\s,.!:;-]*/, '');
+  } else if ('sorry'.startsWith(lower)) {
+    return true;
+  }
+  if (rest.length === 0) return true;
+  return noticePrefixes.some((prefix) => prefix.startsWith(rest));
+}
+
 const ZERO_USAGE: TokenUsage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
 
 function addUsage(a: TokenUsage, b: TokenUsage | undefined): TokenUsage {
@@ -431,7 +460,7 @@ export async function runModelCall(
       // #653: the model's own network route rides the same AsyncLocalStorage
       // the shared fallback loop sets (proxyFetch reads it); without it fusion
       // sent every panel slot through the global proxy or direct path.
-      let pending = withModelEgress(route.egress, () => route.provider.chatCompletion(route.apiKey, messages, route.modelId, guard ? { ...routeOpts, signal: guard.signal } : routeOpts));
+      let pending = withKeyProxy(route.proxyUrl, () => withModelEgress(route.egress, () => route.provider.chatCompletion(route.apiKey, messages, route.modelId, guard ? { ...routeOpts, signal: guard.signal } : routeOpts)));
       if (guard && judge) {
         const waitMs = Math.min(judge.attemptMs, judge.deadlineAt - Date.now());
         guard.arm(waitMs, `fusion judge ${route.displayName}: no answer within ${Math.max(1, waitMs)}ms (judge timeout)`);
@@ -444,17 +473,21 @@ export async function runModelCall(
       const hasToolCalls = Array.isArray(toolCalls) && toolCalls.length > 0;
       const finishReason = choice?.finish_reason ?? null;
 
-      if (!text && !hasToolCalls) {
-        // Empty completion — fail over like the main proxy path does. A
-        // reasoning-truncated (finish_reason 'length') empty keeps the shared
-        // skipBench exemption for its first two consecutive attempts (#572).
-        logRequest(route.platform, route.modelId, route.keyId, 'error', 0, 0, Date.now() - startedAt, 'empty completion (fusion)', null, FUSION_TAG, null, 'http');
+      const classified = isUpstreamClassificationOutput(text, route.platform);
+      if ((!text && !hasToolCalls) || (classified && !hasToolCalls)) {
+        // Empty completion — or an upstream classification / in-band quota
+        // notice (#571), which is a dead turn just like on the proxy surfaces —
+        // fail over like the main proxy path does. A reasoning-truncated
+        // (finish_reason 'length') empty keeps the shared skipBench exemption
+        // for its first two consecutive attempts (#572).
+        const classificationSuffix = classified ? ' (upstream classification output)' : '';
+        logRequest(route.platform, route.modelId, route.keyId, 'error', 0, 0, Date.now() - startedAt, `empty completion (fusion)${classificationSuffix}`, null, FUSION_TAG, null, 'http');
         skipKeys.add(`${route.platform}:${route.modelId}:${route.keyId}`);
         if (!emptyCompletionSkipBench(route, finishReason)) {
           setCooldown(route.platform, route.modelId, route.keyId, getCooldownDurationForLimit(route.platform, route.modelId, route.keyId, { rpd: route.rpdLimit, tpd: route.tpdLimit }));
           recordRateLimitHit(route.modelDbId);
         }
-        lastError = `empty completion from ${route.displayName}`;
+        lastError = `empty completion from ${route.displayName}${classificationSuffix}`;
         failure = mergeCallFailure(failure, 'error');
         continue;
       }
@@ -655,7 +688,7 @@ async function runJudgeStreaming(
       armWatchdog();
       // #653: an async generator resumes in the context of the .next() call, so
       // the whole stream lifecycle must run inside the route's ALS scope.
-      const outcome = await withModelEgress(route.egress, async (): Promise<CallOutcome | { emptyAttempt: true }> => {
+      const outcome = await withKeyProxy(route.proxyUrl, () => withModelEgress(route.egress, async (): Promise<CallOutcome | { emptyAttempt: true }> => {
         iterator = route.provider.streamChatCompletion(route.apiKey, messages, route.modelId, routeOpts)[Symbol.asyncIterator]();
         while (true) {
           const step = await guard.race(iterator.next());
@@ -664,25 +697,41 @@ async function runJudgeStreaming(
           const delta = choice?.delta?.content;
           if (typeof choice?.finish_reason === 'string') finishReason = choice.finish_reason;
           if (typeof delta === 'string' && delta.length > 0) {
-            if (!started) { started = true; cb.onStart?.({ platform: route.platform, model: route.modelId }); }
             text += delta;
-            cb.onDelta?.(delta);
+            if (!started) {
+              if (!couldBeUpstreamClassificationOutput(text, route.platform)) {
+                started = true;
+                cb.onStart?.({ platform: route.platform, model: route.modelId });
+                cb.onDelta?.(text);
+              }
+            } else {
+              cb.onDelta?.(delta);
+            }
           }
           // Any chunk (reasoning included) shows the model is alive.
           armWatchdog();
         }
-        if (!text) {
-          logRequest(route.platform, route.modelId, route.keyId, 'error', 0, 0, Date.now() - startedAt, 'empty completion (fusion judge)', null, FUSION_TAG, null, 'http');
+        const classified = isUpstreamClassificationOutput(text, route.platform);
+        if (!text || classified) {
+          const classificationSuffix = classified ? ' (upstream classification output)' : '';
+          logRequest(route.platform, route.modelId, route.keyId, 'error', 0, 0, Date.now() - startedAt, `empty completion (fusion judge)${classificationSuffix}`, null, FUSION_TAG, null, 'http');
           skipKeys.add(`${route.platform}:${route.modelId}:${route.keyId}`);
           if (!emptyCompletionSkipBench(route, finishReason)) {
             setCooldown(route.platform, route.modelId, route.keyId, getCooldownDurationForLimit(route.platform, route.modelId, route.keyId, { rpd: route.rpdLimit, tpd: route.tpdLimit }));
             recordRateLimitHit(route.modelDbId);
           }
-          lastError = `empty judge completion from ${route.displayName}`;
+          lastError = `empty judge completion from ${route.displayName}${classificationSuffix}`;
           return { emptyAttempt: true };
         }
+        // Text was held only while it could still be a classification notice;
+        // it turned out to be a real (short) answer, so release it now.
+        if (!started) {
+          started = true;
+          cb.onStart?.({ platform: route.platform, model: route.modelId });
+          cb.onDelta?.(text);
+        }
         return recordJudgeStreamSuccess(route, text, estimatedTokens, startedAt, finishReason);
-      });
+      }));
       if ('emptyAttempt' in outcome) continue;
       return outcome;
     } catch (caught: any) {

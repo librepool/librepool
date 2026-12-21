@@ -5,6 +5,7 @@ import { decrypt } from '../lib/crypto.js';
 import { decryptProxyUrl } from '../lib/key-proxy.js';
 import { withKeyProxy } from '../lib/proxy.js';
 import type { Platform, KeyStatus } from '@librepool/shared/types.js';
+import { endpointScopeForBaseUrl } from '../lib/endpoint-scope.js';
 import { inferQuotaPoolKey } from './provider-quota.js';
 import { updateDegradationState } from './degradation.js';
 import type { Scheduler } from '../lib/scheduler.js';
@@ -317,18 +318,22 @@ function quotaPollDue(keyId: number, now = Date.now()): boolean {
  *  pool the readers actually build instead of an unreachable ::account pool. */
 function healthQuotaContext(row: any, keyId: number) {
   const platform = row.platform as Platform;
+  // A custom key only observes its own endpoint's pool (#608). Catalog rows
+  // all carry endpoint_scope ''.
+  const endpointScope = platform === 'custom' ? endpointScopeForBaseUrl(row.base_url) : '';
   const model = getDb().prepare(`
     SELECT model_id FROM models
-     WHERE platform = ?
+     WHERE platform = ? AND endpoint_scope = ?
      ORDER BY CASE WHEN key_id = ? THEN 0 ELSE 1 END, enabled DESC, id
      LIMIT 1
-  `).get(platform, keyId) as { model_id: string } | undefined;
+  `).get(platform, endpointScope, keyId) as { model_id: string } | undefined;
   const modelId = model?.model_id ?? null;
   return {
     platform,
     keyId,
     modelId,
-    quotaPoolKey: inferQuotaPoolKey(platform, modelId),
+    endpointScope,
+    quotaPoolKey: inferQuotaPoolKey(platform, modelId, endpointScope),
   };
 }
 

@@ -2,7 +2,8 @@ import { getDb, getSetting, setSetting } from '../db/index.js';
 import { parseRetryAfterMs, parseStatedRetryMs } from '../providers/base.js';
 import { RetryHintTracker } from '../lib/retry-hint.js';
 import { getClientContext } from '../lib/client-context.js';
-import { proxyFetch } from '../lib/proxy.js';
+import { logAuxRequest } from '../lib/request-log.js';
+import { proxyFetch, withKeyProxy } from '../lib/proxy.js';
 import { isSearchPlatform } from '../lib/search-platforms.js';
 import { TAVILY_BASE_URL } from '../providers/tavily.js';
 import { SERPSEARCH_BASE_URL } from '../providers/serpsearch.js';
@@ -17,11 +18,12 @@ import { TINYFISH_SEARCH_URL } from '../providers/tinyfish.js';
 import { isAnonymousCredential } from '../lib/credential.js';
 import { randomUUID } from 'node:crypto';
 import { secondsUntilNextMonth } from './key-budget.js';
-import { logAuxRequest } from '../lib/request-log.js';
+import { noteBudgetAlerts } from './budget-alerts.js';
 import { reserveProviderCredential, type ReservedProviderCredential } from './provider-credential.js';
 import { parseModelScope, scopeAllows } from '../lib/model-scope.js';
 import { isOnCooldown, setCooldown } from './ratelimit.js';
 import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
+import { readCappedText } from '../lib/capped-body.js';
 import { markKeyHealthyFromRequest } from './health.js';
 import { customEndpointKeyIds, customEndpointKeys } from './custom-endpoint.js';
 
@@ -51,6 +53,11 @@ const PRIORITY_OVERRIDES_SETTING = 'search_engine_priority';
 const FETCH_TIMEOUT_MS = 30_000;
 const MAX_RESULTS = 20;
 const DEFAULT_RESULTS = 5;
+/** Hard byte ceiling for a successful search response before JSON parsing.
+ *  Real payloads are a few KiB (20 hits, 1500 chars each plus MCP wrapping);
+ *  2 MiB leaves generous headroom without letting a hostile relay buffer an
+ *  unbounded body. */
+const MAX_SEARCH_RESPONSE_BYTES = 2 * 1024 * 1024;
 /** Page text per hit for the engines that return full content (Exa). Enough
  *  for a model to ground an answer without flooding its context. */
 const CONTENT_CHARS = 1_500;
@@ -230,13 +237,22 @@ async function upstreamResponse(url: string, platform: string, init: RequestInit
   return res;
 }
 
+async function readSearchJson(res: Response, platform: string): Promise<unknown> {
+  const text = await readCappedText(
+    res,
+    MAX_SEARCH_RESPONSE_BYTES,
+    () => new SearchError(`${platform} search response body is too large`, 502),
+  );
+  return JSON.parse(text);
+}
+
 async function upstream(url: string, platform: string, init: RequestInit, signal?: AbortSignal): Promise<unknown> {
   const res = await upstreamResponse(url, platform, init, signal);
   // MCP servers may answer a POST as a one-event stream instead of plain JSON.
   if ((res.headers?.get('content-type') ?? '').includes('text/event-stream')) {
     return lastSseJson(await res.text());
   }
-  return res.json();
+  return readSearchJson(res, platform);
 }
 
 /** The JSON payload of the last `data:` event in an SSE body. */
@@ -385,7 +401,7 @@ const ADAPTERS: Record<string, Adapter> = {
       if (e.status === 429) throw new SearchError(e.message, 429, undefined, e.retryAfterMs ?? 1_000);
       throw e;
     }
-    const parsed = await res.json() as { web?: { results?: unknown }; results?: unknown } | null;
+    const parsed = await readSearchJson(res, 'brave') as { web?: { results?: unknown }; results?: unknown } | null;
     // Answers, Autosuggest and Spellcheck keys return HTTP 200 whose body has
     // only `type` and `query`. That is not an empty hit list: a Search-plan
     // response with no hits still carries `mixed` (and news carries `results`).
@@ -607,19 +623,51 @@ function coolDown(row: SearchEngineRow, keyId: number, e: SearchError): void {
 /** True when at least one enabled engine has a usable key, i.e. a search can
  *  be attempted. The agents' web_search integration keys off this. */
 export function searchAvailable(): boolean {
-  const db = getDb();
-  for (const row of orderedEngines()) {
-    if (row.enabled !== 1) continue;
+  const engines = orderedEngines().filter(row =>
+    row.enabled === 1 && (row.platform === 'custom' || ADAPTERS[row.platform]));
+  if (engines.length === 0) return false;
+  const keys = getDb().prepare(`
+    SELECT id, platform, base_url, enabled, status, model_scope_json
+      FROM api_keys
+  `).all() as Array<{
+    id: number;
+    platform: string;
+    base_url: string | null;
+    enabled: number;
+    status: string;
+    model_scope_json: string | null;
+  }>;
+  const baseUrlById = new Map(keys.map(k => [k.id, k.base_url]));
+  const scopesById = new Map<number, Set<string> | null>();
+  const scopesByPlatform = new Map<string, Array<Set<string> | null>>();
+  const scopesByCustomBaseUrl = new Map<string, Array<Set<string> | null>>();
+  const addScope = (map: Map<string, Array<Set<string> | null>>, key: string, scope: Set<string> | null) => {
+    const list = map.get(key);
+    if (list) list.push(scope);
+    else map.set(key, [scope]);
+  };
+  for (const key of keys) {
+    if (key.enabled !== 1 || (key.status !== 'healthy' && key.status !== 'unknown')) continue;
+    const scope = parseModelScope(key.model_scope_json);
+    scopesById.set(key.id, scope);
+    addScope(scopesByPlatform, key.platform, scope);
+    if (key.platform === 'custom' && key.base_url) addScope(scopesByCustomBaseUrl, key.base_url, scope);
+  }
+  for (const row of engines) {
     if (row.platform === 'custom') {
       if (row.key_id == null) continue;
-      const keys = customEndpointKeys(db, row.key_id).filter(k =>
-        k.enabled === 1 && (k.status === 'healthy' || k.status === 'unknown'));
-      if (keys.some(k => scopeAllows(parseModelScope(k.model_scope_json), row.model_id))) return true;
+      // A bound custom engine resolves to its endpoint's key pool: all custom
+      // keys sharing the bound key's base_url, or just the bound key itself
+      // when that row carries no base_url (matches customEndpointKeys()).
+      const baseUrl = baseUrlById.get(row.key_id);
+      const scopes = baseUrl
+        ? scopesByCustomBaseUrl.get(baseUrl) ?? []
+        : (scopesById.has(row.key_id) ? [scopesById.get(row.key_id)!] : []);
+      if (scopes.some(scope => scopeAllows(scope, row.model_id))) return true;
       continue;
     }
-    if (!ADAPTERS[row.platform]) continue;
-    const keys = db.prepare("SELECT model_scope_json FROM api_keys WHERE platform = ? AND enabled = 1 AND status IN ('healthy', 'unknown')").all(row.platform) as { model_scope_json: string | null }[];
-    if (keys.some(k => scopeAllows(parseModelScope(k.model_scope_json), row.model_id))) return true;
+    const scopes = scopesByPlatform.get(row.platform) ?? [];
+    if (scopes.some(scope => scopeAllows(scope, row.model_id))) return true;
   }
   return false;
 }
@@ -770,7 +818,7 @@ export async function runSearch(query: string, opts: SearchOptions = {}): Promis
       attempted++;
       const started = Date.now();
       try {
-        const out = await ADAPTERS[row.platform]!(credential, query, opts, maxResults);
+        const out = await withKeyProxy(credential.proxyUrl, () => ADAPTERS[row.platform]!(credential, query, opts, maxResults));
         if (out.results.length === 0) throw new SearchError('upstream returned no valid search hits', 502);
         logSearch(row, credential.id, 'ok', Date.now() - started, out.results.length, clientAgent, null, estTokens);
         // A served search is the evidence the key works, the same as a served

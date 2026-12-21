@@ -1,7 +1,9 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import {
+  forgetLearnedOutputCap,
   learnOutputCapFromError,
   learnedOutputCap,
+  MAX_LEARNED_OUTPUT_CAPS,
   parseMaxTokensCeiling,
   resetLearnedOutputCaps,
   routeOutputBudget,
@@ -124,5 +126,43 @@ describe('learned caps are per endpoint (#651 identity, #1230 precedent)', () =>
     expect(learnedOutputCap('custom', 'm', null)).toBe(8192);
     // And a scoped reading never leaks into the un-scoped identity either.
     expect(learnedOutputCap('custom', 'm', 'https://relay-x.example.com')).toBeUndefined();
+  });
+});
+
+describe('bounded learned output caps', () => {
+  const rejection = (ceiling: number) => Object.assign(
+    new Error(`max_tokens exceeds the maximum allowed value of ${ceiling}`),
+    { status: 400 },
+  );
+  const route = (index: number) => ({
+    platform: 'custom',
+    modelId: `model-${index}`,
+    endpointScope: 'https://relay.example/v1',
+  });
+
+  it('caps the registry and evicts the oldest-inserted entry', () => {
+    for (let i = 0; i <= MAX_LEARNED_OUTPUT_CAPS; i++) {
+      expect(learnOutputCapFromError(route(i), rejection(2048))).toBe(2048);
+    }
+    expect(learnedOutputCap('custom', 'model-0', 'https://relay.example/v1')).toBeUndefined();
+    expect(learnedOutputCap('custom', 'model-1', 'https://relay.example/v1')).toBe(2048);
+    expect(learnedOutputCap('custom', `model-${MAX_LEARNED_OUTPUT_CAPS}`, 'https://relay.example/v1')).toBe(2048);
+  });
+
+  it('updating an existing entry does not evict a sibling', () => {
+    for (let i = 0; i < MAX_LEARNED_OUTPUT_CAPS; i++) {
+      learnOutputCapFromError(route(i), rejection(4096));
+    }
+    learnOutputCapFromError(route(0), rejection(2048));
+    expect(learnedOutputCap('custom', 'model-0', 'https://relay.example/v1')).toBe(2048);
+    expect(learnedOutputCap('custom', 'model-1', 'https://relay.example/v1')).toBe(4096);
+  });
+
+  it('forgets one model endpoint cap without touching siblings', () => {
+    learnOutputCapFromError(route(0), rejection(2048));
+    learnOutputCapFromError(route(1), rejection(2048));
+    forgetLearnedOutputCap('custom', 'model-0', 'https://relay.example/v1');
+    expect(learnedOutputCap('custom', 'model-0', 'https://relay.example/v1')).toBeUndefined();
+    expect(learnedOutputCap('custom', 'model-1', 'https://relay.example/v1')).toBe(2048);
   });
 });

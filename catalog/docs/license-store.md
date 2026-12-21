@@ -52,6 +52,14 @@ CREATE TABLE licenses (
 CREATE INDEX idx_licenses_stripe_subscription_id ON licenses (stripe_subscription_id);
 CREATE INDEX idx_licenses_stripe_customer_id ON licenses (stripe_customer_id);
 
+CREATE TABLE pending_subscription_patches (  -- #371: subscription events that beat issuance
+  stripe_subscription_id TEXT PRIMARY KEY,
+  status TEXT,
+  cancel_at_period_end INTEGER,
+  expires_at TEXT,
+  last_stripe_event_created INTEGER
+);
+
 CREATE TABLE license_events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   key_hash TEXT NOT NULL,
@@ -98,11 +106,14 @@ Added for the Stripe worker (exact signatures):
   most recently issued license for the customer (a re-subscribing
   customer gets a fresh key; recency is insertion order, since
   `created_at` has only millisecond resolution)
-- `updateBySubscription(subscriptionId, patch: { status?, cancelAtPeriodEnd?, expiresAt? })`
+- `updateBySubscription(subscriptionId, patch: { status?, cancelAtPeriodEnd?, expiresAt?, eventCreated? })`
   → `boolean` — applies only the fields present in `patch`, appends an
   audit event, returns `false` when no license matches the subscription.
   An empty patch on a matching subscription is a no-op that returns
-  `true`.
+  `true`. When no license exists yet, the patch is persisted in
+  `pending_subscription_patches` and consumed by the next `issue()` for
+  that subscription id, so a `customer.subscription.updated/deleted`
+  event that races checkout's subscription retrieve is not lost (#371).
 
 State changes are applied in a transaction together with their audit
 row, so a license row and its event never diverge.

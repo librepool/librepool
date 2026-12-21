@@ -121,3 +121,57 @@ describe('specialist text proxy, logging and prompt',()=>{
     }finally{app.close();getDb().close();}
   });
 });
+
+// #187: specialist success bodies are byte-capped for every provider line.
+describe('specialist text success body caps (#187)', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const cat = { version: '2099.01.01', generatedAt: new Date().toISOString(), tier: 'live' as const, models: [], quirks: [] };
+  async function setup(platform: string, modelId: string) {
+    process.env.ENCRYPTION_KEY = '0'.repeat(64); initDb(':memory:');
+    applyCatalog(getDb(), { ...cat, specialistTextModels: [{ platform, modelId, displayName: modelId, enabled: true, task: 'translation' }] });
+    const app = createApp().listen(0, '127.0.0.1'); await once(app, 'listening');
+    const root = 'http://127.0.0.1:' + (app.address() as AddressInfo).port + '/v1/text/';
+    const real = globalThis.fetch;
+    const http = (p: string, data: unknown) => real(root + p, { method: 'POST', headers: { Authorization: 'Bearer ' + getUnifiedApiKey(), 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+    return { app, http };
+  }
+  const addKey = (platform: string, key: string) => {
+    const { encrypted, iv, authTag } = encrypt(key);
+    return Number(getDb().prepare("INSERT INTO api_keys (platform,label,encrypted_key,iv,auth_tag,status,enabled) VALUES (?,'t',?,?,?,'healthy',1)").run(platform, encrypted, iv, authTag).lastInsertRowid);
+  };
+  const oversized = () => {
+    let pulls = 0, cancelled = false;
+    const chunk = new Uint8Array(512 * 1024).fill(120);
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (pulls >= 20) { controller.close(); return; }
+        pulls += 1; controller.enqueue(chunk);
+      },
+      cancel() { cancelled = true; },
+    });
+    return { response: new Response(stream, { status: 200, headers: { 'content-type': 'application/json' } }), state: () => ({ pulls, cancelled }) };
+  };
+
+  for (const [platform, modelId, withKey] of [
+    ['cohere', 'command-a-translate-08-2025', true],
+    ['blaze', 'free/hunyuan-mt-7b', true],
+    ['ovh', 'Olala-v1.0-translate', false],
+  ] as const) {
+    it(`caps an oversized ${platform} success response and returns 502`, async () => {
+      const { app, http } = await setup(platform, modelId);
+      if (withKey) addKey(platform, platform === 'cohere' ? 'sk-cohere' : 'sk-blaze');
+      const big = oversized();
+      const real = globalThis.fetch;
+      vi.stubGlobal('fetch', vi.fn(async (input: unknown, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : String((input as Request).url ?? '');
+        if (url.startsWith('http://127.0.0.1:')) return real(input as never, init);
+        return big.response;
+      }));
+      try {
+        expect((await http('translate', { model: modelId, input: 'Hello', source_language: 'en', target_language: 'fr' })).status).toBe(502);
+        expect(big.state().cancelled).toBe(true);
+        expect(big.state().pulls).toBeLessThan(10);
+      } finally { app.close(); getDb().close(); }
+    });
+  }
+});

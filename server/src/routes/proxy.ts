@@ -55,6 +55,7 @@ import { claudeFamilyDiscoveryEntries, resolveListedClaudeAlias } from '../servi
 import { compressRequest, formatCompressionHeader } from '../services/compression/pipeline.js';
 import { applyDecisionRouting, routingStrategyHeader } from '../services/routing-decision.js';
 import { startStreamKeepalive, streamKeepaliveMs } from '../lib/stream-keepalive.js';
+import { StreamCeiling, withStreamCeiling } from '../lib/stream-ceiling.js';
 
 export const proxyRouter = Router();
 
@@ -111,7 +112,7 @@ function quotaContextForRoute(route: RouteResult, endpoint: string): QuotaObserv
     platform: route.platform as Platform,
     keyId: route.keyId,
     modelId: route.modelId,
-    quotaPoolKey: inferQuotaPoolKey(route.platform as Platform, route.modelId),
+    quotaPoolKey: inferQuotaPoolKey(route.platform as Platform, route.modelId, route.endpointScope),
     endpoint,
     origin: 'proxy',
   };
@@ -1793,16 +1794,17 @@ proxyRouter.post('/completions', async (req: Request, res: Response) => {
           buffered.length = 0;
         };
 
+        const ceiling = new StreamCeiling();
         try {
           const gen = route.provider.streamChatCompletion(
             route.apiKey,
             messages,
             route.modelId,
-            { temperature, max_tokens, top_p, stop, contextBudget, signal: AbortSignal.any([clientAbort.signal, hedgeAbort.signal]), openrouterAuto: route.openrouterAuto },
+            { temperature, max_tokens, top_p, stop, contextBudget, signal: AbortSignal.any([clientAbort.signal, hedgeAbort.signal, ceiling.signal]), openrouterAuto: route.openrouterAuto },
             quotaContextForRoute(route, 'chat/completions'),
           );
 
-          for await (const chunk of gen) {
+          for await (const chunk of withStreamCeiling(gen, ceiling)) {
             if (clientGone) break; // client hung up: stop pulling; reader.cancel() aborts upstream
             const text = streamChunkText(chunk);
             if (text.length > 0) sawText = true;
@@ -1893,6 +1895,8 @@ proxyRouter.post('/completions', async (req: Request, res: Response) => {
             return 'committed';
           }
           throw streamErr;
+        } finally {
+          ceiling.dispose();
         }
       }
 
@@ -3075,14 +3079,15 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
           res.write(frame);
         };
 
+        const ceiling = new StreamCeiling();
         try {
           const gen = route.provider.streamChatCompletion(
             route.apiKey, outboundMessages, route.modelId,
-            { temperature, max_tokens, top_p, stop, tools, tool_choice, parallel_tool_calls, stream_options: parsed.data.stream_options, ...samplingParams, ...(route.platform === 'kado' ? kadoOptions : {}), contextBudget, signal: AbortSignal.any([clientAbort.signal, hedgeAbort.signal]), openrouterAuto: route.openrouterAuto },
+            { temperature, max_tokens, top_p, stop, tools, tool_choice, parallel_tool_calls, stream_options: parsed.data.stream_options, ...samplingParams, ...(route.platform === 'kado' ? kadoOptions : {}), contextBudget, signal: AbortSignal.any([clientAbort.signal, hedgeAbort.signal, ceiling.signal]), openrouterAuto: route.openrouterAuto },
             quotaContextForRoute(route, 'chat/completions'),
           );
 
-          for await (const chunk of gen) {
+          for await (const chunk of withStreamCeiling(gen, ceiling)) {
             if (clientGone) break; // client hung up: stop pulling; reader.cancel() aborts upstream
             // Provider metadata is not authoritative for the public gateway
             // response. Some OpenAI-compatible providers (notably Reka) return
@@ -3419,6 +3424,8 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
           // HTTP errors, in-band error frames, abrupt EOF, stalls, empty
           // completions, and unparseable dialect turns alike.
           throw streamErr;
+        } finally {
+          ceiling.dispose();
         }
       } else {
         const result = await route.provider.chatCompletion(

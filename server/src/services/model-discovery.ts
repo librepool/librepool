@@ -1,4 +1,5 @@
 import { OpenAICompatProvider } from '../providers/openai-compat.js';
+import { withKeyProxy, withModelEgress, type ModelEgress } from '../lib/proxy.js';
 import { isAbortLikeError } from '../lib/error-classify.js';
 import type { ChatCompletionResponse, ChatMessage, ChatToolDefinition } from '@librepool/shared/types.js';
 import { truncateUnits } from '../lib/truncate.js';
@@ -475,12 +476,26 @@ function upstreamMessage(bodyText: string): string | null {
   }
 }
 
+/** Per-key proxy and per-model egress context for an endpoint call (#562). */
+export interface EndpointRouteOptions {
+  proxyUrl?: string;
+  egress?: ModelEgress | null;
+}
+
+function withEndpointRoute<T>(options: EndpointRouteOptions | undefined, fn: () => T): T {
+  return withModelEgress(options?.egress, () => withKeyProxy(options?.proxyUrl, fn));
+}
+
 /**
  * Ask a custom OpenAI-compatible endpoint what it serves. Reuses the provider
  * adapter's own catalog fetch (auth header, proxy, timeout, quota bookkeeping)
  * rather than re-implementing an HTTP call here.
  */
-export async function discoverEndpointModels(baseUrl: string, apiKey: string): Promise<DiscoveredModel[]> {
+export async function discoverEndpointModels(
+  baseUrl: string,
+  apiKey: string,
+  options?: EndpointRouteOptions,
+): Promise<DiscoveredModel[]> {
   const provider = new OpenAICompatProvider({
     platform: 'custom',
     name: 'Custom (OpenAI-compatible)',
@@ -489,7 +504,7 @@ export async function discoverEndpointModels(baseUrl: string, apiKey: string): P
     // inherit the 120s custom-provider chat timeout.
     timeoutMs: 30_000,
   });
-  return discoverProviderModels(provider, apiKey, baseUrl);
+  return withEndpointRoute(options, () => discoverProviderModels(provider, apiKey, baseUrl));
 }
 
 /**
@@ -597,10 +612,11 @@ export async function probeEndpointModel(
   baseUrl: string,
   apiKey: string,
   preferredModelId?: string | null,
+  options?: EndpointRouteOptions,
 ): Promise<ProbeEndpointModelResult> {
   let modelId = preferredModelId?.trim() || null;
   if (!modelId) {
-    const discovered = await discoverEndpointModels(baseUrl, apiKey);
+    const discovered = await discoverEndpointModels(baseUrl, apiKey, options);
     if (discovered.length === 0) {
       throw new ModelDiscoveryError(502, 'The endpoint returned no models to probe.');
     }
@@ -619,7 +635,7 @@ export async function probeEndpointModel(
   const startedAt = Date.now();
   let response: ChatCompletionResponse;
   try {
-    response = await provider.chatCompletion(
+    response = await withEndpointRoute(options, () => provider.chatCompletion(
       apiKey,
       [{ role: 'user', content: 'ping' }],
       modelId,
@@ -630,7 +646,7 @@ export async function probeEndpointModel(
       // the budget a reasoning model spends before any visible text, and
       // still costs a rounding error.
       { max_tokens: PROBE_MAX_TOKENS },
-    );
+    ));
   } catch (err) {
     const reason = isAbortLikeError(err) ? 'timed out' : ((err as Error)?.message ?? 'unknown error');
     throw new ModelDiscoveryError(502, `Probe request to ${modelId} failed: ${reason}`);
@@ -647,7 +663,7 @@ export async function probeEndpointModel(
   // operator gets a capability snapshot on the same "probe now" click. Neither
   // can fail the whole probe: the ping's success is the sample-of-record, and a
   // relay that 500s on tools but answers chat still gets its cooldown lifted.
-  const capabilities = await probeModelCapabilities(provider, apiKey, modelId).catch(() => {
+  const capabilities = await withEndpointRoute(options, () => probeModelCapabilities(provider, apiKey, modelId)).catch(() => {
     // A capability probe that throws (timeout, non-OpenAI error, …) is not a
     // probe failure — the ping already succeeded. Swallow and leave flags unset.
     return {} as ProbeCapabilities;

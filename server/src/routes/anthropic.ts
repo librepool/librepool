@@ -20,11 +20,13 @@ import { routeOutputBudget } from '../lib/output-cap.js';
 import { resolveTaskType } from '../lib/task-type.js';
 import { repairToolArguments, toolSchemaMap } from '../lib/tool-args.js';
 import { invalidToolArgumentsError, invalidToolCallReasons, isToolArgumentValidationEnabled } from '../lib/tool-validate.js';
+import { stringifyJsonSafe as safeJsonStringify } from '../lib/deep-json.js';
 import { InlineToolCallStream, rescueInlineToolCalls } from '../lib/tool-call-rescue.js';
 import { ToolCallAccumulator, type ToolCallAcc } from '../lib/tool-call-accumulator.js';
 import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
 import { convertDocumentBlock, documentRejectionMessage } from '../lib/anthropic-documents.js';
 import { isClientAbortError, newClientAbortError, newHedgeAbortError, isUpstreamClassificationOutput } from '../lib/error-classify.js';
+import { StreamCeiling, withStreamCeiling } from '../lib/stream-ceiling.js';
 import { logRequest } from '../lib/request-log.js';
 import { extractApiToken, getStickyModel, setStickyModel, providerSafeStop, sessionIdentityMessages, completionReasoningText } from './proxy.js';
 import { runFallbackLoop, newFallbackState, fallbackRoutingTokens, recordUpstreamSuccess, type ExhaustionBody, setFallbackHeaders, setExhaustionHeaders, type AttemptRecord, type FallbackState, REASONING_HOLD_MAX_MS } from '../lib/fallback-loop.js';
@@ -344,7 +346,7 @@ function flattenSystem(system: AnthropicRequest['system']): string {
 function flattenToolResult(content: unknown): string {
   if (content == null) return '';
   if (typeof content === 'string') return content;
-  if (!Array.isArray(content)) return JSON.stringify(content);
+  if (!Array.isArray(content)) return safeJsonStringify(content);
   return content
     .map(block => {
       if (typeof block === 'string') return block;
@@ -454,7 +456,7 @@ function convertRequest(input: AnthropicRequest): ConvertedRequest {
         toolCalls.push({
           id: String((block as any).id ?? ''),
           type: 'function',
-          function: { name: String((block as any).name ?? ''), arguments: JSON.stringify((block as any).input ?? {}) },
+          function: { name: String((block as any).name ?? ''), arguments: safeJsonStringify((block as any).input ?? {}, '{}') },
           ...(typeof thoughtSignature === 'string' && thoughtSignature.length > 0 ? { thought_signature: thoughtSignature } : {}),
         });
       } else if (type === 'tool_result') {
@@ -1078,21 +1080,24 @@ export async function handleMessages(req: Request, res: Response): Promise<void>
     },
     dispatch: async (route, attempt, dispatchCtx) => {
       const contextBudget = routeOutputBudget(route, estimatedInputTokens);
-      // Signal composed per attempt: hedgeAbort is replaced after each abort.
       const routeOptions = { ...completionOptions, signal: AbortSignal.any([clientAbort.signal, hedgeAbort.signal]), contextBudget, openrouterAuto: route.openrouterAuto };
       if (stream) {
+        const ceiling = new StreamCeiling();
+        const streamOptions = { ...routeOptions, signal: AbortSignal.any([routeOptions.signal, ceiling.signal]) };
         try {
-          await streamCompletion(res, route, messages, routeOptions, {
+          await streamCompletion(res, route, messages, streamOptions, {
             start, attempt, attemptLog, clientGone: () => clientGone, estimatedInputTokens, tools, pinnedModelId,
             sessionId, sessionMessages, auth, pinned: resolved.pinned, stickyScope, strategyKey, disarmHedge: dispatchCtx.disarmHedge, state, clientMaxTokens,
             onCommit: () => { contentCommitted = true; stopKeepalive(); },
-          });
+          }, ceiling);
           return 'done';
         } catch (err: any) {
           // The stream already committed (message_start sent) and surfaced its
           // own error event; stop without failover or a second response.
           if (err instanceof StreamAlreadyStarted) return 'committed';
           throw err;
+        } finally {
+          ceiling.dispose();
         }
       }
 
@@ -1462,6 +1467,7 @@ async function streamCompletion(
   messages: ChatMessage[],
   options: any,
   ctx: StreamCtx,
+  ceiling: StreamCeiling,
 ): Promise<void> {
   let messageStarted = false; // doubles as "headers + message_start sent" = committed
   let textBlockOpen = false;
@@ -1542,7 +1548,7 @@ async function streamCompletion(
   try {
     const gen = route.provider.streamChatCompletion(route.apiKey, messages, route.modelId, options);
 
-    for await (const chunk of gen) {
+    for await (const chunk of withStreamCeiling(gen, ceiling)) {
       if (ctx.clientGone()) break; // client hung up: stop pulling; reader.cancel() aborts upstream
       const anyChunk = chunk as Record<string, any>;
       // #1589: a chunk may carry the upstream's classifier results top-level.

@@ -40,3 +40,40 @@ export async function readCappedText(
   }
   return Buffer.concat(chunks.map(chunk => Buffer.from(chunk))).toString('utf8');
 }
+
+/**
+ * Read at most `maxBytes` of a response body as UTF-8 text and truncate the
+ * rest, cancelling the stream once the prefix is in hand. Used for error
+ * bodies where the status/back-off prefix matters but the full body must not
+ * be buffered. Abort errors propagate untouched.
+ */
+export async function readCappedTextPrefix(res: Response, maxBytes: number): Promise<string> {
+  const body = res.body;
+  if (!body || typeof body.getReader !== 'function') {
+    const text = await res.text();
+    if (Buffer.byteLength(text, 'utf8') <= maxBytes) return text;
+    return Buffer.from(text, 'utf8').subarray(0, maxBytes).toString('utf8');
+  }
+
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (total < maxBytes) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      const remaining = maxBytes - total;
+      if (value.byteLength > remaining) {
+        chunks.push(value.subarray(0, remaining));
+        total += remaining;
+        break;
+      }
+      chunks.push(value);
+      total += value.byteLength;
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+  return Buffer.concat(chunks.map(chunk => Buffer.from(chunk))).toString('utf8');
+}

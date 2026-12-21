@@ -2,8 +2,10 @@ import type { ChatCompletionChunk, ChatCompletionResponse, ChatMessage } from '@
 import { providerHttpError, providerRequestError, type CompletionOptions, type KeyValidationResult, type ProviderFetchOptions } from './base.js';
 import { OpenAICompatProvider } from './openai-compat.js';
 import type { QuotaObservationContext } from '../services/provider-quota.js';
+import { readCappedJsonOrNull } from '../lib/capped-body.js';
 
 export const KENARI_BASE_URL = 'https://kenari.id/v1';
+const MAX_VALIDATION_BODY_BYTES = 16 * 1024;
 
 function upstreamError(message: string): Error {
   return Object.assign(new Error(`Kenari ${message}`), { status: 502 });
@@ -38,7 +40,7 @@ export class KenariProvider extends OpenAICompatProvider {
     // Restricted/shared keys cannot read account balance (403); this is not
     // proof the key is invalid. Quota failures and outages are inconclusive too.
     if (!response.ok) throw providerHttpError(response, 'Kenari key validation is temporarily inconclusive');
-    const body = await response.json().catch(() => null) as {
+    const body = await readCappedJsonOrNull(response, MAX_VALIDATION_BODY_BYTES) as {
       object?: unknown; available_micro_idr?: unknown; error?: unknown;
     } | null;
     if (body?.object !== 'account.balance' || body.error ||

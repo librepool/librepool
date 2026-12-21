@@ -7,17 +7,13 @@ import type { KeyValidationFailure } from '../../providers/base.js';
 // this project yet (auth requires an Alibaba Cloud cn-site account binding).
 const GARBAGE_KEY = 'ms-test-invalid';
 
-const ROSTER = {
-  ok: true,
-  status: 200,
-  json: () => Promise.resolve({
-    object: 'list',
-    data: [
-      { id: 'Qwen/Qwen3-235B-A22B-Instruct-2507', object: 'model' },
-      { id: 'deepseek-ai/DeepSeek-V4-Flash', object: 'model' },
-    ],
-  }),
-};
+const roster = () => Response.json({
+  object: 'list',
+  data: [
+    { id: 'Qwen/Qwen3-235B-A22B-Instruct-2507', object: 'model' },
+    { id: 'deepseek-ai/DeepSeek-V4-Flash', object: 'model' },
+  ],
+});
 
 // The verified keyless probe (2026-07-26): a 401 from chat/completions with a
 // garbage Bearer token. The alibaba-binding variant below is the
@@ -56,7 +52,7 @@ describe('ModelScope validateKey (#581)', () => {
     const calls: Array<{ url: string; init: RequestInit }> = [];
     vi.spyOn(global, 'fetch').mockImplementation(async (url, init) => {
       calls.push({ url: String(url), init: init as RequestInit });
-      if (String(url).endsWith('/models')) return ROSTER as unknown as Response;
+      if (String(url).endsWith('/models')) return roster();
       return AUTH_FAILED_401 as unknown as Response;
     });
 
@@ -84,7 +80,7 @@ describe('ModelScope validateKey (#581)', () => {
 
   it('returns true when the 1-token chat probe authenticates (200)', async () => {
     vi.spyOn(global, 'fetch').mockImplementation(async (url) => {
-      if (String(url).endsWith('/models')) return ROSTER as unknown as Response;
+      if (String(url).endsWith('/models')) return roster();
       return {
         ok: true,
         status: 200,
@@ -105,7 +101,7 @@ describe('ModelScope validateKey (#581)', () => {
     // ModelScope also 429s for retired models ("insufficient balance (1008)").
     // Neither case is an auth failure, so the key must not be disabled.
     vi.spyOn(global, 'fetch').mockImplementation(async (url) => {
-      if (String(url).endsWith('/models')) return ROSTER as unknown as Response;
+      if (String(url).endsWith('/models')) return roster();
       return {
         ok: false,
         status: 429,
@@ -141,7 +137,7 @@ describe('ModelScope validateKey (#581)', () => {
 
   it('caches a successful validation per key and skips the network on repeat checks', async () => {
     const fetchSpy = vi.spyOn(global, 'fetch').mockImplementation(async (url) => {
-      if (String(url).endsWith('/models')) return ROSTER as unknown as Response;
+      if (String(url).endsWith('/models')) return roster();
       return {
         ok: true,
         status: 200,
@@ -189,7 +185,7 @@ describe('ModelScope validateKey (#581)', () => {
       }),
     } as unknown as Response;
     vi.spyOn(global, 'fetch').mockImplementation(async (url) => {
-      if (String(url).endsWith('/models')) return ROSTER as unknown as Response;
+      if (String(url).endsWith('/models')) return roster();
       return valid;
     });
     const now = vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
@@ -207,7 +203,7 @@ describe('ModelScope validateKey (#581)', () => {
 
   it('does not cache an invalid validation (a 401 re-probes on the next check)', async () => {
     const fetchSpy = vi.spyOn(global, 'fetch').mockImplementation(async (url) => {
-      if (String(url).endsWith('/models')) return ROSTER as unknown as Response;
+      if (String(url).endsWith('/models')) return roster();
       return AUTH_FAILED_401 as unknown as Response;
     });
 

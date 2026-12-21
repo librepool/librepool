@@ -444,12 +444,28 @@ export default function PlaygroundPage() {
   const artifactHost = useMemo(() => ({ open: openArtifact, activeCode: artifact?.code ?? null }), [openArtifact, artifact?.code])
   // Auto-open only for a reply that just finished HERE — not for every old
   // conversation that happens to contain one, which would pop the panel on
-  // each visit. `loading` going true→false marks the reply's completion.
-  const wasLoadingRef = useRef(false)
+  // each visit. A send completion is tagged with the chat view it started in;
+  // switching/clearing conversations bumps the view so an aborted send (or a
+  // late completion) cannot auto-open anything in the conversation now shown.
+  const chatViewRef = useRef(0)
+  const pendingCompletionRef = useRef<number | null>(null)
+  const [completionTick, setCompletionTick] = useState(0)
+  const autoOpenTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const clearAutoOpenTimer = () => {
+    if (autoOpenTimerRef.current !== null) {
+      clearTimeout(autoOpenTimerRef.current)
+      autoOpenTimerRef.current = null
+    }
+  }
+  const invalidateAutoOpen = () => {
+    chatViewRef.current += 1
+    pendingCompletionRef.current = null
+    clearAutoOpenTimer()
+  }
   useEffect(() => {
-    if (loading) { wasLoadingRef.current = true; return }
-    if (!wasLoadingRef.current) return
-    wasLoadingRef.current = false
+    const view = pendingCompletionRef.current
+    pendingCompletionRef.current = null
+    if (view === null || view !== chatViewRef.current) return
     const idx = messages.length - 1
     const last = messages[idx]
     if (!last || last.role !== 'assistant' || last.isError) return
@@ -457,9 +473,16 @@ export default function PlaygroundPage() {
     if (found.length === 0) return
     // Deferred a tick: the open is a consequence of the reply landing, not
     // part of rendering it, and it must not cascade into this commit.
-    const timer = setTimeout(() => showArtifact(found[0]), 0)
-    return () => clearTimeout(timer)
-  }, [loading, messages])
+    const timer = setTimeout(() => {
+      autoOpenTimerRef.current = null
+      showArtifact(found[0])
+    }, 0)
+    autoOpenTimerRef.current = timer
+    return () => {
+      clearTimeout(timer)
+      if (autoOpenTimerRef.current === timer) autoOpenTimerRef.current = null
+    }
+  }, [completionTick, messages])
 
   const {
     data: fallbackData,
@@ -674,6 +697,7 @@ export default function PlaygroundPage() {
   // Drop everything tied to the current conversation. Shared by "new
   // conversation", "clear", and a stored id that no longer exists.
   const resetConversationState = () => {
+    invalidateAutoOpen()
     openRequestRef.current += 1
     abortRef.current?.abort()
     abortRef.current = null
@@ -700,6 +724,7 @@ export default function PlaygroundPage() {
   // Switch to a saved conversation: transcript, model and system prompt all
   // come back, so you land exactly where you left it.
   const openConversation = async (id: number, onError?: (err: unknown) => void) => {
+    invalidateAutoOpen()
     const requestId = ++openRequestRef.current
     abortRef.current?.abort()
     abortRef.current = null
@@ -789,6 +814,7 @@ export default function PlaygroundPage() {
   const handleDeleteConversation = (id: number) => {
     // A read of the conversation being deleted may already be in flight; make
     // sure it cannot adopt the row back after the delete (#379).
+    if (conversationIdRef.current === id) invalidateAutoOpen()
     openRequestRef.current += 1
     deleteConversation(id)
       .then(() => {
@@ -836,6 +862,7 @@ export default function PlaygroundPage() {
     start: number,
     save: (msgs: ChatMessage[]) => Promise<void>,
     signal: AbortSignal,
+    webSearchMeta?: WebSearchMeta,
   ) => {
     const reader = stream.getReader()
     const dec = new TextDecoder()
@@ -850,7 +877,13 @@ export default function PlaygroundPage() {
     const flush = (streaming: boolean): ChatMessage[] => {
       const next: ChatMessage[] = [...baseMessages, ...fusionReply(
         finalContent,
-        { latency: Date.now() - start, fusionPanel: [...panel], fusionJudge: judge, fusionStreaming: streaming },
+        {
+          latency: Date.now() - start,
+          fusionPanel: [...panel],
+          fusionJudge: judge,
+          fusionStreaming: streaming,
+          ...(webSearchMeta ? { webSearch: webSearchMeta } : {}),
+        },
         failure,
       )]
       setMessages(next)
@@ -1065,6 +1098,7 @@ export default function PlaygroundPage() {
 
     // Text-like files are inlined into the prompt; images ride along as data
     // URIs and become `image_url` parts in the request envelope below.
+    const sendView = chatViewRef.current
     const userMsg: ChatMessage = {
       role: 'user',
       content: composeText(text, attachments),
@@ -1200,7 +1234,7 @@ export default function PlaygroundPage() {
       }
 
       if (isFusion && res.body) {
-        await streamFusion(res.body, newMessages, start, save, controller.signal)
+        await streamFusion(res.body, newMessages, start, save, controller.signal, webSearchMeta)
         return
       }
 
@@ -1256,6 +1290,10 @@ export default function PlaygroundPage() {
       await save(failed)
     } finally {
       setLoading(false)
+      if (!controller.signal.aborted && sendView === chatViewRef.current) {
+        pendingCompletionRef.current = sendView
+        setCompletionTick(n => n + 1)
+      }
       setTimeout(() => inputRef.current?.focus(), 0)
     }
   }

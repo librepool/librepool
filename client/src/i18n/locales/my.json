@@ -1034,6 +1034,7 @@
     "dictationWindowsShortcut": "အသံဖြင့် စာစရိုက်ရန် Win + H ကို နှိပ်ပါ။",
     "dictationModel": "အသံဖြင့်ရေးမော်ဒယ်",
     "dictationFailed": "စာသားပြောင်းခြင်း မအောင်မြင်ပါ: {reason}",
+    "dictationLimitReached": "Dictation stopped at the length limit. Transcribing what was captured.",
     "artifactOpen": "အစမ်းကြည့်ရန် ဖွင့်ရန်",
     "artifactPreview": "အစမ်းကြည့်ရှု",
     "artifactCode": "ကုဒ်",

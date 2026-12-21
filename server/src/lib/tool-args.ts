@@ -20,6 +20,8 @@
 // Also handles whole-arguments double encoding (the arguments field itself
 // being a JSON-encoded string of a JSON object), which needs no schema.
 
+import { MAX_JSON_WALK_DEPTH } from './deep-json.js';
+
 interface JsonSchemaish {
   type?: string;
   properties?: Record<string, JsonSchemaish>;
@@ -197,8 +199,15 @@ function isObject(value: unknown): value is Record<string, unknown> {
 }
 
 export function stripSchemaKeys<T>(schema: T, keys: Set<string>): T {
+  return stripSchemaKeysAt(schema, keys, 0);
+}
+
+function stripSchemaKeysAt<T>(schema: T, keys: Set<string>, depth: number): T {
+  // A pathologically deep client schema is cut off to `{}` at the depth cap
+  // rather than recursing until the stack overflows (#366).
+  if (depth > MAX_JSON_WALK_DEPTH) return {} as T;
   if (Array.isArray(schema)) {
-    return schema.map((s) => stripSchemaKeys(s, keys)) as unknown as T;
+    return schema.map((s) => stripSchemaKeysAt(s, keys, depth + 1)) as unknown as T;
   }
   if (isObject(schema)) {
     const out: Record<string, unknown> = {};
@@ -208,16 +217,19 @@ export function stripSchemaKeys<T>(schema: T, keys: Set<string>): T {
         // Map keys are user-defined names (property/definition names), never
         // schema keywords — preserve them and sanitize only their schemas.
         out[k] = Object.fromEntries(
-          Object.entries(v).map(([name, sub]) => [name, stripSchemaKeys(sub, keys)]),
+          Object.entries(v).map(([name, sub]) => [name, stripSchemaKeysAt(sub, keys, depth + 1)]),
         );
       } else if (k === 'dependencies' && isObject(v)) {
         out[k] = Object.fromEntries(
-          Object.entries(v).map(([name, sub]) => [name, Array.isArray(sub) ? sub : stripSchemaKeys(sub, keys)]),
+          Object.entries(v).map(([name, sub]) => [
+            name,
+            Array.isArray(sub) ? sub : stripSchemaKeysAt(sub, keys, depth + 1),
+          ]),
         );
       } else if (SCHEMA_ARRAY_KEYWORDS.has(k) && Array.isArray(v)) {
-        out[k] = v.map((sub) => stripSchemaKeys(sub, keys));
+        out[k] = v.map((sub) => stripSchemaKeysAt(sub, keys, depth + 1));
       } else if (SCHEMA_VALUE_KEYWORDS.has(k) && isObject(v)) {
-        out[k] = stripSchemaKeys(v, keys);
+        out[k] = stripSchemaKeysAt(v, keys, depth + 1);
       } else {
         // Data keywords (examples, default, enum, const, required) and anything
         // unknown are preserved verbatim.

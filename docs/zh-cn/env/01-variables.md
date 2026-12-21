@@ -64,6 +64,8 @@ LibrePool 从 `.env` 读取的全部变量，按主题分组。默认值和说�
 | `PROVIDER_TIMEOUT_<PLATFORM>` | 内置于各提供方：多数 OpenAI 兼容平台 `60s`，NVIDIA `180s`，Ollama Cloud / AI Horde / 自定义提供方 `120s`，Google 注册时为 `60s` | 各提供方的聊天 HTTP 超时时间，单位毫秒（平台名大写）。对流式请求，这个值同时充当首字节的宽限预算：流在首个字节之前可以沉默多久（issue #584——NVIDIA NIM 这类提供方会立刻发回 SSE 响应头，然后花几分钟预填充长提示词）。`0` 彻底关闭超时。启动时读取。示例：`PROVIDER_TIMEOUT_NVIDIA=300000` 给 NVIDIA NIM 缓慢的推理模型 5 分钟。 |
 | `PROVIDER_STREAM_STALL_TIMEOUT_MS` | `90000` | 流中途的停滞超时，单位毫秒。如果一条 SSE 流在首字节已到达之后持续这么久没有任何字节，网关就放弃：若尚无输出到达客户端，则故障转移到下一个候选；若已有输出，则以一个错误帧结束流。到「第一个」字节为止的时间由 `PROVIDER_TIMEOUT_<PLATFORM>` 管（两者取较大者）。在免费额度上排长队的提供方可能在流中途停顿超过 90 秒——如果流式响应总是提前中断，就调高这个值。`0` 彻底关闭停滞看门狗。 |
 | `PROVIDER_STREAM_STALL_TIMEOUT_<PLATFORM>` | 先回落到上面的全局值，再到内置的 `90000` | 按提供方的变体（平台名大写）。优先级：按平台 > 全局 > 内置 90 秒默认。示例：`PROVIDER_STREAM_STALL_TIMEOUT_OLLAMA=240000` 允许 Ollama Cloud 在流中途停顿 4 分钟，而其他地方的看门狗不受影响。 |
+| `PROVIDER_STREAM_MAX_DURATION_MS` | `1800000`（30 分钟） | 单次流式提供方尝试的总挂钟时间上限，单位毫秒（#368）。上面的停滞看门狗只检测字节之间的间隔；这个上限约束整条流，避免慢速滴流的提供方让已提交的请求无限挂起。在内容提交前触发时故障转移到下一个候选；提交后触发时以对应接口的流内错误帧如实结束，并将该尝试记为 `committed`。`0` 关闭上限。每次尝试读取。 |
+| `PROVIDER_STREAM_MAX_BYTES` | `33554432`（32 MiB） | 单次流式提供方尝试允许的上游负载字节上限（#368）。每个提供方分块按 UTF-8 JSON 计数；触发后的故障转移/已提交错误行为与 `PROVIDER_STREAM_MAX_DURATION_MS` 相同。`0` 关闭上限。每次尝试读取。 |
 | `PROVIDER_DAILY_REQUEST_CAP_<PLATFORM>` | 各提供方内置的默认值 | 按提供方的每日请求上限（平台名大写）。覆盖该提供方的内置默认值；设为 `0` 关闭上限。示例：`PROVIDER_DAILY_REQUEST_CAP_OPENROUTER=50`。 |
 | `CLOUDFLARE_DAILY_NEURON_CAP` | `9000` | 每个 Cloudflare 账户每天的 Workers AI neuron 上限，由 LibrePool 在派发时计量（先估算，再按实际用量）。即使在 Workers Paid 套餐上（Cloudflare 在那里会直接计费而不是拒绝），也能把用量控制在每天 10,000 的免费额度之内。`0` 关闭该上限。 |
 | `CLOUDFLARE_NEURON_ANALYTICS` | `1` | 另外每 5 分钟拉取一次 Cloudflare 自己统计的该账户 neuron 用量（GraphQL analytics；令牌需要 Account Analytics: Read 权限），取两者中较大的那个。`0` 关闭。 |

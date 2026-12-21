@@ -25,7 +25,7 @@ import {
 import { getActiveCooldownsForKeys, clearCooldownsForKey, clearApinexCheckinCooldownsForKey, recordRequest, recordTokens, forgetKeyLocality } from '../services/ratelimit.js';
 import { logRequest } from '../lib/request-log.js';
 import { markKeyHealthyFromRequest } from '../services/health.js';
-import { getMonthlyBudgetCaps, getMonthlyUsage, nextMonthResetAt } from '../services/key-budget.js';
+import { nextMonthResetAt } from '../services/key-budget.js';
 import { visibleHealthError, clearKeyHealthFailures, forgetLastHealthyStamp } from '../services/health.js';
 import { forgetCloudflareRemoteCheck } from '../services/cloudflare-neurons.js';
 import { cloudflareAccountId } from '../services/cloudflare-daily-quota.js';
@@ -35,6 +35,7 @@ import { registerCustomModels, registerCustomChatModels } from '../services/cust
 import { registerCustomMediaModel } from '../services/custom-media-register.js';
 import { isSearchPlatform } from '../lib/search-platforms.js';
 import { discoverEndpointModels, probeEndpointModel, classifyModelId, ModelDiscoveryError, type DiscoveredModelKind } from '../services/model-discovery.js';
+import { getModelEgress } from '../services/model-egress.js';
 import { probeEmbeddingDimensions, registerCustomEmbeddingModel, repairDefaultEmbeddingFamily } from '../services/embeddings.js';
 import { endpointScopeForBaseUrl, normalizeBaseUrl } from '../lib/endpoint-scope.js';
 import { recordCustomModelTombstone } from '../services/custom-model-tombstone.js';
@@ -57,6 +58,7 @@ import { KEY_PROXY_URL_ERROR, KEY_PROXY_URL_MAX, decryptProxyUrl, encryptProxyUr
 import { isLoopbackRequest } from '../lib/loopback.js';
 import { availableKeylessProviders, dismissAvailableKeylessProviders, enableAvailableKeylessProviders } from '../services/keyless-defaults.js';
 import { sanitizeLabel } from '../lib/label.js';
+import { forgetLearnedOutputCap } from '../lib/output-cap.js';
 
 export const keysRouter = Router();
 
@@ -516,7 +518,7 @@ function insertImportedKey(
        monthly_request_cap, monthly_token_cap)
     VALUES (?, ?, ?, ?, ?, 'unknown', 1, ?, ?, ?, ?, ?, ?)
   `).run(
-    platform, keyName, encrypted, iv, authTag,
+    platform, sanitizeLabel(keyName), encrypted, iv, authTag,
     proxy.encrypted, proxy.iv, proxy.authTag,
     scopeJson ?? null,
     meta.monthlyRequestCap ?? 0,
@@ -682,7 +684,26 @@ keysRouter.get('/providers', (_req: Request, res: Response) => {
 // List all keys (masked)
 keysRouter.get('/', (_req: Request, res: Response) => {
   const db = getDb();
-  const rows = db.prepare('SELECT * FROM api_keys ORDER BY created_at DESC').all() as any[];
+  const rows = db.prepare(`
+    SELECT id, platform, label, encrypted_key, iv, auth_tag, base_url, group_label,
+           monthly_request_cap, monthly_token_cap, status, enabled,
+           last_checked_at, last_health_error, last_healthy_at, verification_basis,
+           model_scope_json, created_at,
+           proxy_encrypted, proxy_iv, proxy_auth_tag
+      FROM api_keys
+     ORDER BY created_at DESC
+  `).all() as any[];
+  const usageMonth = new Date().toISOString().slice(0, 7);
+  const monthlyUsageByKeyId = new Map<number, { requests: number; tokens: number }>();
+  const usageRows = db.prepare(
+    'SELECT key_id, requests, tokens FROM key_monthly_usage WHERE month = ?',
+  ).all(usageMonth) as { key_id: number; requests: number; tokens: number }[];
+  for (const usage of usageRows) {
+    monthlyUsageByKeyId.set(Number(usage.key_id), {
+      requests: Number(usage.requests ?? 0),
+      tokens: Number(usage.tokens ?? 0),
+    });
+  }
   const modelCounts = new Map<string, number>();
   const modelCountFor = (platform: string): number => {
     if (!modelCounts.has(platform)) modelCounts.set(platform, enabledModelCount(platform));
@@ -761,11 +782,14 @@ keysRouter.get('/', (_req: Request, res: Response) => {
     }
     const cooldowns = cooldownsByKeyId.get(Number(row.id)) ?? [];
     const scope = parseModelScope(row.model_scope_json);
-    const budgetCaps = getMonthlyBudgetCaps(Number(row.id));
+    const budgetCaps = {
+      requestCap: row.monthly_request_cap,
+      tokenCap: row.monthly_token_cap,
+    };
     // Usage alongside the caps so the dashboard can show "342 of 1,000 this
     // month" instead of only the cap (OpenRouter's GET /api/v1/key returns
     // limit_remaining for the same reason).
-    const monthlyUsage = getMonthlyUsage(Number(row.id));
+    const monthlyUsage = monthlyUsageByKeyId.get(Number(row.id)) ?? { requests: 0, tokens: 0 };
     const provider = resolveProvider(row.platform);
     const apiUrl = row.platform === 'custom'
       ? (row.base_url ?? null)
@@ -1229,7 +1253,11 @@ keysRouter.post('/', (req: Request, res: Response) => {
       // A real key upgrades the anonymous row in place rather than leaving a
       // second, anonymous row competing with it in the pool.
       const { encrypted, iv, authTag } = encrypt(rawKey);
-      const updates = ['encrypted_key = ?', 'iv = ?', 'auth_tag = ?', 'enabled = 1', "status = 'unknown'", 'last_checked_at = NULL', 'last_health_error = NULL'];
+      const updates = [
+        'encrypted_key = ?', 'iv = ?', 'auth_tag = ?', 'enabled = 1',
+        "status = 'unknown'", 'last_checked_at = NULL', 'last_health_error = NULL',
+        'last_healthy_at = NULL', 'verification_basis = NULL',
+      ];
       const values: (string | number | null)[] = [encrypted, iv, authTag];
       if (label !== undefined) { updates.push('label = ?'); values.push(label); }
       if (parsed.data.proxyUrl !== undefined) {
@@ -1342,6 +1370,15 @@ interface CustomEndpointRef {
   keyId: number | null;
   /** Plaintext of that row's credential, when there is one. */
   storedKey: string | null;
+  /** Decrypted per-key proxy override of the referenced row (#590/#562). */
+  proxyUrl: string;
+}
+
+function proxyUrlForStoredKey(db: Db, keyId: number | null | undefined): string {
+  if (keyId == null) return '';
+  return decryptProxyUrl(db.prepare(
+    'SELECT proxy_encrypted, proxy_iv, proxy_auth_tag FROM api_keys WHERE id = ?',
+  ).get(keyId));
 }
 
 /**
@@ -1356,8 +1393,8 @@ function resolveEndpointRef(ref: { keyId?: number; baseUrl?: string }): CustomEn
   const requestedBaseUrl = ref.baseUrl === undefined ? undefined : normalizeBaseUrl(ref.baseUrl);
 
   if (ref.keyId !== undefined) {
-    const row = db.prepare('SELECT id, platform, base_url, encrypted_key, iv, auth_tag FROM api_keys WHERE id = ?')
-      .get(ref.keyId) as { id: number; platform: string; base_url: string | null; encrypted_key: string; iv: string; auth_tag: string } | undefined;
+    const row = db.prepare('SELECT id, platform, base_url, encrypted_key, iv, auth_tag, proxy_encrypted, proxy_iv, proxy_auth_tag FROM api_keys WHERE id = ?')
+      .get(ref.keyId) as { id: number; platform: string; base_url: string | null; encrypted_key: string; iv: string; auth_tag: string; proxy_encrypted: string | null; proxy_iv: string | null; proxy_auth_tag: string | null } | undefined;
     if (!row || row.platform !== 'custom' || !row.base_url) {
       throw Object.assign(new Error('keyId does not name a custom endpoint'), { status: 400 });
     }
@@ -1368,7 +1405,7 @@ function resolveEndpointRef(ref: { keyId?: number; baseUrl?: string }): CustomEn
     try {
       storedKey = decrypt(row.encrypted_key, row.iv, row.auth_tag);
     } catch { /* an undecryptable row still names the endpoint */ }
-    return { baseUrl: row.base_url, keyId: row.id, storedKey };
+    return { baseUrl: row.base_url, keyId: row.id, storedKey, proxyUrl: decryptProxyUrl(row) };
   }
 
   if (!requestedBaseUrl) {
@@ -1378,15 +1415,15 @@ function resolveEndpointRef(ref: { keyId?: number; baseUrl?: string }): CustomEn
   // Any key of this base_url serves the whole endpoint (#619), so the first one
   // is as good a representative as any.
   const rows = db.prepare(`
-    SELECT id, encrypted_key, iv, auth_tag FROM api_keys
+    SELECT id, encrypted_key, iv, auth_tag, proxy_encrypted, proxy_iv, proxy_auth_tag FROM api_keys
      WHERE platform = 'custom' AND base_url = ? ORDER BY id
-  `).all(requestedBaseUrl) as Array<{ id: number; encrypted_key: string; iv: string; auth_tag: string }>;
+  `).all(requestedBaseUrl) as Array<{ id: number; encrypted_key: string; iv: string; auth_tag: string; proxy_encrypted: string | null; proxy_iv: string | null; proxy_auth_tag: string | null }>;
   for (const row of rows) {
     try {
-      return { baseUrl: requestedBaseUrl, keyId: row.id, storedKey: decrypt(row.encrypted_key, row.iv, row.auth_tag) };
+      return { baseUrl: requestedBaseUrl, keyId: row.id, storedKey: decrypt(row.encrypted_key, row.iv, row.auth_tag), proxyUrl: decryptProxyUrl(row) };
     } catch { /* try the next credential */ }
   }
-  return { baseUrl: requestedBaseUrl, keyId: rows[0]?.id ?? null, storedKey: null };
+  return { baseUrl: requestedBaseUrl, keyId: rows[0]?.id ?? null, storedKey: null, proxyUrl: decryptProxyUrl(rows[0]) };
 }
 
 /**
@@ -1453,7 +1490,7 @@ async function registerImportedModels(
       const existing = db.prepare(
         "SELECT dimensions FROM embedding_models WHERE platform = 'custom' AND model_id = ?",
       ).get(m.id) as { dimensions: number } | undefined;
-      const dimensions = existing?.dimensions ?? await probeEmbeddingDimensions(baseUrl, apiKey, m.id);
+      const dimensions = existing?.dimensions ?? await probeEmbeddingDimensions(baseUrl, apiKey, m.id, undefined, proxyUrlForStoredKey(db, keyId));
       registerCustomEmbeddingModel(db, {
         keyId,
         modelId: m.id,
@@ -1536,7 +1573,7 @@ keysRouter.post('/custom/discover-models', async (req: Request, res: Response) =
   const apiKey = parsed.data.apiKey?.trim() || endpoint.storedKey || 'no-key';
 
   try {
-    const discovered = await discoverEndpointModels(endpoint.baseUrl, apiKey);
+    const discovered = await discoverEndpointModels(endpoint.baseUrl, apiKey, { proxyUrl: endpoint.proxyUrl });
 
     // "Already registered" means bound to THIS endpoint — any key of the pool
     // counts, since they all serve the same model list (#619).
@@ -1726,6 +1763,7 @@ keysRouter.post('/custom/probe', async (req: Request, res: Response) => {
   // (#619), and knowing the id up front also skips the discovery round-trip.
   // Only an endpoint with nothing registered falls back to discovery.
   let registeredModelId: string | null = null;
+  let registeredModelDbId: number | null = null;
   // The endpoint's key pool, hoisted so the capability write-back below can
   // scope its UPDATE to the same keys (an unscoped model_id match would touch
   // every unrelated custom endpoint that happens to serve the same id).
@@ -1735,13 +1773,20 @@ keysRouter.post('/custom/probe', async (req: Request, res: Response) => {
     poolIds = [...customEndpointKeyIds(db, endpoint.keyId)];
     const placeholders = poolIds.map(() => '?').join(', ');
     const row = db.prepare(
-      `SELECT model_id FROM models WHERE platform = 'custom' AND key_id IN (${placeholders}) ORDER BY id LIMIT 1`,
-    ).get(...poolIds) as { model_id: string } | undefined;
+      `SELECT id, model_id FROM models WHERE platform = 'custom' AND key_id IN (${placeholders}) ORDER BY id LIMIT 1`,
+    ).get(...poolIds) as { id: number; model_id: string } | undefined;
     registeredModelId = row?.model_id ?? null;
+    registeredModelDbId = row?.id ?? null;
   }
 
   try {
-    const probe = await probeEndpointModel(endpoint.baseUrl, apiKey, registeredModelId);
+    // #562: probe through the key's own proxy, and through the registered
+    // model's egress route when it has one, exactly like real traffic.
+    const egress = registeredModelDbId != null ? getModelEgress(getDb(), registeredModelDbId) : undefined;
+    const probe = await probeEndpointModel(endpoint.baseUrl, apiKey, registeredModelId, {
+      proxyUrl: endpoint.proxyUrl,
+      egress,
+    });
 
     // Only a successful probe records a sample. #620: use the same
     // bookkeeping as a real request / the model-test route — rate-limit
@@ -1943,12 +1988,13 @@ keysRouter.post('/custom', async (req: Request, res: Response) => {
   }
 
   const embeddingsRegistered: Array<{ model: string; created: boolean }> = [];
+  const embeddingProbeProxyUrl = proxyUrlForStoredKey(db, keyId);
   for (const e of embedEntries) {
     try {
       const existing = db.prepare(
         "SELECT dimensions FROM embedding_models WHERE platform = 'custom' AND model_id = ?",
       ).get(e.modelId) as { dimensions: number } | undefined;
-      const dimensions = existing?.dimensions ?? await probeEmbeddingDimensions(baseUrl, providedKey ?? storedKey, e.modelId);
+      const dimensions = existing?.dimensions ?? await probeEmbeddingDimensions(baseUrl, providedKey ?? storedKey, e.modelId, undefined, embeddingProbeProxyUrl);
       const reg = registerCustomEmbeddingModel(db, {
         keyId,
         modelId: e.modelId,
@@ -2016,9 +2062,12 @@ keysRouter.post('/import', (req: Request, res: Response, next: NextFunction) => 
       // One SSRF verdict per endpoint, not per key: a pooled endpoint (#619)
       // brings several keys to the same URL and each check costs a DNS lookup.
       const urlVerdicts = new Map<string, { allowed: boolean; reason?: string }>();
+      const db = getDb();
+      const existingKeys = existingKeyIdentities(db);
 
       for (const parsedKey of result.keys) {
-        const { keyName, keyValue } = splitParsedKey(parsedKey);
+        const { keyName: rawKeyName, keyValue } = splitParsedKey(parsedKey);
+        const keyName = sanitizeLabel(rawKeyName);
         if (!parsedKey.platform) {
           skipped.push(keyName);
           continue;
@@ -2055,7 +2104,6 @@ keysRouter.post('/import', (req: Request, res: Response, next: NextFunction) => 
             // instead of treating 'no-key' as a real secret.
             const secret = keyValue.trim() === 'no-key' ? undefined : keyValue.trim() || undefined;
             validateImportedProxyUrl(parsedKey.proxyUrl);
-            const db = getDb();
             const resolved = resolveCustomEndpointKey(db, baseUrl, secret, keyName);
             applyCustomImportMetadata(db, resolved.keyId, parsedKey);
             imported.push({ keyName, platform: 'custom' });
@@ -2075,9 +2123,16 @@ keysRouter.post('/import', (req: Request, res: Response, next: NextFunction) => 
           continue;
         }
 
+        const identity = keyDuplicateIdentity(platformParse.data, null, keyValue)!;
+        if (existingKeys.has(identity)) {
+          errors.push({ key: keyName, error: 'Duplicate key — already exists' });
+          continue;
+        }
+
         try {
           insertImportedKey(platformParse.data, keyName, keyValue, parsedKey);
           imported.push({ keyName, platform: platformParse.data });
+          existingKeys.add(identity);
         } catch (insertErr) {
           errors.push({ key: keyName, error: (insertErr as Error).message });
         }
@@ -2180,7 +2235,7 @@ keysRouter.post('/import-selected', async (req: Request, res: Response) => {
   const urlVerdicts = new Map<string, { allowed: boolean; reason?: string }>();
 
   for (const key of parsed.data.keys) {
-    const keyName = key.keyName?.trim() || key.platform;
+    const keyName = sanitizeLabel(key.keyName?.trim() || key.platform) || key.platform;
     // This is the route the dashboard actually uses (preview → import-selected),
     // so a custom endpoint could not be restored from its own export file until
     // it handled one — /import alone was never reachable from the UI (#687).
@@ -2271,6 +2326,9 @@ keysRouter.delete('/:id', (req: Request, res: Response) => {
   // Another credential for the SAME endpoint keeps it alive — the models move
   // over to it instead of being cascaded away with this key (#619).
   const sibling = row.platform === 'custom' ? siblingEndpointKeyId(db, id, row.base_url) : null;
+  const doomedCaps = sibling == null
+    ? db.prepare('SELECT platform, model_id, endpoint_scope FROM models WHERE key_id = ?').all(id) as Array<{ platform: string; model_id: string; endpoint_scope: string }>
+    : [];
 
   const remove = db.transaction(() => {
     if (sibling != null) {
@@ -2318,6 +2376,7 @@ keysRouter.delete('/:id', (req: Request, res: Response) => {
     repairDefaultEmbeddingFamily();
   });
   remove();
+  for (const m of doomedCaps) forgetLearnedOutputCap(m.platform, m.model_id, m.endpoint_scope);
   // Registry pruning (#193): per-key caches keyed by id must not survive a
   // delete (a reused id would inherit the old verdict/stamp/timer), and
   // specialist usage rows keyed by an account hash must not outlive their key.

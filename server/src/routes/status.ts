@@ -5,7 +5,7 @@ import { getDb, getUnifiedApiKey, isKeyStoreDecryptable } from '../db/index.js';
 import { isEncryptionKeyInitialized } from '../lib/crypto.js';
 import { extractApiToken, timingSafeStringEqual } from './proxy.js';
 import { getProvider } from '../providers/index.js';
-import { hasRateLimitedKeyForModel, hasUsableKeyForModel, routableKeyIdsForModel } from '../services/router.js';
+import { evaluateModelGateFanout, hasRateLimitedKeyForModel, hasUsableKeyForModel } from '../services/router.js';
 import { getSoonestCooldownExpiry } from '../services/ratelimit.js';
 import { getQuotaStateForKeys } from '../services/provider-quota.js';
 import { visibleHealthError } from '../services/health.js';
@@ -69,6 +69,12 @@ interface ServiceabilityCandidate {
   id: number;
   platform: string;
   endpoint_scope: string;
+  model_id: string;
+  rpm_limit: number | null;
+  rpd_limit: number | null;
+  tpm_limit: number | null;
+  tpd_limit: number | null;
+  key_id: number | null;
 }
 
 /**
@@ -80,7 +86,8 @@ interface ServiceabilityCandidate {
  */
 function serviceabilityCandidates(db: ReturnType<typeof getDb>, now: number): ServiceabilityCandidate[] {
   return db.prepare(`
-    SELECT m.id, m.platform, m.endpoint_scope
+    SELECT m.id, m.platform, m.endpoint_scope, m.model_id,
+           m.rpm_limit, m.rpd_limit, m.tpm_limit, m.tpd_limit, m.key_id
     FROM models m
     WHERE m.enabled = 1
       AND EXISTS (
@@ -167,13 +174,16 @@ function endpointIdentity(platform: string, baseUrl: string | null | undefined):
  */
 function platformsThatCannotServe(db: ReturnType<typeof getDb>, now: number): Set<string> {
   const candidates = serviceabilityCandidates(db, now);
+  // One batched gate scan for every candidate model: keys, cooldowns, rate
+  // windows and monthly budgets are loaded once instead of per (model, key).
+  const verdicts = evaluateModelGateFanout(candidates, now);
 
   const servable = new Set<string>();
   const blocked = new Map<string, number[]>();
   for (const m of candidates) {
     const identity = endpointIdentity(m.platform, m.endpoint_scope);
     if (servable.has(identity)) continue;
-    if (hasUsableKeyForModel(m.id)) {
+    if (verdicts.get(m.id)?.hasUsableKey) {
       servable.add(identity);
       blocked.delete(identity);
     } else {
@@ -186,7 +196,7 @@ function platformsThatCannotServe(db: ReturnType<typeof getDb>, now: number): Se
   // endpoint's model) is "needs a key", not "rate limited".
   const unservable = new Set<string>();
   for (const [identity, ids] of blocked) {
-    if (ids.some(id => routableKeyIdsForModel(id).length > 0)) unservable.add(identity);
+    if (ids.some(id => (verdicts.get(id)?.routableKeyIds.length ?? 0) > 0)) unservable.add(identity);
   }
   return unservable;
 }

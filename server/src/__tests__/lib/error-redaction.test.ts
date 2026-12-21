@@ -81,6 +81,13 @@ describe('error and log redaction parity (#213)', () => {
   }
 });
 
+const URLSAFE = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-';
+function urlSafeFiller(length: number): string {
+  let out = '';
+  for (let i = 0; i < length; i++) out += URLSAFE[(i * 7 + 3) % URLSAFE.length];
+  return out;
+}
+
 describe('sanitizeProviderErrorMessage', () => {
   it('redacts Bearer tokens', () => {
     expect(sanitizeProviderErrorMessage('auth failed: Bearer abc.def-123')).toBe(
@@ -98,6 +105,38 @@ describe('sanitizeProviderErrorMessage', () => {
     const out = sanitizeProviderErrorMessage('upstream said {"api_key": "supersecretvalue123"}');
     expect(out).not.toContain('supersecretvalue123');
     expect(out).toContain('"api_key": "[redacted]');
+  });
+
+  it('redacts bare lp_ license keys and flmurl_ URL tokens including -/_ breaks (#174)', () => {
+    const licenses = [
+      `lp_${urlSafeFiller(43)}`,
+      `lp_${urlSafeFiller(20)}-${urlSafeFiller(10)}_${urlSafeFiller(11)}`,
+    ];
+    const urlTokens = [
+      `flmurl_${urlSafeFiller(32)}`,
+      `flmurl_${urlSafeFiller(14)}-${urlSafeFiller(7)}_${urlSafeFiller(9)}`,
+    ];
+    for (const secret of [...licenses, ...urlTokens]) {
+      const out = sanitizeProviderErrorMessage(`upstream rejected ${secret} with 401`);
+      expect(out).not.toContain(secret);
+      expect(out).toContain('[redacted-key]');
+      expect(out).toContain('401');
+    }
+  });
+
+  it('redacts labelled lp_ and flmurl_ values exactly once (#174)', () => {
+    const license = `lp_${urlSafeFiller(43)}`;
+    const urlToken = `flmurl_${urlSafeFiller(32)}`;
+    const out = sanitizeProviderErrorMessage(`api_key=${license} token: ${urlToken}`);
+    expect(out).not.toContain(license);
+    expect(out).not.toContain(urlToken);
+    expect(out).not.toContain(']]');
+    expect(out.match(/\[redacted/g)).toHaveLength(2);
+  });
+
+  it('leaves short or embedded lp_ / flmurl_ words untouched (#174)', () => {
+    const msg = 'lp_ flmurl_ lp_short flmurl_short help_me';
+    expect(sanitizeProviderErrorMessage(msg)).toBe(msg);
   });
 
   it('redacts bare high-entropy tokens with no known prefix', () => {

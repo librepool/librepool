@@ -1034,6 +1034,7 @@
     "dictationWindowsShortcut": "Pulsa Win + H para iniciar la escritura por voz.",
     "dictationModel": "Modelo de dictado",
     "dictationFailed": "La transcripción falló: {reason}",
+    "dictationLimitReached": "Dictation stopped at the length limit. Transcribing what was captured.",
     "artifactOpen": "Abrir vista previa",
     "artifactPreview": "Vista previa",
     "artifactCode": "Código",

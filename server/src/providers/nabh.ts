@@ -2,8 +2,10 @@ import type { ChatCompletionChunk, ChatCompletionResponse, ChatMessage } from '@
 import { providerHttpError, type CompletionOptions, type KeyValidationResult } from './base.js';
 import { OpenAICompatProvider } from './openai-compat.js';
 import type { QuotaObservationContext } from '../services/provider-quota.js';
+import { readCappedJsonOrNull } from '../lib/capped-body.js';
 
 export const NABH_BASE_URL = 'https://api.nabh.cloud/v1';
+const MAX_MODELS_RESPONSE_BYTES = 2 * 1024 * 1024;
 
 function checkModel(requested: string, returned: string): void {
   if (requested !== returned) {
@@ -27,7 +29,7 @@ export class NabhProvider extends OpenAICompatProvider {
     const response = await this.fetchModelCatalog(apiKey, quotaContext);
     if ([401, 403].includes(response.status)) return this.validationResult(response);
     if (!response.ok) throw providerHttpError(response, 'nabh.cloud key validation is temporarily inconclusive');
-    const body = await response.json().catch(() => null) as { data?: unknown } | null;
+    const body = await readCappedJsonOrNull(response, MAX_MODELS_RESPONSE_BYTES) as { data?: unknown } | null;
     if (!Array.isArray(body?.data)) {
       throw Object.assign(new Error('nabh.cloud returned an invalid model catalog'), { status: 502 });
     }

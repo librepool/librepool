@@ -13,7 +13,7 @@ import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
 import { readCappedText } from '../lib/capped-body.js';
 import { RetryHintTracker } from '../lib/retry-hint.js';
 import { getClientContext } from '../lib/client-context.js';
-import { proxyFetch } from '../lib/proxy.js';
+import { proxyFetch, withKeyProxy } from '../lib/proxy.js';
 import { recordMonthlyUsage, secondsUntilNextMonth } from './key-budget.js';
 import { noteBudgetAlerts } from './budget-alerts.js';
 import { reserveProviderCredential, type ReservedProviderCredential } from './provider-credential.js';
@@ -1010,7 +1010,7 @@ export async function probeCustomDecisionEndpoint(keyId: number, apiKey: string,
   const decisionOnly = others.n === 0;
 
   try {
-    await ADAPTERS.custom!({ id: keyId, key: apiKey, baseUrl: trimmed.replace(/\/+$/, ''), release: () => {} },
+    await ADAPTERS.custom!({ id: keyId, key: apiKey, baseUrl: trimmed.replace(/\/+$/, ''), proxyUrl: '', release: () => {} },
       row.model_id, HEALTH_PROBE, undefined, row.decision_format);
     verifiedDecisionConfigs.add(config);
     return { checked: true, error: null, decisionOnly };
@@ -1078,8 +1078,8 @@ export async function runDecision(body: DecisionRequest | ExtractionRequest, opt
       attempted++;
       const started = Date.now();
       try {
-        const out = extraction ? await extractClairic(credential, row.model_id, body, opts.signal)
-          : await ADAPTERS[row.platform]!(credential, row.model_id, body, opts.signal, row.decision_format);
+        const out = await withKeyProxy(credential.proxyUrl, () => extraction ? extractClairic(credential, row.model_id, body, opts.signal)
+          : ADAPTERS[row.platform]!(credential, row.model_id, body, opts.signal, row.decision_format));
         logDecision(row, credential.id, 'ok', Date.now() - started, questionCount, out.usage.input_tokens, out.usage.output_tokens, clientAgent, null);
         // A served decision is evidence the key works, the same as a served
         // chat request (#1493) or search (#1612). Decision routing fires every

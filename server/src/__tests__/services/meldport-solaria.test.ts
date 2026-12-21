@@ -87,3 +87,24 @@ describe('Solaria live transcription', () => {
     await expect(solariaTranscription({...params, file:Buffer.from('ID3')})).rejects.toThrow('Solaria'); expect(f).not.toHaveBeenCalled();
   });
 });
+
+// #187: the OVH session bootstrap body is byte-capped, not buffered whole.
+describe('Solaria session bootstrap body cap (#187)', () => {
+  it('cancels an oversized session response at the cap and reports an invalid session', async () => {
+    let pulls = 0, cancelled = false;
+    const chunk = new Uint8Array(32 * 1024).fill(120);
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (pulls >= 20) { controller.close(); return; }
+        pulls += 1; controller.enqueue(chunk);
+      },
+      cancel() { cancelled = true; },
+    });
+    vi.spyOn(proxy, 'proxyFetch').mockResolvedValue(new Response(stream, { status: 200, headers: { 'content-type': 'application/json' } }));
+    const open = vi.spyOn(proxy, 'openProviderWebSocket');
+    await expect(solariaTranscription(params)).rejects.toMatchObject({ status: 502, message: expect.stringContaining('invalid transcription session') });
+    expect(cancelled).toBe(true);
+    expect(pulls).toBeLessThan(10);
+    expect(open).not.toHaveBeenCalled();
+  });
+});

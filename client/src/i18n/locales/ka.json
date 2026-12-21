@@ -1034,6 +1034,7 @@
     "dictationWindowsShortcut": "ხმით აკრეფის დასაწყებად დააჭირეთ Win + H კომბინაციას.",
     "dictationModel": "კარნახის მოდელი",
     "dictationFailed": "ტრანსკრიფცია ვერ შესრულდა: {reason}",
+    "dictationLimitReached": "Dictation stopped at the length limit. Transcribing what was captured.",
     "artifactOpen": "გადახედვის გახსნა",
     "artifactPreview": "გადახედვა",
     "artifactCode": "კოდი",

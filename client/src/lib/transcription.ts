@@ -18,6 +18,9 @@ export interface TranscriptionModelRow {
 export const DICTATION_AUTO = 'auto'
 export const DICTATION_MODEL_STORAGE_KEY = 'playground.transcriptionModel'
 
+/** Client-side recording ceiling, safely below the server's 25 MiB upload cap. */
+export const DICTATION_MAX_RECORDING_BYTES = 20 * 1024 * 1024
+
 /** Transcription rows that can actually route: enabled, on a platform with a key. */
 export function availableTranscriptionModels(models: readonly TranscriptionModelRow[]): TranscriptionModelRow[] {
   return models.filter(m => m.modality === 'transcription' && m.enabled && m.keyCount > 0)

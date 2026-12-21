@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { claudeLaunchEnv, codexArgs, main, parseArgs, resolvePinnedModel, unsupportedNodeVersion } from './index.js';
+import { catalogs, claudeLaunchEnv, codexArgs, main, parseArgs, resolvePinnedModel, unsupportedNodeVersion } from './index.js';
 import { UnknownModelError } from './models.js';
 import { nodeSqliteOpener } from './opencode-credential.js';
 import type { CatalogModel } from './types.js';
@@ -353,6 +353,65 @@ describe('CLI arguments and launchers', () => {
       expect(unsupportedNodeVersion(undefined)).toBeNull();
       expect(unsupportedNodeVersion('')).toBeNull();
       expect(unsupportedNodeVersion('nightly')).toBeNull();
+    });
+  });
+
+  describe('catalog error bodies (#353)', () => {
+    it('truncates an oversized catalog error body without reading the whole stream', async () => {
+      const chunk = new TextEncoder().encode('E'.repeat(1024));
+      let pulls = 0;
+      let cancelled = false;
+      const stream = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          pulls += 1;
+          if (pulls >= 200) {
+            controller.close();
+            return;
+          }
+          controller.enqueue(chunk);
+        },
+        cancel() {
+          cancelled = true;
+        },
+      });
+      const previousFetch = globalThis.fetch;
+      globalThis.fetch = (async () => new Response(stream, { status: 500 })) as unknown as typeof fetch;
+      try {
+        const err = await catalogs('http://127.0.0.1:3001', 'test-key').catch(error => error);
+        expect(err).toBeInstanceOf(Error);
+        expect(err.message).toBe(`Catalog request failed (HTTP 500): ${'E'.repeat(200)}`);
+        expect(cancelled).toBe(true);
+        expect(pulls).toBeLessThan(10);
+      } finally {
+        globalThis.fetch = previousFetch;
+      }
+    });
+
+    it('keeps an error body within the cap unchanged', async () => {
+      const previousFetch = globalThis.fetch;
+      globalThis.fetch = (async () => new Response('quota exceeded', { status: 429 })) as unknown as typeof fetch;
+      try {
+        await expect(catalogs('http://127.0.0.1:3001', 'test-key'))
+          .rejects.toThrow('Catalog request failed (HTTP 429): quota exceeded');
+      } finally {
+        globalThis.fetch = previousFetch;
+      }
+    });
+
+    it('propagates an abort while reading a catalog error body untouched', async () => {
+      const abort = new DOMException('The operation was aborted', 'AbortError');
+      const stream = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          controller.error(abort);
+        },
+      });
+      const previousFetch = globalThis.fetch;
+      globalThis.fetch = (async () => new Response(stream, { status: 500 })) as unknown as typeof fetch;
+      try {
+        await expect(catalogs('http://127.0.0.1:3001', 'test-key')).rejects.toBe(abort);
+      } finally {
+        globalThis.fetch = previousFetch;
+      }
     });
   });
 
