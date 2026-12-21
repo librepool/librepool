@@ -121,13 +121,14 @@ type EncryptionGroup = ColumnGroup | SettingGroup;
 
 // Every place a secret is persisted. Keep this in step with the `encrypt()`
 // call sites in server/src/lib/crypto.ts consumers: api_keys (keys.ts,
-// custom-endpoint.ts, declarative-config.ts), api_keys proxy columns
-// (lib/key-proxy.ts), client_profiles (routes/client-profiles.ts) and the
-// settings blob (lib/proxy.ts).
+// custom-endpoint.ts, declarative-config.ts), api_keys proxy columns and
+// model_egress proxy columns (lib/key-proxy.ts), client_profiles
+// (routes/client-profiles.ts) and the settings blob (lib/proxy.ts).
 const ENCRYPTION_GROUPS: EncryptionGroup[] = [
   { kind: 'columns', table: 'api_keys', idColumn: 'id', encrypted: 'encrypted_key', iv: 'iv', authTag: 'auth_tag', label: 'api key' },
   { kind: 'columns', table: 'api_keys', idColumn: 'id', encrypted: 'proxy_encrypted', iv: 'proxy_iv', authTag: 'proxy_auth_tag', label: 'per-key proxy override' },
   { kind: 'columns', table: 'client_profiles', idColumn: 'id', encrypted: 'encrypted_key', iv: 'iv', authTag: 'auth_tag', label: 'client-profile credential' },
+  { kind: 'columns', table: 'model_egress', idColumn: 'model_db_id', encrypted: 'proxy_encrypted', iv: 'proxy_iv', authTag: 'proxy_auth_tag', label: 'model egress proxy override' },
   { kind: 'setting', table: 'settings', settingKey: 'fetch_relay_token', label: 'fetch relay token' },
 ];
 
