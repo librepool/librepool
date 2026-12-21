@@ -1,4 +1,5 @@
 import { encrypt, decrypt } from '../lib/crypto.js';
+import { decryptProxyUrl } from '../lib/key-proxy.js';
 import { sanitizeNullableLabel } from '../lib/label.js';
 import type { Db } from '../db/types.js';
 import { clearCooldownsForKey } from './ratelimit.js';
@@ -279,6 +280,8 @@ export interface CustomEndpointCredential {
   baseUrl: string;
   /** Decrypted secret, or null when the row's ciphertext cannot be decrypted. */
   apiKey: string | null;
+  /** Decrypted per-key proxy override (#590/#562); '' means no override. */
+  proxyUrl: string;
 }
 
 /**
@@ -295,7 +298,7 @@ export interface CustomEndpointCredential {
  */
 export function listCustomEndpoints(db: Db): CustomEndpointCredential[] {
   const rows = db.prepare(`
-    SELECT base_url, id, encrypted_key, iv, auth_tag
+    SELECT base_url, id, encrypted_key, iv, auth_tag, proxy_encrypted, proxy_iv, proxy_auth_tag
       FROM api_keys
      WHERE platform = 'custom' AND base_url IS NOT NULL AND enabled = 1
      ORDER BY base_url, id
@@ -305,6 +308,9 @@ export function listCustomEndpoints(db: Db): CustomEndpointCredential[] {
     encrypted_key: string;
     iv: string;
     auth_tag: string;
+    proxy_encrypted: string | null;
+    proxy_iv: string | null;
+    proxy_auth_tag: string | null;
   }>;
 
   const byBaseUrl = new Map<string, CustomEndpointCredential>();
@@ -312,12 +318,18 @@ export function listCustomEndpoints(db: Db): CustomEndpointCredential[] {
     const secret = plaintextOf(row);
     const existing = byBaseUrl.get(row.base_url);
     if (!existing) {
-      byBaseUrl.set(row.base_url, { keyId: row.id, baseUrl: row.base_url, apiKey: secret });
+      byBaseUrl.set(row.base_url, {
+        keyId: row.id,
+        baseUrl: row.base_url,
+        apiKey: secret,
+        proxyUrl: decryptProxyUrl(row),
+      });
     } else if (existing.apiKey === null && secret !== null) {
       // A sibling credential on the same endpoint decrypts; use it for
       // discovery and pin that row instead of the broken first one (#233).
       existing.keyId = row.id;
       existing.apiKey = secret;
+      existing.proxyUrl = decryptProxyUrl(row);
     }
   }
   return [...byBaseUrl.values()];

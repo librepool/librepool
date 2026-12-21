@@ -35,6 +35,7 @@ import { registerCustomModels, registerCustomChatModels } from '../services/cust
 import { registerCustomMediaModel } from '../services/custom-media-register.js';
 import { isSearchPlatform } from '../lib/search-platforms.js';
 import { discoverEndpointModels, probeEndpointModel, classifyModelId, ModelDiscoveryError, type DiscoveredModelKind } from '../services/model-discovery.js';
+import { getModelEgress } from '../services/model-egress.js';
 import { probeEmbeddingDimensions, registerCustomEmbeddingModel, repairDefaultEmbeddingFamily } from '../services/embeddings.js';
 import { endpointScopeForBaseUrl, normalizeBaseUrl } from '../lib/endpoint-scope.js';
 import { recordCustomModelTombstone } from '../services/custom-model-tombstone.js';
@@ -1368,6 +1369,15 @@ interface CustomEndpointRef {
   keyId: number | null;
   /** Plaintext of that row's credential, when there is one. */
   storedKey: string | null;
+  /** Decrypted per-key proxy override of the referenced row (#590/#562). */
+  proxyUrl: string;
+}
+
+function proxyUrlForStoredKey(db: Db, keyId: number | null | undefined): string {
+  if (keyId == null) return '';
+  return decryptProxyUrl(db.prepare(
+    'SELECT proxy_encrypted, proxy_iv, proxy_auth_tag FROM api_keys WHERE id = ?',
+  ).get(keyId));
 }
 
 /**
@@ -1382,8 +1392,8 @@ function resolveEndpointRef(ref: { keyId?: number; baseUrl?: string }): CustomEn
   const requestedBaseUrl = ref.baseUrl === undefined ? undefined : normalizeBaseUrl(ref.baseUrl);
 
   if (ref.keyId !== undefined) {
-    const row = db.prepare('SELECT id, platform, base_url, encrypted_key, iv, auth_tag FROM api_keys WHERE id = ?')
-      .get(ref.keyId) as { id: number; platform: string; base_url: string | null; encrypted_key: string; iv: string; auth_tag: string } | undefined;
+    const row = db.prepare('SELECT id, platform, base_url, encrypted_key, iv, auth_tag, proxy_encrypted, proxy_iv, proxy_auth_tag FROM api_keys WHERE id = ?')
+      .get(ref.keyId) as { id: number; platform: string; base_url: string | null; encrypted_key: string; iv: string; auth_tag: string; proxy_encrypted: string | null; proxy_iv: string | null; proxy_auth_tag: string | null } | undefined;
     if (!row || row.platform !== 'custom' || !row.base_url) {
       throw Object.assign(new Error('keyId does not name a custom endpoint'), { status: 400 });
     }
@@ -1394,7 +1404,7 @@ function resolveEndpointRef(ref: { keyId?: number; baseUrl?: string }): CustomEn
     try {
       storedKey = decrypt(row.encrypted_key, row.iv, row.auth_tag);
     } catch { /* an undecryptable row still names the endpoint */ }
-    return { baseUrl: row.base_url, keyId: row.id, storedKey };
+    return { baseUrl: row.base_url, keyId: row.id, storedKey, proxyUrl: decryptProxyUrl(row) };
   }
 
   if (!requestedBaseUrl) {
@@ -1404,15 +1414,15 @@ function resolveEndpointRef(ref: { keyId?: number; baseUrl?: string }): CustomEn
   // Any key of this base_url serves the whole endpoint (#619), so the first one
   // is as good a representative as any.
   const rows = db.prepare(`
-    SELECT id, encrypted_key, iv, auth_tag FROM api_keys
+    SELECT id, encrypted_key, iv, auth_tag, proxy_encrypted, proxy_iv, proxy_auth_tag FROM api_keys
      WHERE platform = 'custom' AND base_url = ? ORDER BY id
-  `).all(requestedBaseUrl) as Array<{ id: number; encrypted_key: string; iv: string; auth_tag: string }>;
+  `).all(requestedBaseUrl) as Array<{ id: number; encrypted_key: string; iv: string; auth_tag: string; proxy_encrypted: string | null; proxy_iv: string | null; proxy_auth_tag: string | null }>;
   for (const row of rows) {
     try {
-      return { baseUrl: requestedBaseUrl, keyId: row.id, storedKey: decrypt(row.encrypted_key, row.iv, row.auth_tag) };
+      return { baseUrl: requestedBaseUrl, keyId: row.id, storedKey: decrypt(row.encrypted_key, row.iv, row.auth_tag), proxyUrl: decryptProxyUrl(row) };
     } catch { /* try the next credential */ }
   }
-  return { baseUrl: requestedBaseUrl, keyId: rows[0]?.id ?? null, storedKey: null };
+  return { baseUrl: requestedBaseUrl, keyId: rows[0]?.id ?? null, storedKey: null, proxyUrl: decryptProxyUrl(rows[0]) };
 }
 
 /**
@@ -1479,7 +1489,7 @@ async function registerImportedModels(
       const existing = db.prepare(
         "SELECT dimensions FROM embedding_models WHERE platform = 'custom' AND model_id = ?",
       ).get(m.id) as { dimensions: number } | undefined;
-      const dimensions = existing?.dimensions ?? await probeEmbeddingDimensions(baseUrl, apiKey, m.id);
+      const dimensions = existing?.dimensions ?? await probeEmbeddingDimensions(baseUrl, apiKey, m.id, undefined, proxyUrlForStoredKey(db, keyId));
       registerCustomEmbeddingModel(db, {
         keyId,
         modelId: m.id,
@@ -1562,7 +1572,7 @@ keysRouter.post('/custom/discover-models', async (req: Request, res: Response) =
   const apiKey = parsed.data.apiKey?.trim() || endpoint.storedKey || 'no-key';
 
   try {
-    const discovered = await discoverEndpointModels(endpoint.baseUrl, apiKey);
+    const discovered = await discoverEndpointModels(endpoint.baseUrl, apiKey, { proxyUrl: endpoint.proxyUrl });
 
     // "Already registered" means bound to THIS endpoint — any key of the pool
     // counts, since they all serve the same model list (#619).
@@ -1752,6 +1762,7 @@ keysRouter.post('/custom/probe', async (req: Request, res: Response) => {
   // (#619), and knowing the id up front also skips the discovery round-trip.
   // Only an endpoint with nothing registered falls back to discovery.
   let registeredModelId: string | null = null;
+  let registeredModelDbId: number | null = null;
   // The endpoint's key pool, hoisted so the capability write-back below can
   // scope its UPDATE to the same keys (an unscoped model_id match would touch
   // every unrelated custom endpoint that happens to serve the same id).
@@ -1761,13 +1772,20 @@ keysRouter.post('/custom/probe', async (req: Request, res: Response) => {
     poolIds = [...customEndpointKeyIds(db, endpoint.keyId)];
     const placeholders = poolIds.map(() => '?').join(', ');
     const row = db.prepare(
-      `SELECT model_id FROM models WHERE platform = 'custom' AND key_id IN (${placeholders}) ORDER BY id LIMIT 1`,
-    ).get(...poolIds) as { model_id: string } | undefined;
+      `SELECT id, model_id FROM models WHERE platform = 'custom' AND key_id IN (${placeholders}) ORDER BY id LIMIT 1`,
+    ).get(...poolIds) as { id: number; model_id: string } | undefined;
     registeredModelId = row?.model_id ?? null;
+    registeredModelDbId = row?.id ?? null;
   }
 
   try {
-    const probe = await probeEndpointModel(endpoint.baseUrl, apiKey, registeredModelId);
+    // #562: probe through the key's own proxy, and through the registered
+    // model's egress route when it has one, exactly like real traffic.
+    const egress = registeredModelDbId != null ? getModelEgress(getDb(), registeredModelDbId) : undefined;
+    const probe = await probeEndpointModel(endpoint.baseUrl, apiKey, registeredModelId, {
+      proxyUrl: endpoint.proxyUrl,
+      egress,
+    });
 
     // Only a successful probe records a sample. #620: use the same
     // bookkeeping as a real request / the model-test route — rate-limit
@@ -1969,12 +1987,13 @@ keysRouter.post('/custom', async (req: Request, res: Response) => {
   }
 
   const embeddingsRegistered: Array<{ model: string; created: boolean }> = [];
+  const embeddingProbeProxyUrl = proxyUrlForStoredKey(db, keyId);
   for (const e of embedEntries) {
     try {
       const existing = db.prepare(
         "SELECT dimensions FROM embedding_models WHERE platform = 'custom' AND model_id = ?",
       ).get(e.modelId) as { dimensions: number } | undefined;
-      const dimensions = existing?.dimensions ?? await probeEmbeddingDimensions(baseUrl, providedKey ?? storedKey, e.modelId);
+      const dimensions = existing?.dimensions ?? await probeEmbeddingDimensions(baseUrl, providedKey ?? storedKey, e.modelId, undefined, embeddingProbeProxyUrl);
       const reg = registerCustomEmbeddingModel(db, {
         keyId,
         modelId: e.modelId,

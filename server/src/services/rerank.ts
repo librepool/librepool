@@ -7,7 +7,8 @@ import { checkMonthlyBudget, reserveMonthlyBudget, secondsUntilNextMonth } from 
 import { noteBudgetAlerts } from './budget-alerts.js';
 import { markKeyHealthyFromRequest } from './health.js';
 import { logAuxRequest } from '../lib/request-log.js';
-import { proxyFetch } from '../lib/proxy.js';
+import { proxyFetch, withKeyProxy } from '../lib/proxy.js';
+import { decryptProxyUrl } from '../lib/key-proxy.js';
 import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
 import { readCappedText } from '../lib/capped-body.js';
 import {
@@ -42,6 +43,8 @@ interface RerankCandidate {
   platform: string;
   key: string;
   baseUrl: string | null;
+  /** Decrypted per-key proxy override (#590/#562); '' means no override. */
+  proxyUrl: string;
   /** Parsed api_keys.model_scope_json (#657) — null = unscoped, serves any rerank model. */
   scope: Set<string> | null;
 }
@@ -70,13 +73,13 @@ function candidates(model?: string): RerankCandidate[] {
     ? "platform = 'meganova' AND EXISTS (SELECT 1 FROM media_models WHERE platform='meganova' AND model_id=? AND modality='decision' AND enabled=1 AND source='catalog')"
     : "platform IN ('cohere', 'custom')";
   const rows = getDb().prepare(
-    "SELECT id, platform, base_url, encrypted_key, iv, auth_tag, model_scope_json FROM api_keys WHERE enabled = 1 AND status IN ('healthy', 'unknown') AND " + predicate + " ORDER BY platform, created_at",
-  ).all(...(model === megaRankId ? [model] : [])) as { id: number; platform: string; base_url: string | null; encrypted_key: string; iv: string; auth_tag: string; model_scope_json: string | null }[];
+    "SELECT id, platform, base_url, encrypted_key, iv, auth_tag, model_scope_json, proxy_encrypted, proxy_iv, proxy_auth_tag FROM api_keys WHERE enabled = 1 AND status IN ('healthy', 'unknown') AND " + predicate + " ORDER BY platform, created_at",
+  ).all(...(model === megaRankId ? [model] : [])) as { id: number; platform: string; base_url: string | null; encrypted_key: string; iv: string; auth_tag: string; model_scope_json: string | null; proxy_encrypted: string | null; proxy_iv: string | null; proxy_auth_tag: string | null }[];
   const out: RerankCandidate[] = [];
   for (const row of rows) {
     if (row.platform === 'custom' && !row.base_url) continue;
     try {
-      out.push({ id: row.id, platform: row.platform, key: decrypt(row.encrypted_key, row.iv, row.auth_tag), baseUrl: row.base_url, scope: parseModelScope(row.model_scope_json) });
+      out.push({ id: row.id, platform: row.platform, key: decrypt(row.encrypted_key, row.iv, row.auth_tag), baseUrl: row.base_url, proxyUrl: decryptProxyUrl(row), scope: parseModelScope(row.model_scope_json) });
     } catch { /* undecryptable row is not a candidate */ }
   }
   // Custom endpoints (the operator's explicit rerank relays) go first.
@@ -229,7 +232,7 @@ export async function runRerank(model: string | undefined, query: string, docume
     const leaseId = acquireLease(cand.platform, modelId, cand.id, estTokens);
     const started = Date.now();
     try {
-      const out = await callProvider(cand, model, query, documents, n, signal);
+      const out = await withKeyProxy(cand.proxyUrl, () => callProvider(cand, model, query, documents, n, signal));
       // A served rerank is evidence the key works, the same as a served chat
       // request (#1493) or a served search (#1612). Rerank candidates come
       // from the same 'healthy'/'unknown' pool, so a key that only ever

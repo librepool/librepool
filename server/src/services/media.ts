@@ -17,7 +17,7 @@ import { noteBudgetAlerts } from './budget-alerts.js';
 import { logAuxRequest } from '../lib/request-log.js';
 import { reserveProviderCredential } from './provider-credential.js';
 import { speechFlowCredentials } from '../providers/speechflow.js';
-import { proxyFetch } from '../lib/proxy.js';
+import { proxyFetch, withKeyProxy } from '../lib/proxy.js';
 import { bearerAuthHeader } from '../lib/credential.js';
 import { assessProviderUrl, normalizeHostname } from '../lib/url-guard.js';
 import { getActiveCooldownsForKeys, isOnCooldown, setCooldown } from './ratelimit.js';
@@ -275,6 +275,8 @@ interface ProviderCredential {
   id: number | null;
   key: string | null;
   baseUrl: string | null;
+  /** Decrypted per-key proxy override (#590/#562); '' means no override. */
+  proxyUrl?: string;
 }
 
 function capAsMediaError(e: CloudflareNeuronCapError): MediaError {
@@ -1723,7 +1725,7 @@ export async function runImageGeneration(
       if (credential.id != null) tried.add(credential.id);
       const started = Date.now();
       try {
-        const raw = await callImageProvider(row, credential, params, model === row.model_id, clientSignal);
+        const raw = await withKeyProxy(credential.proxyUrl, () => callImageProvider(row, credential, params, model === row.model_id, clientSignal));
         if (!raw.length || raw.every(i => !i.b64_json && !i.url)) {
           throw new MediaError('upstream returned no image', 502);
         }
@@ -1798,7 +1800,7 @@ export async function runVideoGeneration(
       if (credential.id != null) tried.add(credential.id);
       const started = Date.now();
       try {
-        const out = await callVideoProvider(row, credential, params, clientSignal);
+        const out = await withKeyProxy(credential.proxyUrl, () => callVideoProvider(row, credential, params, clientSignal));
         if (!out.video.length) throw new MediaError('upstream returned no video', 502);
         logMedia(row, credential.id, 'success', Date.now() - started, null);
         return { platform: row.platform, modelId: row.model_id, ...out };
@@ -2292,7 +2294,7 @@ export async function runTranscription(model: string | undefined, p: Transcripti
       const logRow = { id: m.id, platform: m.platform, model_id: m.modelId, modality: 'transcription' as const };
       const started = Date.now();
       try {
-        const out = await callTranscriptionProvider(m, credential, p, clientSignal);
+        const out = await withKeyProxy(credential.proxyUrl, () => callTranscriptionProvider(m, credential, p, clientSignal));
         if (p.responseFormat === 'vtt' && !out.vtt) {
           throw new MediaError('upstream returned no vtt subtitles', 502);
         }
@@ -2361,7 +2363,7 @@ export async function runSpeech(model: string | undefined, params: SpeechParams,
       if (credential.id != null) tried.add(credential.id);
       const started = Date.now();
       try {
-        const out = await callSpeechProvider(row, credential, params, clientSignal);
+        const out = await withKeyProxy(credential.proxyUrl, () => callSpeechProvider(row, credential, params, clientSignal));
         if (!out.audio.length) throw new MediaError('upstream returned no audio', 502);
         logMedia(row, credential.id, 'success', Date.now() - started, null);
         return { platform: row.platform, modelId: row.model_id, audio: out.audio, contentType: out.contentType };

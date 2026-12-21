@@ -22,7 +22,7 @@ import {
   recordRequest, recordTokens, acquireLease, releaseLease,
 } from './ratelimit.js';
 import { meterCloudflare, roughTokens } from './cloudflare-neurons.js';
-import { proxyFetch } from '../lib/proxy.js';
+import { proxyFetch, withKeyProxy } from '../lib/proxy.js';
 import { bearerAuthHeader } from '../lib/credential.js';
 import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
 import { benchCloudflareAccountForDailyQuota } from './cloudflare-daily-quota.js';
@@ -226,6 +226,7 @@ interface ProviderCredential {
   id: number;
   key: string;
   baseUrl: string | null;
+  proxyUrl?: string;
 }
 
 // Rough token estimate when the provider doesn't report usage (~4 chars/token).
@@ -444,15 +445,16 @@ export async function probeEmbeddingDimensions(
   key: string,
   modelId: string,
   inputType?: EmbeddingInputType | null,
+  proxyUrl?: string,
 ): Promise<number> {
-  const out = await openAiStyleEmbed(
+  const out = await withKeyProxy(proxyUrl, () => openAiStyleEmbed(
     `${baseUrl.trim().replace(/\/+$/, '')}/embeddings`,
     'custom',
     key,
     modelId,
     ['dimension probe'],
     inputType ? { input_type: inputType } : {},
-  );
+  ));
   const vector = out.vectors[0];
   if (!Array.isArray(vector) || vector.length === 0) {
     throw new EmbeddingsError('upstream returned malformed embeddings', 502);
@@ -957,7 +959,7 @@ export async function runEmbeddings(model: string | undefined, inputs: string[],
       // provider-account minute budget, exactly like a chat attempt.
       const leaseId = acquireLease(row.platform, ledgerModelId, credential.id, estimatedTokens);
       try {
-        const out = await callProvider(row, credential, inputs, dimensions, inputType, signal);
+        const out = await withKeyProxy(credential.proxyUrl, () => callProvider(row, credential, inputs, dimensions, inputType, signal));
         const expectedWidth = dimensions ?? row.dimensions;
         if (out.vectors.length === 0 || out.vectors.length !== inputs.length || out.vectors.some(v =>
           !Array.isArray(v) || v.length !== expectedWidth ||

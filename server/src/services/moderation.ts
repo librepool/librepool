@@ -18,7 +18,8 @@ import { decrypt } from '../lib/crypto.js';
 import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
 import { readCappedText } from '../lib/capped-body.js';
 import { parseModelScope, scopeAllows } from '../lib/model-scope.js';
-import { proxyFetch } from '../lib/proxy.js';
+import { proxyFetch, withKeyProxy } from '../lib/proxy.js';
+import { decryptProxyUrl } from '../lib/key-proxy.js';
 import { reserveMonthlyBudget, secondsUntilNextMonth } from './key-budget.js';
 import { noteBudgetAlerts } from './budget-alerts.js';
 import { markKeyHealthyFromRequest } from './health.js';
@@ -35,6 +36,8 @@ export interface ModerationModelRow {
   encryptedKey: string;
   iv: string;
   authTag: string;
+  /** Decrypted per-key proxy override (#590/#562); '' means no override. */
+  proxyUrl: string;
 }
 
 export interface ModerationResult {
@@ -82,13 +85,14 @@ export function listModerationModels(): ModerationModelRow[] {
   for (const platform of PLATFORM_ORDER) {
     const ep = MODERATION_MODELS[platform];
     const keys = db.prepare(`
-      SELECT id, encrypted_key, iv, auth_tag, model_scope_json
+      SELECT id, encrypted_key, iv, auth_tag, model_scope_json,
+             proxy_encrypted, proxy_iv, proxy_auth_tag
         FROM api_keys
        WHERE platform = ?
          AND enabled = 1
          AND status IN ('healthy', 'unknown')
        ORDER BY id
-    `).all(platform) as { id: number; encrypted_key: string; iv: string; auth_tag: string; model_scope_json: string | null }[];
+    `).all(platform) as { id: number; encrypted_key: string; iv: string; auth_tag: string; model_scope_json: string | null; proxy_encrypted: string | null; proxy_iv: string | null; proxy_auth_tag: string | null }[];
     // Per-key model scope (#657): a relay key scoped to a chat model group must
     // never be picked to serve the moderation model — the same wall the chat
     // router and search pools honour. Return every allowed key in id order so
@@ -103,6 +107,7 @@ export function listModerationModels(): ModerationModelRow[] {
         encryptedKey: key.encrypted_key,
         iv: key.iv,
         authTag: key.auth_tag,
+        proxyUrl: decryptProxyUrl(key),
       });
     }
   }
@@ -238,7 +243,7 @@ export async function runModerations(
     }
     const started = Date.now();
     try {
-      const json = await callProvider(row, apiKey, inputs);
+      const json = await withKeyProxy(row.proxyUrl, () => callProvider(row, apiKey, inputs));
       logModerationRequest(row, 'success', Date.now() - started, null);
       // A served moderation is the evidence the key works, the same as a
       // served chat request (#1493): it stamps last_healthy_at and lifts an
