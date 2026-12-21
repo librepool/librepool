@@ -93,6 +93,9 @@ export function isLiveSignalProbeDisabled(): boolean {
 }
 
 const DEFAULT_MAX_PROBES_PER_PROVIDER = 2;
+// Ceiling on any probe budget so a typo cannot turn a pass into a quota-burning
+// storm against the free tiers the router rations (#260).
+const MAX_PROBE_BUDGET = 10_000;
 
 /** Per-provider probe budget per pass. Tunable; 0 or a bad value falls back
  *  to the default (mirrors getMaxProbesPerPass). Raise this together with
@@ -102,7 +105,7 @@ export function getMaxProbesPerProvider(): number {
   const raw = process.env.LIVE_SIGNAL_PROBE_MAX_PER_PROVIDER;
   if (raw !== undefined && raw.trim() !== '') {
     const n = Number(raw);
-    if (Number.isInteger(n) && n > 0) return n;
+    if (Number.isInteger(n) && n > 0 && n <= MAX_PROBE_BUDGET) return n;
   }
   return DEFAULT_MAX_PROBES_PER_PROVIDER;
 }
@@ -122,7 +125,7 @@ function getMaxProbesPerPass(): number {
   const raw = process.env.MODEL_PROBE_MAX_PER_PASS;
   if (raw !== undefined && raw.trim() !== '') {
     const n = Number(raw);
-    if (Number.isInteger(n) && n > 0) return n;
+    if (Number.isInteger(n) && n > 0 && n <= MAX_PROBE_BUDGET) return n;
   }
   return DEFAULT_MAX_PROBES_PER_PASS;
 }

@@ -47,11 +47,17 @@ function envFlag(name: string, fallback: boolean): boolean {
   return /^(1|true|on|yes)$/i.test(raw.trim());
 }
 
-function envNum(name: string, fallback: number): number {
+// Finite ceilings so a typo cannot unbound the memory cap, disable the
+// temperature gate, or keep plaintext responses replayable indefinitely (#260).
+const MAX_CACHE_TTL_SECONDS = 365 * 24 * 60 * 60;
+const MAX_CACHE_TEMPERATURE = 2;
+const MAX_CACHE_ENTRIES = 1_000_000;
+
+function envNum(name: string, fallback: number, max = Infinity): number {
   const raw = process.env[name];
   if (raw === undefined || raw.trim() === '') return fallback;
   const n = Number(raw);
-  return Number.isFinite(n) && n >= 0 ? n : fallback;
+  return Number.isFinite(n) && n >= 0 && n <= max ? n : fallback;
 }
 
 // DB-absent-safe settings read: a not-yet-initialized DB (or any read error)
@@ -93,20 +99,20 @@ export function cachePersistenceEnabled(): boolean {
 /** Entry lifetime. Default 1h: long enough to absorb retries and agent re-runs,
  *  short enough that a refreshed catalog or key changes answers soon after. */
 export function cacheTtlMs(): number {
-  return envNum('RESPONSE_CACHE_TTL_SECONDS', 3600) * 1000;
+  return envNum('RESPONSE_CACHE_TTL_SECONDS', 3600, MAX_CACHE_TTL_SECONDS) * 1000;
 }
 
 /** Above this temperature a request wants variety, so it is never cached.
  *  Default 1.0 caches everything when enabled (max quota savings); lower it to
  *  restrict caching to (near-)deterministic calls. */
 export function cacheMaxTemperature(): number {
-  return envNum('RESPONSE_CACHE_MAX_TEMPERATURE', 1.0);
+  return envNum('RESPONSE_CACHE_MAX_TEMPERATURE', 1.0, MAX_CACHE_TEMPERATURE);
 }
 
 /** Hard cap on stored entries; least-recently-used are evicted past this.
  *  Bounds memory use. */
 export function cacheMaxEntries(): number {
-  return Math.floor(envNum('RESPONSE_CACHE_MAX_ENTRIES', 5000));
+  return Math.floor(envNum('RESPONSE_CACHE_MAX_ENTRIES', 5000, MAX_CACHE_ENTRIES));
 }
 
 // A request is cacheable only when its temperature is omitted (caller accepts

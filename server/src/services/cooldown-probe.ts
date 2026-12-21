@@ -63,14 +63,18 @@ const PROBE_BACKOFF_MAX_MS = 15 * 60 * 1000;
 const FIRST_PROBE_STAGGER_MS = 45 * 1000;
 
 const DEFAULT_MAX_PROBES_PER_PASS = 3;
+// Ceiling on the probe budget so a typo cannot turn one scan into a quota-
+// burning storm against the free tiers the router rations (#260).
+const MAX_PROBE_BUDGET = 10_000;
 
-/** Per-pass probe budget. Tunable for large key fleets; 0 or a bad value falls
- *  back to the default (mirrors HEALTH_CHECK_CONCURRENCY). */
+/** Per-pass probe budget. Tunable for large key fleets; 0, a value above the
+ *  ceiling, or any bad value falls back to the default (mirrors
+ *  HEALTH_CHECK_CONCURRENCY). */
 function getMaxProbesPerPass(): number {
   const raw = process.env.COOLDOWN_PROBE_MAX_PER_PASS;
   if (raw !== undefined && raw.trim() !== '') {
     const n = Number(raw);
-    if (Number.isInteger(n) && n > 0) return n;
+    if (Number.isInteger(n) && n > 0 && n <= MAX_PROBE_BUDGET) return n;
   }
   return DEFAULT_MAX_PROBES_PER_PASS;
 }
