@@ -1,5 +1,5 @@
 import type { Db } from '../db/types.js';
-import { forgetKeyLocality } from '../services/ratelimit.js';
+import { forgetKeyRateLimitState } from '../services/ratelimit.js';
 import { forgetLastHealthyStamp } from '../services/health.js';
 import { forgetDecryptedKey } from '../services/decrypt-cache.js';
 import { forgetKeyRevalidation } from './fallback-loop.js';
@@ -43,7 +43,7 @@ export function deleteUnusedCustomEndpointKey(db: Db, keyId: number | null | und
   if (!row?.base_url) {
     if (boundModelCount(db, keyId) > 0) return;
     db.prepare("DELETE FROM api_keys WHERE id = ? AND platform = 'custom'").run(keyId);
-    forgetKeyLocality(keyId);
+    forgetKeyRateLimitState(keyId);
     forgetLastHealthyStamp(keyId);
     forgetDecryptedKey(keyId);
     forgetKeyRevalidation(keyId);
@@ -57,7 +57,7 @@ export function deleteUnusedCustomEndpointKey(db: Db, keyId: number | null | und
     .all(row.base_url) as { id: number }[];
   db.prepare("DELETE FROM api_keys WHERE platform = 'custom' AND base_url = ?").run(row.base_url);
   for (const { id } of doomed) {
-    forgetKeyLocality(id);
+    forgetKeyRateLimitState(id);
     forgetLastHealthyStamp(id);
     forgetDecryptedKey(id);
     forgetKeyRevalidation(id);
