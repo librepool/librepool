@@ -598,11 +598,19 @@ fallbackRouter.get('/token-usage', (_req: Request, res: Response) => {
 
   // Build per-model breakdown (only platforms with keys), preserving enabled state
   const usageRows = db.prepare(`
-    SELECT platform, model_id, tokens AS used
+    SELECT model_db_id, platform, model_id, tokens AS used
     FROM model_monthly_usage
     WHERE month = strftime('%Y-%m', 'now')
-  `).all() as { platform: string; model_id: string; used: number }[];
-  const usageByModel = new Map(usageRows.map(r => [`${r.platform}:${r.model_id}`, r.used]));
+  `).all() as { model_db_id: number; platform: string; model_id: string; used: number }[];
+  const usageByModelDbId = new Map<number, number>();
+  const legacyUsageByModel = new Map<string, number>();
+  for (const row of usageRows) {
+    if (row.model_db_id > 0) {
+      usageByModelDbId.set(row.model_db_id, row.used);
+    } else {
+      legacyUsageByModel.set(`${row.platform}:${row.model_id}`, row.used);
+    }
+  }
 
   const keyCountMap = usableKeyCountsByPlatform(db);
 
@@ -676,7 +684,9 @@ fallbackRouter.get('/token-usage', (_req: Request, res: Response) => {
       modelId: m.model_id,
       intelligenceRank: m.intelligence_rank,
       budget: resolvedBudget,
-      used: usageByModel.get(`${m.platform}:${m.model_id}`) ?? 0,
+      used: usageByModelDbId.get(m.model_db_id)
+        ?? legacyUsageByModel.get(`${m.platform}:${m.model_id}`)
+        ?? 0,
       enabled: m.enabled === 1,
       rpmLimit: m.rpm_limit,
       rpdLimit: m.rpd_limit,
