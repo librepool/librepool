@@ -973,6 +973,12 @@ export class OpenAICompatProvider extends BaseProvider {
 
   async validateKey(apiKey: string, quotaContext?: QuotaObservationContext): Promise<KeyValidationResult> {
     const res = await this.fetchCatalogEndpoint(this.validateUrl ?? this.modelsUrl, apiKey, quotaContext);
+    // 401/403 is a verdict about the key; any other error status is an outage,
+    // rate limit or wrong URL, so it must stay inconclusive instead of being
+    // stamped healthy by validationResult (#152).
+    if (!res.ok && ![401, 403].includes(res.status)) {
+      throw providerHttpError(res, `${this.name} key validation is temporarily inconclusive`);
+    }
     // An OpenAI-compatible /models answers JSON. A 200 with anything else is a
     // shut-down or parked service, not a working key: retired GitHub Models
     // answered every path with 200 "OK" in plain text and every key looked

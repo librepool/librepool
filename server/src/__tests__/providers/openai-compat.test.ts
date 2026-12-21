@@ -484,6 +484,20 @@ describe('OpenAICompatProvider', () => {
     });
   });
 
+  it.each([404, 429, 500, 502, 503])('validateKey treats HTTP %i as inconclusive, not healthy (#152)', async (status) => {
+    vi.spyOn(global, 'fetch').mockResolvedValueOnce(
+      new Response('{"error":{"message":"upstream unavailable"}}', {
+        status,
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+    const err = await provider.validateKey('any').catch((e) => e);
+    expect(err).toMatchObject({
+      status,
+      message: expect.stringMatching(/temporarily inconclusive/),
+    });
+  });
+
   it('validateKey propagates transport errors instead of swallowing', async () => {
     vi.spyOn(global, 'fetch').mockRejectedValueOnce(new Error('ECONNREFUSED'));
     await expect(provider.validateKey('any')).rejects.toThrow(/ECONNREFUSED/);

@@ -408,6 +408,9 @@ export class SailProvider extends BaseProvider {
       quotaPoolKey: quotaContext?.quotaPoolKey,
       endpoint: 'models',
     });
+    if (!res.ok && ![401, 403].includes(res.status)) {
+      throw providerHttpError(res, `${this.name} key validation is temporarily inconclusive`);
+    }
     return this.validationResult(res);
   }
 }

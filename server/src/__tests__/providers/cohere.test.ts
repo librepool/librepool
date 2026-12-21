@@ -122,4 +122,15 @@ describe('CohereProvider', () => {
     vi.spyOn(global, 'fetch').mockResolvedValueOnce({ ok: true } as any);
     expect(await provider.validateKey('valid')).toBe(true);
   });
+
+  it.each([404, 429, 503])('validateKey treats HTTP %i as inconclusive, not healthy (#152)', async (status) => {
+    vi.spyOn(global, 'fetch').mockResolvedValueOnce(
+      new Response('{}', { status, headers: { 'content-type': 'application/json' } }),
+    );
+    const err = await provider.validateKey('valid').catch((e) => e);
+    expect(err).toMatchObject({
+      status,
+      message: expect.stringMatching(/temporarily inconclusive/),
+    });
+  });
 });
