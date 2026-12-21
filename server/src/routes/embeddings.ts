@@ -7,7 +7,7 @@ import { getDb, setSetting } from '../db/index.js';
 import { listUsableKeys } from '../services/key-counts.js';
 import { decrypt, maskKey } from '../lib/crypto.js';
 import { deleteUnusedCustomEndpointKey } from '../lib/custom-provider-cleanup.js';
-import { resolveCustomEndpointKey } from '../services/custom-endpoint.js';
+import { resolveCustomEndpointKey, customEndpointKeyIds } from '../services/custom-endpoint.js';
 import { parseModelScope, scopeAllows } from '../lib/model-scope.js';
 import {
   listEmbeddingModels,
@@ -26,12 +26,16 @@ export const embeddingsRouter = Router();
 embeddingsRouter.get('/', (_req: Request, res: Response) => {
   const db = getDb();
   const healthyKeys = listUsableKeys(db);
-  const customKeyScopes = new Map(
-    healthyKeys.filter(k => k.platform === 'custom').map(k => [k.id, k.model_scope_json]),
-  );
   const keyCountFor = (platform: string, modelId: string) => healthyKeys.filter(k =>
     k.platform === platform && scopeAllows(parseModelScope(k.model_scope_json), modelId),
   ).length;
+  const customKeyCount = (keyId: number | null, modelId: string) => {
+    if (keyId == null) return 0;
+    const poolIds = customEndpointKeyIds(db, keyId);
+    return healthyKeys.filter(k =>
+      poolIds.has(k.id) && scopeAllows(parseModelScope(k.model_scope_json), modelId),
+    ).length;
+  };
 
   const byFamily = new Map<string, EmbeddingModelRow[]>();
   for (const row of listEmbeddingModels()) {
@@ -64,8 +68,8 @@ embeddingsRouter.get('/', (_req: Request, res: Response) => {
         rpdLimit: r.rpd_limit,
         tpmLimit: r.tpm_limit,
         tpdLimit: r.tpd_limit,
-        keyCount: r.platform === 'custom' && r.key_id != null
-          ? (customKeyScopes.has(r.key_id) && scopeAllows(parseModelScope(customKeyScopes.get(r.key_id)), r.model_id) ? 1 : 0)
+        keyCount: r.platform === 'custom'
+          ? customKeyCount(r.key_id, r.model_id)
           : keyCountFor(r.platform, r.model_id),
         isCustom: r.platform === 'custom',
         // Only a custom endpoint can carry one: it is the operator's choice,

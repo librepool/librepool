@@ -22,11 +22,14 @@ import {
   isSessionRecentlyReauthenticated,
   type SessionUser,
 } from '../services/auth.js';
-import { getActiveCooldownsForKeys, clearCooldownsForKey, clearApinexCheckinCooldownsForKey, recordRequest, recordTokens } from '../services/ratelimit.js';
+import { getActiveCooldownsForKeys, clearCooldownsForKey, clearApinexCheckinCooldownsForKey, recordRequest, recordTokens, forgetKeyLocality } from '../services/ratelimit.js';
 import { logRequest } from '../lib/request-log.js';
 import { markKeyHealthyFromRequest } from '../services/health.js';
 import { getMonthlyBudgetCaps, getMonthlyUsage, nextMonthResetAt } from '../services/key-budget.js';
-import { visibleHealthError, clearKeyHealthFailures } from '../services/health.js';
+import { visibleHealthError, clearKeyHealthFailures, forgetLastHealthyStamp } from '../services/health.js';
+import { forgetCloudflareRemoteCheck } from '../services/cloudflare-neurons.js';
+import { cloudflareAccountId } from '../services/cloudflare-daily-quota.js';
+import { pruneStaleMonthlyCallUsage } from '../services/specialist-allowance.js';
 import { resolveCustomEndpointKey, customEndpointKeyIds, customEndpointSecrets, siblingEndpointKeyId, endpointHasCredential, normalizeGroupLabel, setCustomEndpointGroup } from '../services/custom-endpoint.js';
 import { registerCustomModels, registerCustomChatModels } from '../services/custom-model-register.js';
 import { registerCustomMediaModel } from '../services/custom-media-register.js';
@@ -221,6 +224,44 @@ const importKeySchema = z.object({
     supportsVision: z.boolean().optional(),
   })).max(200).optional(),
 });
+
+// Duplicate identity for key import: the credential alone is not enough.
+// Custom rows name an endpoint (normalized base_url) and may share the keyless
+// `no-key` sentinel or a secret across distinct relays (#242); catalog rows
+// key by (platform, credential) so the same secret on two providers does not
+// collide. Null when no platform was detected, so unrecognized env entries
+// cannot match a stored row.
+function keyDuplicateIdentity(
+  platform: string | null | undefined,
+  baseUrl: string | null | undefined,
+  keyValue: string,
+): string | null {
+  if (!platform) return null;
+  const credential = keyValue.trim();
+  if (platform === 'custom') {
+    return `custom\u0000${normalizeBaseUrl(baseUrl ?? '')}\u0000${credential}`;
+  }
+  return `${platform}\u0000${credential}`;
+}
+
+function existingKeyIdentities(db: ReturnType<typeof getDb>): Set<string> {
+  const rows = db.prepare(
+    'SELECT platform, base_url, encrypted_key, iv, auth_tag FROM api_keys',
+  ).all() as Array<{
+    platform: string; base_url: string | null;
+    encrypted_key: string; iv: string; auth_tag: string;
+  }>;
+  const identities = new Set<string>();
+  for (const row of rows) {
+    try {
+      const identity = keyDuplicateIdentity(
+        row.platform, row.base_url, decrypt(row.encrypted_key, row.iv, row.auth_tag),
+      );
+      if (identity) identities.add(identity);
+    } catch { /* skip undecryptable rows */ }
+  }
+  return identities;
+}
 
 function handleUploadError(err: any, res: Response, next: NextFunction): boolean {
   if (!err) return false;
@@ -922,23 +963,47 @@ keysRouter.post('/', (req: Request, res: Response) => {
       try { return decrypt(r.encrypted_key, r.iv, r.auth_tag); } catch { return null; }
     };
     const sentinel = rows.find(r => isAnonymousCredential(plaintext(r)));
-    const respond = (id: number, maskedKey: string) => res.status(200).json({
-      id,
-      platform,
-      label: label ?? '',
-      maskedKey,
-      status: 'unknown',
-      enabled: true,
-      modelsAvailable: enabledModelCount(platform),
-      notice: noModelsNotice(platform),
-    });
+    const respond = (id: number, maskedKey: string) => {
+      const stored = db.prepare(
+        'SELECT label, proxy_encrypted, proxy_iv, proxy_auth_tag FROM api_keys WHERE id = ?',
+      ).get(id) as {
+        label: string;
+        proxy_encrypted: string | null;
+        proxy_iv: string | null;
+        proxy_auth_tag: string | null;
+      } | undefined;
+      res.status(200).json({
+        id,
+        platform,
+        label: stored?.label ?? '',
+        maskedProxyUrl: maskProxyUrl(decryptProxyUrl(stored)),
+        maskedKey,
+        status: 'unknown',
+        enabled: true,
+        modelsAvailable: enabledModelCount(platform),
+        notice: noModelsNotice(platform),
+      });
+    };
 
     if (!rawKey) {
       // Only one sentinel row is needed: re-enable an existing row instead of
       // piling up duplicates each time the user clicks "Enable".
       const existing = sentinel ?? rows[0];
       if (existing) {
-        db.prepare("UPDATE api_keys SET enabled = 1, status = 'unknown' WHERE id = ?").run(existing.id);
+        const updates = [
+          'enabled = 1',
+          "status = 'unknown'",
+          'last_checked_at = NULL',
+          'last_health_error = NULL',
+        ];
+        const values: (string | number | null)[] = [];
+        if (label !== undefined) { updates.push('label = ?'); values.push(label); }
+        if (parsed.data.proxyUrl !== undefined) {
+          const proxy = encryptProxyUrl(proxyUrl);
+          updates.push('proxy_encrypted = ?', 'proxy_iv = ?', 'proxy_auth_tag = ?');
+          values.push(proxy.encrypted, proxy.iv, proxy.authTag);
+        }
+        db.prepare(`UPDATE api_keys SET ${updates.join(', ')} WHERE id = ?`).run(...values, existing.id);
         respond(existing.id, maskKey(plaintext(existing) ?? keyToStore));
         return;
       }
@@ -1827,15 +1892,10 @@ keysRouter.post('/preview', (req: Request, res: Response, next: NextFunction) =>
       }> = [];
       const skipped: string[] = [];
 
-      // Build a set of existing decrypted key values for duplicate detection
+      // Match the identity the import routes use: platform + credential, and
+      // for custom rows the normalized endpoint base_url as well (#242).
       const db = getDb();
-      const existingRows = db.prepare('SELECT encrypted_key, iv, auth_tag FROM api_keys').all() as any[];
-      const existingKeys = new Set<string>();
-      for (const row of existingRows) {
-        try {
-          existingKeys.add(decrypt(row.encrypted_key, row.iv, row.auth_tag));
-        } catch { /* skip undecryptable rows */ }
-      }
+      const existingKeys = existingKeyIdentities(db);
 
       let duplicateCount = 0;
 
@@ -1843,7 +1903,8 @@ keysRouter.post('/preview', (req: Request, res: Response, next: NextFunction) =>
         const result = parseUpload(file);
         for (const parsedKey of result.keys) {
           const { keyName, keyValue } = splitParsedKey(parsedKey);
-          const isDuplicate = existingKeys.has(keyValue.trim());
+          const identity = keyDuplicateIdentity(parsedKey.platform, parsedKey.baseUrl, keyValue);
+          const isDuplicate = identity !== null && existingKeys.has(identity);
           if (isDuplicate) duplicateCount++;
           keys.push({
             keyName,
@@ -1880,15 +1941,9 @@ keysRouter.post('/import-selected', async (req: Request, res: Response) => {
   let modelsRegistered = 0;
   const errors: Array<{ key: string; error: string }> = [];
 
-  // Build a set of existing decrypted key values for duplicate detection
+  // Same duplicate identity as /preview (#242).
   const db = getDb();
-  const existingRows = db.prepare('SELECT encrypted_key, iv, auth_tag FROM api_keys').all() as any[];
-  const existingKeys = new Set<string>();
-  for (const row of existingRows) {
-    try {
-      existingKeys.add(decrypt(row.encrypted_key, row.iv, row.auth_tag));
-    } catch { /* skip undecryptable rows */ }
-  }
+  const existingKeys = existingKeyIdentities(db);
 
   // One SSRF verdict per endpoint, not per key — same reasoning as /import: a
   // pooled endpoint brings several keys to one URL and each check costs a DNS
@@ -1937,7 +1992,8 @@ keysRouter.post('/import-selected', async (req: Request, res: Response) => {
       continue;
     }
 
-    if (existingKeys.has(key.keyValue.trim())) {
+    const identity = keyDuplicateIdentity(key.platform, null, key.keyValue)!;
+    if (existingKeys.has(identity)) {
       errors.push({ key: keyName, error: 'Duplicate key — already exists' });
       continue;
     }
@@ -1945,7 +2001,7 @@ keysRouter.post('/import-selected', async (req: Request, res: Response) => {
     try {
       insertImportedKey(key.platform, keyName, key.keyValue);
       imported++;
-      existingKeys.add(key.keyValue.trim());
+      existingKeys.add(identity);
     } catch (err) {
       errors.push({ key: keyName, error: (err as Error).message });
     }
@@ -1969,10 +2025,17 @@ keysRouter.delete('/:id', (req: Request, res: Response) => {
   }
 
   const db = getDb();
-  const row = db.prepare('SELECT platform, base_url FROM api_keys WHERE id = ?').get(id) as { platform: string; base_url: string | null } | undefined;
+  const row = db.prepare('SELECT platform, base_url, encrypted_key, iv, auth_tag FROM api_keys WHERE id = ?').get(id) as
+    { platform: string; base_url: string | null; encrypted_key: string; iv: string; auth_tag: string } | undefined;
   if (!row) {
     res.status(404).json({ error: { message: 'Key not found' } });
     return;
+  }
+  let deletedPlaintext: string | null = null;
+  try {
+    deletedPlaintext = decrypt(row.encrypted_key, row.iv, row.auth_tag);
+  } catch {
+    // An undecryptable row still has a platform/base_url; skip account derivations.
   }
   // Another credential for the SAME endpoint keeps it alive — the models move
   // over to it instead of being cascaded away with this key (#619).
@@ -2024,6 +2087,16 @@ keysRouter.delete('/:id', (req: Request, res: Response) => {
     repairDefaultEmbeddingFamily();
   });
   remove();
+  // Registry pruning (#193): per-key caches keyed by id must not survive a
+  // delete (a reused id would inherit the old verdict/stamp/timer), and
+  // specialist usage rows keyed by an account hash must not outlive their key.
+  forgetKeyLocality(id);
+  forgetLastHealthyStamp(id);
+  if (row.platform === 'cloudflare' && deletedPlaintext) {
+    const account = cloudflareAccountId(deletedPlaintext);
+    if (account) forgetCloudflareRemoteCheck(account);
+  }
+  pruneStaleMonthlyCallUsage(db);
   // Model rows are gone: a saved explicit Fusion panel/judge must not keep
   // naming deleted models (#638). Same prune DELETE /api/models/:id runs.
   pruneUnavailableSavedFusionConfig();
@@ -2035,22 +2108,32 @@ keysRouter.delete('/:id', (req: Request, res: Response) => {
 keysRouter.patch('/platform/:platform', (req: Request, res: Response) => {
   const platform = req.params.platform as string;
   if (!(PLATFORMS as readonly string[]).includes(platform)) {
-    res.status(400).json({ error: { message: `Invalid platform '${platform}'` } });
+    res.status(400).json({ error: { message: `Invalid platform '${platform}'`, type: 'invalid_request_error' } });
     return;
   }
 
-  const { enabled } = req.body;
+  // #200: Express 5 leaves req.body undefined when no JSON body was parsed,
+  // and malformed bodies can be null/arrays/primitives. Normalize to {} so the
+  // field checks answer 400 invalid_request_error instead of a destructure
+  // TypeError (500).
+  const rawBody = req.body;
+  const body: Record<string, unknown> =
+    rawBody && typeof rawBody === 'object' && !Array.isArray(rawBody)
+      ? (rawBody as Record<string, unknown>)
+      : {};
+
+  const { enabled } = body;
   if (typeof enabled !== 'boolean') {
-    res.status(400).json({ error: { message: 'enabled must be a boolean' } });
+    res.status(400).json({ error: { message: 'enabled must be a boolean', type: 'invalid_request_error' } });
     return;
   }
 
   // #1176: custom endpoints split into named groups, and a group's switch must
   // reach only that group. `group` narrows the sweep: a label, or null for the
   // ungrouped "Custom" endpoints. Absent keeps the whole-platform sweep.
-  const { group } = req.body;
+  const { group } = body;
   if (group !== undefined && (platform !== 'custom' || (group !== null && typeof group !== 'string'))) {
-    res.status(400).json({ error: { message: 'group applies only to the custom platform and must be a string or null' } });
+    res.status(400).json({ error: { message: 'group applies only to the custom platform and must be a string or null', type: 'invalid_request_error' } });
     return;
   }
 
@@ -2110,6 +2193,7 @@ keysRouter.patch('/:id', (req: Request, res: Response) => {
   const values: (string | number | null)[] = [];
   let changedKey: string | undefined;
   let finalKey: string | undefined;
+  let previousCloudflareAccount: string | null = null;
 
   if (key !== undefined) {
     const db = getDb();
@@ -2142,6 +2226,9 @@ keysRouter.patch('/:id', (req: Request, res: Response) => {
     } catch {
       // An undecryptable old credential is still replaceable.
     }
+    if (stored.platform === 'cloudflare' && storedKey) {
+      previousCloudflareAccount = cloudflareAccountId(storedKey);
+    }
 
     finalKey = key;
     if (stored.platform === 'jamai') {
@@ -2161,7 +2248,11 @@ keysRouter.patch('/:id', (req: Request, res: Response) => {
   }
   if (changedKey !== undefined) {
     const { encrypted, iv, authTag } = encrypt(changedKey);
-    updates.push('encrypted_key = ?', 'iv = ?', 'auth_tag = ?', "status = 'unknown'", 'last_checked_at = NULL', 'last_health_error = NULL');
+    updates.push(
+      'encrypted_key = ?', 'iv = ?', 'auth_tag = ?', "status = 'unknown'",
+      'last_checked_at = NULL', 'last_health_error = NULL',
+      'last_healthy_at = NULL', 'verification_basis = NULL',
+    );
     values.push(encrypted, iv, authTag);
     // #1459: pasting in a new key means "use this key". A row the health
     // checker auto-disabled would otherwise stay off with a fresh credential
@@ -2228,9 +2319,18 @@ keysRouter.patch('/:id', (req: Request, res: Response) => {
     return;
   }
 
+  // Any update path invalidates the cached locality verdict; base_url is not
+  // editable through this schema today, but a row/edit change must not leave
+  // the cooldown path using a stale loopback verdict (#193).
+  forgetKeyLocality(id);
   if (changedKey !== undefined) {
     clearCooldownsForKey(id);
     clearKeyHealthFailures(id);
+    if (previousCloudflareAccount) {
+      const nextAccount = cloudflareAccountId(finalKey ?? '');
+      if (nextAccount !== previousCloudflareAccount) forgetCloudflareRemoteCheck(previousCloudflareAccount);
+    }
+    pruneStaleMonthlyCallUsage(db);
   }
   if (enabled === true) clearKeyHealthFailures(id);
 

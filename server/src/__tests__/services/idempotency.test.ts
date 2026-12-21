@@ -123,4 +123,73 @@ describe('idempotency', () => {
     // Same model + content → same fingerprint.
     expect(fingerprintFor('m', 'hello')).toBe(a);
   });
+
+  it('ignores object key order in nested messages, tools, tool_choice and generationOptions (#231)', () => {
+    const input = (reversed: boolean) => ({
+      model: 'm',
+      messages: [{
+        role: 'user',
+        content: [{
+          type: 'text',
+          text: 'hello',
+          metadata: reversed ? { b: 2, a: 1 } : { a: 1, b: 2 },
+        }],
+      }] as unknown as ChatMessage[],
+      tools: [{
+        type: 'function',
+        function: {
+          name: 'lookup',
+          description: 'find a value',
+          parameters: reversed
+            ? { required: ['q'], properties: { q: { type: 'string' } }, type: 'object' }
+            : { type: 'object', properties: { q: { type: 'string' } }, required: ['q'] },
+        },
+      }],
+      tool_choice: reversed
+        ? { function: { name: 'lookup' }, type: 'function' }
+        : { type: 'function', function: { name: 'lookup' } },
+      generationOptions: reversed
+        ? {
+            response_format: {
+              json_schema: {
+                name: 'answer',
+                schema: { properties: { a: { type: 'string' } }, type: 'object' },
+              },
+              type: 'json_schema',
+            },
+            stop: 'END',
+          }
+        : {
+            stop: 'END',
+            response_format: {
+              type: 'json_schema',
+              json_schema: {
+                schema: { type: 'object', properties: { a: { type: 'string' } } },
+                name: 'answer',
+              },
+            },
+          },
+    });
+    expect(computeIdempotencyFingerprint(input(true))).toBe(computeIdempotencyFingerprint(input(false)));
+  });
+
+  it('treats undefined nested keys like absent keys but still hashes changed values (#231)', () => {
+    const base = {
+      model: 'm',
+      messages: [{ role: 'user', content: 'hi' }] as ChatMessage[],
+      generationOptions: { response_format: { type: 'json_schema' } },
+    };
+    const withUndefined = {
+      model: 'm',
+      messages: [{ role: 'user', content: 'hi' }] as ChatMessage[],
+      tool_choice: undefined,
+      generationOptions: { response_format: { type: 'json_schema', json_schema: undefined } },
+    };
+    expect(computeIdempotencyFingerprint(withUndefined)).toBe(computeIdempotencyFingerprint(base));
+    const changed = {
+      ...base,
+      generationOptions: { response_format: { type: 'json_object' } },
+    };
+    expect(computeIdempotencyFingerprint(changed)).not.toBe(computeIdempotencyFingerprint(base));
+  });
 });
