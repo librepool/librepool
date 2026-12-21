@@ -176,6 +176,50 @@ export function logRequest(
   }
 }
 
+export interface AuxRequestLog {
+  platform: string;
+  modelId: string;
+  keyId: number | null;
+  status: 'success' | 'error';
+  latencyMs: number;
+  error: string | null;
+  requestType: string;
+  inputTokens?: number;
+  outputTokens?: number;
+  mediaModelDbId?: number | null;
+  /** Used only when the request context has no classified agent (search passes
+   *  the agent it resolved from its caller options). */
+  clientAgentFallback?: string | null;
+}
+
+// Log one non-chat inference attempt (media, embeddings, rerank, moderation,
+// search). These surfaces write the raw `requests` row only — they do NOT use
+// logRequest() because they deliberately do not update request_hourly or the
+// lifetime settings aggregates. On success they still fire the soft budget
+// alerts, matching the chat path.
+export function logAuxRequest(entry: AuxRequestLog): void {
+  const client = getClientContext();
+  getDb().prepare(`
+    INSERT INTO requests (platform, model_id, key_id, status, input_tokens, output_tokens, latency_ms, error, request_type, client_ip, client_user_agent, client_agent, media_model_db_id)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    entry.platform,
+    entry.modelId,
+    entry.keyId,
+    entry.status,
+    entry.inputTokens ?? 0,
+    entry.outputTokens ?? 0,
+    entry.latencyMs,
+    entry.error,
+    entry.requestType,
+    client.ip,
+    client.userAgent,
+    client.agent ?? entry.clientAgentFallback ?? null,
+    entry.mediaModelDbId ?? null,
+  );
+  if (entry.status === 'success' && entry.keyId != null) noteBudgetAlerts(entry.keyId);
+}
+
 // Persist a finished attempt trace as one small insert batch keyed to the
 // terminal `requests` row of the failover ladder (the success row, a committed
 // mid-stream error row, or the last per-attempt failure row). The ladder's

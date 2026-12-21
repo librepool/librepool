@@ -11,11 +11,10 @@ import { endpoints, embeddingWidths } from '../providers/daily-gateways.js';
 import { randomUUID } from 'node:crypto';
 import { getDb, getSetting, setSetting } from '../db/index.js';
 import { secondsUntilNextMonth } from './key-budget.js';
-import { noteBudgetAlerts } from './budget-alerts.js';
 import { parseRetryAfterMs } from '../providers/base.js';
 import { QUOTA_LABEL_MAX, sanitizeLabel, sanitizeNullableLabel } from '../lib/label.js';
 import { RetryHintTracker, retryAfterSeconds } from '../lib/retry-hint.js';
-import { getClientContext } from '../lib/client-context.js';
+import { logAuxRequest } from '../lib/request-log.js';
 import { reserveProviderCredential } from './provider-credential.js';
 import {
   setCooldown, canMakeRequest, canUseTokens, getProviderMinuteRequestCap,
@@ -760,14 +759,16 @@ function logEmbeddingRequest(
   error: string | null,
 ): void {
   try {
-    const client = getClientContext();
-    getDb().prepare(`
-      INSERT INTO requests (platform, model_id, key_id, status, input_tokens, output_tokens, latency_ms, error, request_type, client_ip, client_user_agent, client_agent)
-      VALUES (?, ?, ?, ?, ?, 0, ?, ?, 'embedding', ?, ?, ?)
-    `).run(row.platform, row.model_id, keyId, status, inputTokens, latencyMs, error, client.ip, client.userAgent, client.agent);
-    // Soft budget alert (#1158 follow-on): the ledger trigger fired with this
-    // row, so compare the caps once. No-op for uncapped keys.
-    if (status === 'success' && keyId != null) noteBudgetAlerts(keyId);
+    logAuxRequest({
+      platform: row.platform,
+      modelId: row.model_id,
+      keyId,
+      status,
+      inputTokens,
+      latencyMs,
+      error,
+      requestType: 'embedding',
+    });
   } catch (e) {
     console.error('Failed to log embedding request:', e);
   }

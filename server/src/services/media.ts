@@ -13,8 +13,7 @@ import { parseRetryAfterMs } from '../providers/base.js';
 import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
 import { RetryHintTracker } from '../lib/retry-hint.js';
 import { secondsUntilNextMonth } from './key-budget.js';
-import { noteBudgetAlerts } from './budget-alerts.js';
-import { getClientContext } from '../lib/client-context.js';
+import { logAuxRequest } from '../lib/request-log.js';
 import { reserveProviderCredential } from './provider-credential.js';
 import { speechFlowCredentials } from '../providers/speechflow.js';
 import { proxyFetch } from '../lib/proxy.js';
@@ -1524,17 +1523,20 @@ function resolveMediaChain(model: string | undefined, modality: MediaModality): 
 
 function logMedia(row: Pick<MediaModelRow, 'id' | 'platform' | 'model_id' | 'modality'>, keyId: number | null, status: 'success' | 'error', latencyMs: number, error: string | null): void {
   try {
-    const client = getClientContext();
-    getDb()
-      .prepare(`INSERT INTO requests (platform, model_id, key_id, status, input_tokens, output_tokens, latency_ms, error, request_type, client_ip, client_user_agent, client_agent, media_model_db_id)
-                VALUES (?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?, ?)`)
-      .run(row.platform, row.model_id, keyId, status, latencyMs, error, row.modality, client.ip, client.userAgent, client.agent, row.id);
+    logAuxRequest({
+      platform: row.platform,
+      modelId: row.model_id,
+      keyId,
+      status,
+      latencyMs,
+      error,
+      requestType: row.modality,
+      mediaModelDbId: row.id,
+    });
     // A served media request is evidence the key works, the same as a served
     // chat request (#1493) or a served search (#1612): stamp last_healthy_at
     // and lift an 'unknown'/'error' key out of the pool's cold corner.
     if (status === 'success' && keyId != null) markKeyHealthyFromRequest(keyId);
-    // Soft budget alert (#1158 follow-on), same hook as the chat path.
-    if (status === 'success' && keyId != null) noteBudgetAlerts(keyId);
   } catch (e) {
     console.error('Failed to log media request:', e);
   }

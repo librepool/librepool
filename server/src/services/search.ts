@@ -17,7 +17,7 @@ import { TINYFISH_SEARCH_URL } from '../providers/tinyfish.js';
 import { isAnonymousCredential } from '../lib/credential.js';
 import { randomUUID } from 'node:crypto';
 import { secondsUntilNextMonth } from './key-budget.js';
-import { noteBudgetAlerts } from './budget-alerts.js';
+import { logAuxRequest } from '../lib/request-log.js';
 import { reserveProviderCredential, type ReservedProviderCredential } from './provider-credential.js';
 import { parseModelScope, scopeAllows } from '../lib/model-scope.js';
 import { isOnCooldown, setCooldown } from './ratelimit.js';
@@ -577,14 +577,17 @@ function logSearch(row: SearchEngineRow, keyId: number | null, status: 'ok' | 'e
   // (#1621/#1627). request_type='search' follows the rerank/embeddings
   // precedent; the dashboard's Search page keeps reading search_requests.
   try {
-    const client = getClientContext();
-    getDb().prepare(`
-      INSERT INTO requests (platform, model_id, key_id, status, input_tokens, output_tokens, latency_ms, error, request_type, client_ip, client_user_agent, client_agent)
-      VALUES (?, ?, ?, ?, ?, 0, ?, ?, 'search', ?, ?, ?)
-    `).run(row.platform, row.model_id, keyId, status === 'ok' ? 'success' : 'error', estimatedTokens, latencyMs, error, client.ip, client.userAgent, client.agent ?? clientAgent);
-    // Soft budget alert (#1158 follow-on): the ledger trigger fired with this
-    // row, so compare the caps once. No-op for uncapped keys.
-    if (status === 'ok' && keyId != null) noteBudgetAlerts(keyId);
+    logAuxRequest({
+      platform: row.platform,
+      modelId: row.model_id,
+      keyId,
+      status: status === 'ok' ? 'success' : 'error',
+      inputTokens: estimatedTokens,
+      latencyMs,
+      error,
+      requestType: 'search',
+      clientAgentFallback: clientAgent,
+    });
   } catch (e) {
     console.error('Failed to log search request to requests table:', e);
   }
