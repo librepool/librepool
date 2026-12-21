@@ -26,7 +26,7 @@ import { getActiveCooldownsForKeys, clearCooldownsForKey, clearApinexCheckinCool
 import { logRequest } from '../lib/request-log.js';
 import { markKeyHealthyFromRequest } from '../services/health.js';
 import { nextMonthResetAt } from '../services/key-budget.js';
-import { visibleHealthError, clearKeyHealthFailures, forgetLastHealthyStamp } from '../services/health.js';
+import { visibleHealthError, clearKeyHealthFailures, forgetKeyHealthState } from '../services/health.js';
 import { forgetCloudflareRemoteCheck } from '../services/cloudflare-neurons.js';
 import { cloudflareAccountId } from '../services/cloudflare-daily-quota.js';
 import { pruneStaleMonthlyCallUsage } from '../services/specialist-allowance.js';
@@ -65,6 +65,8 @@ import { forgetToolCapability, toolCapabilityKey } from '../lib/tool-capability.
 import { forgetVerifiedDecisionConfigsForKey } from '../services/decision.js';
 import { forgetDecryptedKey } from '../services/decrypt-cache.js';
 import { forgetRoundRobinState } from '../services/router.js';
+import { forgetModelProbeStateForKey, forgetModelProbeStateForModel } from '../services/model-probe-state.js';
+import { forgetModelRetirementObservations } from '../services/model-retirement-state.js';
 
 export const keysRouter = Router();
 
@@ -2409,10 +2411,14 @@ keysRouter.delete('/:id', (req: Request, res: Response) => {
   remove();
   forgetDecryptedKey(id);
   for (const m of doomedCaps) {
+    forgetModelProbeStateForModel(m.platform, m.model_id, m.endpoint_scope);
+    forgetModelRetirementObservations(m.platform, m.model_id, m.endpoint_scope);
     forgetLearnedOutputCap(m.platform, m.model_id, m.endpoint_scope);
     forgetToolCapability(toolCapabilityKey(m.platform, m.model_id, m.endpoint_scope));
   }
   for (const m of legacyDoomedModels) {
+    forgetModelProbeStateForModel(m.platform, m.model_id, m.endpoint_scope);
+    forgetModelRetirementObservations(m.platform, m.model_id, m.endpoint_scope);
     forgetLearnedOutputCap(m.platform, m.model_id, m.endpoint_scope);
     forgetToolCapability(toolCapabilityKey(m.platform, m.model_id, m.endpoint_scope));
   }
@@ -2421,7 +2427,8 @@ keysRouter.delete('/:id', (req: Request, res: Response) => {
   // delete (a reused id would inherit the old verdict/stamp/timer), and
   // specialist usage rows keyed by an account hash must not outlive their key.
   forgetKeyRateLimitState(id);
-  forgetLastHealthyStamp(id);
+  forgetKeyHealthState(id);
+  forgetModelProbeStateForKey(id);
   // #134: process-lifetime registries keyed by key id / checked decision
   // configs must not outlive the deleted key either.
   forgetKeyRevalidation(id);

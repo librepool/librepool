@@ -17,31 +17,29 @@ import { getDb } from '../db/index.js';
 import { modelRetirementSignal } from '../lib/error-classify.js';
 import { summarizeAttemptError } from '../lib/error-redaction.js';
 import { isCatalogManagedModel, retireCatalogModelUpstream } from './model-state.js';
-import { modelStatsKey } from '../lib/endpoint-scope.js';
 import { providerLog } from '../lib/server-logs.js';
-
-/** How many DISTINCT requests must report a 'probable' signal before acting. */
-export const RETIREMENT_CONFIRMATIONS_REQUIRED = 2;
-
-/**
- * Corroboration has to be recent. Two "no longer available" 404s a week apart
- * are two outages; two within the hour are a retirement.
- */
-export const RETIREMENT_OBSERVATION_WINDOW_MS = 60 * 60 * 1000;
-
-interface Observation {
-  count: number;
-  firstSeenAt: number;
-  // Identity of the request that last counted, so the same request failing over
-  // across sibling keys cannot corroborate itself.
-  lastRequest: unknown;
-}
-
-const observations = new Map<string, Observation>();
+import {
+  RETIREMENT_CONFIRMATIONS_REQUIRED,
+  RETIREMENT_OBSERVATION_WINDOW_MS,
+  retirementObservationKey,
+  getModelRetirementObservation,
+  setModelRetirementObservation,
+  deleteModelRetirementObservation,
+  pruneExpiredModelRetirementObservations,
+  clearModelRetirementObservations,
+} from './model-retirement-state.js';
+export {
+  RETIREMENT_CONFIRMATIONS_REQUIRED,
+  RETIREMENT_OBSERVATION_WINDOW_MS,
+  MAX_MODEL_RETIREMENT_OBSERVATIONS,
+  forgetModelRetirementObservations,
+  modelRetirementObservationCountForTests,
+  hasModelRetirementObservationForTests,
+} from './model-retirement-state.js';
 
 /** Test seam: the counters are process-local and deliberately not persisted. */
 export function resetModelRetirementObservations(): void {
-  observations.clear();
+  clearModelRetirementObservations();
 }
 
 export interface RetirementRoute {
@@ -71,8 +69,10 @@ export function noteModelRetirementSignal(
   const confidence = modelRetirementSignal(err);
   if (!confidence) return false;
 
-  const key = modelStatsKey(route.platform, route.modelId, route.endpointScope);
-  if (confidence === 'probable' && !confirmObservation(key, requestToken)) return false;
+  const now = Date.now();
+  pruneExpiredModelRetirementObservations(now);
+  const observationKey = retirementObservationKey(route.platform, route.modelId, route.endpointScope);
+  if (confidence === 'probable' && !confirmObservation(observationKey, requestToken, now)) return false;
 
   const reason = summarizeAttemptError((err as { message?: unknown })?.message);
   try {
@@ -86,7 +86,7 @@ export function noteModelRetirementSignal(
     // not the catalog's, and the tombstone table has no meaning for it.
     if (!row || !isCatalogManagedModel(row)) return false;
     if (!retireCatalogModelUpstream(db, row.id, row.platform, row.model_id, reason)) return false;
-    observations.delete(key);
+    deleteModelRetirementObservation(observationKey);
     // Retiring a model changes routing permanently, so it is a warn (which the
     // dashboard viewer persists across restarts) carrying the platform/model it
     // acted on. Still printed to stdout by providerLog.
@@ -97,17 +97,16 @@ export function noteModelRetirementSignal(
     );
     return true;
   } catch (dbErr: any) {
-    console.warn(`[ModelRetirement] could not record retirement for ${key}: ${dbErr?.message ?? dbErr}`);
+    console.warn(`[ModelRetirement] could not record retirement for ${observationKey}: ${dbErr?.message ?? dbErr}`);
     return false;
   }
 }
 
 /** True once this model has been reported gone by enough distinct requests. */
-function confirmObservation(key: string, requestToken: unknown): boolean {
-  const now = Date.now();
-  const existing = observations.get(key);
+function confirmObservation(key: string, requestToken: unknown, now: number): boolean {
+  const existing = getModelRetirementObservation(key);
   if (!existing || now - existing.firstSeenAt > RETIREMENT_OBSERVATION_WINDOW_MS) {
-    observations.set(key, { count: 1, firstSeenAt: now, lastRequest: requestToken });
+    setModelRetirementObservation(key, { count: 1, firstSeenAt: now, lastRequest: requestToken }, now);
     return RETIREMENT_CONFIRMATIONS_REQUIRED <= 1;
   }
   // Same request failing over across this model's sibling keys: one request's

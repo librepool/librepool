@@ -4,6 +4,8 @@ import { resolveCatalogCapabilities } from '../lib/model-capabilities.js';
 import { forgetLearnedOutputCap } from '../lib/output-cap.js';
 import { forgetToolCapability, toolCapabilityKey } from '../lib/tool-capability.js';
 import { forgetRoundRobinState } from './round-robin-state.js';
+import { forgetModelProbeStateForModel } from './model-probe-state.js';
+import { forgetModelRetirementObservations } from './model-retirement-state.js';
 
 export type CatalogModelKind = 'chat' | 'media';
 
@@ -295,6 +297,8 @@ export function retireCatalogModelUpstream(
     // deferral/bench entries must not outlive the retirement.
     const scope = db.prepare('SELECT endpoint_scope FROM models WHERE id = ?').get(modelDbId) as { endpoint_scope: string | null } | undefined;
     forgetRoundRobinState([modelDbId]);
+    forgetModelProbeStateForModel(platform, modelId, scope?.endpoint_scope ?? '');
+    forgetModelRetirementObservations(platform, modelId, scope?.endpoint_scope ?? '');
     forgetToolCapability(toolCapabilityKey(platform, modelId, scope?.endpoint_scope));
   }
   return retired;
@@ -471,12 +475,12 @@ export function applyAllModelOverrides(db: Db): number {
 // would throw away both the row and the reason the dashboard shows for it.
 export function deleteTombstonedCatalogModels(db: Db): number {
   const chatRows = db.prepare(`
-    SELECT m.id, m.platform, m.model_id
+    SELECT m.id, m.platform, m.model_id, m.endpoint_scope
       FROM models m
       JOIN catalog_model_tombstones t
         ON t.kind = 'chat' AND t.platform = m.platform AND t.model_id = m.model_id
      WHERE t.source = 'user' AND m.platform != 'custom' AND m.key_id IS NULL AND m.source != 'user'
-  `).all() as { id: number; platform: string; model_id: string }[];
+  `).all() as { id: number; platform: string; model_id: string; endpoint_scope: string }[];
   const mediaRows = db.prepare(`
     SELECT mm.id
       FROM media_models mm
@@ -494,6 +498,8 @@ export function deleteTombstonedCatalogModels(db: Db): number {
     deleteChat.run(row.id);
     // #134: prune the process-lifetime maps keyed by the deleted model.
     forgetRoundRobinState([row.id]);
+    forgetModelProbeStateForModel(row.platform, row.model_id, row.endpoint_scope);
+    forgetModelRetirementObservations(row.platform, row.model_id, row.endpoint_scope);
     forgetLearnedOutputCap(row.platform, row.model_id, '');
     forgetToolCapability(toolCapabilityKey(row.platform, row.model_id, ''));
   }

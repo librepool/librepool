@@ -62,6 +62,22 @@ import { logger } from '../lib/logger.js';
 import { inferQuotaPoolKey } from './provider-quota.js';
 import { CHURN_PLATFORMS } from './health.js';
 import { TTFB_BEST_MS, TTFB_WORST_MS } from './scoring.js';
+import {
+  getCandidateProbeState,
+  createCandidateProbeState,
+  touchCandidateProbeState,
+  deleteCandidateProbeState,
+  pruneExpiredModelProbeStates,
+  clearModelProbeState,
+} from './model-probe-state.js';
+export {
+  MAX_MODEL_PROBE_STATE_ENTRIES,
+  MODEL_PROBE_STATE_RETENTION_MS,
+  forgetModelProbeStateForKey,
+  forgetModelProbeStateForModel,
+  modelProbeStateSizeForTests,
+  hasModelProbeStateForTests,
+} from './model-probe-state.js';
 
 // One pass every 30 minutes. Probes are quota-costing real requests; the point
 // is freshness on the scale of "an operator glances at the dashboard", not
@@ -437,18 +453,9 @@ const PROBE_BACKOFF_MAX_MS = 6 * 60 * 60 * 1000;
 // large catalog does not fire every probe at once (mirrors cooldown-probe).
 const FIRST_PROBE_STAGGER_MS = 60 * 1000;
 
-interface CandidateProbeState {
-  failures: number;
-  nextProbeAtMs: number;
-}
-
-// keyId -> pacing, in-memory only (same as cooldown-probe: restart forgetting
-// backoff is fine because first-sighting staggering re-spaces probes anyway).
-const probeState = new Map<string, CandidateProbeState>();
-
-function stateKey(candidate: ProbeCandidate): string {
-  return `${candidate.platform}:${candidate.modelId}:${candidate.endpointScope}:${candidate.keyId}`;
-}
+// Pacing state lives in model-probe-state.ts (in-memory only, bounded and
+// pruned so deleted/retired candidates cannot leak entries on a long-lived
+// process, #118).
 
 export interface ProbePassOptions extends ModelProbeRequestDeps {
   now?: number;
@@ -464,6 +471,7 @@ export async function runModelProbePass(opts: ProbePassOptions = {}): Promise<Pr
   const jitter = opts.jitter ?? Math.random;
   const maxProbes = opts.maxProbes ?? getMaxProbesPerPass();
   const select = opts.select ?? ((limit: number, at: number) => selectProbeCandidates(getDb(), limit, at));
+  pruneExpiredModelProbeStates(now);
 
   const candidates = select(maxProbes, now);
   const probed: ProbeCandidate[] = [];
@@ -471,11 +479,10 @@ export async function runModelProbePass(opts: ProbePassOptions = {}): Promise<Pr
 
   for (const candidate of candidates) {
     if (probed.length >= maxProbes) break;
-    const key = stateKey(candidate);
-    const state = probeState.get(key);
+    const state = getCandidateProbeState(candidate);
     if (!state) {
       // First sighting after boot: schedule, don't probe (restart stagger).
-      probeState.set(key, { failures: 0, nextProbeAtMs: now + Math.floor(jitter() * FIRST_PROBE_STAGGER_MS) });
+      createCandidateProbeState(candidate, now + Math.floor(jitter() * FIRST_PROBE_STAGGER_MS), now);
       continue;
     }
     if (now < state.nextProbeAtMs) continue;
@@ -488,6 +495,7 @@ export async function runModelProbePass(opts: ProbePassOptions = {}): Promise<Pr
       state.failures++;
       const backoff = Math.min(PROBE_BACKOFF_BASE_MS * 2 ** (state.failures - 1), PROBE_BACKOFF_MAX_MS);
       state.nextProbeAtMs = now + backoff;
+      touchCandidateProbeState(state, now);
       if (outcome.status === 'unavailable') {
         providerLog(
           'warn',
@@ -507,7 +515,7 @@ export async function runModelProbePass(opts: ProbePassOptions = {}): Promise<Pr
       // A model that answered is healthy, so its pacing resets: re-probing a
       // working model harder would only burn the free quota the probe exists
       // to conserve.
-      probeState.delete(key);
+      deleteCandidateProbeState(candidate);
       providerLog(
         'info',
         `[ModelProbe] ${candidate.platform}/${candidate.modelId} (key ${candidate.keyId}) → ${outcome.status}` +
@@ -566,5 +574,5 @@ export function stopModelProbe(): void {
 
 /** Test seam: drop all probe pacing state. */
 export function resetModelProbeState(): void {
-  probeState.clear();
+  clearModelProbeState();
 }

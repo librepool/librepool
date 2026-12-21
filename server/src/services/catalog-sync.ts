@@ -26,6 +26,8 @@ import { proxyFetch } from '../lib/proxy.js';
 import { forgetLearnedOutputCap } from '../lib/output-cap.js';
 import { forgetToolCapability, toolCapabilityKey } from '../lib/tool-capability.js';
 import { forgetRoundRobinState } from './round-robin-state.js';
+import { forgetModelProbeStateForModel } from './model-probe-state.js';
+import { forgetModelRetirementObservations } from './model-retirement-state.js';
 
 // Generative-media modalities are routed into the separate media_models table
 // (see services/media.ts), never into the chat `models` table.
@@ -1057,6 +1059,8 @@ function applyCatalogInner(db: Db, catalog: Catalog): NonNullable<SyncResult['co
         deleteFb.run(c.id);
         deleteModel.run(c.id);
         forgetRoundRobinState([c.id]);
+        forgetModelProbeStateForModel(c.platform, c.model_id, c.endpoint_scope);
+        forgetModelRetirementObservations(c.platform, c.model_id, c.endpoint_scope);
         forgetLearnedOutputCap(c.platform, c.model_id, c.endpoint_scope);
         forgetToolCapability(toolCapabilityKey(c.platform, c.model_id, c.endpoint_scope));
         counts.removed++;
@@ -1079,6 +1083,8 @@ function applyCatalogInner(db: Db, catalog: Catalog): NonNullable<SyncResult['co
       deleteFb.run(d.id);
       deleteModel.run(d.id);
       forgetRoundRobinState([d.id]);
+      forgetModelProbeStateForModel(d.platform, d.model_id, d.endpoint_scope);
+      forgetModelRetirementObservations(d.platform, d.model_id, d.endpoint_scope);
       forgetLearnedOutputCap(d.platform, d.model_id, d.endpoint_scope);
       forgetToolCapability(toolCapabilityKey(d.platform, d.model_id, d.endpoint_scope));
       counts.removed++;
@@ -1095,6 +1101,8 @@ function applyCatalogInner(db: Db, catalog: Catalog): NonNullable<SyncResult['co
       deleteFb.run(o.id);
       deleteModel.run(o.id);
       forgetRoundRobinState([o.id]);
+      forgetModelProbeStateForModel(o.platform, o.model_id, o.endpoint_scope);
+      forgetModelRetirementObservations(o.platform, o.model_id, o.endpoint_scope);
       forgetLearnedOutputCap(o.platform, o.model_id, o.endpoint_scope);
       forgetToolCapability(toolCapabilityKey(o.platform, o.model_id, o.endpoint_scope));
       counts.removed++;
