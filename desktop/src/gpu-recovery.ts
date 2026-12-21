@@ -30,6 +30,8 @@
 //
 // Kept free of electron imports so the state machine is unit-tested on any OS.
 
+import path from 'node:path';
+
 export type GpuRecoveryStep = 'repair' | 'repaired' | 'no-sandbox' | 'no-gpu';
 
 export interface GpuRecoveryState {
@@ -113,4 +115,14 @@ export function nextStepAfterCrash(state: GpuRecoveryState | null): GpuRecoveryS
  */
 export function aclGrantArgs(dir: string): string[] {
   return [dir, '/grant', `*${RESTRICTED_APP_PACKAGES_SID}:(OI)(CI)(RX)`, '/T', '/C', '/Q'];
+}
+
+/**
+ * Absolute path to Windows's own icacls.exe. Never resolve it off PATH: the
+ * Win32 search order includes app/current directories and PATH entries that
+ * may be user-writable, so a bare `icacls` can be hijacked (#393). Mirrors
+ * the System32 resolution in server/src/lib/file-permissions.ts.
+ */
+export function icaclsPath(systemRoot: string | undefined = process.env.SystemRoot): string {
+  return path.join(systemRoot ?? 'C:\\Windows', 'System32', 'icacls.exe');
 }

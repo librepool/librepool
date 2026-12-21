@@ -1319,7 +1319,19 @@
       "intro": "通过生成的、可安全备份的配置，将编程工具连接到一个免费模型网关。",
       "all": "智能体",
       "find": "搜索",
-      "cursor": "以 AI 为核心的编辑器，请求走 Cursor 云端，因此需要公网 URL。"
+      "cursor": "以 AI 为核心的编辑器，请求走 Cursor 云端，因此需要公网 URL。",
+      "surfaces": {
+        "editor": "编辑器",
+        "api": "API",
+        "editorCli": "编辑器 / CLI",
+        "cliDesktop": "CLI / 桌面端",
+        "desktopCli": "桌面端 / CLI",
+        "agent": "智能体",
+        "desktop": "桌面端",
+        "terminal": "终端"
+      },
+      "cursorSteps": "Cursor 设置 → 模型 → 覆盖 OpenAI 基础 URL",
+      "rooImport": "Roo 设置 → 导入"
     },
     "descriptions": {
       "claude": "Anthropic 的终端智能体，会在您的仓库里规划、改文件、跑命令。",

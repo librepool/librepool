@@ -258,6 +258,89 @@ describe('agent web search served from the search pool', () => {
     });
   });
 
+  describe('stream commit before the first Anthropic turn (#574)', () => {
+    function makeRecordingRes() {
+      const listeners = new Map<string, Set<() => void>>();
+      const headers: Record<string, string> = {};
+      const writes: string[] = [];
+      const res: any = {
+        writableEnded: false,
+        destroyed: false,
+        headersSent: false,
+        headers,
+        writes,
+        on(event: string, fn: () => void) {
+          let set = listeners.get(event);
+          if (!set) { set = new Set(); listeners.set(event, set); }
+          set.add(fn);
+          return res;
+        },
+        once(event: string, fn: () => void) { return res.on(event, fn); },
+        off(event: string, fn: () => void) { listeners.get(event)?.delete(fn); return res; },
+        removeListener(event: string, fn: () => void) { return res.off(event, fn); },
+        setHeader(name: string, value: string) { headers[name.toLowerCase()] = String(value); return res; },
+        removeHeader(name: string) { delete headers[name.toLowerCase()]; return res; },
+        status() { return res; },
+        json() { res.headersSent = true; res.writableEnded = true; return res; },
+        write(chunk: string) { writes.push(String(chunk)); res.headersSent = true; return true; },
+        end() { res.headersSent = true; res.writableEnded = true; return res; },
+      };
+      return res;
+    }
+
+    it('commits headers and keeps the stream alive while the first turn is still pending', async () => {
+      addSearchKey();
+      let release!: () => void;
+      const gate = new Promise<void>(resolve => { release = resolve; });
+      const handler = vi.fn(async (_req: any, capture: any) => {
+        await gate;
+        capture.status(200).json({
+          id: 'msg_real', type: 'message', role: 'assistant', model: 'm',
+          content: [{ type: 'text', text: 'Done.' }],
+          stop_reason: 'end_turn',
+          usage: { input_tokens: 5, output_tokens: 2 },
+        });
+      });
+      const res = makeRecordingRes();
+      const req = {
+        body: {
+          model: 'claude-sonnet-4-5', max_tokens: 256, stream: true,
+          messages: [{ role: 'user', content: 'What shipped?' }],
+          tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 1 }],
+        },
+      } as any;
+
+      vi.useFakeTimers();
+      const pending = maybeServeAnthropicWebSearch(handler, req, res);
+      try {
+        expect(res.headers['content-type']).toBeUndefined();
+        await vi.advanceTimersByTimeAsync(2_999);
+        expect(res.headers['content-type']).toBeUndefined();
+
+        await vi.advanceTimersByTimeAsync(1);
+        expect(res.headers['content-type']).toBe('text/event-stream');
+        expect(res.writes.join('')).toContain('event: message_start');
+        expect(res.writes.join('')).not.toContain('event: ping');
+
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(res.writes.join('')).toContain('event: ping');
+
+        release();
+        await expect(pending).resolves.toBe(true);
+        const output = res.writes.join('');
+        expect(output).toContain('event: message_delta');
+        expect(output).toContain('event: message_stop');
+        expect(output).toContain('Done.');
+        // The early placeholder message_start stays the single message_start.
+        expect(output.split('event: message_start').length - 1).toBe(1);
+        expect(output).toContain('"model":"claude-sonnet-4-5"');
+      } finally {
+        release();
+        vi.useRealTimers();
+      }
+    });
+  });
+
   describe('Responses web_search tool', () => {
     const request = (extra: Record<string, unknown> = {}) => ({
       model: 'auto',

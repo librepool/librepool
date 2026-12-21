@@ -5,6 +5,7 @@ import { initDb, getDb, getUnifiedApiKey } from '../../db/index.js';
 import { mintDashboardToken, isGatedApiPath } from '../helpers/auth.js';
 
 let dashToken = '';
+const realFetch = globalThis.fetch;
 
 async function request(app: Express, method: string, path: string, body?: any, headers: Record<string, string> = {}) {
   const server = app.listen(0, '127.0.0.1');
@@ -31,6 +32,18 @@ function authHeaders() {
   return { Authorization: `Bearer ${getUnifiedApiKey()}` };
 }
 
+function groqCompletion(content = 'mocked groq reply', model = 'openai/gpt-oss-120b') {
+  return new Response(JSON.stringify({
+    id: 'chatcmpl-array', object: 'chat.completion', created: 1, model,
+    choices: [{
+      index: 0,
+      message: { role: 'assistant', content },
+      finish_reason: 'stop',
+    }],
+    usage: { prompt_tokens: 4, completion_tokens: 2, total_tokens: 6 },
+  }), { status: 200, headers: { 'content-type': 'application/json' } });
+}
+
 describe('OpenAI multimodal array content', () => {
   let app: Express;
 
@@ -52,6 +65,19 @@ describe('OpenAI multimodal array content', () => {
       label: 'array-content',
     });
     expect(addKey.status).toBe(201);
+
+    // Never let these route tests reach the live Groq API (or any other
+    // non-loopback host) from CI: answer provider calls with a canned
+    // completion and let the local test server through to the real fetch.
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.startsWith('http://127.0.0.1')) return realFetch(input, init);
+      if (url.includes('api.groq.com/openai/v1/chat/completions')) return groqCompletion();
+      return new Response(JSON.stringify({ error: { message: 'unexpected unmocked upstream request' } }), {
+        status: 500,
+        headers: { 'content-type': 'application/json' },
+      });
+    });
   });
 
   afterEach(() => {
@@ -61,18 +87,14 @@ describe('OpenAI multimodal array content', () => {
   it('accepts content as a string (the legacy shape)', async () => {
     // Provider call will fail (no real key), but schema validation must pass —
     // we assert it isn't rejected with a 400 zod error.
-    const { status, body } = await request(app, 'POST', '/v1/chat/completions', {
+    const { status } = await request(app, 'POST', '/v1/chat/completions', {
       messages: [{ role: 'user', content: 'hello' }],
     }, authHeaders());
-    expect(status).not.toBe(400);
-    if (status === 400) {
-      // Diagnostic if regression: show the validation error.
-      throw new Error(`unexpected 400: ${JSON.stringify(body)}`);
-    }
+    expect(status).toBe(200);
   });
 
   it('accepts content as a text-only multimodal array', async () => {
-    const { status, body } = await request(app, 'POST', '/v1/chat/completions', {
+    const { status } = await request(app, 'POST', '/v1/chat/completions', {
       messages: [{
         role: 'user',
         content: [{ type: 'text', text: 'hello from opencode-style client' }],
@@ -98,7 +120,6 @@ describe('OpenAI multimodal array content', () => {
   });
 
   it('successfully routes an array-content request and gets a 200 (mocked groq)', async () => {
-    const origFetch = global.fetch;
     vi.spyOn(global, 'fetch').mockImplementation(async (url, init) => {
       const urlStr = typeof url === 'string' ? url : url.toString();
       if (urlStr.includes('api.groq.com/openai/v1/chat/completions')) {
@@ -118,7 +139,7 @@ describe('OpenAI multimodal array content', () => {
           }),
         } as any;
       }
-      return origFetch(url, init);
+      return realFetch(url, init);
     });
 
     const { status, body } = await request(app, 'POST', '/v1/chat/completions', {
@@ -140,7 +161,6 @@ describe('OpenAI multimodal array content', () => {
     const dataUri = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAA==';
     let upstream: any = null;
 
-    const origFetch = global.fetch;
     vi.spyOn(global, 'fetch').mockImplementation(async (url, init) => {
       const urlStr = typeof url === 'string' ? url : url.toString();
       if (urlStr.includes('api.groq.com/openai/v1/chat/completions')) {
@@ -155,7 +175,7 @@ describe('OpenAI multimodal array content', () => {
           }),
         } as any;
       }
-      return origFetch(url, init);
+      return realFetch(url, init);
     });
 
     const { status, body } = await request(app, 'POST', '/v1/chat/completions', {
@@ -198,15 +218,14 @@ describe('OpenAI multimodal array content', () => {
     // forward rather than 400-ing a payload OpenAI would take. The request then
     // routes (and fails downstream on the fake key) — the point is it is NOT a
     // 400 schema rejection.
-    const { status, body } = await request(app, 'POST', '/v1/chat/completions', {
+    const { status } = await request(app, 'POST', '/v1/chat/completions', {
       messages: [
         { role: 'user', content: 'hi' },
         { role: 'assistant', content: [] },
         { role: 'user', content: 'continue' },
       ],
     }, authHeaders());
-    expect(status).not.toBe(400);
-    if (status === 400) throw new Error(`unexpected 400: ${JSON.stringify(body)}`);
+    expect(status).toBe(200);
   });
 
   // #200: code agents (AionUI, OpenCode, Qwen Code) fail on the SECOND request
@@ -214,19 +233,18 @@ describe('OpenAI multimodal array content', () => {
   // schema rejected. Each case below is a real second-turn payload pattern.
   describe('agent second-turn shapes (#200)', () => {
     it('accepts Gemini-part-style content blocks without a type field', async () => {
-      const { status, body } = await request(app, 'POST', '/v1/chat/completions', {
+      const { status } = await request(app, 'POST', '/v1/chat/completions', {
         messages: [
           { role: 'user', content: [{ text: 'hi' }] },
           { role: 'assistant', content: [{ text: 'hello!' }] },
           { role: 'user', content: [{ text: 'ok' }] },
         ],
       }, authHeaders());
-      expect(status).not.toBe(400);
-      if (status === 400) throw new Error(`unexpected 400: ${JSON.stringify(body)}`);
+      expect(status).toBe(200);
     });
 
     it('accepts echoed tool_calls without type and with object arguments', async () => {
-      const { status, body } = await request(app, 'POST', '/v1/chat/completions', {
+      const { status } = await request(app, 'POST', '/v1/chat/completions', {
         messages: [
           { role: 'user', content: 'list files' },
           {
@@ -240,19 +258,17 @@ describe('OpenAI multimodal array content', () => {
           { role: 'user', content: 'thanks' },
         ],
       }, authHeaders());
-      expect(status).not.toBe(400);
-      if (status === 400) throw new Error(`unexpected 400: ${JSON.stringify(body)}`);
+      expect(status).toBe(200);
     });
 
     it('accepts the developer role (newer OpenAI SDK system prompt)', async () => {
-      const { status, body } = await request(app, 'POST', '/v1/chat/completions', {
+      const { status } = await request(app, 'POST', '/v1/chat/completions', {
         messages: [
           { role: 'developer', content: 'You are a coding agent.' },
           { role: 'user', content: 'hi' },
         ],
       }, authHeaders());
-      expect(status).not.toBe(400);
-      if (status === 400) throw new Error(`unexpected 400: ${JSON.stringify(body)}`);
+      expect(status).toBe(200);
     });
 
     it('reports the failing path in 400 validation errors', async () => {
@@ -265,7 +281,7 @@ describe('OpenAI multimodal array content', () => {
     });
 
     it('accepts tool_calls with missing or empty ids and pairs tool results by order', async () => {
-      const { status, body } = await request(app, 'POST', '/v1/chat/completions', {
+      const { status } = await request(app, 'POST', '/v1/chat/completions', {
         messages: [
           { role: 'user', content: 'list files' },
           {
@@ -282,12 +298,11 @@ describe('OpenAI multimodal array content', () => {
           { role: 'user', content: 'thanks' },
         ],
       }, authHeaders());
-      expect(status).not.toBe(400);
-      if (status === 400) throw new Error(`unexpected 400: ${JSON.stringify(body)}`);
+      expect(status).toBe(200);
     });
 
     it('accepts a tool message with null content (tool returned nothing)', async () => {
-      const { status, body } = await request(app, 'POST', '/v1/chat/completions', {
+      const { status } = await request(app, 'POST', '/v1/chat/completions', {
         messages: [
           { role: 'user', content: 'do it' },
           { role: 'assistant', content: null, tool_calls: [{ id: 'c1', function: { name: 'noop', arguments: '{}' } }] },
@@ -295,48 +310,44 @@ describe('OpenAI multimodal array content', () => {
           { role: 'user', content: 'ok' },
         ],
       }, authHeaders());
-      expect(status).not.toBe(400);
-      if (status === 400) throw new Error(`unexpected 400: ${JSON.stringify(body)}`);
+      expect(status).toBe(200);
     });
 
     it('accepts the legacy function role in history', async () => {
-      const { status, body } = await request(app, 'POST', '/v1/chat/completions', {
+      const { status } = await request(app, 'POST', '/v1/chat/completions', {
         messages: [
           { role: 'user', content: 'weather?' },
           { role: 'function', name: 'get_weather', content: '{"temp": 20}' },
           { role: 'user', content: 'thanks' },
         ],
       }, authHeaders());
-      expect(status).not.toBe(400);
-      if (status === 400) throw new Error(`unexpected 400: ${JSON.stringify(body)}`);
+      expect(status).toBe(200);
     });
 
     it('accepts max_tokens <= 0 (treated as no limit)', async () => {
       for (const value of [-1, 0]) {
-        const { status, body } = await request(app, 'POST', '/v1/chat/completions', {
+        const { status } = await request(app, 'POST', '/v1/chat/completions', {
           max_tokens: value,
           messages: [{ role: 'user', content: 'hi' }],
         }, authHeaders());
-        expect(status).not.toBe(400);
-        if (status === 400) throw new Error(`unexpected 400 for max_tokens ${value}: ${JSON.stringify(body)}`);
+        expect(status).toBe(200);
       }
     });
 
     it('accepts tool_choice "any" and tools without a type field', async () => {
-      const { status, body } = await request(app, 'POST', '/v1/chat/completions', {
+      const { status } = await request(app, 'POST', '/v1/chat/completions', {
         tool_choice: 'any',
         tools: [{ function: { name: 'ls', parameters: { type: 'object', properties: {} } } }],
         messages: [{ role: 'user', content: 'hi' }],
       }, authHeaders());
-      expect(status).not.toBe(400);
-      if (status === 400) throw new Error(`unexpected 400: ${JSON.stringify(body)}`);
+      expect(status).toBe(200);
     });
 
     it('accepts an assistant echo with tool_calls: null (aionrs/AionUI session replay)', async () => {
       // The exact second-turn shape captured from aionrs v0.1.28 (AionUI's
       // engine): resumed sessions replay the assistant turn with an explicit
       // tool_calls: null plus a reasoning_content side field.
-      const { status, body } = await request(app, 'POST', '/v1/chat/completions', {
+      const { status } = await request(app, 'POST', '/v1/chat/completions', {
         max_tokens: 8192,
         messages: [
           { role: 'system', content: 'You are an AI assistant.' },
@@ -350,23 +361,20 @@ describe('OpenAI multimodal array content', () => {
           { role: 'user', content: 'Che modello sei' },
         ],
       }, authHeaders());
-      expect(status).not.toBe(400);
-      if (status === 400) throw new Error(`unexpected 400: ${JSON.stringify(body)}`);
+      expect(status).toBe(200);
     });
 
     it('accepts null top-level tool knobs (tools, tool_choice, parallel_tool_calls)', async () => {
-      const { status, body } = await request(app, 'POST', '/v1/chat/completions', {
+      const { status } = await request(app, 'POST', '/v1/chat/completions', {
         tools: null,
         tool_choice: null,
         parallel_tool_calls: null,
         messages: [{ role: 'user', content: 'hi' }],
       }, authHeaders());
-      expect(status).not.toBe(400);
-      if (status === 400) throw new Error(`unexpected 400: ${JSON.stringify(body)}`);
+      expect(status).toBe(200);
     });
 
     it('drops null/empty tool_calls instead of forwarding them upstream', async () => {
-      const origFetch = global.fetch;
       vi.spyOn(global, 'fetch').mockImplementation(async (url, init) => {
         const urlStr = typeof url === 'string' ? url : url.toString();
         if (urlStr.includes('api.groq.com/openai/v1/chat/completions')) {
@@ -384,7 +392,7 @@ describe('OpenAI multimodal array content', () => {
             }),
           } as any;
         }
-        return origFetch(url, init);
+        return realFetch(url, init);
       });
 
       const { status, body } = await request(app, 'POST', '/v1/chat/completions', {

@@ -2,11 +2,42 @@ import type { ChatMessage } from '@librepool/shared/types.js';
 import type { ToolCallOrigin } from './types.js';
 
 export function textContent(message: ChatMessage): string | null {
-  return typeof message.content === 'string' ? message.content : null;
+  if (typeof message.content === 'string') return message.content;
+  if (!Array.isArray(message.content)) return null;
+  let hasText = false;
+  let text = '';
+  for (const block of message.content) {
+    if (typeof block === 'string') {
+      hasText = true;
+      text += block;
+    } else if (typeof block?.text === 'string') {
+      hasText = true;
+      text += block.text;
+    }
+  }
+  return hasText ? text : null;
 }
 
 export function withTextContent(message: ChatMessage, content: string): ChatMessage {
-  return { ...message, content };
+  if (!Array.isArray(message.content)) return { ...message, content };
+  // Preserve non-text blocks (images, audio, …) in their original order;
+  // their text blocks are folded into one updated text block.
+  let placed = false;
+  const next: Exclude<ChatMessage['content'], string | null> = [];
+  for (const block of message.content) {
+    const textBearing = typeof block === 'string' || typeof block?.text === 'string';
+    if (!textBearing) {
+      next.push(block);
+      continue;
+    }
+    if (placed) continue;
+    placed = true;
+    next.push(typeof block === 'string'
+      ? content
+      : { ...block, text: content });
+  }
+  if (!placed) next.push({ type: 'text', text: content });
+  return { ...message, content: next };
 }
 
 export function messageChars(messages: ChatMessage[]): number {
