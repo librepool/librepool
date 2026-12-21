@@ -24,7 +24,12 @@ describe('playground attachments', () => {
     created = 0
     resetAttachmentCaches()
     // Node environment: no localStorage, so stand in the one key api.ts reads.
-    vi.stubGlobal('localStorage', { getItem: (k: string) => (k === 'librepool_dashboard_token' ? 'tok' : null) })
+    const store = new Map<string, string>([['librepool_dashboard_token', 'tok']])
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => { store.set(k, v) },
+      removeItem: (k: string) => { store.delete(k) },
+    })
     fetchMock = vi.fn(async () => new Response(new Blob([BYTES], { type: 'image/png' }), { status: 200 }))
     vi.stubGlobal('fetch', fetchMock)
   })
@@ -136,6 +141,36 @@ describe('playground attachments', () => {
     const newest = `data:image/png;base64,${MAX_ATTACHMENT_CACHE_ENTRIES}`
     expect(toImageRefs([first])).toEqual([first])
     expect(toImageRefs([newest])).toEqual([`attachment:${(MAX_ATTACHMENT_CACHE_ENTRIES + 1).toString(16).padStart(64, '0')}`])
+  })
+
+  it('times out a stuck attachment fetch and retries it on the next attempt', async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('fetch', vi.fn((_url: string, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+      const signal = init?.signal
+      const fail = () => reject(signal?.reason ?? new DOMException('Aborted', 'AbortError'))
+      if (!signal) return
+      if (signal.aborted) fail()
+      else signal.addEventListener('abort', fail, { once: true })
+    })))
+    const pending = resolveImageForRequest(REF)
+    const assertion = expect(pending).rejects.toMatchObject({ code: 'timeout' })
+    await vi.advanceTimersByTimeAsync(60_000)
+    await assertion
+    expect(vi.getTimerCount()).toBe(0)
+    vi.useRealTimers()
+
+    vi.stubGlobal('fetch', fetchMock)
+    fetchMock.mockResolvedValueOnce(new Response(new Blob([BYTES], { type: 'image/png' }), { status: 200 }))
+    expect(await resolveImageForRequest(REF)).toBe(DATA_URI)
+  })
+
+  it('clears the dashboard session on a session 401 from an attachment fetch', async () => {
+    const events: string[] = []
+    vi.stubGlobal('window', { dispatchEvent: (e: Event) => { events.push(e.type); return true } })
+    fetchMock.mockResolvedValueOnce(Response.json({ error: { message: 'Authentication required', type: 'authentication_error' } }, { status: 401 }))
+    await expect(resolveImageForRequest(REF)).rejects.toMatchObject({ status: 401, code: 'authentication_error' })
+    expect(localStorage.getItem('librepool_dashboard_token')).toBeNull()
+    expect(events).toContain('librepool:unauthorized')
   })
 
   it('after a save, sends references for stored images and reuses the bytes in memory', async () => {

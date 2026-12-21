@@ -11,7 +11,7 @@
 
 // Relative, not the `@/` alias: the unit tests run under the standalone
 // vitest config, which does not carry the app's path aliases.
-import { API_BASE, getToken } from './api'
+import { apiFetchBlob } from './api'
 
 export const ATTACHMENT_REF_PREFIX = 'attachment:'
 const REF_PATTERN = /^attachment:([0-9a-f]{64})$/
@@ -100,14 +100,7 @@ function cached<T>(cache: Map<string, Promise<T>>, key: string, load: () => Prom
 }
 
 export function fetchAttachment(sha: string): Promise<Blob> {
-  return cached(blobs, sha, async () => {
-    const token = getToken()
-    const res = await fetch(`${API_BASE}${attachmentPath(sha)}`, {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    })
-    if (!res.ok) throw new Error(`Could not load an image (HTTP ${res.status})`)
-    return res.blob()
-  })
+  return cached(blobs, sha, () => apiFetchBlob(attachmentPath(sha)))
 }
 
 async function blobToDataUrl(blob: Blob): Promise<string> {

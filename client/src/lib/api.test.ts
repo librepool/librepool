@@ -192,3 +192,86 @@ describe('apiFetch default timeout', () => {
     expect(settled).toBe(false)
   })
 })
+
+
+describe('apiFetchBlob and session-less apiFetch (#96)', () => {
+  beforeEach(() => {
+    vi.stubGlobal('localStorage', makeStorage())
+    vi.stubGlobal('window', { dispatchEvent: () => true })
+    localStorage.setItem(TOKEN_KEY, 'session-token')
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  function hangUntilAborted() {
+    return vi.fn((_url: string, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+      const signal = init?.signal
+      const fail = () => reject(signal?.reason ?? new DOMException('Aborted', 'AbortError'))
+      if (!signal) return
+      if (signal.aborted) fail()
+      else signal.addEventListener('abort', fail, { once: true })
+    }))
+  }
+
+  it('returns a blob, sends the session token, and times out a hanging read', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(new Blob(['bytes']), { status: 200 })))
+    const { apiFetchBlob } = await import('./api')
+    expect(await (await apiFetchBlob('/api/backups/1/download')).text()).toBe('bytes')
+    const init = (vi.mocked(fetch).mock.calls[0][1] as RequestInit)
+    expect(init.headers).toEqual({ Authorization: 'Bearer session-token' })
+
+    vi.useFakeTimers()
+    vi.stubGlobal('fetch', hangUntilAborted())
+    const { apiFetchBlob: blobWithStuckFetch, DEFAULT_API_TIMEOUT_MS } = await import('./api')
+    const assertion = expect(blobWithStuckFetch('/api/backups/1/download')).rejects.toMatchObject({
+      code: 'timeout', message: expect.stringContaining('/api/backups/1/download'),
+    })
+    await vi.advanceTimersByTimeAsync(DEFAULT_API_TIMEOUT_MS)
+    await assertion
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('does not attach or clear the dashboard session when sessionAuth is false', async () => {
+    const events: string[] = []
+    vi.stubGlobal('window', { dispatchEvent: (e: Event) => { events.push(e.type); return true } })
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(401, {
+      error: { message: 'bad gateway key', type: 'authentication_error' },
+    })))
+    const { apiFetchBlob } = await import('./api')
+
+    await expect(apiFetchBlob('/v1/audio/transcriptions', {
+      method: 'POST', sessionAuth: false, headers: { Authorization: 'Bearer gateway-key' },
+    })).rejects.toMatchObject({ status: 401, message: 'bad gateway key' })
+    expect(localStorage.getItem(TOKEN_KEY)).toBe('session-token')
+    expect(events).toHaveLength(0)
+    expect((vi.mocked(fetch).mock.calls[0][1] as RequestInit).headers)
+      .toEqual({ Authorization: 'Bearer gateway-key' })
+  })
+
+  it('clears the dashboard session on a blob session 401 but not on a relayed upstream 401', async () => {
+    const events: string[] = []
+    vi.stubGlobal('window', { dispatchEvent: (e: Event) => { events.push(e.type); return true } })
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(401, {
+      error: { message: 'Authentication required', type: 'authentication_error' },
+    })))
+    const { apiFetchBlob } = await import('./api')
+    await expect(apiFetchBlob('/api/backups/1/download')).rejects.toMatchObject({
+      status: 401, code: 'authentication_error',
+    })
+    expect(localStorage.getItem(TOKEN_KEY)).toBeNull()
+    expect(events).toContain('librepool:unauthorized')
+
+    localStorage.setItem(TOKEN_KEY, 'session-token')
+    events.length = 0
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(401, {
+      error: { message: 'The endpoint rejected the key (HTTP 401)', type: 'upstream_error' },
+    })))
+    await expect(apiFetchBlob('/api/keys/export')).rejects.toMatchObject({ status: 401, code: 'upstream_error' })
+    expect(localStorage.getItem(TOKEN_KEY)).toBe('session-token')
+    expect(events).toHaveLength(0)
+  })
+})

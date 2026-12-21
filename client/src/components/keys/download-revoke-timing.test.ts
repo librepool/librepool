@@ -3,7 +3,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { downloadExport } from './export-keys-dialog'
 import { downloadBackupFile } from './backups-section'
 
-vi.mock('@/lib/api', () => ({ apiFetch: vi.fn(), getToken: () => null }))
+vi.mock('@/lib/api', () => ({
+  apiFetch: vi.fn(),
+  apiFetchBlob: vi.fn(async (path: string, init?: RequestInit) => {
+    const res = await fetch(path, init)
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    return res.blob()
+  }),
+  getToken: () => null,
+}))
 vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }))
 
 describe('download helpers defer object URL revocation (#349)', () => {
