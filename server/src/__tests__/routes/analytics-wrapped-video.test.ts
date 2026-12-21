@@ -182,6 +182,22 @@ describe('Wrapped year video routes', () => {
     expect(serviceCalls).toHaveLength(0);
   });
 
+  it('keeps preview installId stable and sends the same one on POST (#232)', async () => {
+    insertRequest('groq', 'llama-3.3-70b', '2026-06-01 10:00:00');
+    const first = await call(app, '/api/analytics/wrapped/video/preview');
+    const second = await call(app, '/api/analytics/wrapped/video/preview');
+    expect(first.status).toBe(200);
+    expect(first.body.payload.installId).toMatch(/^[A-Za-z0-9-]{8,64}$/);
+    expect(second.body.payload.installId).toBe(first.body.payload.installId);
+    const stored = getDb().prepare("SELECT value FROM settings WHERE key = 'wrapped_install_id'").get() as { value: string } | undefined;
+    expect(stored?.value).toBe(first.body.payload.installId);
+
+    const sent = await call(app, '/api/analytics/wrapped/video', { method: 'POST', body: JSON.stringify({ locale: 'en' }) });
+    expect(sent.status).toBe(201);
+    const payload = JSON.parse(String(serviceCalls[0].init?.body));
+    expect(payload.installId).toBe(first.body.payload.installId);
+  });
+
   it('sends the payload, stores the owner link and never returns the owner key on its own', async () => {
     insertRequest('groq', 'llama-3.3-70b', '2026-06-01 10:00:00');
     const sent = await call(app, '/api/analytics/wrapped/video', { method: 'POST', body: JSON.stringify({ locale: 'en' }) });
