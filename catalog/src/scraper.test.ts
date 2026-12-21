@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import {
   applyScrapeToSeed,
+  defaultScrapedModel,
   hashModelList,
   probeServing,
   runScraper,
@@ -518,6 +519,23 @@ test('applyScrapeToSeed: adds verified with today stamp + version bump; never de
   // Input untouched.
   assert.equal(seed.models.length, 1);
   assert.equal(seed.version, '2026.11.08');
+});
+
+test('defaultScrapedModel leaves capability flags unset for documented-table lookup (#367)', () => {
+  const row = defaultScrapedModel('google', 'gemini-2.5-flash', '2026-11-09T00:00:00.000Z');
+  assert.equal(row.supportsVision, null);
+  assert.equal(row.supportsTools, null);
+});
+
+test('seed catalog leaves unchecked capabilities unset on documented rows (#367)', () => {
+  const seed = JSON.parse(fs.readFileSync(new URL('../data/seed-catalog.json', import.meta.url), 'utf8')) as SeedCatalog;
+  const row = (platform: string, modelId: string) =>
+    seed.models.find((m) => m.platform === platform && m.modelId === modelId);
+  const gemini = row('google', 'gemini-2.5-flash');
+  assert.equal(gemini?.supportsVision, null);
+  assert.equal(gemini?.supportsTools, true);
+  assert.equal(row('zhipu', 'glm-4.6v-flash')?.supportsVision, null);
+  assert.equal(row('xkiro', 'deepseek/deepseek-v4.1-flash-free')?.supportsTools, null);
 });
 
 test('applyScrapeToSeed: nothing added → version untouched', () => {

@@ -376,8 +376,10 @@ export function defaultScrapedModel(platform: string, modelId: string, premiumSi
     monthlyTokenBudget: null,
     contextWindow: null,
     enabled: true,
-    supportsVision: false,
-    supportsTools: false,
+    // Unchecked: null lets the router fill these from its documented-capability
+    // table instead of asserting false for every newly discovered row (#367).
+    supportsVision: null,
+    supportsTools: null,
     premiumSince,
   };
 }
