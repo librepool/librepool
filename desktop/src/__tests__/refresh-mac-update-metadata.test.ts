@@ -1,6 +1,9 @@
 import { describe, it, expect } from 'vitest';
 // @ts-expect-error -- plain .mjs build script, no types
-import { rewriteUpdateMetadata, describesFile } from '../../scripts/refresh-mac-update-metadata.mjs';
+import {
+  rewriteUpdateMetadata,
+  describesFile,
+} from '../../scripts/refresh-mac-update-metadata.mjs';
 
 // Stapling the notarization ticket rewrites the DMG after electron-builder has
 // already hashed it, so latest-mac.yml has to be re-stamped or electron-updater
@@ -16,7 +19,11 @@ sha512: OLDHASH==
 releaseDate: '2026-08-25T20:25:58.884Z'
 `;
 
-const fresh = { fileName: 'LibrePool-0.8.8-arm64.dmg', sha512: 'NEWHASH==', size: 222 };
+const fresh = {
+  fileName: 'LibrePool-0.8.8-arm64.dmg',
+  sha512: 'NEWHASH==',
+  size: 222,
+};
 
 describe('rewriteUpdateMetadata', () => {
   it('re-stamps both the files[] entry and the top-level pair', () => {
@@ -73,7 +80,10 @@ size: 333
   });
 
   it('returns the input unchanged when nothing matches', () => {
-    const out = rewriteUpdateMetadata(sample, { ...fresh, fileName: 'nope.dmg' });
+    const out = rewriteUpdateMetadata(sample, {
+      ...fresh,
+      fileName: 'nope.dmg',
+    });
     expect(out).toBe(sample);
   });
 
@@ -92,9 +102,12 @@ size: 333
 describe('describesFile', () => {
   it('finds the artifact by its files[] url and by the top-level path', () => {
     expect(describesFile(sample, 'LibrePool-0.8.8-arm64.dmg')).toBe(true);
-    expect(describesFile('path: LibrePool-0.8.8-arm64.dmg\n', 'LibrePool-0.8.8-arm64.dmg')).toBe(
-      true,
-    );
+    expect(
+      describesFile(
+        'path: LibrePool-0.8.8-arm64.dmg\n',
+        'LibrePool-0.8.8-arm64.dmg',
+      ),
+    ).toBe(true);
   });
 
   it('is false when the manifest names a different artifact', () => {

@@ -4,7 +4,7 @@ import { shell, type WebContents } from 'electron';
 // locked-down profile) and an unhandled rejection exits the desktop app through
 // the process safety net. Every URL handed to the OS goes through this.
 export function openExternalSafely(url: string): void {
-  void shell.openExternal(url).catch(err => {
+  void shell.openExternal(url).catch((err) => {
     console.warn('[desktop] openExternal failed:', err);
   });
 }

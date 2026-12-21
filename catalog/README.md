@@ -16,15 +16,15 @@ hosting options).
 
 ## Endpoints
 
-| Method | Path | Description |
-|---|---|---|
-| `GET` | `/v1/latest[?since=<version>]` | Signed catalog JSON. `Authorization: Bearer <premium_license_key>` → tier `live`; no/invalid key → tier `monthly` (the 15-day-old snapshot). `?since=<applied version>` → `304` when unchanged. Response carries `x-catalog-signature` (base64 Ed25519 over the exact response bytes). `version` is `YYYY.MM.DD`, ≥ `2026.06.07` (`MIN_CATALOG_VERSION` — the router ignores older catalogs). |
-| `POST` | `/v1/checkout` | Creates a Stripe Checkout Session for the $19/yr annual price (`STRIPE_PRICE_ID`); the price is verified as $19 USD recurring yearly before the session is created. Returns `{url, sessionId}`. |
-| `POST` | `/v1/license/activate` | Body `{key}` → `{valid, plan, status, expiresAt, reason?}`. Plan is annual-only. |
-| `POST` | `/v1/license/check` | `Authorization: Bearer <key>` → `LicenseStatus` JSON (`{valid, plan, status, expiresAt, cancelAtPeriodEnd?, checkedAtMs}`). No/invalid key → `401`. |
-| `POST` | `/v1/portal` | Body `{key}` → `{url}` real Stripe Billing Portal session for the key's stored customer. `STRIPE_PORTAL_URL` survives only as a dev fallback when the key has no customer id stored. `501` when Stripe is not configured. |
-| `POST` | `/v1/stripe/webhook` | Stripe webhook receiver. Signature verified with the Stripe SDK (`STRIPE_WEBHOOK_SECRET`); `checkout.session.completed` issues the license + sends the purchase email (idempotent per subscription), subscription events flip license status. `400` on a bad signature, `501` when Stripe is not configured. |
-| `GET` | `/healthz` | Liveness only (`{ok, version}`). |
+| Method | Path                           | Description                                                                                                                                                                                                                                                                                                                                                                                   |
+| ------ | ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET`  | `/v1/latest[?since=<version>]` | Signed catalog JSON. `Authorization: Bearer <premium_license_key>` → tier `live`; no/invalid key → tier `monthly` (the 15-day-old snapshot). `?since=<applied version>` → `304` when unchanged. Response carries `x-catalog-signature` (base64 Ed25519 over the exact response bytes). `version` is `YYYY.MM.DD`, ≥ `2026.06.07` (`MIN_CATALOG_VERSION` — the router ignores older catalogs). |
+| `POST` | `/v1/checkout`                 | Creates a Stripe Checkout Session for the $19/yr annual price (`STRIPE_PRICE_ID`); the price is verified as $19 USD recurring yearly before the session is created. Returns `{url, sessionId}`.                                                                                                                                                                                               |
+| `POST` | `/v1/license/activate`         | Body `{key}` → `{valid, plan, status, expiresAt, reason?}`. Plan is annual-only.                                                                                                                                                                                                                                                                                                              |
+| `POST` | `/v1/license/check`            | `Authorization: Bearer <key>` → `LicenseStatus` JSON (`{valid, plan, status, expiresAt, cancelAtPeriodEnd?, checkedAtMs}`). No/invalid key → `401`.                                                                                                                                                                                                                                           |
+| `POST` | `/v1/portal`                   | Body `{key}` → `{url}` real Stripe Billing Portal session for the key's stored customer. `STRIPE_PORTAL_URL` survives only as a dev fallback when the key has no customer id stored. `501` when Stripe is not configured.                                                                                                                                                                     |
+| `POST` | `/v1/stripe/webhook`           | Stripe webhook receiver. Signature verified with the Stripe SDK (`STRIPE_WEBHOOK_SECRET`); `checkout.session.completed` issues the license + sends the purchase email (idempotent per subscription), subscription events flip license status. `400` on a bad signature, `501` when Stripe is not configured.                                                                                  |
+| `GET`  | `/healthz`                     | Liveness only (`{ok, version}`).                                                                                                                                                                                                                                                                                                                                                              |
 
 The public `POST` routes are rate limited in-process per client address and
 route class: `/v1/checkout` 5 requests/min, `/v1/portal` 10/min,
@@ -255,29 +255,29 @@ can be polled.
 
 ## Environment variables
 
-| Variable | Default | Purpose |
-|---|---|---|
-| `CATALOG_PORT` | `8080` | Listen port |
-| `CATALOG_HOST` | `127.0.0.1` | Bind host |
-| `CATALOG_SIGNING_KEY_PATH` | `./dev-keys/signing-private.pem` | Ed25519 private key (dev) |
-| `CATALOG_SIGNING_PRIVATE_KEY_PEM` | — | Inline private key PEM (production) |
-| `CATALOG_SEED_PATH` | `./data/seed-catalog.json` | Seed catalog (source of truth) |
-| `CATALOG_LICENSE_DB_PATH` | `./data/licenses.db` | License store (SQLite) |
-| `STRIPE_SECRET_KEY` | — | Stripe secret key |
-| `STRIPE_PRICE_ID` | — | $19/yr annual price id (create in dashboard first) |
-| `STRIPE_WEBHOOK_SECRET` | — | Webhook signing secret for `POST /v1/stripe/webhook` |
-| `STRIPE_SUCCESS_URL` | `https://librepool.com/premium/success` | Checkout success page |
-| `STRIPE_CANCEL_URL` | `https://librepool.com/premium/cancel` | Checkout cancel page |
-| `STRIPE_PORTAL_RETURN_URL` | — | Return URL after the Billing Portal |
-| `STRIPE_PORTAL_URL` | — | Optional dev-only portal fallback |
-| `EMAIL_TRANSPORT` | `log` | Purchase email: `log` (dev, prints only) or `resend` |
-| `RESEND_API_KEY` | — | Resend API key (when `EMAIL_TRANSPORT=resend`) |
-| `EMAIL_FROM` | — | Verified sender for purchase emails |
-| `RESEND_API_URL` | `https://api.resend.com/emails` | Email API endpoint override |
-| `EMAIL_REPLY_TO` | — | Optional reply-to for purchase emails |
-| `LIBREPOOL_RANKING_AA_KEY` | — | Artificial Analysis free key |
-| `LIBREPOOL_RANKING_BENCHLM_KEY` | — | BenchLM free key |
-| `LIBREPOOL_RANKING_LLMSTATS_KEY` | — | LLM Stats API key (or `LLM_STATS_API_KEY` from repo-root `.env`) |
+| Variable                          | Default                                 | Purpose                                                          |
+| --------------------------------- | --------------------------------------- | ---------------------------------------------------------------- |
+| `CATALOG_PORT`                    | `8080`                                  | Listen port                                                      |
+| `CATALOG_HOST`                    | `127.0.0.1`                             | Bind host                                                        |
+| `CATALOG_SIGNING_KEY_PATH`        | `./dev-keys/signing-private.pem`        | Ed25519 private key (dev)                                        |
+| `CATALOG_SIGNING_PRIVATE_KEY_PEM` | —                                       | Inline private key PEM (production)                              |
+| `CATALOG_SEED_PATH`               | `./data/seed-catalog.json`              | Seed catalog (source of truth)                                   |
+| `CATALOG_LICENSE_DB_PATH`         | `./data/licenses.db`                    | License store (SQLite)                                           |
+| `STRIPE_SECRET_KEY`               | —                                       | Stripe secret key                                                |
+| `STRIPE_PRICE_ID`                 | —                                       | $19/yr annual price id (create in dashboard first)               |
+| `STRIPE_WEBHOOK_SECRET`           | —                                       | Webhook signing secret for `POST /v1/stripe/webhook`             |
+| `STRIPE_SUCCESS_URL`              | `https://librepool.com/premium/success` | Checkout success page                                            |
+| `STRIPE_CANCEL_URL`               | `https://librepool.com/premium/cancel`  | Checkout cancel page                                             |
+| `STRIPE_PORTAL_RETURN_URL`        | —                                       | Return URL after the Billing Portal                              |
+| `STRIPE_PORTAL_URL`               | —                                       | Optional dev-only portal fallback                                |
+| `EMAIL_TRANSPORT`                 | `log`                                   | Purchase email: `log` (dev, prints only) or `resend`             |
+| `RESEND_API_KEY`                  | —                                       | Resend API key (when `EMAIL_TRANSPORT=resend`)                   |
+| `EMAIL_FROM`                      | —                                       | Verified sender for purchase emails                              |
+| `RESEND_API_URL`                  | `https://api.resend.com/emails`         | Email API endpoint override                                      |
+| `EMAIL_REPLY_TO`                  | —                                       | Optional reply-to for purchase emails                            |
+| `LIBREPOOL_RANKING_AA_KEY`        | —                                       | Artificial Analysis free key                                     |
+| `LIBREPOOL_RANKING_BENCHLM_KEY`   | —                                       | BenchLM free key                                                 |
+| `LIBREPOOL_RANKING_LLMSTATS_KEY`  | —                                       | LLM Stats API key (or `LLM_STATS_API_KEY` from repo-root `.env`) |
 
 Router-side env (for the dev router pointing at this service):
 `CATALOG_BASE_URL` (e.g. `http://127.0.0.1:8080`), `CATALOG_PUBKEY`
@@ -337,6 +337,16 @@ dashboard Premium page) and watch the next sync apply the live tier.
 ```bash
 node --test src/*.test.ts        # 137 tests: signing, snapshot, ranking, licenses, HTTP, Stripe, email, scrapers, ranking-fetch
 ../node_modules/.bin/tsc --noEmit -p tsconfig.json   # uses the workspace TypeScript
+```
+
+## Formatting
+
+`catalog/` is formatted with Prettier (2-space, single quotes; config in
+`.prettierrc.json`). CI runs `npm run format:check`; format before opening a PR:
+
+```bash
+npm run format          # rewrite files in place
+npm run format:check    # verify, no writes
 ```
 
 ## What remains (not done here)

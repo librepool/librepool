@@ -72,7 +72,12 @@ export class TokenBucketLimiter {
     const key = `${routeClass}\u0000${client}`;
     let bucket = this.buckets.get(key);
     if (!bucket) {
-      bucket = { tokens: rule.capacity, updatedAt: now, capacity: rule.capacity, windowMs: rule.windowMs };
+      bucket = {
+        tokens: rule.capacity,
+        updatedAt: now,
+        capacity: rule.capacity,
+        windowMs: rule.windowMs,
+      };
       this.buckets.set(key, bucket);
     } else {
       this.refill(bucket, now);
@@ -100,7 +105,10 @@ export class TokenBucketLimiter {
   }
 
   private maybePrune(now: number): void {
-    const dueByTime = this.lastPruneAt === null || now - this.lastPruneAt >= PRUNE_INTERVAL_MS || now < this.lastPruneAt;
+    const dueByTime =
+      this.lastPruneAt === null ||
+      now - this.lastPruneAt >= PRUNE_INTERVAL_MS ||
+      now < this.lastPruneAt;
     if (!dueByTime && this.buckets.size <= MAX_BUCKETS) return;
     this.lastPruneAt = now;
 
@@ -121,7 +129,9 @@ export class TokenBucketLimiter {
 }
 
 /** Normalize a socket peer address (IPv4-mapped IPv6 becomes plain IPv4). */
-export function clientAddress(req: { socket?: { remoteAddress?: string } }): string {
+export function clientAddress(req: {
+  socket?: { remoteAddress?: string };
+}): string {
   const raw = req.socket?.remoteAddress ?? 'unknown';
   return raw.startsWith('::ffff:') ? raw.slice(7) : raw;
 }

@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import test from 'node:test';
-import { generateKeypair, keyFingerprint, signBytes, verifyBytes } from './signing.ts';
+import {
+  generateKeypair,
+  keyFingerprint,
+  signBytes,
+  verifyBytes,
+} from './signing.ts';
 
 function privateKeyOf(pem: string): crypto.KeyObject {
   return crypto.createPrivateKey({ key: pem, format: 'pem' });
@@ -9,7 +14,9 @@ function privateKeyOf(pem: string): crypto.KeyObject {
 
 test('signature round-trip: sign then verify with the public key', () => {
   const { publicPem, privatePem } = generateKeypair();
-  const bytes = Buffer.from(JSON.stringify({ version: '2026.11.06', tier: 'monthly' }));
+  const bytes = Buffer.from(
+    JSON.stringify({ version: '2026.11.06', tier: 'monthly' }),
+  );
   const sig = signBytes(privateKeyOf(privatePem), bytes);
   assert.equal(verifyBytes(publicPem, bytes, sig), true);
 });
@@ -18,7 +25,10 @@ test('tampered bytes fail verification', () => {
   const { publicPem, privatePem } = generateKeypair();
   const bytes = Buffer.from('{"version":"2026.11.06"}');
   const sig = signBytes(privateKeyOf(privatePem), bytes);
-  assert.equal(verifyBytes(publicPem, Buffer.from('{"version":"2026.11.07"}'), sig), false);
+  assert.equal(
+    verifyBytes(publicPem, Buffer.from('{"version":"2026.11.07"}'), sig),
+    false,
+  );
 });
 
 test('signature from a different key fails verification', () => {
@@ -41,7 +51,13 @@ test('keyFingerprint is 16 lowercase hex chars, stable per key, distinct per key
 
 test('keyFingerprint is the first 16 hex chars of SHA-256 over the SPKI DER', () => {
   const { publicPem } = generateKeypair();
-  const der = crypto.createPublicKey({ key: publicPem, format: 'pem' }).export({ type: 'spki', format: 'der' });
-  const expected = crypto.createHash('sha256').update(der).digest('hex').slice(0, 16);
+  const der = crypto
+    .createPublicKey({ key: publicPem, format: 'pem' })
+    .export({ type: 'spki', format: 'der' });
+  const expected = crypto
+    .createHash('sha256')
+    .update(der)
+    .digest('hex')
+    .slice(0, 16);
   assert.equal(keyFingerprint(publicPem), expected);
 });

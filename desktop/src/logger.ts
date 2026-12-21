@@ -36,7 +36,10 @@ export interface FileSink {
 
 // The sink itself, free of electron so it can be exercised in tests: appends to
 // <dir>/librepool.log and rotates it to librepool.log.1 once it passes maxBytes.
-export function createFileSink(dir: string, maxBytes: number = MAX_LOG_BYTES): FileSink {
+export function createFileSink(
+  dir: string,
+  maxBytes: number = MAX_LOG_BYTES,
+): FileSink {
   const current = path.join(dir, LOG_NAME);
   const previous = path.join(dir, PREVIOUS_NAME);
   let fd: number | null = null;
@@ -62,7 +65,10 @@ export function createFileSink(dir: string, maxBytes: number = MAX_LOG_BYTES): F
     write(line: string): void {
       try {
         if (fd === null) open();
-        const buf = Buffer.from(line.endsWith('\n') ? line : `${line}\n`, 'utf8');
+        const buf = Buffer.from(
+          line.endsWith('\n') ? line : `${line}\n`,
+          'utf8',
+        );
         // Rotate before the write that would cross the limit, never on an empty
         // file — a single line longer than maxBytes must not loop.
         if (size > 0 && size + buf.length > maxBytes) rotate();
@@ -102,7 +108,9 @@ export function installFileLogger(dir: string = logsDir()): void {
     console[level] = (...args: unknown[]): void => {
       original(...args);
       try {
-        sink.write(`${new Date().toISOString()} [${level}] ${util.format(...args)}`);
+        sink.write(
+          `${new Date().toISOString()} [${level}] ${util.format(...args)}`,
+        );
       } catch {
         // never let logging break the caller
       }
@@ -113,11 +121,12 @@ export function installFileLogger(dir: string = logsDir()): void {
 }
 
 function openPathSafely(dir: string, label: string): void {
-  void shell.openPath(dir)
-    .then(error => {
+  void shell
+    .openPath(dir)
+    .then((error) => {
       if (error) console.warn(`[desktop] could not open the ${label}:`, error);
     })
-    .catch(err => {
+    .catch((err) => {
       console.warn(`[desktop] could not open the ${label}:`, err);
     });
 }

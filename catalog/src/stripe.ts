@@ -72,7 +72,12 @@
  * concurrent duplicate deliveries cannot both issue a key.
  */
 import Stripe from 'stripe';
-import { loadEmailConfig, sendPurchaseEmail, type EmailConfig, type PurchaseEmailInput } from './email.ts';
+import {
+  loadEmailConfig,
+  sendPurchaseEmail,
+  type EmailConfig,
+  type PurchaseEmailInput,
+} from './email.ts';
 import type { LicenseStore } from './license-store.ts';
 import type { LicenseStatusValue } from './types.ts';
 
@@ -85,7 +90,8 @@ const EXPECTED_PRICE_AMOUNT = 1900; // cents
 const EXPECTED_PRICE_CURRENCY = 'usd';
 const EXPECTED_PRICE_INTERVAL = 'year';
 
-export const DEFAULT_STRIPE_SUCCESS_URL = 'https://librepool.com/premium/success';
+export const DEFAULT_STRIPE_SUCCESS_URL =
+  'https://librepool.com/premium/success';
 export const DEFAULT_STRIPE_CANCEL_URL = 'https://librepool.com/premium/cancel';
 
 export interface StripeConfig {
@@ -104,7 +110,9 @@ export interface StripeConfig {
   portalReturnUrl: string | null;
 }
 
-export function loadStripeConfig(env: NodeJS.ProcessEnv = process.env): StripeConfig {
+export function loadStripeConfig(
+  env: NodeJS.ProcessEnv = process.env,
+): StripeConfig {
   const pick = (name: string): string | null => {
     const v = env[name];
     return v && v.trim().length > 0 ? v.trim() : null;
@@ -142,7 +150,8 @@ export function stripePortalConfigured(config: StripeConfig): boolean {
 
 export const STRIPE_NOT_CONFIGURED = {
   error: 'stripe_not_configured',
-  detail: 'Stripe is not wired for this feed service yet (STRIPE_SECRET_KEY / STRIPE_PRICE_ID / STRIPE_WEBHOOK_SECRET are unset). License keys cannot be purchased until checkout is configured — see catalog/README.md.',
+  detail:
+    'Stripe is not wired for this feed service yet (STRIPE_SECRET_KEY / STRIPE_PRICE_ID / STRIPE_WEBHOOK_SECRET are unset). License keys cannot be purchased until checkout is configured — see catalog/README.md.',
 } as const;
 
 /** Error for POST /v1/portal when the key has no Stripe customer id. The
@@ -206,14 +215,25 @@ export interface StripeClient {
       }): Promise<StripeCheckoutSessionLike>;
     };
   };
-  subscriptions: { retrieve(subscriptionId: string): Promise<StripeSubscriptionLike> };
+  subscriptions: {
+    retrieve(subscriptionId: string): Promise<StripeSubscriptionLike>;
+  };
   customers: { retrieve(customerId: string): Promise<StripeCustomerLike> };
   billingPortal: {
     sessions: {
-      create(params: { customer: string; return_url?: string }): Promise<StripePortalSessionLike>;
+      create(params: {
+        customer: string;
+        return_url?: string;
+      }): Promise<StripePortalSessionLike>;
     };
   };
-  webhooks: { constructEvent(payload: Buffer, signature: string, secret: string): StripeEventLike };
+  webhooks: {
+    constructEvent(
+      payload: Buffer,
+      signature: string,
+      secret: string,
+    ): StripeEventLike;
+  };
 }
 
 export function createStripeClient(secretKey: string): StripeClient {
@@ -237,9 +257,13 @@ function asString(value: unknown): string | null {
 /** Billing-period end (unix seconds) for a retrieved subscription: the
  *  first item's `current_period_end`. Null when the subscription has no
  *  items (should not happen for a Checkout subscription). */
-export function subscriptionPeriodEnd(subscription: StripeSubscriptionLike): number | null {
+export function subscriptionPeriodEnd(
+  subscription: StripeSubscriptionLike,
+): number | null {
   const first = subscription.items?.data?.[0];
-  return first && typeof first.current_period_end === 'number' ? first.current_period_end : null;
+  return first && typeof first.current_period_end === 'number'
+    ? first.current_period_end
+    : null;
 }
 
 /** Billing-period end for a webhook event's subscription object: the first
@@ -249,8 +273,11 @@ function eventPeriodEnd(sub: Record<string, unknown>): number | null {
   const items = asRecord(sub.items);
   const data = items && Array.isArray(items.data) ? items.data : null;
   const first = data && data.length > 0 ? asRecord(data[0]) : null;
-  if (first && typeof first.current_period_end === 'number') return first.current_period_end;
-  return typeof sub.current_period_end === 'number' ? sub.current_period_end : null;
+  if (first && typeof first.current_period_end === 'number')
+    return first.current_period_end;
+  return typeof sub.current_period_end === 'number'
+    ? sub.current_period_end
+    : null;
 }
 
 /** A Stripe id that may arrive as a bare string or an expanded object. */
@@ -274,13 +301,16 @@ export function checkAnnualPrice(price: StripePriceLike): string | null {
     return `the price bills every '${price.recurring.interval}', expected '${EXPECTED_PRICE_INTERVAL}'`;
   }
   if (
-    price.recurring.interval_count !== undefined
-    && price.recurring.interval_count !== null
-    && price.recurring.interval_count !== 1
+    price.recurring.interval_count !== undefined &&
+    price.recurring.interval_count !== null &&
+    price.recurring.interval_count !== 1
   ) {
     return `the price bills every ${price.recurring.interval_count} years, expected every 1 year`;
   }
-  if (price.unit_amount !== EXPECTED_PRICE_AMOUNT || price.currency !== EXPECTED_PRICE_CURRENCY) {
+  if (
+    price.unit_amount !== EXPECTED_PRICE_AMOUNT ||
+    price.currency !== EXPECTED_PRICE_CURRENCY
+  ) {
     return `the price is ${price.unit_amount ?? 'unknown'} ${price.currency}, expected ${EXPECTED_PRICE_AMOUNT} ${EXPECTED_PRICE_CURRENCY} ($19/year)`;
   }
   return null;
@@ -301,7 +331,13 @@ export async function createCheckoutSession(
     return { status: 501, body: { ...STRIPE_NOT_CONFIGURED } };
   }
   if (!client) {
-    return { status: 500, body: { error: 'stripe_client_unavailable', detail: 'Stripe is configured but no Stripe client could be created.' } };
+    return {
+      status: 500,
+      body: {
+        error: 'stripe_client_unavailable',
+        detail: 'Stripe is configured but no Stripe client could be created.',
+      },
+    };
   }
   let price: StripePriceLike;
   try {
@@ -334,11 +370,23 @@ export async function createCheckoutSession(
       ...(opts.email ? { customer_email: opts.email } : {}),
     });
     if (!session.url) {
-      return { status: 502, body: { error: 'stripe_checkout_failed', detail: 'Stripe returned a Checkout Session without a URL.' } };
+      return {
+        status: 502,
+        body: {
+          error: 'stripe_checkout_failed',
+          detail: 'Stripe returned a Checkout Session without a URL.',
+        },
+      };
     }
     return { status: 200, body: { url: session.url, sessionId: session.id } };
   } catch (err) {
-    return { status: 502, body: { error: 'stripe_checkout_failed', detail: `Stripe Checkout Session creation failed: ${errorMessage(err)}` } };
+    return {
+      status: 502,
+      body: {
+        error: 'stripe_checkout_failed',
+        detail: `Stripe Checkout Session creation failed: ${errorMessage(err)}`,
+      },
+    };
   }
 }
 
@@ -358,7 +406,13 @@ export async function createPortalSession(
     return { status: 501, body: { ...STRIPE_NOT_CONFIGURED } };
   }
   if (!client) {
-    return { status: 500, body: { error: 'stripe_client_unavailable', detail: 'Stripe is configured but no Stripe client could be created.' } };
+    return {
+      status: 500,
+      body: {
+        error: 'stripe_client_unavailable',
+        detail: 'Stripe is configured but no Stripe client could be created.',
+      },
+    };
   }
   const record = store.find(key);
   if (!record) {
@@ -369,7 +423,8 @@ export async function createPortalSession(
       status: 501,
       body: {
         error: PORTAL_NO_CUSTOMER,
-        detail: 'This key has no Stripe customer id stored (it was not issued through Stripe Checkout), so no Billing Portal session can be created for it. Set STRIPE_PORTAL_URL as a dev-only fallback, or issue the key through checkout.',
+        detail:
+          'This key has no Stripe customer id stored (it was not issued through Stripe Checkout), so no Billing Portal session can be created for it. Set STRIPE_PORTAL_URL as a dev-only fallback, or issue the key through checkout.',
       },
     };
   }
@@ -380,7 +435,13 @@ export async function createPortalSession(
     });
     return { status: 200, body: { url: session.url } };
   } catch (err) {
-    return { status: 502, body: { error: 'stripe_portal_failed', detail: `Stripe Billing Portal session creation failed: ${errorMessage(err)}` } };
+    return {
+      status: 502,
+      body: {
+        error: 'stripe_portal_failed',
+        detail: `Stripe Billing Portal session creation failed: ${errorMessage(err)}`,
+      },
+    };
   }
 }
 
@@ -400,7 +461,9 @@ export interface StripeWebhookDeps {
  * the subscription recovers on a successful retry). There is no 'paused'
  * license status; a paused subscription is treated the same way.
  */
-export function mapSubscriptionStatus(status: string | null): LicenseStatusValue {
+export function mapSubscriptionStatus(
+  status: string | null,
+): LicenseStatusValue {
   if (status === 'canceled') return 'canceled';
   if (status === 'incomplete_expired') return 'expired';
   return 'active';
@@ -421,12 +484,18 @@ type LicenseDelivery =
 
 async function issueLicenseAndDeliver(
   subscriptionId: string,
-  opts: { customerId: string | null; email: string | null; periodEnd: number | null },
+  opts: {
+    customerId: string | null;
+    email: string | null;
+    periodEnd: number | null;
+  },
   store: LicenseStore,
   deps: StripeWebhookDeps,
 ): Promise<LicenseDelivery> {
   if (opts.periodEnd === null) {
-    console.warn(`[catalog] stripe webhook: subscription ${subscriptionId} has no billing period on its items; issuing with the default 1-year expiry.`);
+    console.warn(
+      `[catalog] stripe webhook: subscription ${subscriptionId} has no billing period on its items; issuing with the default 1-year expiry.`,
+    );
   }
   // Atomic claim (#146): the unique index on stripe_subscription_id lets only
   // one concurrent delivery insert; the loser behaves like the duplicate
@@ -434,19 +503,27 @@ async function issueLicenseAndDeliver(
   const issued = store.issueForSubscription({
     ...(opts.customerId ? { stripeCustomerId: opts.customerId } : {}),
     stripeSubscriptionId: subscriptionId,
-    ...(opts.periodEnd !== null ? { expiresAt: new Date(opts.periodEnd * 1000).toISOString() } : {}),
+    ...(opts.periodEnd !== null
+      ? { expiresAt: new Date(opts.periodEnd * 1000).toISOString() }
+      : {}),
   });
   if (!issued) {
-    console.log(`[catalog] stripe webhook: license already exists for subscription ${subscriptionId}; not issuing a second key or re-sending the email.`);
+    console.log(
+      `[catalog] stripe webhook: license already exists for subscription ${subscriptionId}; not issuing a second key or re-sending the email.`,
+    );
     return { kind: 'duplicate' };
   }
   const { key, record } = issued;
   if (!opts.email) {
-    console.error(`[catalog] stripe webhook: no buyer email for subscription ${subscriptionId}; license issued but the key could not be delivered.`);
+    console.error(
+      `[catalog] stripe webhook: no buyer email for subscription ${subscriptionId}; license issued but the key could not be delivered.`,
+    );
     return { kind: 'issued', email: 'missing' };
   }
-  const sendEmail = deps.sendEmail
-    ?? ((input: PurchaseEmailInput) => sendPurchaseEmail(deps.emailConfig ?? loadEmailConfig(), input));
+  const sendEmail =
+    deps.sendEmail ??
+    ((input: PurchaseEmailInput) =>
+      sendPurchaseEmail(deps.emailConfig ?? loadEmailConfig(), input));
   try {
     await sendEmail({ to: opts.email, key, expiresAt: record.expiresAt });
   } catch (err) {
@@ -455,7 +532,9 @@ async function issueLicenseAndDeliver(
     // the store. Fail loudly (non-2xx) so Stripe retries and the failure
     // is visible; the retry hits the idempotency branch above and
     // returns 200. The undelivered key must be replaced manually.
-    console.error(`[catalog] stripe webhook: purchase email failed for subscription ${subscriptionId} (buyer ${opts.email}): ${errorMessage(err)}. License was issued; the key was NOT delivered and cannot be re-sent from the store.`);
+    console.error(
+      `[catalog] stripe webhook: purchase email failed for subscription ${subscriptionId} (buyer ${opts.email}): ${errorMessage(err)}. License was issued; the key was NOT delivered and cannot be re-sent from the store.`,
+    );
     return {
       kind: 'email_failed',
       detail: `License issued for subscription ${subscriptionId}, but the purchase email to ${opts.email} failed: ${errorMessage(err)}. The key cannot be re-sent from the store (hash-only); issue a replacement key manually.`,
@@ -473,34 +552,60 @@ async function handleCheckoutCompleted(
   const session = asRecord(event.data.object);
   const subscriptionId = session ? idOf(session.subscription) : null;
   if (!session || !subscriptionId) {
-    console.error('[catalog] stripe webhook: checkout.session.completed without a subscription id; ignoring.');
-    return { status: 200, body: { received: true, ignored: 'checkout.session.completed without subscription' } };
+    console.error(
+      '[catalog] stripe webhook: checkout.session.completed without a subscription id; ignoring.',
+    );
+    return {
+      status: 200,
+      body: {
+        received: true,
+        ignored: 'checkout.session.completed without subscription',
+      },
+    };
   }
   // Idempotency: never issue a second key (or a second email) for a
   // subscription that already has a license.
   const existing = store.findByStripeSubscriptionId(subscriptionId);
   if (existing) {
-    console.log(`[catalog] stripe webhook: license already exists for subscription ${subscriptionId}; not issuing a second key or re-sending the email.`);
+    console.log(
+      `[catalog] stripe webhook: license already exists for subscription ${subscriptionId}; not issuing a second key or re-sending the email.`,
+    );
     return { status: 200, body: { received: true, duplicate: true } };
   }
   let subscription: StripeSubscriptionLike;
   try {
     subscription = await client.subscriptions.retrieve(subscriptionId);
   } catch (err) {
-    console.error(`[catalog] stripe webhook: could not retrieve subscription ${subscriptionId}: ${errorMessage(err)}`);
-    return { status: 502, body: { error: 'stripe_subscription_lookup_failed', detail: `Could not retrieve subscription ${subscriptionId} from Stripe: ${errorMessage(err)}` } };
+    console.error(
+      `[catalog] stripe webhook: could not retrieve subscription ${subscriptionId}: ${errorMessage(err)}`,
+    );
+    return {
+      status: 502,
+      body: {
+        error: 'stripe_subscription_lookup_failed',
+        detail: `Could not retrieve subscription ${subscriptionId} from Stripe: ${errorMessage(err)}`,
+      },
+    };
   }
   const paymentStatus = asString(session.payment_status);
-  if (!isSettledPaymentStatus(paymentStatus) || !isActiveSubscriptionStatus(subscription.status)) {
+  if (
+    !isSettledPaymentStatus(paymentStatus) ||
+    !isActiveSubscriptionStatus(subscription.status)
+  ) {
     console.log(
-      `[catalog] stripe webhook: checkout.session.completed for subscription ${subscriptionId} is not settled yet `
-      + `(payment_status=${paymentStatus ?? 'unknown'}, subscription=${subscription.status}); waiting for payment before issuing a license.`,
+      `[catalog] stripe webhook: checkout.session.completed for subscription ${subscriptionId} is not settled yet ` +
+        `(payment_status=${paymentStatus ?? 'unknown'}, subscription=${subscription.status}); waiting for payment before issuing a license.`,
     );
-    return { status: 200, body: { received: true, issued: false, pending_payment: true } };
+    return {
+      status: 200,
+      body: { received: true, issued: false, pending_payment: true },
+    };
   }
   const customerId = idOf(subscription.customer) ?? idOf(session.customer);
   const details = asRecord(session.customer_details);
-  const email = (details ? asString(details.email) : null) ?? asString(session.customer_email);
+  const email =
+    (details ? asString(details.email) : null) ??
+    asString(session.customer_email);
   const periodEnd = subscriptionPeriodEnd(subscription);
   const delivery = await issueLicenseAndDeliver(
     subscriptionId,
@@ -512,10 +617,16 @@ async function handleCheckoutCompleted(
     return { status: 200, body: { received: true, duplicate: true } };
   }
   if (delivery.kind === 'email_failed') {
-    return { status: 500, body: { error: 'purchase_email_failed', detail: delivery.detail } };
+    return {
+      status: 500,
+      body: { error: 'purchase_email_failed', detail: delivery.detail },
+    };
   }
   if (delivery.email === 'missing') {
-    return { status: 200, body: { received: true, issued: true, email: 'missing' } };
+    return {
+      status: 200,
+      body: { received: true, issued: true, email: 'missing' },
+    };
   }
   return { status: 200, body: { received: true, issued: true } };
 }
@@ -529,8 +640,16 @@ async function handleSubscriptionUpdated(
   const sub = asRecord(event.data.object);
   const subscriptionId = sub ? asString(sub.id) : null;
   if (!sub || !subscriptionId) {
-    console.error('[catalog] stripe webhook: customer.subscription.updated without a subscription id; ignoring.');
-    return { status: 200, body: { received: true, ignored: 'customer.subscription.updated without subscription id' } };
+    console.error(
+      '[catalog] stripe webhook: customer.subscription.updated without a subscription id; ignoring.',
+    );
+    return {
+      status: 200,
+      body: {
+        received: true,
+        ignored: 'customer.subscription.updated without subscription id',
+      },
+    };
   }
   if (!store.findByStripeSubscriptionId(subscriptionId)) {
     if (!isActiveSubscriptionStatus(asString(sub.status))) {
@@ -543,17 +662,26 @@ async function handleSubscriptionUpdated(
         expiresAt?: string;
         eventCreated?: number;
       } = { status: mapSubscriptionStatus(asString(sub.status)) };
-      if (typeof sub.cancel_at_period_end === 'boolean') pendingPatch.cancelAtPeriodEnd = sub.cancel_at_period_end;
+      if (typeof sub.cancel_at_period_end === 'boolean')
+        pendingPatch.cancelAtPeriodEnd = sub.cancel_at_period_end;
       const pendingPeriodEnd = eventPeriodEnd(sub);
-      if (pendingPeriodEnd !== null) pendingPatch.expiresAt = new Date(pendingPeriodEnd * 1000).toISOString();
-      if (typeof event.created === 'number') pendingPatch.eventCreated = event.created;
+      if (pendingPeriodEnd !== null)
+        pendingPatch.expiresAt = new Date(
+          pendingPeriodEnd * 1000,
+        ).toISOString();
+      if (typeof event.created === 'number')
+        pendingPatch.eventCreated = event.created;
       store.updateBySubscription(subscriptionId, pendingPatch);
       // Diagnostic only: findByStripeCustomerId returns the customer's most
       // recent license, which may belong to a different subscription — it
       // tells ops whether this customer is known at all.
       const customerId = idOf(sub.customer);
-      const knownCustomer = customerId ? store.findByStripeCustomerId(customerId) : null;
-      console.warn(`[catalog] stripe webhook: customer.subscription.updated for subscription ${subscriptionId} before its license exists (customer ${customerId ?? 'unknown'}${knownCustomer ? ' has a license' : ' has no license'}); saved pending patch for issuance (#371).`);
+      const knownCustomer = customerId
+        ? store.findByStripeCustomerId(customerId)
+        : null;
+      console.warn(
+        `[catalog] stripe webhook: customer.subscription.updated for subscription ${subscriptionId} before its license exists (customer ${customerId ?? 'unknown'}${knownCustomer ? ' has a license' : ' has no license'}); saved pending patch for issuance (#371).`,
+      );
       return { status: 200, body: { received: true, updated: false } };
     }
     // Deferred issuance (#236): async payment methods complete Checkout
@@ -567,7 +695,9 @@ async function handleSubscriptionUpdated(
         const customer = asRecord(await client.customers.retrieve(customerId));
         email = customer ? asString(customer.email) : null;
       } catch (err) {
-        console.error(`[catalog] stripe webhook: could not retrieve customer ${customerId} for subscription ${subscriptionId}: ${errorMessage(err)}`);
+        console.error(
+          `[catalog] stripe webhook: could not retrieve customer ${customerId} for subscription ${subscriptionId}: ${errorMessage(err)}`,
+        );
         return {
           status: 502,
           body: {
@@ -587,7 +717,10 @@ async function handleSubscriptionUpdated(
       return { status: 200, body: { received: true, duplicate: true } };
     }
     if (delivery.kind === 'email_failed') {
-      return { status: 500, body: { error: 'purchase_email_failed', detail: delivery.detail } };
+      return {
+        status: 500,
+        body: { error: 'purchase_email_failed', detail: delivery.detail },
+      };
     }
     return {
       status: 200,
@@ -607,9 +740,11 @@ async function handleSubscriptionUpdated(
   } = {
     status: mapSubscriptionStatus(asString(sub.status)),
   };
-  if (typeof sub.cancel_at_period_end === 'boolean') patch.cancelAtPeriodEnd = sub.cancel_at_period_end;
+  if (typeof sub.cancel_at_period_end === 'boolean')
+    patch.cancelAtPeriodEnd = sub.cancel_at_period_end;
   const periodEnd = eventPeriodEnd(sub);
-  if (periodEnd !== null) patch.expiresAt = new Date(periodEnd * 1000).toISOString();
+  if (periodEnd !== null)
+    patch.expiresAt = new Date(periodEnd * 1000).toISOString();
   if (typeof event.created === 'number') patch.eventCreated = event.created;
   const ok = store.updateBySubscription(subscriptionId, patch);
   if (!ok) {
@@ -617,8 +752,12 @@ async function handleSubscriptionUpdated(
     // recent license, which may belong to a different subscription — it
     // tells ops whether this customer is known at all.
     const customerId = idOf(sub.customer);
-    const knownCustomer = customerId ? store.findByStripeCustomerId(customerId) : null;
-    console.warn(`[catalog] stripe webhook: customer.subscription.updated for subscription ${subscriptionId} before its license exists (customer ${customerId ?? 'unknown'}${knownCustomer ? ' has a license' : ' has no license'}); saved pending patch for issuance (#371).`);
+    const knownCustomer = customerId
+      ? store.findByStripeCustomerId(customerId)
+      : null;
+    console.warn(
+      `[catalog] stripe webhook: customer.subscription.updated for subscription ${subscriptionId} before its license exists (customer ${customerId ?? 'unknown'}${knownCustomer ? ' has a license' : ' has no license'}); saved pending patch for issuance (#371).`,
+    );
   }
   return { status: 200, body: { received: true, updated: ok } };
 }
@@ -630,17 +769,32 @@ function handleSubscriptionDeleted(
   const sub = asRecord(event.data.object);
   const subscriptionId = sub ? asString(sub.id) : null;
   if (!sub || !subscriptionId) {
-    console.error('[catalog] stripe webhook: customer.subscription.deleted without a subscription id; ignoring.');
-    return { status: 200, body: { received: true, ignored: 'customer.subscription.deleted without subscription id' } };
+    console.error(
+      '[catalog] stripe webhook: customer.subscription.deleted without a subscription id; ignoring.',
+    );
+    return {
+      status: 200,
+      body: {
+        received: true,
+        ignored: 'customer.subscription.deleted without subscription id',
+      },
+    };
   }
   const ok = store.updateBySubscription(subscriptionId, {
     status: 'canceled',
-    ...(typeof event.created === 'number' ? { eventCreated: event.created } : {}),
+    ...(typeof event.created === 'number'
+      ? { eventCreated: event.created }
+      : {}),
   });
   if (!ok) {
-    console.warn(`[catalog] stripe webhook: customer.subscription.deleted for subscription ${subscriptionId} before its license exists; saved pending cancellation for issuance (#371).`);
+    console.warn(
+      `[catalog] stripe webhook: customer.subscription.deleted for subscription ${subscriptionId} before its license exists; saved pending cancellation for issuance (#371).`,
+    );
   }
-  return { status: 200, body: { received: true, updated: ok, status: 'canceled' } };
+  return {
+    status: 200,
+    body: { received: true, updated: ok, status: 'canceled' },
+  };
 }
 
 /**
@@ -663,18 +817,41 @@ export async function handleStripeWebhook(
     return { status: 501, body: { ...STRIPE_NOT_CONFIGURED } };
   }
   if (!signature) {
-    return { status: 400, body: { error: 'invalid_signature', detail: 'Missing Stripe-Signature header; the webhook cannot be verified.' } };
+    return {
+      status: 400,
+      body: {
+        error: 'invalid_signature',
+        detail:
+          'Missing Stripe-Signature header; the webhook cannot be verified.',
+      },
+    };
   }
-  const client = deps.client ?? (config.secretKey ? createStripeClient(config.secretKey) : null);
+  const client =
+    deps.client ??
+    (config.secretKey ? createStripeClient(config.secretKey) : null);
   if (!client) {
     return { status: 501, body: { ...STRIPE_NOT_CONFIGURED } };
   }
   let event: StripeEventLike;
   try {
-    event = client.webhooks.constructEvent(rawBody, signature, config.webhookSecret!);
+    event = client.webhooks.constructEvent(
+      rawBody,
+      signature,
+      config.webhookSecret!,
+    );
   } catch (err) {
-    console.error('[catalog] stripe webhook signature verification failed:', errorMessage(err));
-    return { status: 400, body: { error: 'invalid_signature', detail: 'Stripe-Signature verification failed; the event was not processed.' } };
+    console.error(
+      '[catalog] stripe webhook signature verification failed:',
+      errorMessage(err),
+    );
+    return {
+      status: 400,
+      body: {
+        error: 'invalid_signature',
+        detail:
+          'Stripe-Signature verification failed; the event was not processed.',
+      },
+    };
   }
   switch (event.type) {
     case 'checkout.session.completed':
@@ -686,10 +863,13 @@ export async function handleStripeWebhook(
     case 'invoice.payment_failed': {
       const invoice = asRecord(event.data.object);
       console.log(
-        `[catalog] stripe webhook: invoice.payment_failed (${asString(invoice?.id) ?? 'unknown invoice'}) — logged only; `
-        + 'Stripe dunning owns recovery, and the license flips only if Stripe later sends customer.subscription.deleted.',
+        `[catalog] stripe webhook: invoice.payment_failed (${asString(invoice?.id) ?? 'unknown invoice'}) — logged only; ` +
+          'Stripe dunning owns recovery, and the license flips only if Stripe later sends customer.subscription.deleted.',
       );
-      return { status: 200, body: { received: true, ignored: 'invoice.payment_failed' } };
+      return {
+        status: 200,
+        body: { received: true, ignored: 'invoice.payment_failed' },
+      };
     }
     default:
       console.log(`[catalog] stripe webhook: ignoring event ${event.type}.`);

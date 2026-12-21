@@ -99,7 +99,10 @@ function printUsageError(message: string): void {
 function loadDotEnv(): void {
   // BOTH files load (catalog/.env first, then repo-root .env): different
   // keys live in each. Shell environment wins over both.
-  applyEnvFiles([path.join(CATALOG_ROOT, '.env'), path.join(CATALOG_ROOT, '..', '.env')]);
+  applyEnvFiles([
+    path.join(CATALOG_ROOT, '.env'),
+    path.join(CATALOG_ROOT, '..', '.env'),
+  ]);
 }
 
 export function parseArgs(argv: string[]): Options {
@@ -133,9 +136,11 @@ export function parseArgs(argv: string[]): Options {
         .split(',')
         .map((s) => s.trim())
         .filter(Boolean) as RankingSource[];
-      if (list.length === 0) usageError('--sources needs at least one of aa,benchlm,llmstats');
+      if (list.length === 0)
+        usageError('--sources needs at least one of aa,benchlm,llmstats');
       for (const s of list) {
-        if (!ALL_SOURCES.includes(s)) usageError(`unknown source "${s}" (want aa, benchlm, llmstats)`);
+        if (!ALL_SOURCES.includes(s))
+          usageError(`unknown source "${s}" (want aa, benchlm, llmstats)`);
       }
       opts.sources = list;
     }
@@ -143,9 +148,18 @@ export function parseArgs(argv: string[]): Options {
   for (let i = 0; i < argv.length; i++) {
     const token = argv[i]!;
     if (token === '-h' || token === '--help' || token === '--h') showHelp();
-    if (token === '--dry-run') { sawDryRun = true; continue; }
-    if (token === '--apply') { sawApply = true; continue; }
-    if (token === '--offline') { opts.offline = true; continue; }
+    if (token === '--dry-run') {
+      sawDryRun = true;
+      continue;
+    }
+    if (token === '--apply') {
+      sawApply = true;
+      continue;
+    }
+    if (token === '--offline') {
+      opts.offline = true;
+      continue;
+    }
     if (token.startsWith('--')) {
       const eq = token.indexOf('=');
       const name = eq === -1 ? token.slice(2) : token.slice(2, eq);
@@ -178,20 +192,33 @@ export function parseArgs(argv: string[]): Options {
 }
 
 function printSourceReport(result: SourceResult): void {
-  const label = result.source === 'aa' ? 'AA' : result.source === 'benchlm' ? 'BenchLM' : 'LLM Stats';
+  const label =
+    result.source === 'aa'
+      ? 'AA'
+      : result.source === 'benchlm'
+        ? 'BenchLM'
+        : 'LLM Stats';
   console.log(
     `  ${label}: ${result.rawCount} rows, ${result.matchedCount} catalog models scored` +
-      (result.partial ? ' (PARTIAL — source paginated past the single request; see ranking-fetch.ts)' : '') +
+      (result.partial
+        ? ' (PARTIAL — source paginated past the single request; see ranking-fetch.ts)'
+        : '') +
       (result.fromCache ? ' (from cache, no network)' : '') +
       ` [${result.version}, fetched ${result.fetchedAt}]`,
   );
   if (result.unmatched.length > 0) {
     const shown = result.unmatched.slice(0, 50);
-    console.log(`    unmatched source rows (${result.unmatched.length}): ${shown.join('; ')}${result.unmatched.length > 50 ? '; …' : ''}`);
-    console.log('    (Canonical-slug matching already failed for these — add exact mappings to the model map only when certain it is the same model variant. Unmatched stays Unranked.)');
+    console.log(
+      `    unmatched source rows (${result.unmatched.length}): ${shown.join('; ')}${result.unmatched.length > 50 ? '; …' : ''}`,
+    );
+    console.log(
+      '    (Canonical-slug matching already failed for these — add exact mappings to the model map only when certain it is the same model variant. Unmatched stays Unranked.)',
+    );
   }
   if (result.unscored.length > 0) {
-    console.log(`    rows with no parseable score (${result.unscored.length}): ${result.unscored.slice(0, 20).join('; ')}`);
+    console.log(
+      `    rows with no parseable score (${result.unscored.length}): ${result.unscored.slice(0, 20).join('; ')}`,
+    );
   }
 }
 
@@ -213,7 +240,9 @@ async function main(): Promise<number> {
   try {
     seed = loadSeed(opts.seedPath);
   } catch (err) {
-    console.error(`error: cannot load seed catalog at ${opts.seedPath}: ${(err as Error).message}`);
+    console.error(
+      `error: cannot load seed catalog at ${opts.seedPath}: ${(err as Error).message}`,
+    );
     return 1;
   }
   let map: ModelMap;
@@ -223,13 +252,17 @@ async function main(): Promise<number> {
     console.error(`error: ${(err as Error).message}`);
     return 1;
   }
-  const catalogKeys = new Set(seed.models.map((m) => `${m.platform}:${m.modelId}`));
+  const catalogKeys = new Set(
+    seed.models.map((m) => `${m.platform}:${m.modelId}`),
+  );
   const unknownTargets = validateModelMapTargets(map, catalogKeys);
   // Canonical-slug fallback index from the seed (freellmapi-proven join):
   // hand-map entries still win on exact lookup inside the fetchers.
   map = buildCanonicalModelMap(map, seed.models);
   if (unknownTargets.length > 0) {
-    console.warn(`warning: model map targets ${unknownTargets.length} catalog key(s) not in the seed: ${unknownTargets.join(', ')} (stale entries — inert, but clean them up)`);
+    console.warn(
+      `warning: model map targets ${unknownTargets.length} catalog key(s) not in the seed: ${unknownTargets.join(', ')} (stale entries — inert, but clean them up)`,
+    );
   }
 
   const results: SourceResult[] = [];
@@ -239,47 +272,102 @@ async function main(): Promise<number> {
   for (const source of opts.sources) {
     try {
       if (source === 'aa') {
-        const key = process.env[ENV_AA_KEY] || process.env[ENV_AA_KEY_ALIAS] || '';
+        const key =
+          process.env[ENV_AA_KEY] || process.env[ENV_AA_KEY_ALIAS] || '';
         if (opts.offline) {
           const cached = fetchFromCache('aa', paths.cacheAa, map);
-          if (!cached) { skipped.push('aa (offline: no cache at data/catalog.ranking-cache-aa.json)'); continue; }
+          if (!cached) {
+            skipped.push(
+              'aa (offline: no cache at data/catalog.ranking-cache-aa.json)',
+            );
+            continue;
+          }
           results.push(cached);
           continue;
         }
-        if (!key) { skipped.push(`aa (no ${ENV_AA_KEY} or ${ENV_AA_KEY_ALIAS} in environment)`); continue; }
-        results.push(await fetchAa(key, map, { budgetPath: opts.budgetPath, cachePath: paths.cacheAa }));
+        if (!key) {
+          skipped.push(
+            `aa (no ${ENV_AA_KEY} or ${ENV_AA_KEY_ALIAS} in environment)`,
+          );
+          continue;
+        }
+        results.push(
+          await fetchAa(key, map, {
+            budgetPath: opts.budgetPath,
+            cachePath: paths.cacheAa,
+          }),
+        );
       } else if (source === 'benchlm') {
-        const key = process.env[ENV_BENCHLM_KEY] || process.env[ENV_BENCHLM_KEY_ALIAS] || '';
+        const key =
+          process.env[ENV_BENCHLM_KEY] ||
+          process.env[ENV_BENCHLM_KEY_ALIAS] ||
+          '';
         if (opts.offline) {
           const cached = fetchFromCache('benchlm', paths.cacheBenchlm, map);
-          if (!cached) { skipped.push('benchlm (offline: no cache at data/catalog.ranking-cache-benchlm.json)'); continue; }
+          if (!cached) {
+            skipped.push(
+              'benchlm (offline: no cache at data/catalog.ranking-cache-benchlm.json)',
+            );
+            continue;
+          }
           results.push(cached);
           continue;
         }
-        if (!key) { skipped.push(`benchlm (no ${ENV_BENCHLM_KEY} or ${ENV_BENCHLM_KEY_ALIAS} in environment)`); continue; }
-        results.push(await fetchBenchlm(key, map, { budgetPath: opts.budgetPath, cachePath: paths.cacheBenchlm }));
+        if (!key) {
+          skipped.push(
+            `benchlm (no ${ENV_BENCHLM_KEY} or ${ENV_BENCHLM_KEY_ALIAS} in environment)`,
+          );
+          continue;
+        }
+        results.push(
+          await fetchBenchlm(key, map, {
+            budgetPath: opts.budgetPath,
+            cachePath: paths.cacheBenchlm,
+          }),
+        );
       } else {
-        const key = process.env[ENV_LLMSTATS_KEY] || process.env[ENV_LLM_STATS_API_KEY] || '';
+        const key =
+          process.env[ENV_LLMSTATS_KEY] ||
+          process.env[ENV_LLM_STATS_API_KEY] ||
+          '';
         if (opts.offline) {
           const cached = fetchFromCache('llmstats', paths.cacheLlmstats, map);
-          if (!cached) { skipped.push('llmstats (offline: no cache at data/catalog.ranking-cache-llmstats.json)'); continue; }
+          if (!cached) {
+            skipped.push(
+              'llmstats (offline: no cache at data/catalog.ranking-cache-llmstats.json)',
+            );
+            continue;
+          }
           results.push(cached);
           continue;
         }
-        if (!key) { skipped.push(`llmstats (no ${ENV_LLMSTATS_KEY} or ${ENV_LLM_STATS_API_KEY} in environment)`); continue; }
-        results.push(await fetchLlmStats(key, map, { cachePath: paths.cacheLlmstats }));
+        if (!key) {
+          skipped.push(
+            `llmstats (no ${ENV_LLMSTATS_KEY} or ${ENV_LLM_STATS_API_KEY} in environment)`,
+          );
+          continue;
+        }
+        results.push(
+          await fetchLlmStats(key, map, { cachePath: paths.cacheLlmstats }),
+        );
       }
     } catch (err) {
       failed = true;
       if (err instanceof RankingFetchError) {
-        console.error(`error: ${source} fetch failed [${err.code}]: ${err.message}`);
+        console.error(
+          `error: ${source} fetch failed [${err.code}]: ${err.message}`,
+        );
       } else {
-        console.error(`error: ${source} fetch failed: ${(err as Error).message}`);
+        console.error(
+          `error: ${source} fetch failed: ${(err as Error).message}`,
+        );
       }
     }
   }
 
-  console.log(`\nRanking fetch — ${opts.dryRun ? 'DRY RUN (seed untouched)' : 'APPLY'} — seed ${opts.seedPath}`);
+  console.log(
+    `\nRanking fetch — ${opts.dryRun ? 'DRY RUN (seed untouched)' : 'APPLY'} — seed ${opts.seedPath}`,
+  );
   for (const r of results) printSourceReport(r);
   for (const s of skipped) console.log(`  skipped: ${s}`);
   if (results.length === 0) {
@@ -288,20 +376,35 @@ async function main(): Promise<number> {
   }
 
   const merged = mergeBenchmarks(seed, results);
-  const chatTotal = seed.models.filter((m) => (m.modality ?? 'text') === 'text').length;
+  const chatTotal = seed.models.filter(
+    (m) => (m.modality ?? 'text') === 'text',
+  ).length;
   const scoredAfter = seed.models.filter((m) => {
     const key = `${m.platform}:${m.modelId}`;
-    const b = merged.seed.models.find((x) => `${x.platform}:${x.modelId}` === key)?.benchmarks;
+    const b = merged.seed.models.find(
+      (x) => `${x.platform}:${x.modelId}` === key,
+    )?.benchmarks;
     return b && (b.aa != null || b.llmstats != null || b.benchlm != null);
   }).length;
-  console.log(`\nmerge: ${merged.changed.length} model(s) would change benchmarks, ${merged.matched.length} matched this run`);
-  console.log(`coverage after merge: ${scoredAfter}/${chatTotal} chat models carry ≥1 benchmark source (${chatTotal - scoredAfter} Unranked)`);
+  console.log(
+    `\nmerge: ${merged.changed.length} model(s) would change benchmarks, ${merged.matched.length} matched this run`,
+  );
+  console.log(
+    `coverage after merge: ${scoredAfter}/${chatTotal} chat models carry ≥1 benchmark source (${chatTotal - scoredAfter} Unranked)`,
+  );
   for (const key of merged.changed) {
-    const before = seed.models.find((m) => `${m.platform}:${m.modelId}` === key)?.benchmarks;
-    const after = merged.seed.models.find((m) => `${m.platform}:${m.modelId}` === key)?.benchmarks;
-    console.log(`  ${key}: ${JSON.stringify(before ?? null)} -> ${JSON.stringify(after)}`);
+    const before = seed.models.find(
+      (m) => `${m.platform}:${m.modelId}` === key,
+    )?.benchmarks;
+    const after = merged.seed.models.find(
+      (m) => `${m.platform}:${m.modelId}` === key,
+    )?.benchmarks;
+    console.log(
+      `  ${key}: ${JSON.stringify(before ?? null)} -> ${JSON.stringify(after)}`,
+    );
   }
-  if (merged.changed.length === 0) console.log('  (no benchmark values changed — seed already up to date)');
+  if (merged.changed.length === 0)
+    console.log('  (no benchmark values changed — seed already up to date)');
 
   // Budget state after the run (budget + cache files ARE written even on a
   // dry run — they record quota actually consumed; only the seed is untouched).
@@ -310,14 +413,20 @@ async function main(): Promise<number> {
     const nowMs = Date.now();
     for (const source of ['aa', 'benchlm'] as const) {
       const status = budgetStatus(budget, source, nowMs);
-      console.log(`budget ${source}: ${status.used}/${status.limit} used, ${status.remaining} remaining, resets ${status.resetsAt}`);
+      console.log(
+        `budget ${source}: ${status.used}/${status.limit} used, ${status.remaining} remaining, resets ${status.resetsAt}`,
+      );
     }
   } catch (err) {
-    console.warn(`warning: could not read budget file: ${(err as Error).message}`);
+    console.warn(
+      `warning: could not read budget file: ${(err as Error).message}`,
+    );
   }
 
   if (opts.dryRun) {
-    console.log('\ndry run — seed NOT written. Re-run with --apply to write it (a .bak backup is written first).');
+    console.log(
+      '\ndry run — seed NOT written. Re-run with --apply to write it (a .bak backup is written first).',
+    );
     return failed ? 1 : 0;
   }
 
@@ -336,7 +445,9 @@ async function main(): Promise<number> {
   const tmpPath = `${opts.seedPath}.tmp-${process.pid}`;
   fs.writeFileSync(tmpPath, JSON.stringify(merged.seed, null, 2) + '\n');
   fs.renameSync(tmpPath, opts.seedPath);
-  console.log(`\nwrote ${opts.seedPath} (${merged.changed.length} models changed; version ${merged.seed.version}; backup at ${backupPath})`);
+  console.log(
+    `\nwrote ${opts.seedPath} (${merged.changed.length} models changed; version ${merged.seed.version}; backup at ${backupPath})`,
+  );
   return failed ? 1 : 0;
 }
 

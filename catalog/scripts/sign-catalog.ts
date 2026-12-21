@@ -22,17 +22,27 @@ function arg(name: string): string | undefined {
 function main(): void {
   const inPath = arg('in');
   if (!inPath) {
-    console.error('Usage: node scripts/sign-catalog.ts --in <catalog.json> [--out <signed.json>] [--key <private-key-pem>]');
+    console.error(
+      'Usage: node scripts/sign-catalog.ts --in <catalog.json> [--out <signed.json>] [--key <private-key-pem>]',
+    );
     process.exit(2);
   }
-  if (arg('key')) process.env.CATALOG_SIGNING_KEY_PATH = path.resolve(arg('key')!);
+  if (arg('key'))
+    process.env.CATALOG_SIGNING_KEY_PATH = path.resolve(arg('key')!);
   const bytes = fs.readFileSync(inPath);
   const privateKey = loadPrivateKey();
   const signature = signBytes(privateKey, bytes);
   const outPath = arg('out');
   if (outPath) {
     fs.mkdirSync(path.dirname(path.resolve(outPath)), { recursive: true });
-    fs.writeFileSync(outPath, JSON.stringify({ document: JSON.parse(bytes.toString('utf8')), signature }, null, 2) + '\n');
+    fs.writeFileSync(
+      outPath,
+      JSON.stringify(
+        { document: JSON.parse(bytes.toString('utf8')), signature },
+        null,
+        2,
+      ) + '\n',
+    );
     console.log(`Signed ${inPath} -> ${outPath}`);
   } else {
     console.log(signature);

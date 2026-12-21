@@ -12,6 +12,9 @@ const { setDataDir } = await import('../config.js');
 describe('desktop data folder', () => {
   it("is LibrePool's own, not the one FreeLLMAPI uses", () => {
     setDataDir();
-    expect(setPath).toHaveBeenCalledWith('userData', path.join('/app-data', 'LibrePool'));
+    expect(setPath).toHaveBeenCalledWith(
+      'userData',
+      path.join('/app-data', 'LibrePool'),
+    );
   });
 });

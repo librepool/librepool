@@ -3,12 +3,23 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { fetchAa, RankingFetchError, type FetchFn, type MinimalResponse, type ModelMap } from './ranking-fetch.ts';
+import {
+  fetchAa,
+  RankingFetchError,
+  type FetchFn,
+  type MinimalResponse,
+  type ModelMap,
+} from './ranking-fetch.ts';
 import { probeServing } from './scraper.ts';
 import { OpenAICompatibleScraper } from './scrapers/openai-compatible.ts';
 
 const NOW_MS = Date.parse('2026-11-08T00:00:00.000Z');
-const TEST_MAP: ModelMap = { version: 'test', aa: {}, benchlm: {}, llmstats: {} };
+const TEST_MAP: ModelMap = {
+  version: 'test',
+  aa: {},
+  benchlm: {},
+  llmstats: {},
+};
 
 function tmpDir(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'residual-capped-reads-'));
@@ -42,10 +53,15 @@ function streamedJsonResponse(
       pulled += 1;
       controller.enqueue(encoder.encode('a'.repeat(chunkSize)));
     },
-    cancel() { cancelled = true; },
+    cancel() {
+      cancelled = true;
+    },
   });
   return {
-    response: new Response(body, { status, headers: { 'Content-Type': 'application/json' } }),
+    response: new Response(body, {
+      status,
+      headers: { 'Content-Type': 'application/json' },
+    }),
     pulled: () => pulled,
     cancelled: () => cancelled,
   };
@@ -57,32 +73,48 @@ test('ranking fetch: oversized success JSON throws malformed_payload and cancels
     12,
     1024 * 1024,
   );
-  const fetchFn: FetchFn = (async () => stream.response as unknown as MinimalResponse) as FetchFn;
+  const fetchFn: FetchFn = (async () =>
+    stream.response as unknown as MinimalResponse) as FetchFn;
 
   await assert.rejects(
-    () => fetchAa('test-key', TEST_MAP, {
-      fetchFn,
-      budgetPath: path.join(tmpDir(), 'budget.json'),
-      cachePath: path.join(tmpDir(), 'cache.json'),
-      nowMs: NOW_MS,
-    }),
-    (err: unknown) => err instanceof RankingFetchError && err.code === 'malformed_payload',
+    () =>
+      fetchAa('test-key', TEST_MAP, {
+        fetchFn,
+        budgetPath: path.join(tmpDir(), 'budget.json'),
+        cachePath: path.join(tmpDir(), 'cache.json'),
+        nowMs: NOW_MS,
+      }),
+    (err: unknown) =>
+      err instanceof RankingFetchError && err.code === 'malformed_payload',
   );
   assert.equal(stream.cancelled(), true);
-  assert.ok(stream.pulled() < 12, `expected early cancel, pulled ${stream.pulled()} chunks`);
+  assert.ok(
+    stream.pulled() < 12,
+    `expected early cancel, pulled ${stream.pulled()} chunks`,
+  );
 });
 
 test('ranking fetch: streamed under-cap success parses identically (#131)', async () => {
   const encoder = new TextEncoder();
   const body = new ReadableStream<Uint8Array>({
     start(controller) {
-      controller.enqueue(encoder.encode('{"intelligence_index_version":5,"pagination":'));
-      controller.enqueue(encoder.encode('{"page":1,"total_pages":1,"has_more":false},"data":[]}'));
+      controller.enqueue(
+        encoder.encode('{"intelligence_index_version":5,"pagination":'),
+      );
+      controller.enqueue(
+        encoder.encode(
+          '{"page":1,"total_pages":1,"has_more":false},"data":[]}',
+        ),
+      );
       controller.close();
     },
   });
-  const response = new Response(body, { status: 200, headers: { 'Content-Type': 'application/json' } });
-  const fetchFn: FetchFn = (async () => response as unknown as MinimalResponse) as FetchFn;
+  const response = new Response(body, {
+    status: 200,
+    headers: { 'Content-Type': 'application/json' },
+  });
+  const fetchFn: FetchFn = (async () =>
+    response as unknown as MinimalResponse) as FetchFn;
 
   const result = await fetchAa('test-key', TEST_MAP, {
     fetchFn,
@@ -108,10 +140,13 @@ test('ranking fetch: oversized error body is truncated to the prefix and cancell
       pulled += 1;
       controller.enqueue(encoder.encode('e'.repeat(4096)));
     },
-    cancel() { cancelled = true; },
+    cancel() {
+      cancelled = true;
+    },
   });
   const response = new Response(body, { status: 500 });
-  const fetchFn: FetchFn = (async () => response as unknown as MinimalResponse) as FetchFn;
+  const fetchFn: FetchFn = (async () =>
+    response as unknown as MinimalResponse) as FetchFn;
 
   let caught: unknown;
   try {
@@ -140,12 +175,20 @@ test('serving probe: oversized 2xx body becomes unverified and cancels the strea
   );
   const fetchImpl = (async () => stream.response) as unknown as typeof fetch;
 
-  const result = await probeServing('https://example.com/v1', 'x:free', 'sk-test-key', fetchImpl);
+  const result = await probeServing(
+    'https://example.com/v1',
+    'x:free',
+    'sk-test-key',
+    fetchImpl,
+  );
 
   assert.equal(result.level, 'unverified');
   assert.match(result.detail, /no choices/);
   assert.equal(stream.cancelled(), true);
-  assert.ok(stream.pulled() < 12, `expected early cancel, pulled ${stream.pulled()} chunks`);
+  assert.ok(
+    stream.pulled() < 12,
+    `expected early cancel, pulled ${stream.pulled()} chunks`,
+  );
 });
 
 test('openai-compatible scraper: oversized model list fails as no usable data and cancels (#131)', async () => {
@@ -168,7 +211,10 @@ test('openai-compatible scraper: oversized model list fails as no usable data an
     /no usable "data" array/,
   );
   assert.equal(stream.cancelled(), true);
-  assert.ok(stream.pulled() < 12, `expected early cancel, pulled ${stream.pulled()} chunks`);
+  assert.ok(
+    stream.pulled() < 12,
+    `expected early cancel, pulled ${stream.pulled()} chunks`,
+  );
 });
 
 test('openai-compatible scraper: under-cap streamed model list still parses (#131)', async () => {
@@ -179,10 +225,11 @@ test('openai-compatible scraper: under-cap streamed model list still parses (#13
       controller.close();
     },
   });
-  const fetchImpl = (async () => new Response(body, {
-    status: 200,
-    headers: { 'Content-Type': 'application/json' },
-  })) as unknown as typeof fetch;
+  const fetchImpl = (async () =>
+    new Response(body, {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    })) as unknown as typeof fetch;
   const scraper = new OpenAICompatibleScraper({
     platform: 'test',
     baseUrl: 'https://example.com/v1',
@@ -191,6 +238,8 @@ test('openai-compatible scraper: under-cap streamed model list still parses (#13
     robotsCheck: false,
   });
 
-  const { freeIds } = await (scraper as unknown as OpenAICompatibleScraper).fetchFreeList();
+  const { freeIds } = await (
+    scraper as unknown as OpenAICompatibleScraper
+  ).fetchFreeList();
   assert.deepEqual(freeIds, ['free-model']);
 });

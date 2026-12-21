@@ -19,7 +19,10 @@ import type { Catalog } from './types.ts';
 
 export const FREE_LAG_MS = 15 * 24 * 60 * 60 * 1000;
 
-export function isFreeVisible(premiumSince: string | undefined | null, nowMs: number = Date.now()): boolean {
+export function isFreeVisible(
+  premiumSince: string | undefined | null,
+  nowMs: number = Date.now(),
+): boolean {
   if (premiumSince === undefined || premiumSince === null) return true;
   const since = Date.parse(premiumSince);
   if (Number.isNaN(since)) return false; // unreadable stamp: fail closed (loadSeed rejects these)
@@ -32,7 +35,10 @@ export function isFreeVisible(premiumSince: string | undefined | null, nowMs: nu
  *  A null monthlyTokenBudget is coerced to '' — the router's models table
  *  declares the column TEXT NOT NULL DEFAULT '', so a null budget would
  *  fail the whole sync transaction. */
-export function stripInternal<T extends object>(entry: T, keepPremiumSince: boolean): T {
+export function stripInternal<T extends object>(
+  entry: T,
+  keepPremiumSince: boolean,
+): T {
   const out: Record<string, unknown> = {};
   Object.assign(out, entry);
   if (!keepPremiumSince) delete out.premiumSince;
@@ -41,21 +47,34 @@ export function stripInternal<T extends object>(entry: T, keepPremiumSince: bool
   return out as T;
 }
 
-export function buildMonthlySnapshot(live: Catalog, nowMs: number = Date.now()): Catalog {
+export function buildMonthlySnapshot(
+  live: Catalog,
+  nowMs: number = Date.now(),
+): Catalog {
   const visible = (p?: string): boolean => isFreeVisible(p, nowMs);
   const monthlyModels = live.models.filter((m) => visible(m.premiumSince));
   const embeddings = live.embeddings?.filter((m) => visible(m.premiumSince));
-  const transcriptionModels = live.transcriptionModels?.filter((m) => visible(m.premiumSince));
+  const transcriptionModels = live.transcriptionModels?.filter((m) =>
+    visible(m.premiumSince),
+  );
   const videoModels = live.videoModels?.filter((m) => visible(m.premiumSince));
-  const searchEngines = live.searchEngines?.filter((m) => visible(m.premiumSince));
-  const decisionModels = live.decisionModels?.filter((m) => visible(m.premiumSince));
-  const specialistTextModels = live.specialistTextModels?.filter((m) => visible(m.premiumSince));
+  const searchEngines = live.searchEngines?.filter((m) =>
+    visible(m.premiumSince),
+  );
+  const decisionModels = live.decisionModels?.filter((m) =>
+    visible(m.premiumSince),
+  );
+  const specialistTextModels = live.specialistTextModels?.filter((m) =>
+    visible(m.premiumSince),
+  );
 
   // Platforms with live-only rows are still managed by the catalog — name
   // them so the monthly tier carries the fact without leaking the rows.
   const managed = new Set(live.managedPlatforms ?? []);
-  const countVisible = (platform: string, list: Array<{ platform: string }> | undefined): number =>
-    (list ?? []).filter((m) => m.platform === platform).length;
+  const countVisible = (
+    platform: string,
+    list: Array<{ platform: string }> | undefined,
+  ): number => (list ?? []).filter((m) => m.platform === platform).length;
   const allPlatforms = new Set([
     ...live.models.map((m) => m.platform),
     ...(live.embeddings ?? []).map((m) => m.platform),
@@ -90,12 +109,28 @@ export function buildMonthlySnapshot(live: Catalog, nowMs: number = Date.now()):
     generatedAt: new Date(nowMs).toISOString(),
     tier: 'monthly',
     models: monthlyModels.map((m) => stripInternal(m, false)),
-    ...(embeddings ? { embeddings: embeddings.map((m) => stripInternal(m, false)) } : {}),
-    ...(transcriptionModels ? { transcriptionModels: transcriptionModels.map((m) => stripInternal(m, false)) } : {}),
-    ...(videoModels ? { videoModels: videoModels.map((m) => stripInternal(m, false)) } : {}),
+    ...(embeddings
+      ? { embeddings: embeddings.map((m) => stripInternal(m, false)) }
+      : {}),
+    ...(transcriptionModels
+      ? {
+          transcriptionModels: transcriptionModels.map((m) =>
+            stripInternal(m, false),
+          ),
+        }
+      : {}),
+    ...(videoModels
+      ? { videoModels: videoModels.map((m) => stripInternal(m, false)) }
+      : {}),
     ...(searchEngines ? { searchEngines } : {}),
     ...(decisionModels ? { decisionModels } : {}),
-    ...(specialistTextModels ? { specialistTextModels: specialistTextModels.map((m) => stripInternal(m, false)) } : {}),
+    ...(specialistTextModels
+      ? {
+          specialistTextModels: specialistTextModels.map((m) =>
+            stripInternal(m, false),
+          ),
+        }
+      : {}),
     managedPlatforms: [...managed].sort(),
     quirks: live.quirks,
   };
@@ -103,19 +138,41 @@ export function buildMonthlySnapshot(live: Catalog, nowMs: number = Date.now()):
 
 /** The live document as served: ranking folded in, feed-internal fields
  *  stripped, tier set. Search/decision entries keep premiumSince. */
-export function buildLiveDocument(live: Catalog, rankedModels: Catalog['models'], nowMs: number = Date.now()): Catalog {
+export function buildLiveDocument(
+  live: Catalog,
+  rankedModels: Catalog['models'],
+  nowMs: number = Date.now(),
+): Catalog {
   return {
     version: live.version,
     generatedAt: new Date(nowMs).toISOString(),
     tier: 'live',
     models: rankedModels.map((m) => stripInternal(m, false)),
-    ...(live.embeddings ? { embeddings: live.embeddings.map((m) => stripInternal(m, false)) } : {}),
-    ...(live.transcriptionModels ? { transcriptionModels: live.transcriptionModels.map((m) => stripInternal(m, false)) } : {}),
-    ...(live.videoModels ? { videoModels: live.videoModels.map((m) => stripInternal(m, false)) } : {}),
+    ...(live.embeddings
+      ? { embeddings: live.embeddings.map((m) => stripInternal(m, false)) }
+      : {}),
+    ...(live.transcriptionModels
+      ? {
+          transcriptionModels: live.transcriptionModels.map((m) =>
+            stripInternal(m, false),
+          ),
+        }
+      : {}),
+    ...(live.videoModels
+      ? { videoModels: live.videoModels.map((m) => stripInternal(m, false)) }
+      : {}),
     ...(live.searchEngines ? { searchEngines: live.searchEngines } : {}),
     ...(live.decisionModels ? { decisionModels: live.decisionModels } : {}),
-    ...(live.specialistTextModels ? { specialistTextModels: live.specialistTextModels.map((m) => stripInternal(m, false)) } : {}),
-    ...(live.managedPlatforms ? { managedPlatforms: [...live.managedPlatforms].sort() } : {}),
+    ...(live.specialistTextModels
+      ? {
+          specialistTextModels: live.specialistTextModels.map((m) =>
+            stripInternal(m, false),
+          ),
+        }
+      : {}),
+    ...(live.managedPlatforms
+      ? { managedPlatforms: [...live.managedPlatforms].sort() }
+      : {}),
     quirks: live.quirks,
   };
 }

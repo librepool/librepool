@@ -23,7 +23,12 @@ export function computePopoverPosition(
   const anchor: Rect =
     trayBounds.width > 0 || trayBounds.height > 0
       ? trayBounds
-      : { x: cursor?.x ?? workArea.x + workArea.width - width, y: cursor?.y ?? workArea.y, width: 0, height: 0 };
+      : {
+          x: cursor?.x ?? workArea.x + workArea.width - width,
+          y: cursor?.y ?? workArea.y,
+          width: 0,
+          height: 0,
+        };
 
   const rawX = Math.round(anchor.x + anchor.width / 2 - width / 2);
   const aboveY = Math.round(anchor.y - height - gap);
@@ -37,8 +42,12 @@ export function computePopoverPosition(
   const fitsBelow = belowY + height <= workArea.y + workArea.height;
   const rawY =
     platform === 'darwin'
-      ? fitsBelow || !fitsAbove ? belowY : aboveY
-      : fitsAbove || !fitsBelow ? aboveY : belowY;
+      ? fitsBelow || !fitsAbove
+        ? belowY
+        : aboveY
+      : fitsAbove || !fitsBelow
+        ? aboveY
+        : belowY;
 
   // Clamp to the active display's workArea so side taskbars, screen edges,
   // and trays sitting flush inside a top bar never clip the window.

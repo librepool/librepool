@@ -45,8 +45,8 @@ function encodePng(rgba, w, h) {
   const ihdr = Buffer.alloc(13);
   ihdr.writeUInt32BE(w, 0);
   ihdr.writeUInt32BE(h, 4);
-  ihdr[8] = 8;  // bit depth
-  ihdr[9] = 6;  // color type RGBA
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = 6; // color type RGBA
   const raw = Buffer.alloc((w * 4 + 1) * h);
   for (let y = 0; y < h; y++) {
     raw[y * (w * 4 + 1)] = 0; // filter: none
@@ -69,13 +69,19 @@ function render(size, shapes) {
   const img = Buffer.alloc(size * size * 4);
   for (let py = 0; py < size; py++) {
     for (let px = 0; px < size; px++) {
-      let r = 0, g = 0, b = 0, a = 0;
+      let r = 0,
+        g = 0,
+        b = 0,
+        a = 0;
       for (let sy = 0; sy < SS; sy++) {
         for (let sx = 0; sx < SS; sx++) {
           const x = (px * SS + sx + 0.5) / S; // normalized [0,1]
           const y = (py * SS + sy + 0.5) / S;
           // composite shapes front-to-back at this sample
-          let sr = 0, sg = 0, sb = 0, sa = 0;
+          let sr = 0,
+            sg = 0,
+            sb = 0,
+            sa = 0;
           for (const sh of shapes) {
             const cov = sh.cover(x, y);
             if (cov <= 0) continue;
@@ -86,7 +92,10 @@ function render(size, shapes) {
             sb = cb * srcA + sb * (1 - srcA);
             sa = srcA + sa * (1 - srcA);
           }
-          r += sr; g += sg; b += sb; a += sa;
+          r += sr;
+          g += sg;
+          b += sb;
+          a += sa;
         }
       }
       const n = SS * SS;
@@ -138,18 +147,25 @@ const trayShapes = [
   circle(0.5, 0.5, 0.185, BLACK),
 ];
 fs.writeFileSync(path.join(assets, 'trayTemplate.png'), render(16, trayShapes));
-fs.writeFileSync(path.join(assets, 'trayTemplate@2x.png'), render(32, trayShapes));
+fs.writeFileSync(
+  path.join(assets, 'trayTemplate@2x.png'),
+  render(32, trayShapes),
+);
 
 // ── app icon (1024, HIG grid: art occupies ~824/1024 rounded rect) ────────
 const BG = [0x09 / 255, 0x09 / 255, 0x0b / 255, 1]; // #09090b
 const FG = [0xfa / 255, 0xfa / 255, 0xfa / 255, 1]; // #fafafa
 const FG40 = [0xfa / 255, 0xfa / 255, 0xfa / 255, 0.4];
-const inset = 100 / 1024, rectR = 180 / 1024;
+const inset = 100 / 1024,
+  rectR = 180 / 1024;
 const appShapes = [
   roundedRect(inset, inset, 1 - inset, 1 - inset, rectR, BG),
   ring(0.5, 0.5, 232 / 1024, 45 / 1024, 45, 80, FG40),
   circle(0.5, 0.5, 122 / 1024, FG),
 ];
-fs.writeFileSync(path.join(assets, 'appicon_1024.png'), render(1024, appShapes));
+fs.writeFileSync(
+  path.join(assets, 'appicon_1024.png'),
+  render(1024, appShapes),
+);
 
 console.log('icons written to', assets);

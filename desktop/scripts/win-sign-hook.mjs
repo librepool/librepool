@@ -23,7 +23,13 @@
 //     SignPath-signed uninstaller from WIN_SIGN_SIGNED_DIR so makensis embeds it.
 //     The workflow then submits the resulting LibrePool-Setup-*.exe to SignPath
 //     and refreshes latest.yml + the .blockmap.
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -50,7 +56,10 @@ function readManifest(stageDir) {
 }
 
 function writeManifest(stageDir, manifest) {
-  writeFileSync(join(stageDir, MANIFEST_NAME), `${JSON.stringify(manifest, null, 2)}\n`);
+  writeFileSync(
+    join(stageDir, MANIFEST_NAME),
+    `${JSON.stringify(manifest, null, 2)}\n`,
+  );
 }
 
 /**
@@ -92,23 +101,33 @@ export function collectSignableFile(filePath, stageDir) {
 export function applySignedInnerFiles(signedDir, stageDir) {
   const manifest = readManifest(stageDir);
   if (!Array.isArray(manifest.files) || manifest.files.length === 0) {
-    throw new Error(`win-sign-hook: no staged files recorded in ${join(stageDir, MANIFEST_NAME)}`);
+    throw new Error(
+      `win-sign-hook: no staged files recorded in ${join(stageDir, MANIFEST_NAME)}`,
+    );
   }
 
   const hasApp = manifest.files.some((entry) => entry.kind === 'app');
-  const hasUninstaller = manifest.files.some((entry) => entry.kind === 'uninstaller');
+  const hasUninstaller = manifest.files.some(
+    (entry) => entry.kind === 'uninstaller',
+  );
   if (!hasApp) {
-    throw new Error('win-sign-hook: Pass 1 did not stage any app executable (expected LibrePool.exe)');
+    throw new Error(
+      'win-sign-hook: Pass 1 did not stage any app executable (expected LibrePool.exe)',
+    );
   }
   if (!hasUninstaller) {
-    throw new Error('win-sign-hook: Pass 1 did not stage the NSIS uninstaller (__uninstaller-nsis-*.exe)');
+    throw new Error(
+      'win-sign-hook: Pass 1 did not stage the NSIS uninstaller (__uninstaller-nsis-*.exe)',
+    );
   }
 
   const applied = [];
   for (const entry of manifest.files) {
     const signedPath = join(signedDir, entry.stagedName);
     if (!existsSync(signedPath)) {
-      throw new Error(`win-sign-hook: SignPath output is missing ${entry.stagedName} in ${signedDir}`);
+      throw new Error(
+        `win-sign-hook: SignPath output is missing ${entry.stagedName} in ${signedDir}`,
+      );
     }
     if (entry.kind === 'app') {
       copyFileSync(signedPath, entry.targetPath);
@@ -132,7 +151,9 @@ export function injectSignedFile(filePath, signedDir) {
 
   const signedPath = join(signedDir, name);
   if (!existsSync(signedPath)) {
-    throw new Error(`win-sign-hook: no signed replacement for ${name} in ${signedDir}`);
+    throw new Error(
+      `win-sign-hook: no signed replacement for ${name} in ${signedDir}`,
+    );
   }
   copyFileSync(signedPath, absPath);
   return { action: 'injected', name, source: signedPath };
@@ -151,7 +172,10 @@ export async function sign(configuration, env = process.env) {
   const mode = env.WIN_SIGN_MODE;
   if (mode === 'collect') {
     const stageDir = env.WIN_SIGN_STAGE_DIR;
-    if (!stageDir) throw new Error('win-sign-hook: WIN_SIGN_STAGE_DIR is required in collect mode');
+    if (!stageDir)
+      throw new Error(
+        'win-sign-hook: WIN_SIGN_STAGE_DIR is required in collect mode',
+      );
     const result = collectSignableFile(filePath, stageDir);
     console.log(`[win-sign-hook] collect: ${result.action} ${result.name}`);
     return;
@@ -159,21 +183,31 @@ export async function sign(configuration, env = process.env) {
 
   if (mode === 'inject') {
     const signedDir = env.WIN_SIGN_SIGNED_DIR;
-    if (!signedDir) throw new Error('win-sign-hook: WIN_SIGN_SIGNED_DIR is required in inject mode');
+    if (!signedDir)
+      throw new Error(
+        'win-sign-hook: WIN_SIGN_SIGNED_DIR is required in inject mode',
+      );
     const result = injectSignedFile(filePath, signedDir);
     console.log(`[win-sign-hook] inject: ${result.action} ${result.name}`);
     return;
   }
 
-  throw new Error(`win-sign-hook: unsupported WIN_SIGN_MODE "${mode ?? ''}" (expected "collect" or "inject")`);
+  throw new Error(
+    `win-sign-hook: unsupported WIN_SIGN_MODE "${mode ?? ''}" (expected "collect" or "inject")`,
+  );
 }
 
 export default sign;
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(resolve(process.argv[1])).href
+) {
   const [command, signedDir, stageDir] = process.argv.slice(2);
   if (command !== 'apply-inner' || !signedDir || !stageDir) {
-    console.error('usage: win-sign-hook.mjs apply-inner <signedDir> <stageDir>');
+    console.error(
+      'usage: win-sign-hook.mjs apply-inner <signedDir> <stageDir>',
+    );
     process.exit(1);
   }
   const applied = applySignedInnerFiles(signedDir, stageDir);

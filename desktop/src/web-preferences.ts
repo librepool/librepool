@@ -26,7 +26,10 @@ export function dashboardWebPreferences(
     nodeIntegration: false,
     // The dashboard has no other way to know which build is running: the
     // server's own package version is not the released app version (#703).
-    additionalArguments: [`--librepool-token=${token}`, `--librepool-version=${version}`],
+    additionalArguments: [
+      `--librepool-token=${token}`,
+      `--librepool-version=${version}`,
+    ],
   };
 }
 

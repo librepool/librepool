@@ -21,7 +21,10 @@
  * step with their own key and a real chat call.
  */
 import { OpenAICompatibleScraper } from './openai-compatible.ts';
-import type { ModelListEntry, OpenAICompatibleScraperOptions } from './openai-compatible.ts';
+import type {
+  ModelListEntry,
+  OpenAICompatibleScraperOptions,
+} from './openai-compatible.ts';
 
 export const LLMTR_BASE_URL = 'https://llmtr.com/v1';
 
@@ -30,7 +33,8 @@ function isExplicitZero(value: unknown): boolean {
   // read as an explicit zero price; only a number or a non-empty numeric
   // string can be zero (#417).
   if (typeof value === 'number') return Number.isFinite(value) && value === 0;
-  if (typeof value === 'string' && value.trim() !== '') return Number(value) === 0;
+  if (typeof value === 'string' && value.trim() !== '')
+    return Number(value) === 0;
   return false;
 }
 
@@ -41,7 +45,8 @@ function isZeroPrice(pricing: unknown): boolean {
 }
 
 export function isLlmtrFreeModel(entry: ModelListEntry): boolean {
-  const ops = (entry as { supported_operations?: unknown }).supported_operations;
+  const ops = (entry as { supported_operations?: unknown })
+    .supported_operations;
   return (
     isZeroPrice((entry as { pricing?: unknown }).pricing) &&
     Array.isArray(ops) &&

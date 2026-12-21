@@ -32,7 +32,11 @@ export function hashFile(path) {
 export function describesFile(yamlText, fileName) {
   return yamlText
     .split('\n')
-    .some((line) => new RegExp(`^\\s*(-\\s+url|path):\\s*${escapeRegExp(fileName)}\\s*$`).test(line));
+    .some((line) =>
+      new RegExp(
+        `^\\s*(-\\s+url|path):\\s*${escapeRegExp(fileName)}\\s*$`,
+      ).test(line),
+    );
 }
 
 function escapeRegExp(s) {
@@ -90,10 +94,15 @@ export function rewriteUpdateMetadata(yamlText, { fileName, sha512, size }) {
 }
 
 // Only run the CLI when invoked directly, so the test can import the helpers.
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(resolve(process.argv[1])).href
+) {
   const [dmgPath, ymlPath] = process.argv.slice(2);
   if (!dmgPath || !ymlPath) {
-    console.error('usage: refresh-mac-update-metadata.mjs <dmg> <latest-mac.yml>');
+    console.error(
+      'usage: refresh-mac-update-metadata.mjs <dmg> <latest-mac.yml>',
+    );
     process.exit(1);
   }
   const fileName = basename(dmgPath);
@@ -101,11 +110,16 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   if (!describesFile(before, fileName)) {
     // Shipping a manifest that doesn't name the artifact means every installed
     // copy would be told to fetch a file whose hash it can't verify.
-    console.error(`refresh-mac-update-metadata: nothing in ${ymlPath} describes ${fileName}`);
+    console.error(
+      `refresh-mac-update-metadata: nothing in ${ymlPath} describes ${fileName}`,
+    );
     process.exit(1);
   }
   const sha512 = hashFile(dmgPath);
   const size = statSync(dmgPath).size;
-  writeFileSync(ymlPath, rewriteUpdateMetadata(before, { fileName, sha512, size }));
+  writeFileSync(
+    ymlPath,
+    rewriteUpdateMetadata(before, { fileName, sha512, size }),
+  );
   console.log(`refresh-mac-update-metadata: ${fileName} -> size ${size}`);
 }

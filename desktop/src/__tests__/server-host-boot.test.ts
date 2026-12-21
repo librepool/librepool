@@ -163,7 +163,9 @@ describe('desktop server boot sequence (#949)', () => {
 
   it('hydrates after initDb — there is no settings table to read before it', async () => {
     await boot();
-    expect(calls.indexOf('restoreProxySettings')).toBeGreaterThan(calls.indexOf('initDb'));
+    expect(calls.indexOf('restoreProxySettings')).toBeGreaterThan(
+      calls.indexOf('initDb'),
+    );
   });
 
   it('hydrates before the app is built and starts listening', async () => {
@@ -199,27 +201,32 @@ describe('desktop server boot sequence (#949)', () => {
   it('surfaces a non-EADDRINUSE bind error instead of reporting no free port (#138)', async () => {
     const { createApp } = await import('../../../server/src/app.js');
     const ports: number[] = [];
-    vi.mocked(createApp).mockImplementationOnce(() => ({
-      listen: (port: number, _host: string) => {
-        ports.push(port);
-        const server = new EventEmitter();
-        setImmediate(() => {
-          const error = Object.assign(
-            new Error('listen EACCES: permission denied 127.0.0.1:45999'),
-            { code: 'EACCES' },
-          );
-          server.emit('error', error);
-        });
-        return server as any;
-      },
-    }) as any);
+    vi.mocked(createApp).mockImplementationOnce(
+      () =>
+        ({
+          listen: (port: number, _host: string) => {
+            ports.push(port);
+            const server = new EventEmitter();
+            setImmediate(() => {
+              const error = Object.assign(
+                new Error('listen EACCES: permission denied 127.0.0.1:45999'),
+                { code: 'EACCES' },
+              );
+              server.emit('error', error);
+            });
+            return server as any;
+          },
+        }) as any,
+    );
     const { startServer } = await import('../server-host.js');
-    await expect(startServer({
-      dbPath: ':memory:',
-      clientDist: '/tmp/client-dist',
-      host: '127.0.0.1',
-      preferredPort: 45999,
-    })).rejects.toMatchObject({
+    await expect(
+      startServer({
+        dbPath: ':memory:',
+        clientDist: '/tmp/client-dist',
+        host: '127.0.0.1',
+        preferredPort: 45999,
+      }),
+    ).rejects.toMatchObject({
       code: 'EACCES',
       message: expect.stringContaining('listen EACCES'),
     });
@@ -240,7 +247,11 @@ describe('desktop server boot sequence (#949)', () => {
       .replace(/\/\*[\s\S]*?\*\//g, '')
       .replace(/\/\/[^\n]*/g, '');
     const steps = new Set(
-      [...withoutComments.matchAll(/\b((?:install|start|cleanup|restore|load)[A-Z]\w*)\(/g)].map((m) => m[1]),
+      [
+        ...withoutComments.matchAll(
+          /\b((?:install|start|cleanup|restore|load)[A-Z]\w*)\(/g,
+        ),
+      ].map((m) => m[1]),
     );
     // Env-gated (LIBREPOOL_DB_BACKUP_*): a GUI-launched packaged app inherits no
     // shell environment, so these can never activate on desktop. loadConfig()
@@ -249,7 +260,12 @@ describe('desktop server boot sequence (#949)', () => {
     // container's PID 1 ignores SIGTERM; in the desktop app Electron owns the
     // process lifecycle (quit, relaunch, the updater's quitAndInstall), and
     // SIGTERM/SIGINT handlers there would race it.
-    const SKIPPED = new Set(['restoreDbBackupIfNeeded', 'startDbBackupPump', 'loadConfig', 'installGracefulShutdown']);
+    const SKIPPED = new Set([
+      'restoreDbBackupIfNeeded',
+      'startDbBackupPump',
+      'loadConfig',
+      'installGracefulShutdown',
+    ]);
     // Regex sanity floor — an index.ts restructure must not blank this test.
     expect(steps.size).toBeGreaterThanOrEqual(10);
 

@@ -13,10 +13,7 @@
       "zro:deepseek-v4.1-flash",
       "tokenharbor:deepseek-v4.1-flash:free"
     ],
-    "GLM-5.3 Flash": [
-      "zro:glm-5.3-flash",
-      "gonka:zai-org/GLM-5.3-Flash"
-    ],
+    "GLM-5.3 Flash": ["zro:glm-5.3-flash", "gonka:zai-org/GLM-5.3-Flash"],
     "Llama 3.1 8B Instruct": [
       "groq:llama-3.1-8b-instant",
       "aihubmix:meta-llama/llama-3.1-8b-instruct:free",
@@ -35,10 +32,7 @@
       "zro:deepseek-v4.1-flash",
       "tokenharbor:deepseek-v4.1-flash:free"
     ],
-    "GLM-5.3 Flash": [
-      "zro:glm-5.3-flash",
-      "gonka:zai-org/GLM-5.3-Flash"
-    ],
+    "GLM-5.3 Flash": ["zro:glm-5.3-flash", "gonka:zai-org/GLM-5.3-Flash"],
     "Llama 3.1 8B Instruct": [
       "groq:llama-3.1-8b-instant",
       "aihubmix:meta-llama/llama-3.1-8b-instruct:free",
@@ -48,9 +42,7 @@
       "groq:llama-3.3-70b-versatile",
       "cloudflare:@cf/meta/llama-3.3-70b-instruct-fp8-fast"
     ],
-    "MiMo V2.6 Pro": [
-      "aihubmix:xiaomi-mimo-v2.6-pro-free"
-    ],
+    "MiMo V2.6 Pro": ["aihubmix:xiaomi-mimo-v2.6-pro-free"],
     "MiniMax M2.7": [
       "gonka:MiniMaxAI/MiniMax-M2.7",
       "aihubmix:coding-minimax-m2.7-free"
@@ -68,12 +60,7 @@
       "zro:deepseek-v4.1-flash",
       "tokenharbor:deepseek-v4.1-flash:free"
     ],
-    "GLM-5.3 Flash": [
-      "zro:glm-5.3-flash",
-      "gonka:zai-org/GLM-5.3-Flash"
-    ],
-    "MiMo V2.6 Pro": [
-      "aihubmix:xiaomi-mimo-v2.6-pro-free"
-    ]
+    "GLM-5.3 Flash": ["zro:glm-5.3-flash", "gonka:zai-org/GLM-5.3-Flash"],
+    "MiMo V2.6 Pro": ["aihubmix:xiaomi-mimo-v2.6-pro-free"]
   }
 }

@@ -26,7 +26,10 @@
  * comment; a 429 carries Retry-After).
  */
 import { OpenAICompatibleScraper } from './openai-compatible.ts';
-import type { ModelListEntry, OpenAICompatibleScraperOptions } from './openai-compatible.ts';
+import type {
+  ModelListEntry,
+  OpenAICompatibleScraperOptions,
+} from './openai-compatible.ts';
 
 export const AIRFORCE_BASE_URL = 'https://api.airforce/v1';
 
@@ -46,14 +49,21 @@ export class AirforceScraper extends OpenAICompatibleScraper {
     });
   }
 
-  protected override notesForList(entries: ModelListEntry[], freeIds: string[]): string[] {
+  protected override notesForList(
+    entries: ModelListEntry[],
+    freeIds: string[],
+  ): string[] {
     const free = entries.filter((e) => freeIds.includes(e.id));
     const operational = free.filter((e) => e.status === 'operational').length;
-    const outage = free.filter((e) => typeof e.status === 'string' && e.status !== 'operational').length;
+    const outage = free.filter(
+      (e) => typeof e.status === 'string' && e.status !== 'operational',
+    ).length;
     if (free.length === 0) return [];
     return [
       `Airforce free chat: ${operational}/${free.length} operational` +
-        (outage > 0 ? `, ${outage} reporting non-operational status (e.g. major_outage)` : ''),
+        (outage > 0
+          ? `, ${outage} reporting non-operational status (e.g. major_outage)`
+          : ''),
     ];
   }
 }

@@ -33,7 +33,12 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import type { LicenseActivation, LicensePlan, LicenseStatus, LicenseStatusValue } from './types.ts';
+import type {
+  LicenseActivation,
+  LicensePlan,
+  LicenseStatus,
+  LicenseStatusValue,
+} from './types.ts';
 
 export interface LicenseRecord {
   keyHash: string;
@@ -50,7 +55,8 @@ export interface LicenseRecord {
 }
 
 /** Event names recorded in the append-only `license_events` audit table. */
-export type LicenseEventName = 'issue' | 'activate' | 'cancel' | 'expire' | 'refund' | 'update' | 'import';
+export type LicenseEventName =
+  'issue' | 'activate' | 'cancel' | 'expire' | 'refund' | 'update' | 'import';
 
 /**
  * The store schema, shared with scripts/migrate-licenses.ts so the
@@ -120,10 +126,14 @@ interface PendingSubscriptionPatchRow {
 
 function statusToEvent(status: LicenseStatusValue): LicenseEventName {
   switch (status) {
-    case 'active': return 'activate';
-    case 'canceled': return 'cancel';
-    case 'expired': return 'expire';
-    case 'refunded': return 'refund';
+    case 'active':
+      return 'activate';
+    case 'canceled':
+      return 'cancel';
+    case 'expired':
+      return 'expire';
+    case 'refunded':
+      return 'refund';
   }
 }
 
@@ -143,12 +153,18 @@ function statusToEvent(status: LicenseStatusValue): LicenseEventName {
  */
 export function ensureLicenseStoreSchema(db: DatabaseSync): void {
   const hasLicenses = !!db
-    .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name = 'licenses'")
+    .prepare(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name = 'licenses'",
+    )
     .get();
   if (hasLicenses) {
-    const before = db.prepare('PRAGMA table_info(licenses)').all() as unknown as Array<{ name: string }>;
+    const before = db
+      .prepare('PRAGMA table_info(licenses)')
+      .all() as unknown as Array<{ name: string }>;
     if (before.some((column) => column.name === 'stripe_subscription_id')) {
-      const removed = db.prepare(`
+      const removed = db
+        .prepare(
+          `
         DELETE FROM licenses
         WHERE stripe_subscription_id IS NOT NULL
           AND rowid NOT IN (
@@ -157,7 +173,9 @@ export function ensureLicenseStoreSchema(db: DatabaseSync): void {
             WHERE stripe_subscription_id IS NOT NULL
             GROUP BY stripe_subscription_id
           )
-      `).run();
+      `,
+        )
+        .run();
       if (Number(removed.changes) > 0) {
         console.warn(
           `[catalog] license store: removed ${removed.changes} duplicate license row(s) sharing a Stripe subscription id before creating the unique index.`,
@@ -165,9 +183,14 @@ export function ensureLicenseStoreSchema(db: DatabaseSync): void {
       }
     }
     const existingIndex = db
-      .prepare("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'idx_licenses_stripe_subscription_id'")
+      .prepare(
+        "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'idx_licenses_stripe_subscription_id'",
+      )
       .get() as { sql: string | null } | undefined;
-    if (existingIndex && !/^\s*CREATE\s+UNIQUE\s+INDEX\b/i.test(existingIndex.sql ?? '')) {
+    if (
+      existingIndex &&
+      !/^\s*CREATE\s+UNIQUE\s+INDEX\b/i.test(existingIndex.sql ?? '')
+    ) {
       db.exec('DROP INDEX idx_licenses_stripe_subscription_id');
     }
   }
@@ -176,9 +199,13 @@ export function ensureLicenseStoreSchema(db: DatabaseSync): void {
 
   // CREATE TABLE IF NOT EXISTS does not add columns to an existing store,
   // so backfill the webhook watermark column from older files (#676).
-  const columns = db.prepare('PRAGMA table_info(licenses)').all() as unknown as Array<{ name: string }>;
+  const columns = db
+    .prepare('PRAGMA table_info(licenses)')
+    .all() as unknown as Array<{ name: string }>;
   if (!columns.some((column) => column.name === 'last_stripe_event_created')) {
-    db.exec('ALTER TABLE licenses ADD COLUMN last_stripe_event_created INTEGER');
+    db.exec(
+      'ALTER TABLE licenses ADD COLUMN last_stripe_event_created INTEGER',
+    );
   }
 }
 
@@ -225,7 +252,9 @@ export class LicenseStore {
       // webhook/ops process may hold separate connections), and a crash
       // cannot tear a half-written row. FULL synchronous keeps the
       // durability the old atomic-rename JSON store had.
-      this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON;');
+      this.db.exec(
+        'PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON;',
+      );
       ensureLicenseStoreSchema(this.db);
     } catch (err) {
       if (err instanceof Error && /file is not a database/i.test(err.message)) {
@@ -262,9 +291,15 @@ export class LicenseStore {
       expiresAt: row.expires_at,
       createdAt: row.created_at,
       ...(row.cancel_at_period_end === 1 ? { cancelAtPeriodEnd: true } : {}),
-      ...(row.stripe_customer_id !== null ? { stripeCustomerId: row.stripe_customer_id } : {}),
-      ...(row.stripe_subscription_id !== null ? { stripeSubscriptionId: row.stripe_subscription_id } : {}),
-      ...(row.last_stripe_event_created !== null ? { lastStripeEventCreated: row.last_stripe_event_created } : {}),
+      ...(row.stripe_customer_id !== null
+        ? { stripeCustomerId: row.stripe_customer_id }
+        : {}),
+      ...(row.stripe_subscription_id !== null
+        ? { stripeSubscriptionId: row.stripe_subscription_id }
+        : {}),
+      ...(row.last_stripe_event_created !== null
+        ? { lastStripeEventCreated: row.last_stripe_event_created }
+        : {}),
     };
   }
 
@@ -275,9 +310,15 @@ export class LicenseStore {
     return row ? this.rowToRecord(row) : null;
   }
 
-  private audit(keyHash: string, event: LicenseEventName, detail?: string): void {
+  private audit(
+    keyHash: string,
+    event: LicenseEventName,
+    detail?: string,
+  ): void {
     this.db
-      .prepare('INSERT INTO license_events (key_hash, event, detail, created_at) VALUES (?, ?, ?, ?)')
+      .prepare(
+        'INSERT INTO license_events (key_hash, event, detail, created_at) VALUES (?, ?, ?, ?)',
+      )
       .run(keyHash, event, detail ?? null, new Date().toISOString());
   }
 
@@ -287,34 +328,50 @@ export class LicenseStore {
    * gets changes=1, a duplicate delivery gets changes=0 and must not audit,
    * consume a pending subscription patch or send a key.
    */
-  private insertLicense(opts: { stripeCustomerId?: string; stripeSubscriptionId?: string; expiresAt?: string }): {
+  private insertLicense(opts: {
+    stripeCustomerId?: string;
+    stripeSubscriptionId?: string;
+    expiresAt?: string;
+  }): {
     key: string;
     record: LicenseRecord;
     inserted: boolean;
   } {
     const key = generateLicenseKey();
     const now = new Date();
-    const expires = opts.expiresAt ?? new Date(now.getTime() + 365 * 24 * 60 * 60 * 1000).toISOString();
+    const expires =
+      opts.expiresAt ??
+      new Date(now.getTime() + 365 * 24 * 60 * 60 * 1000).toISOString();
     const record: LicenseRecord = {
       keyHash: hashKey(key),
       plan: 'annual',
       status: 'active',
       expiresAt: expires,
       createdAt: now.toISOString(),
-      ...opts.stripeCustomerId ? { stripeCustomerId: opts.stripeCustomerId } : {},
-      ...opts.stripeSubscriptionId ? { stripeSubscriptionId: opts.stripeSubscriptionId } : {},
+      ...(opts.stripeCustomerId
+        ? { stripeCustomerId: opts.stripeCustomerId }
+        : {}),
+      ...(opts.stripeSubscriptionId
+        ? { stripeSubscriptionId: opts.stripeSubscriptionId }
+        : {}),
     };
     let inserted = false;
     this.inTransaction(() => {
       const result = this.db
         .prepare(
           'INSERT INTO licenses (key_hash, plan, status, expires_at, created_at, cancel_at_period_end, stripe_customer_id, stripe_subscription_id) ' +
-          'VALUES (?, ?, ?, ?, ?, ?, ?, ?) ' +
-          'ON CONFLICT (stripe_subscription_id) WHERE stripe_subscription_id IS NOT NULL DO NOTHING',
+            'VALUES (?, ?, ?, ?, ?, ?, ?, ?) ' +
+            'ON CONFLICT (stripe_subscription_id) WHERE stripe_subscription_id IS NOT NULL DO NOTHING',
         )
         .run(
-          record.keyHash, record.plan, record.status, record.expiresAt, record.createdAt,
-          0, record.stripeCustomerId ?? null, record.stripeSubscriptionId ?? null,
+          record.keyHash,
+          record.plan,
+          record.status,
+          record.expiresAt,
+          record.createdAt,
+          0,
+          record.stripeCustomerId ?? null,
+          record.stripeSubscriptionId ?? null,
         );
       if (Number(result.changes) !== 1) return;
       inserted = true;
@@ -324,7 +381,9 @@ export class LicenseStore {
       // the same transaction that inserts the row, so issuance cannot
       // overwrite a cancellation that arrived first.
       if (opts.stripeSubscriptionId) {
-        const pending = this.getPendingSubscriptionPatch(opts.stripeSubscriptionId);
+        const pending = this.getPendingSubscriptionPatch(
+          opts.stripeSubscriptionId,
+        );
         if (pending) {
           const beforeStatus = record.status;
           const beforeExpires = record.expiresAt;
@@ -343,16 +402,26 @@ export class LicenseStore {
               record.keyHash,
             );
           this.db
-            .prepare('DELETE FROM pending_subscription_patches WHERE stripe_subscription_id = ?')
+            .prepare(
+              'DELETE FROM pending_subscription_patches WHERE stripe_subscription_id = ?',
+            )
             .run(opts.stripeSubscriptionId);
           if (record.status !== beforeStatus) {
-            this.audit(record.keyHash, statusToEvent(record.status), JSON.stringify({ pendingSubscriptionPatch: true }));
+            this.audit(
+              record.keyHash,
+              statusToEvent(record.status),
+              JSON.stringify({ pendingSubscriptionPatch: true }),
+            );
           } else if (
-            record.expiresAt !== beforeExpires
-            || (record.cancelAtPeriodEnd === true) !== beforeCancel
-            || record.lastStripeEventCreated !== beforeWatermark
+            record.expiresAt !== beforeExpires ||
+            (record.cancelAtPeriodEnd === true) !== beforeCancel ||
+            record.lastStripeEventCreated !== beforeWatermark
           ) {
-            this.audit(record.keyHash, 'update', JSON.stringify({ pendingSubscriptionPatch: true }));
+            this.audit(
+              record.keyHash,
+              'update',
+              JSON.stringify({ pendingSubscriptionPatch: true }),
+            );
           }
         }
       }
@@ -365,10 +434,18 @@ export class LicenseStore {
    *  never store it again. Throws when the subscription already has a
    *  license; the Stripe handler uses issueForSubscription() to treat that
    *  as a duplicate delivery. */
-  issue(opts: { stripeCustomerId?: string; stripeSubscriptionId?: string; expiresAt?: string } = {}): { key: string; record: LicenseRecord } {
+  issue(
+    opts: {
+      stripeCustomerId?: string;
+      stripeSubscriptionId?: string;
+      expiresAt?: string;
+    } = {},
+  ): { key: string; record: LicenseRecord } {
     const result = this.insertLicense(opts);
     if (!result.inserted) {
-      throw new Error(`license already exists for stripe subscription ${opts.stripeSubscriptionId}`);
+      throw new Error(
+        `license already exists for stripe subscription ${opts.stripeSubscriptionId}`,
+      );
     }
     return { key: result.key, record: result.record };
   }
@@ -376,7 +453,11 @@ export class LicenseStore {
   /** Atomic checkout issuance: returns null when another delivery already
    *  issued a license for the subscription (#146) — no key, no audit, no
    *  pending-patch consumption. */
-  issueForSubscription(opts: { stripeCustomerId?: string; stripeSubscriptionId: string; expiresAt?: string }): { key: string; record: LicenseRecord } | null {
+  issueForSubscription(opts: {
+    stripeCustomerId?: string;
+    stripeSubscriptionId: string;
+    expiresAt?: string;
+  }): { key: string; record: LicenseRecord } | null {
     const result = this.insertLicense(opts);
     return result.inserted ? { key: result.key, record: result.record } : null;
   }
@@ -394,11 +475,17 @@ export class LicenseStore {
     this.db
       .prepare(
         'INSERT OR REPLACE INTO licenses (key_hash, plan, status, expires_at, created_at, cancel_at_period_end, stripe_customer_id, stripe_subscription_id) ' +
-        'VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+          'VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
       )
       .run(
-        hashKey(key), record.plan, record.status, record.expiresAt, record.createdAt,
-        record.cancelAtPeriodEnd ? 1 : 0, record.stripeCustomerId ?? null, record.stripeSubscriptionId ?? null,
+        hashKey(key),
+        record.plan,
+        record.status,
+        record.expiresAt,
+        record.createdAt,
+        record.cancelAtPeriodEnd ? 1 : 0,
+        record.stripeCustomerId ?? null,
+        record.stripeSubscriptionId ?? null,
       );
   }
 
@@ -406,7 +493,9 @@ export class LicenseStore {
     const rec = this.find(key);
     if (!rec) return false;
     this.inTransaction(() => {
-      this.db.prepare('UPDATE licenses SET status = ? WHERE key_hash = ?').run(status, rec.keyHash);
+      this.db
+        .prepare('UPDATE licenses SET status = ? WHERE key_hash = ?')
+        .run(status, rec.keyHash);
       this.audit(rec.keyHash, statusToEvent(status));
     });
     return true;
@@ -414,19 +503,59 @@ export class LicenseStore {
 
   activate(key: string): LicenseActivation {
     const rec = this.find(key);
-    if (!rec) return { valid: false, plan: null, status: null, expiresAt: null, reason: 'unknown_key' };
-    if (rec.status === 'canceled') return { valid: false, plan: rec.plan, status: 'canceled', expiresAt: rec.expiresAt, reason: 'canceled' };
-    if (rec.status === 'refunded') return { valid: false, plan: rec.plan, status: 'refunded', expiresAt: rec.expiresAt, reason: 'refunded' };
+    if (!rec)
+      return {
+        valid: false,
+        plan: null,
+        status: null,
+        expiresAt: null,
+        reason: 'unknown_key',
+      };
+    if (rec.status === 'canceled')
+      return {
+        valid: false,
+        plan: rec.plan,
+        status: 'canceled',
+        expiresAt: rec.expiresAt,
+        reason: 'canceled',
+      };
+    if (rec.status === 'refunded')
+      return {
+        valid: false,
+        plan: rec.plan,
+        status: 'refunded',
+        expiresAt: rec.expiresAt,
+        reason: 'refunded',
+      };
     const expiresMs = Date.parse(rec.expiresAt);
-    if (rec.status === 'expired' || !Number.isFinite(expiresMs) || expiresMs <= Date.now()) {
-      return { valid: false, plan: rec.plan, status: 'expired', expiresAt: rec.expiresAt, reason: 'expired' };
+    if (
+      rec.status === 'expired' ||
+      !Number.isFinite(expiresMs) ||
+      expiresMs <= Date.now()
+    ) {
+      return {
+        valid: false,
+        plan: rec.plan,
+        status: 'expired',
+        expiresAt: rec.expiresAt,
+        reason: 'expired',
+      };
     }
-    return { valid: true, plan: rec.plan, status: 'active', expiresAt: rec.expiresAt };
+    return {
+      valid: true,
+      plan: rec.plan,
+      status: 'active',
+      expiresAt: rec.expiresAt,
+    };
   }
 
   check(key: string): LicenseStatus {
     const base: LicenseStatus = {
-      valid: false, plan: null, status: null, expiresAt: null, checkedAtMs: Date.now(),
+      valid: false,
+      plan: null,
+      status: null,
+      expiresAt: null,
+      checkedAtMs: Date.now(),
     };
     const rec = this.find(key);
     if (!rec) return { ...base, reason: 'unknown_key' };
@@ -445,7 +574,9 @@ export class LicenseStore {
   /** Stripe webhook lookup: the license issued for a subscription. */
   findByStripeSubscriptionId(subscriptionId: string): LicenseRecord | null {
     const row = this.db
-      .prepare('SELECT * FROM licenses WHERE stripe_subscription_id = ? LIMIT 1')
+      .prepare(
+        'SELECT * FROM licenses WHERE stripe_subscription_id = ? LIMIT 1',
+      )
       .get(subscriptionId) as unknown as LicenseRow | undefined;
     return row ? this.rowToRecord(row) : null;
   }
@@ -456,46 +587,68 @@ export class LicenseStore {
    *  has millisecond resolution and two issues can share a timestamp). */
   findByStripeCustomerId(customerId: string): LicenseRecord | null {
     const row = this.db
-      .prepare('SELECT * FROM licenses WHERE stripe_customer_id = ? ORDER BY rowid DESC LIMIT 1')
+      .prepare(
+        'SELECT * FROM licenses WHERE stripe_customer_id = ? ORDER BY rowid DESC LIMIT 1',
+      )
       .get(customerId) as unknown as LicenseRow | undefined;
     return row ? this.rowToRecord(row) : null;
   }
 
-  private getPendingSubscriptionPatch(subscriptionId: string): PendingSubscriptionPatchRow | null {
+  private getPendingSubscriptionPatch(
+    subscriptionId: string,
+  ): PendingSubscriptionPatchRow | null {
     const row = this.db
-      .prepare('SELECT * FROM pending_subscription_patches WHERE stripe_subscription_id = ?')
-      .get(subscriptionId) as unknown as PendingSubscriptionPatchRow | undefined;
+      .prepare(
+        'SELECT * FROM pending_subscription_patches WHERE stripe_subscription_id = ?',
+      )
+      .get(subscriptionId) as unknown as
+      PendingSubscriptionPatchRow | undefined;
     return row ?? null;
   }
 
   /** Persist a subscription patch for a license that has not been issued yet
    *  (#371). Newer event timestamps win; terminal states cannot be revived by
    *  an older/late active update, mirroring updateBySubscription(). */
-  private mergePendingSubscriptionPatch(subscriptionId: string, patch: SubscriptionPatch): void {
+  private mergePendingSubscriptionPatch(
+    subscriptionId: string,
+    patch: SubscriptionPatch,
+  ): void {
     const existing = this.getPendingSubscriptionPatch(subscriptionId);
     if (existing) {
       const existingCreated = existing.last_stripe_event_created;
       if (
-        patch.eventCreated !== undefined
-        && existingCreated !== null
-        && patch.eventCreated <= existingCreated
+        patch.eventCreated !== undefined &&
+        existingCreated !== null &&
+        patch.eventCreated <= existingCreated
       ) {
         return;
       }
       const existingStatus = existing.status as LicenseStatusValue | null;
-      const terminal = existingStatus === 'canceled' || existingStatus === 'refunded' || existingStatus === 'expired';
+      const terminal =
+        existingStatus === 'canceled' ||
+        existingStatus === 'refunded' ||
+        existingStatus === 'expired';
       if (terminal && patch.status === 'active') return;
       const status = patch.status ?? existingStatus;
-      const cancelAtPeriodEnd = patch.cancelAtPeriodEnd !== undefined
-        ? (patch.cancelAtPeriodEnd ? 1 : 0)
-        : existing.cancel_at_period_end;
+      const cancelAtPeriodEnd =
+        patch.cancelAtPeriodEnd !== undefined
+          ? patch.cancelAtPeriodEnd
+            ? 1
+            : 0
+          : existing.cancel_at_period_end;
       const expiresAt = patch.expiresAt ?? existing.expires_at;
       const eventCreated = patch.eventCreated ?? existingCreated;
       this.db
         .prepare(
           'UPDATE pending_subscription_patches SET status = ?, cancel_at_period_end = ?, expires_at = ?, last_stripe_event_created = ? WHERE stripe_subscription_id = ?',
         )
-        .run(status, cancelAtPeriodEnd, expiresAt, eventCreated, subscriptionId);
+        .run(
+          status,
+          cancelAtPeriodEnd,
+          expiresAt,
+          eventCreated,
+          subscriptionId,
+        );
       return;
     }
     this.db
@@ -505,20 +658,29 @@ export class LicenseStore {
       .run(
         subscriptionId,
         patch.status ?? null,
-        patch.cancelAtPeriodEnd === undefined ? null : patch.cancelAtPeriodEnd ? 1 : 0,
+        patch.cancelAtPeriodEnd === undefined
+          ? null
+          : patch.cancelAtPeriodEnd
+            ? 1
+            : 0,
         patch.expiresAt ?? null,
         patch.eventCreated ?? null,
       );
   }
 
-  private applyPendingSubscriptionPatch(record: LicenseRecord, pending: PendingSubscriptionPatchRow): void {
-    if (pending.status !== null) record.status = pending.status as LicenseStatusValue;
+  private applyPendingSubscriptionPatch(
+    record: LicenseRecord,
+    pending: PendingSubscriptionPatchRow,
+  ): void {
+    if (pending.status !== null)
+      record.status = pending.status as LicenseStatusValue;
     if (pending.cancel_at_period_end !== null) {
       if (pending.cancel_at_period_end === 1) record.cancelAtPeriodEnd = true;
       else delete record.cancelAtPeriodEnd;
     }
     if (pending.expires_at !== null) record.expiresAt = pending.expires_at;
-    if (pending.last_stripe_event_created !== null) record.lastStripeEventCreated = pending.last_stripe_event_created;
+    if (pending.last_stripe_event_created !== null)
+      record.lastStripeEventCreated = pending.last_stripe_event_created;
   }
 
   /**
@@ -539,7 +701,10 @@ export class LicenseStore {
    * older than the stored watermark are ignored so an out-of-order
    * delivery cannot regress expiry/flags either.
    */
-  updateBySubscription(subscriptionId: string, patch: SubscriptionPatch): boolean {
+  updateBySubscription(
+    subscriptionId: string,
+    patch: SubscriptionPatch,
+  ): boolean {
     let matched = false;
     this.inTransaction(() => {
       const rec = this.findByStripeSubscriptionId(subscriptionId);
@@ -551,12 +716,15 @@ export class LicenseStore {
 
       // A canceled/refunded/expired license is terminal for this subscription:
       // a genuine re-subscription arrives with a new subscription id.
-      const terminal = rec.status === 'canceled' || rec.status === 'refunded' || rec.status === 'expired';
+      const terminal =
+        rec.status === 'canceled' ||
+        rec.status === 'refunded' ||
+        rec.status === 'expired';
       if (terminal && patch.status === 'active') return;
       if (
-        patch.eventCreated !== undefined
-        && rec.lastStripeEventCreated !== undefined
-        && patch.eventCreated <= rec.lastStripeEventCreated
+        patch.eventCreated !== undefined &&
+        rec.lastStripeEventCreated !== undefined &&
+        patch.eventCreated <= rec.lastStripeEventCreated
       ) {
         return;
       }
@@ -580,10 +748,14 @@ export class LicenseStore {
         values.push(patch.eventCreated);
       }
       if (sets.length === 0) return;
-      const changed = patch.status !== undefined || patch.cancelAtPeriodEnd !== undefined || patch.expiresAt !== undefined;
-      const event: LicenseEventName = patch.status !== undefined && patch.status !== rec.status
-        ? statusToEvent(patch.status)
-        : 'update';
+      const changed =
+        patch.status !== undefined ||
+        patch.cancelAtPeriodEnd !== undefined ||
+        patch.expiresAt !== undefined;
+      const event: LicenseEventName =
+        patch.status !== undefined && patch.status !== rec.status
+          ? statusToEvent(patch.status)
+          : 'update';
       this.db
         .prepare(`UPDATE licenses SET ${sets.join(', ')} WHERE key_hash = ?`)
         .run(...values, rec.keyHash);
@@ -593,7 +765,9 @@ export class LicenseStore {
   }
 
   get size(): number {
-    const row = this.db.prepare('SELECT COUNT(*) AS n FROM licenses').get() as unknown as { n: number };
+    const row = this.db
+      .prepare('SELECT COUNT(*) AS n FROM licenses')
+      .get() as unknown as { n: number };
     return row.n;
   }
 
@@ -603,6 +777,8 @@ export class LicenseStore {
   close(): void {
     try {
       this.db.close();
-    } catch { /* already closed */ }
+    } catch {
+      /* already closed */
+    }
   }
 }

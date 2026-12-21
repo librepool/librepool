@@ -50,32 +50,51 @@ const UNCONFIGURED: StripeConfig = {
 class FakeStore {
   records: LicenseRecord[] = [];
   private byKey = new Map<string, LicenseRecord>();
-  private pendingBySub = new Map<string, {
-    status?: LicenseRecord['status'];
-    cancelAtPeriodEnd?: boolean;
-    expiresAt?: string;
-    eventCreated?: number;
-  }>();
+  private pendingBySub = new Map<
+    string,
+    {
+      status?: LicenseRecord['status'];
+      cancelAtPeriodEnd?: boolean;
+      expiresAt?: string;
+      eventCreated?: number;
+    }
+  >();
   issued = 0;
 
-  issue(opts: { stripeCustomerId?: string; stripeSubscriptionId?: string; expiresAt?: string } = {}): { key: string; record: LicenseRecord } {
+  issue(
+    opts: {
+      stripeCustomerId?: string;
+      stripeSubscriptionId?: string;
+      expiresAt?: string;
+    } = {},
+  ): { key: string; record: LicenseRecord } {
     this.issued += 1;
     const key = `lp_test_${this.issued}_${'k'.repeat(20)}`;
     const record: LicenseRecord = {
       keyHash: `hash-${this.issued}`,
       plan: 'annual',
       status: 'active',
-      expiresAt: opts.expiresAt ?? new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString(),
+      expiresAt:
+        opts.expiresAt ??
+        new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString(),
       createdAt: new Date().toISOString(),
-      ...(opts.stripeCustomerId ? { stripeCustomerId: opts.stripeCustomerId } : {}),
-      ...(opts.stripeSubscriptionId ? { stripeSubscriptionId: opts.stripeSubscriptionId } : {}),
+      ...(opts.stripeCustomerId
+        ? { stripeCustomerId: opts.stripeCustomerId }
+        : {}),
+      ...(opts.stripeSubscriptionId
+        ? { stripeSubscriptionId: opts.stripeSubscriptionId }
+        : {}),
     };
-    const pending = opts.stripeSubscriptionId ? this.pendingBySub.get(opts.stripeSubscriptionId) : undefined;
+    const pending = opts.stripeSubscriptionId
+      ? this.pendingBySub.get(opts.stripeSubscriptionId)
+      : undefined;
     if (pending) {
       if (pending.status !== undefined) record.status = pending.status;
-      if (pending.cancelAtPeriodEnd !== undefined) record.cancelAtPeriodEnd = pending.cancelAtPeriodEnd;
+      if (pending.cancelAtPeriodEnd !== undefined)
+        record.cancelAtPeriodEnd = pending.cancelAtPeriodEnd;
       if (pending.expiresAt !== undefined) record.expiresAt = pending.expiresAt;
-      if (pending.eventCreated !== undefined) record.lastStripeEventCreated = pending.eventCreated;
+      if (pending.eventCreated !== undefined)
+        record.lastStripeEventCreated = pending.eventCreated;
       this.pendingBySub.delete(opts.stripeSubscriptionId!);
     }
     this.records.push(record);
@@ -83,7 +102,11 @@ class FakeStore {
     return { key, record };
   }
 
-  issueForSubscription(opts: { stripeCustomerId?: string; stripeSubscriptionId: string; expiresAt?: string }): { key: string; record: LicenseRecord } | null {
+  issueForSubscription(opts: {
+    stripeCustomerId?: string;
+    stripeSubscriptionId: string;
+    expiresAt?: string;
+  }): { key: string; record: LicenseRecord } | null {
     if (this.findByStripeSubscriptionId(opts.stripeSubscriptionId)) return null;
     return this.issue(opts);
   }
@@ -100,7 +123,10 @@ class FakeStore {
   }
 
   findByStripeSubscriptionId(subscriptionId: string): LicenseRecord | null {
-    return this.records.find((r) => r.stripeSubscriptionId === subscriptionId) ?? null;
+    return (
+      this.records.find((r) => r.stripeSubscriptionId === subscriptionId) ??
+      null
+    );
   }
 
   findByStripeCustomerId(customerId: string): LicenseRecord | null {
@@ -110,22 +136,32 @@ class FakeStore {
 
   updateBySubscription(
     subscriptionId: string,
-    patch: { status?: LicenseRecord['status']; cancelAtPeriodEnd?: boolean; expiresAt?: string; eventCreated?: number },
+    patch: {
+      status?: LicenseRecord['status'];
+      cancelAtPeriodEnd?: boolean;
+      expiresAt?: string;
+      eventCreated?: number;
+    },
   ): boolean {
     const rec = this.findByStripeSubscriptionId(subscriptionId);
     if (!rec) {
       const existing = this.pendingBySub.get(subscriptionId);
       if (existing) {
         if (
-          patch.eventCreated !== undefined
-          && existing.eventCreated !== undefined
-          && patch.eventCreated <= existing.eventCreated
-        ) return false;
-        const terminal = existing.status === 'canceled' || existing.status === 'refunded' || existing.status === 'expired';
+          patch.eventCreated !== undefined &&
+          existing.eventCreated !== undefined &&
+          patch.eventCreated <= existing.eventCreated
+        )
+          return false;
+        const terminal =
+          existing.status === 'canceled' ||
+          existing.status === 'refunded' ||
+          existing.status === 'expired';
         if (terminal && patch.status === 'active') return false;
         this.pendingBySub.set(subscriptionId, {
           status: patch.status ?? existing.status,
-          cancelAtPeriodEnd: patch.cancelAtPeriodEnd ?? existing.cancelAtPeriodEnd,
+          cancelAtPeriodEnd:
+            patch.cancelAtPeriodEnd ?? existing.cancelAtPeriodEnd,
           expiresAt: patch.expiresAt ?? existing.expiresAt,
           eventCreated: patch.eventCreated ?? existing.eventCreated,
         });
@@ -134,17 +170,23 @@ class FakeStore {
       }
       return false;
     }
-    const terminal = rec.status === 'canceled' || rec.status === 'refunded' || rec.status === 'expired';
+    const terminal =
+      rec.status === 'canceled' ||
+      rec.status === 'refunded' ||
+      rec.status === 'expired';
     if (terminal && patch.status === 'active') return true;
     if (
-      patch.eventCreated !== undefined
-      && rec.lastStripeEventCreated !== undefined
-      && patch.eventCreated <= rec.lastStripeEventCreated
-    ) return true;
+      patch.eventCreated !== undefined &&
+      rec.lastStripeEventCreated !== undefined &&
+      patch.eventCreated <= rec.lastStripeEventCreated
+    )
+      return true;
     if (patch.status !== undefined) rec.status = patch.status;
-    if (patch.cancelAtPeriodEnd !== undefined) rec.cancelAtPeriodEnd = patch.cancelAtPeriodEnd;
+    if (patch.cancelAtPeriodEnd !== undefined)
+      rec.cancelAtPeriodEnd = patch.cancelAtPeriodEnd;
     if (patch.expiresAt !== undefined) rec.expiresAt = patch.expiresAt;
-    if (patch.eventCreated !== undefined) rec.lastStripeEventCreated = patch.eventCreated;
+    if (patch.eventCreated !== undefined)
+      rec.lastStripeEventCreated = patch.eventCreated;
     return true;
   }
 
@@ -154,11 +196,21 @@ class FakeStore {
 }
 
 interface FakeStripeOptions {
-  price?: { recurring: { interval: string; interval_count?: number | null } | null; unit_amount: number | null; currency: string };
+  price?: {
+    recurring: { interval: string; interval_count?: number | null } | null;
+    unit_amount: number | null;
+    currency: string;
+  };
   priceError?: Error;
   checkoutUrl?: string | null;
   checkoutError?: Error;
-  subscription?: { id: string; customer: string; status: string; items: { data: Array<{ current_period_end: number }> }; cancel_at_period_end: boolean };
+  subscription?: {
+    id: string;
+    customer: string;
+    status: string;
+    items: { data: Array<{ current_period_end: number }> };
+    cancel_at_period_end: boolean;
+  };
   subscriptionError?: Error;
   customerEmail?: string | null;
   customerError?: Error;
@@ -175,7 +227,11 @@ interface FakeStripe {
     subscriptionsRetrieved: string[];
     customersRetrieved: string[];
     portalCreated: unknown[];
-    constructEventArgs: Array<{ payload: Buffer; signature: string; secret: string }>;
+    constructEventArgs: Array<{
+      payload: Buffer;
+      signature: string;
+      secret: string;
+    }>;
   };
   /** Mutable: webhook tests set the event the fake constructEvent returns. */
   event: StripeEventLike | null;
@@ -198,7 +254,13 @@ function makeFakeStripe(opts: FakeStripeOptions = {}): FakeStripe {
         retrieve: async (id: string) => {
           calls.pricesRetrieved.push(id);
           if (opts.priceError) throw opts.priceError;
-          return opts.price ?? { recurring: { interval: 'year', interval_count: 1 }, unit_amount: 1900, currency: 'usd' };
+          return (
+            opts.price ?? {
+              recurring: { interval: 'year', interval_count: 1 },
+              unit_amount: 1900,
+              currency: 'usd',
+            }
+          );
         },
       },
       checkout: {
@@ -208,7 +270,10 @@ function makeFakeStripe(opts: FakeStripeOptions = {}): FakeStripe {
             if (opts.checkoutError) throw opts.checkoutError;
             return {
               id: 'cs_test_123',
-              url: opts.checkoutUrl === undefined ? 'https://checkout.stripe.com/pay/cs_test_123' : opts.checkoutUrl,
+              url:
+                opts.checkoutUrl === undefined
+                  ? 'https://checkout.stripe.com/pay/cs_test_123'
+                  : opts.checkoutUrl,
             };
           },
         },
@@ -217,14 +282,28 @@ function makeFakeStripe(opts: FakeStripeOptions = {}): FakeStripe {
         retrieve: async (id: string) => {
           calls.subscriptionsRetrieved.push(id);
           if (opts.subscriptionError) throw opts.subscriptionError;
-          return opts.subscription ?? { id, customer: 'cus_test_1', status: 'active', items: { data: [{ current_period_end: 1893456000 }] }, cancel_at_period_end: false };
+          return (
+            opts.subscription ?? {
+              id,
+              customer: 'cus_test_1',
+              status: 'active',
+              items: { data: [{ current_period_end: 1893456000 }] },
+              cancel_at_period_end: false,
+            }
+          );
         },
       },
       customers: {
         retrieve: async (id: string) => {
           calls.customersRetrieved.push(id);
           if (opts.customerError) throw opts.customerError;
-          return { id, email: opts.customerEmail === undefined ? 'buyer@example.com' : opts.customerEmail };
+          return {
+            id,
+            email:
+              opts.customerEmail === undefined
+                ? 'buyer@example.com'
+                : opts.customerEmail,
+          };
         },
       },
       billingPortal: {
@@ -232,15 +311,23 @@ function makeFakeStripe(opts: FakeStripeOptions = {}): FakeStripe {
           create: async (params) => {
             calls.portalCreated.push(params);
             if (opts.portalError) throw opts.portalError;
-            return { url: opts.portalUrl ?? 'https://billing.stripe.com/session/test' };
+            return {
+              url: opts.portalUrl ?? 'https://billing.stripe.com/session/test',
+            };
           },
         },
       },
       webhooks: {
-        constructEvent: (payload: Buffer, signature: string, secret: string) => {
+        constructEvent: (
+          payload: Buffer,
+          signature: string,
+          secret: string,
+        ) => {
           calls.constructEventArgs.push({ payload, signature, secret });
           if (signature !== 'sig_valid') {
-            throw new Error('No signatures found matching the expected signature version for payload');
+            throw new Error(
+              'No signatures found matching the expected signature version for payload',
+            );
           }
           if (!fake.event) throw new Error('no fake event configured');
           return fake.event;
@@ -251,23 +338,37 @@ function makeFakeStripe(opts: FakeStripeOptions = {}): FakeStripe {
   return fake;
 }
 
-function checkoutCompletedEvent(overrides: {
-  subscription?: string | { id: string } | null;
-  customer?: string | null;
-  email?: string | null;
-  customerEmail?: string | null;
-  paymentStatus?: string | null;
-} = {}): StripeEventLike {
+function checkoutCompletedEvent(
+  overrides: {
+    subscription?: string | { id: string } | null;
+    customer?: string | null;
+    email?: string | null;
+    customerEmail?: string | null;
+    paymentStatus?: string | null;
+  } = {},
+): StripeEventLike {
   return {
     type: 'checkout.session.completed',
     data: {
       object: {
         id: 'cs_test_123',
-        subscription: overrides.subscription === undefined ? 'sub_test_1' : overrides.subscription,
-        customer: overrides.customer === undefined ? 'cus_test_1' : overrides.customer,
-        customer_details: { email: overrides.email === undefined ? 'buyer@example.com' : overrides.email },
+        subscription:
+          overrides.subscription === undefined
+            ? 'sub_test_1'
+            : overrides.subscription,
+        customer:
+          overrides.customer === undefined ? 'cus_test_1' : overrides.customer,
+        customer_details: {
+          email:
+            overrides.email === undefined
+              ? 'buyer@example.com'
+              : overrides.email,
+        },
         customer_email: overrides.customerEmail ?? null,
-        payment_status: overrides.paymentStatus === undefined ? 'paid' : overrides.paymentStatus,
+        payment_status:
+          overrides.paymentStatus === undefined
+            ? 'paid'
+            : overrides.paymentStatus,
       },
     },
   };
@@ -278,7 +379,11 @@ function subscriptionEvent(
   object: Record<string, unknown>,
   created?: number,
 ): StripeEventLike {
-  return { type, ...(created !== undefined ? { created } : {}), data: { object } };
+  return {
+    type,
+    ...(created !== undefined ? { created } : {}),
+    data: { object },
+  };
 }
 
 test('loadStripeConfig picks up success/cancel URLs and defaults to librepool.com placeholders', () => {
@@ -300,25 +405,67 @@ test('loadStripeConfig picks up success/cancel URLs and defaults to librepool.co
 });
 
 test('checkAnnualPrice accepts $19/yr annual and rejects everything else', () => {
-  const annual = { recurring: { interval: 'year', interval_count: 1 }, unit_amount: 1900, currency: 'usd' };
+  const annual = {
+    recurring: { interval: 'year', interval_count: 1 },
+    unit_amount: 1900,
+    currency: 'usd',
+  };
   assert.equal(checkAnnualPrice(annual), null);
-  assert.match(checkAnnualPrice({ recurring: { interval: 'month', interval_count: 1 }, unit_amount: 1900, currency: 'usd' })!, /month/);
-  assert.match(checkAnnualPrice({ recurring: null, unit_amount: 1900, currency: 'usd' })!, /not recurring/);
-  assert.match(checkAnnualPrice({ recurring: { interval: 'year', interval_count: 1 }, unit_amount: 2900, currency: 'usd' })!, /2900/);
-  assert.match(checkAnnualPrice({ recurring: { interval: 'year', interval_count: 1 }, unit_amount: 1900, currency: 'eur' })!, /eur/);
-  assert.match(checkAnnualPrice({ recurring: { interval: 'year', interval_count: 2 }, unit_amount: 1900, currency: 'usd' })!, /2 years/);
+  assert.match(
+    checkAnnualPrice({
+      recurring: { interval: 'month', interval_count: 1 },
+      unit_amount: 1900,
+      currency: 'usd',
+    })!,
+    /month/,
+  );
+  assert.match(
+    checkAnnualPrice({ recurring: null, unit_amount: 1900, currency: 'usd' })!,
+    /not recurring/,
+  );
+  assert.match(
+    checkAnnualPrice({
+      recurring: { interval: 'year', interval_count: 1 },
+      unit_amount: 2900,
+      currency: 'usd',
+    })!,
+    /2900/,
+  );
+  assert.match(
+    checkAnnualPrice({
+      recurring: { interval: 'year', interval_count: 1 },
+      unit_amount: 1900,
+      currency: 'eur',
+    })!,
+    /eur/,
+  );
+  assert.match(
+    checkAnnualPrice({
+      recurring: { interval: 'year', interval_count: 2 },
+      unit_amount: 1900,
+      currency: 'usd',
+    })!,
+    /2 years/,
+  );
 });
 
 test('createCheckoutSession: verifies the price, then returns {url, sessionId}', async () => {
   const fake = makeFakeStripe();
-  const result = await createCheckoutSession(fake.client, testConfig(), { email: 'buyer@example.com' });
+  const result = await createCheckoutSession(fake.client, testConfig(), {
+    email: 'buyer@example.com',
+  });
   assert.equal(result.status, 200);
-  assert.deepEqual(result.body, { url: 'https://checkout.stripe.com/pay/cs_test_123', sessionId: 'cs_test_123' });
+  assert.deepEqual(result.body, {
+    url: 'https://checkout.stripe.com/pay/cs_test_123',
+    sessionId: 'cs_test_123',
+  });
   assert.deepEqual(fake.calls.pricesRetrieved, ['price_test_19yr']);
   assert.equal(fake.calls.checkoutCreated.length, 1);
   const params = fake.calls.checkoutCreated[0] as Record<string, unknown>;
   assert.equal(params.mode, 'subscription');
-  assert.deepEqual(params.line_items, [{ price: 'price_test_19yr', quantity: 1 }]);
+  assert.deepEqual(params.line_items, [
+    { price: 'price_test_19yr', quantity: 1 },
+  ]);
   assert.equal(params.success_url, 'https://example.test/premium/success');
   assert.equal(params.cancel_url, 'https://example.test/premium/cancel');
   assert.equal(params.customer_email, 'buyer@example.com');
@@ -334,7 +481,11 @@ test('createCheckoutSession: 501 when Stripe is not configured', async () => {
 
 test('createCheckoutSession: 500 stripe_price_misconfigured when the price is not $19/yr', async () => {
   const fake = makeFakeStripe({
-    price: { recurring: { interval: 'month', interval_count: 1 }, unit_amount: 1900, currency: 'usd' },
+    price: {
+      recurring: { interval: 'month', interval_count: 1 },
+      unit_amount: 1900,
+      currency: 'usd',
+    },
   });
   const result = await createCheckoutSession(fake.client, testConfig());
   assert.equal(result.status, 500);
@@ -344,7 +495,9 @@ test('createCheckoutSession: 500 stripe_price_misconfigured when the price is no
 });
 
 test('createCheckoutSession: 500 stripe_price_lookup_failed when the price cannot be fetched', async () => {
-  const fake = makeFakeStripe({ priceError: new Error('No such price: price_test_19yr') });
+  const fake = makeFakeStripe({
+    priceError: new Error('No such price: price_test_19yr'),
+  });
   const result = await createCheckoutSession(fake.client, testConfig());
   assert.equal(result.status, 500);
   assert.equal(result.body.error, 'stripe_price_lookup_failed');
@@ -367,25 +520,42 @@ test('createCheckoutSession: 502 when session creation throws', async () => {
 test('createPortalSession: creates a portal session for the stored customer id', async () => {
   const store = new FakeStore();
   store.seed('lp_portal_key', {
-    plan: 'annual', status: 'active',
-    expiresAt: '2027-11-07T00:00:00.000Z', createdAt: '2026-11-07T00:00:00.000Z',
-    stripeCustomerId: 'cus_test_1', stripeSubscriptionId: 'sub_test_1',
+    plan: 'annual',
+    status: 'active',
+    expiresAt: '2027-11-07T00:00:00.000Z',
+    createdAt: '2026-11-07T00:00:00.000Z',
+    stripeCustomerId: 'cus_test_1',
+    stripeSubscriptionId: 'sub_test_1',
   });
   const fake = makeFakeStripe();
-  const result = await createPortalSession(fake.client, store.asLicenseStore(), 'lp_portal_key', testConfig());
+  const result = await createPortalSession(
+    fake.client,
+    store.asLicenseStore(),
+    'lp_portal_key',
+    testConfig(),
+  );
   assert.equal(result.status, 200);
-  assert.deepEqual(result.body, { url: 'https://billing.stripe.com/session/test' });
+  assert.deepEqual(result.body, {
+    url: 'https://billing.stripe.com/session/test',
+  });
   assert.deepEqual(fake.calls.portalCreated, [{ customer: 'cus_test_1' }]);
 });
 
 test('createPortalSession: 501 billing_portal_no_customer when the key has no customer id', async () => {
   const store = new FakeStore();
   store.seed('lp_dev_key', {
-    plan: 'annual', status: 'active',
-    expiresAt: '2027-11-07T00:00:00.000Z', createdAt: '2026-11-07T00:00:00.000Z',
+    plan: 'annual',
+    status: 'active',
+    expiresAt: '2027-11-07T00:00:00.000Z',
+    createdAt: '2026-11-07T00:00:00.000Z',
   });
   const fake = makeFakeStripe();
-  const result = await createPortalSession(fake.client, store.asLicenseStore(), 'lp_dev_key', testConfig());
+  const result = await createPortalSession(
+    fake.client,
+    store.asLicenseStore(),
+    'lp_dev_key',
+    testConfig(),
+  );
   assert.equal(result.status, 501);
   assert.equal(result.body.error, PORTAL_NO_CUSTOMER);
   assert.equal(fake.calls.portalCreated.length, 0);
@@ -394,9 +564,19 @@ test('createPortalSession: 501 billing_portal_no_customer when the key has no cu
 test('createPortalSession: 400 for an unknown key, 501 when not configured', async () => {
   const store = new FakeStore();
   const fake = makeFakeStripe();
-  const unknown = await createPortalSession(fake.client, store.asLicenseStore(), 'lp_nope', testConfig());
+  const unknown = await createPortalSession(
+    fake.client,
+    store.asLicenseStore(),
+    'lp_nope',
+    testConfig(),
+  );
   assert.equal(unknown.status, 400);
-  const unconfigured = await createPortalSession(fake.client, store.asLicenseStore(), 'lp_nope', UNCONFIGURED);
+  const unconfigured = await createPortalSession(
+    fake.client,
+    store.asLicenseStore(),
+    'lp_nope',
+    UNCONFIGURED,
+  );
   assert.equal(unconfigured.status, 501);
   assert.equal(unconfigured.body.error, 'stripe_not_configured');
 });
@@ -404,7 +584,13 @@ test('createPortalSession: 400 for an unknown key, 501 when not configured', asy
 test('handleStripeWebhook: 501 when Stripe is not configured', async () => {
   const store = new FakeStore();
   const fake = makeFakeStripe();
-  const result = await handleStripeWebhook(Buffer.from('{}'), 'sig_valid', store.asLicenseStore(), UNCONFIGURED, { client: fake.client });
+  const result = await handleStripeWebhook(
+    Buffer.from('{}'),
+    'sig_valid',
+    store.asLicenseStore(),
+    UNCONFIGURED,
+    { client: fake.client },
+  );
   assert.equal(result.status, 501);
   assert.equal(result.body.error, 'stripe_not_configured');
 });
@@ -412,10 +598,22 @@ test('handleStripeWebhook: 501 when Stripe is not configured', async () => {
 test('handleStripeWebhook: 400 on a missing or invalid signature', async () => {
   const store = new FakeStore();
   const fake = makeFakeStripe({ event: checkoutCompletedEvent() });
-  const missing = await handleStripeWebhook(Buffer.from('{}'), null, store.asLicenseStore(), testConfig(), { client: fake.client });
+  const missing = await handleStripeWebhook(
+    Buffer.from('{}'),
+    null,
+    store.asLicenseStore(),
+    testConfig(),
+    { client: fake.client },
+  );
   assert.equal(missing.status, 400);
   assert.equal(missing.body.error, 'invalid_signature');
-  const bad = await handleStripeWebhook(Buffer.from('{}'), 'sig_bad', store.asLicenseStore(), testConfig(), { client: fake.client });
+  const bad = await handleStripeWebhook(
+    Buffer.from('{}'),
+    'sig_bad',
+    store.asLicenseStore(),
+    testConfig(),
+    { client: fake.client },
+  );
   assert.equal(bad.status, 400);
   assert.equal(bad.body.error, 'invalid_signature');
   assert.equal(store.issued, 0);
@@ -426,8 +624,16 @@ test('handleStripeWebhook checkout.session.completed: issues one license and ema
   const sent: PurchaseEmailInput[] = [];
   const fake = makeFakeStripe({ event: checkoutCompletedEvent() });
   const result = await handleStripeWebhook(
-    Buffer.from('{"id":"evt_1"}'), 'sig_valid', store.asLicenseStore(), testConfig(),
-    { client: fake.client, sendEmail: async (input) => { sent.push(input); } },
+    Buffer.from('{"id":"evt_1"}'),
+    'sig_valid',
+    store.asLicenseStore(),
+    testConfig(),
+    {
+      client: fake.client,
+      sendEmail: async (input) => {
+        sent.push(input);
+      },
+    },
   );
   assert.equal(result.status, 200);
   assert.equal(result.body.issued, true);
@@ -452,10 +658,27 @@ test('handleStripeWebhook checkout.session.completed: a replay issues no second 
   const store = new FakeStore();
   const sent: PurchaseEmailInput[] = [];
   const fake = makeFakeStripe({ event: checkoutCompletedEvent() });
-  const deps = { client: fake.client, sendEmail: async (input: PurchaseEmailInput) => { sent.push(input); } };
-  const first = await handleStripeWebhook(Buffer.from('{}'), 'sig_valid', store.asLicenseStore(), testConfig(), deps);
+  const deps = {
+    client: fake.client,
+    sendEmail: async (input: PurchaseEmailInput) => {
+      sent.push(input);
+    },
+  };
+  const first = await handleStripeWebhook(
+    Buffer.from('{}'),
+    'sig_valid',
+    store.asLicenseStore(),
+    testConfig(),
+    deps,
+  );
   assert.equal(first.status, 200);
-  const replay = await handleStripeWebhook(Buffer.from('{}'), 'sig_valid', store.asLicenseStore(), testConfig(), deps);
+  const replay = await handleStripeWebhook(
+    Buffer.from('{}'),
+    'sig_valid',
+    store.asLicenseStore(),
+    testConfig(),
+    deps,
+  );
   assert.equal(replay.status, 200);
   assert.equal(replay.body.duplicate, true);
   assert.equal(store.issued, 1);
@@ -467,14 +690,22 @@ test('handleStripeWebhook checkout.session.completed: concurrent duplicate deliv
   const os = await import('node:os');
   const path = await import('node:path');
   const { LicenseStore } = await import('./license-store.ts');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'librepool-stripe-dup-concurrent-'));
+  const dir = fs.mkdtempSync(
+    path.join(os.tmpdir(), 'librepool-stripe-dup-concurrent-'),
+  );
   const store = new LicenseStore(path.join(dir, 'licenses.db'));
   try {
     const fake = makeFakeStripe({
-      event: checkoutCompletedEvent({ subscription: 'sub_dup_concurrent', customer: 'cus_dup_concurrent', email: 'dup@example.com' }),
+      event: checkoutCompletedEvent({
+        subscription: 'sub_dup_concurrent',
+        customer: 'cus_dup_concurrent',
+        email: 'dup@example.com',
+      }),
     });
     let releaseRetrieve!: () => void;
-    const retrieveGate = new Promise<void>((resolve) => { releaseRetrieve = resolve; });
+    const retrieveGate = new Promise<void>((resolve) => {
+      releaseRetrieve = resolve;
+    });
     let retrievals = 0;
     fake.client.subscriptions.retrieve = async () => {
       retrievals += 1;
@@ -488,15 +719,39 @@ test('handleStripeWebhook checkout.session.completed: concurrent duplicate deliv
       };
     };
     const sent: PurchaseEmailInput[] = [];
-    const deps = { client: fake.client, sendEmail: async (input: PurchaseEmailInput) => { sent.push(input); } };
+    const deps = {
+      client: fake.client,
+      sendEmail: async (input: PurchaseEmailInput) => {
+        sent.push(input);
+      },
+    };
 
-    const first = handleStripeWebhook(Buffer.from('{}'), 'sig_valid', store, testConfig(), deps);
-    const second = handleStripeWebhook(Buffer.from('{}'), 'sig_valid', store, testConfig(), deps);
-    assert.equal(retrievals, 2, 'both deliveries passed the pre-check and are waiting on Stripe');
+    const first = handleStripeWebhook(
+      Buffer.from('{}'),
+      'sig_valid',
+      store,
+      testConfig(),
+      deps,
+    );
+    const second = handleStripeWebhook(
+      Buffer.from('{}'),
+      'sig_valid',
+      store,
+      testConfig(),
+      deps,
+    );
+    assert.equal(
+      retrievals,
+      2,
+      'both deliveries passed the pre-check and are waiting on Stripe',
+    );
     releaseRetrieve();
     const results = await Promise.all([first, second]);
 
-    assert.deepEqual(results.map((r) => r.status), [200, 200]);
+    assert.deepEqual(
+      results.map((r) => r.status),
+      [200, 200],
+    );
     assert.equal(results.filter((r) => r.body.issued === true).length, 1);
     assert.equal(results.filter((r) => r.body.duplicate === true).length, 1);
     assert.equal(store.size, 1, 'one license row for the subscription');
@@ -514,7 +769,9 @@ test('handleStripeWebhook subscription.deleted cancels a subscription that has l
   const path = await import('node:path');
   const { DatabaseSync } = await import('node:sqlite');
   const { LicenseStore } = await import('./license-store.ts');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'librepool-stripe-dup-cancel-'));
+  const dir = fs.mkdtempSync(
+    path.join(os.tmpdir(), 'librepool-stripe-dup-cancel-'),
+  );
   const file = path.join(dir, 'licenses.db');
   const legacy = new DatabaseSync(file);
   legacy.exec(`
@@ -534,28 +791,54 @@ test('handleStripeWebhook subscription.deleted cancels a subscription that has l
     'INSERT INTO licenses (key_hash, plan, status, expires_at, created_at, stripe_subscription_id) VALUES (?, ?, ?, ?, ?, ?)',
   );
   for (const keyHash of ['legacy_dup_1', 'legacy_dup_2']) {
-    insert.run(keyHash, 'annual', 'active', '2030-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', 'sub_legacy_dup');
+    insert.run(
+      keyHash,
+      'annual',
+      'active',
+      '2030-01-01T00:00:00.000Z',
+      '2026-01-01T00:00:00.000Z',
+      'sub_legacy_dup',
+    );
   }
   legacy.close();
 
   const store = new LicenseStore(file);
   try {
     const fake = makeFakeStripe({
-      event: subscriptionEvent('customer.subscription.deleted', {
-        id: 'sub_legacy_dup', customer: 'cus_legacy_dup', status: 'canceled',
-        cancel_at_period_end: false, items: { data: [{ current_period_end: 1893456000 }] },
-      }, 300),
+      event: subscriptionEvent(
+        'customer.subscription.deleted',
+        {
+          id: 'sub_legacy_dup',
+          customer: 'cus_legacy_dup',
+          status: 'canceled',
+          cancel_at_period_end: false,
+          items: { data: [{ current_period_end: 1893456000 }] },
+        },
+        300,
+      ),
     });
-    const result = await handleStripeWebhook(Buffer.from('{}'), 'sig_valid', store, testConfig(), { client: fake.client });
+    const result = await handleStripeWebhook(
+      Buffer.from('{}'),
+      'sig_valid',
+      store,
+      testConfig(),
+      { client: fake.client },
+    );
     assert.equal(result.status, 200);
     assert.equal(result.body.updated, true);
 
     const check = new DatabaseSync(file, { readOnly: true });
     try {
-      const active = check.prepare(
-        "SELECT COUNT(*) AS n FROM licenses WHERE stripe_subscription_id = ? AND status = 'active'",
-      ).get('sub_legacy_dup') as { n: number };
-      assert.equal(active.n, 0, 'no duplicate license remains active after cancellation');
+      const active = check
+        .prepare(
+          "SELECT COUNT(*) AS n FROM licenses WHERE stripe_subscription_id = ? AND status = 'active'",
+        )
+        .get('sub_legacy_dup') as { n: number };
+      assert.equal(
+        active.n,
+        0,
+        'no duplicate license remains active after cancellation',
+      );
     } finally {
       check.close();
     }
@@ -576,19 +859,34 @@ test('handleStripeWebhook checkout.session.completed: waits when payment is not 
     const fake = makeFakeStripe({
       event: checkoutCompletedEvent({ paymentStatus: scenario.paymentStatus }),
       subscription: {
-        id: 'sub_test_1', customer: 'cus_test_1', status: scenario.subscriptionStatus,
-        items: { data: [{ current_period_end: 1893456000 }] }, cancel_at_period_end: false,
+        id: 'sub_test_1',
+        customer: 'cus_test_1',
+        status: scenario.subscriptionStatus,
+        items: { data: [{ current_period_end: 1893456000 }] },
+        cancel_at_period_end: false,
       },
     });
     const result = await handleStripeWebhook(
-      Buffer.from('{}'), 'sig_valid', store.asLicenseStore(), testConfig(),
-      { client: fake.client, sendEmail: async (input) => { sent.push(input); } },
+      Buffer.from('{}'),
+      'sig_valid',
+      store.asLicenseStore(),
+      testConfig(),
+      {
+        client: fake.client,
+        sendEmail: async (input) => {
+          sent.push(input);
+        },
+      },
     );
     assert.equal(result.status, 200, JSON.stringify(scenario));
     assert.equal(result.body.pending_payment, true, JSON.stringify(scenario));
     assert.equal(store.issued, 0, JSON.stringify(scenario));
     assert.equal(sent.length, 0, JSON.stringify(scenario));
-    assert.equal(store.findByStripeSubscriptionId('sub_test_1'), null, JSON.stringify(scenario));
+    assert.equal(
+      store.findByStripeSubscriptionId('sub_test_1'),
+      null,
+      JSON.stringify(scenario),
+    );
   }
 });
 
@@ -598,22 +896,49 @@ test('handleStripeWebhook subscription.updated issues once when a pending subscr
   const fake = makeFakeStripe({
     event: checkoutCompletedEvent({ paymentStatus: 'processing' }),
     subscription: {
-      id: 'sub_test_1', customer: 'cus_test_1', status: 'incomplete',
-      items: { data: [{ current_period_end: 1893456000 }] }, cancel_at_period_end: false,
+      id: 'sub_test_1',
+      customer: 'cus_test_1',
+      status: 'incomplete',
+      items: { data: [{ current_period_end: 1893456000 }] },
+      cancel_at_period_end: false,
     },
   });
-  const deps = { client: fake.client, sendEmail: async (input: PurchaseEmailInput) => { sent.push(input); } };
+  const deps = {
+    client: fake.client,
+    sendEmail: async (input: PurchaseEmailInput) => {
+      sent.push(input);
+    },
+  };
 
-  const pending = await handleStripeWebhook(Buffer.from('{}'), 'sig_valid', store.asLicenseStore(), testConfig(), deps);
+  const pending = await handleStripeWebhook(
+    Buffer.from('{}'),
+    'sig_valid',
+    store.asLicenseStore(),
+    testConfig(),
+    deps,
+  );
   assert.equal(pending.status, 200);
   assert.equal(store.issued, 0);
   assert.equal(sent.length, 0);
 
-  fake.event = subscriptionEvent('customer.subscription.updated', {
-    id: 'sub_test_1', customer: 'cus_test_1', status: 'active',
-    cancel_at_period_end: false, items: { data: [{ current_period_end: 1924992000 }] },
-  }, 100);
-  const active = await handleStripeWebhook(Buffer.from('{}'), 'sig_valid', store.asLicenseStore(), testConfig(), deps);
+  fake.event = subscriptionEvent(
+    'customer.subscription.updated',
+    {
+      id: 'sub_test_1',
+      customer: 'cus_test_1',
+      status: 'active',
+      cancel_at_period_end: false,
+      items: { data: [{ current_period_end: 1924992000 }] },
+    },
+    100,
+  );
+  const active = await handleStripeWebhook(
+    Buffer.from('{}'),
+    'sig_valid',
+    store.asLicenseStore(),
+    testConfig(),
+    deps,
+  );
   assert.equal(active.status, 200);
   assert.equal(active.body.issued, true);
   assert.equal(store.issued, 1);
@@ -625,14 +950,26 @@ test('handleStripeWebhook subscription.updated issues once when a pending subscr
   assert.equal(record.status, 'active');
   assert.equal(record.expiresAt, '2031-01-01T00:00:00.000Z');
 
-  const replayUpdated = await handleStripeWebhook(Buffer.from('{}'), 'sig_valid', store.asLicenseStore(), testConfig(), deps);
+  const replayUpdated = await handleStripeWebhook(
+    Buffer.from('{}'),
+    'sig_valid',
+    store.asLicenseStore(),
+    testConfig(),
+    deps,
+  );
   assert.equal(replayUpdated.status, 200);
   assert.equal(replayUpdated.body.updated, true);
   assert.equal(store.issued, 1);
   assert.equal(sent.length, 1);
 
   fake.event = checkoutCompletedEvent({ paymentStatus: 'paid' });
-  const lateCheckout = await handleStripeWebhook(Buffer.from('{}'), 'sig_valid', store.asLicenseStore(), testConfig(), deps);
+  const lateCheckout = await handleStripeWebhook(
+    Buffer.from('{}'),
+    'sig_valid',
+    store.asLicenseStore(),
+    testConfig(),
+    deps,
+  );
   assert.equal(lateCheckout.status, 200);
   assert.equal(lateCheckout.body.duplicate, true);
   assert.equal(store.issued, 1);
@@ -643,15 +980,30 @@ test('handleStripeWebhook subscription.updated active: customer lookup failure i
   const store = new FakeStore();
   const sent: PurchaseEmailInput[] = [];
   const fake = makeFakeStripe({
-    event: subscriptionEvent('customer.subscription.updated', {
-      id: 'sub_test_1', customer: 'cus_test_1', status: 'active',
-      cancel_at_period_end: false, items: { data: [{ current_period_end: 1924992000 }] },
-    }, 100),
+    event: subscriptionEvent(
+      'customer.subscription.updated',
+      {
+        id: 'sub_test_1',
+        customer: 'cus_test_1',
+        status: 'active',
+        cancel_at_period_end: false,
+        items: { data: [{ current_period_end: 1924992000 }] },
+      },
+      100,
+    ),
     customerError: new Error('stripe down'),
   });
   const result = await handleStripeWebhook(
-    Buffer.from('{}'), 'sig_valid', store.asLicenseStore(), testConfig(),
-    { client: fake.client, sendEmail: async (input) => { sent.push(input); } },
+    Buffer.from('{}'),
+    'sig_valid',
+    store.asLicenseStore(),
+    testConfig(),
+    {
+      client: fake.client,
+      sendEmail: async (input) => {
+        sent.push(input);
+      },
+    },
   );
   assert.equal(result.status, 502);
   assert.equal(result.body.error, 'stripe_customer_lookup_failed');
@@ -662,10 +1014,20 @@ test('handleStripeWebhook subscription.updated active: customer lookup failure i
 test('handleStripeWebhook checkout.session.completed: no buyer email still issues, but reports email missing', async () => {
   const store = new FakeStore();
   const sent: PurchaseEmailInput[] = [];
-  const fake = makeFakeStripe({ event: checkoutCompletedEvent({ email: null }) });
+  const fake = makeFakeStripe({
+    event: checkoutCompletedEvent({ email: null }),
+  });
   const result = await handleStripeWebhook(
-    Buffer.from('{}'), 'sig_valid', store.asLicenseStore(), testConfig(),
-    { client: fake.client, sendEmail: async (input) => { sent.push(input); } },
+    Buffer.from('{}'),
+    'sig_valid',
+    store.asLicenseStore(),
+    testConfig(),
+    {
+      client: fake.client,
+      sendEmail: async (input) => {
+        sent.push(input);
+      },
+    },
   );
   assert.equal(result.status, 200);
   assert.equal(result.body.issued, true);
@@ -678,8 +1040,16 @@ test('handleStripeWebhook checkout.session.completed: a failed email is a loud 5
   const store = new FakeStore();
   const fake = makeFakeStripe({ event: checkoutCompletedEvent() });
   const result = await handleStripeWebhook(
-    Buffer.from('{}'), 'sig_valid', store.asLicenseStore(), testConfig(),
-    { client: fake.client, sendEmail: async () => { throw new Error('resend down'); } },
+    Buffer.from('{}'),
+    'sig_valid',
+    store.asLicenseStore(),
+    testConfig(),
+    {
+      client: fake.client,
+      sendEmail: async () => {
+        throw new Error('resend down');
+      },
+    },
   );
   assert.equal(result.status, 500);
   assert.equal(result.body.error, 'purchase_email_failed');
@@ -689,8 +1059,16 @@ test('handleStripeWebhook checkout.session.completed: a failed email is a loud 5
   // only a hash, so the undelivered key must be replaced manually.
   const sent: PurchaseEmailInput[] = [];
   const retry = await handleStripeWebhook(
-    Buffer.from('{}'), 'sig_valid', store.asLicenseStore(), testConfig(),
-    { client: fake.client, sendEmail: async (input) => { sent.push(input); } },
+    Buffer.from('{}'),
+    'sig_valid',
+    store.asLicenseStore(),
+    testConfig(),
+    {
+      client: fake.client,
+      sendEmail: async (input) => {
+        sent.push(input);
+      },
+    },
   );
   assert.equal(retry.status, 200);
   assert.equal(retry.body.duplicate, true);
@@ -700,15 +1078,31 @@ test('handleStripeWebhook checkout.session.completed: a failed email is a loud 5
 
 test('handleStripeWebhook customer.subscription.updated: flips status, cancel flag, and expiry', async () => {
   const store = new FakeStore();
-  const { record } = store.issue({ stripeCustomerId: 'cus_test_1', stripeSubscriptionId: 'sub_test_1' });
+  const { record } = store.issue({
+    stripeCustomerId: 'cus_test_1',
+    stripeSubscriptionId: 'sub_test_1',
+  });
   assert.equal(record.status, 'active');
   const fake = makeFakeStripe({
-    event: subscriptionEvent('customer.subscription.updated', {
-      id: 'sub_test_1', customer: 'cus_test_1', status: 'active',
-      cancel_at_period_end: true, items: { data: [{ current_period_end: 1924992000 }] },
-    }, 100),
+    event: subscriptionEvent(
+      'customer.subscription.updated',
+      {
+        id: 'sub_test_1',
+        customer: 'cus_test_1',
+        status: 'active',
+        cancel_at_period_end: true,
+        items: { data: [{ current_period_end: 1924992000 }] },
+      },
+      100,
+    ),
   });
-  const result = await handleStripeWebhook(Buffer.from('{}'), 'sig_valid', store.asLicenseStore(), testConfig(), { client: fake.client });
+  const result = await handleStripeWebhook(
+    Buffer.from('{}'),
+    'sig_valid',
+    store.asLicenseStore(),
+    testConfig(),
+    { client: fake.client },
+  );
   assert.equal(result.status, 200);
   assert.equal(result.body.updated, true);
   const updated = store.findByStripeSubscriptionId('sub_test_1')!;
@@ -717,32 +1111,73 @@ test('handleStripeWebhook customer.subscription.updated: flips status, cancel fl
   assert.equal(updated.status, 'active');
 
   // An older event than the last applied one cannot regress expiry/flags.
-  fake.event = subscriptionEvent('customer.subscription.updated', {
-    id: 'sub_test_1', customer: 'cus_test_1', status: 'active',
-    cancel_at_period_end: false, items: { data: [{ current_period_end: 1893456000 }] },
-  }, 50);
-  const older = await handleStripeWebhook(Buffer.from('{}'), 'sig_valid', store.asLicenseStore(), testConfig(), { client: fake.client });
+  fake.event = subscriptionEvent(
+    'customer.subscription.updated',
+    {
+      id: 'sub_test_1',
+      customer: 'cus_test_1',
+      status: 'active',
+      cancel_at_period_end: false,
+      items: { data: [{ current_period_end: 1893456000 }] },
+    },
+    50,
+  );
+  const older = await handleStripeWebhook(
+    Buffer.from('{}'),
+    'sig_valid',
+    store.asLicenseStore(),
+    testConfig(),
+    { client: fake.client },
+  );
   assert.equal(older.status, 200);
-  assert.equal(store.findByStripeSubscriptionId('sub_test_1')!.expiresAt, '2031-01-01T00:00:00.000Z');
+  assert.equal(
+    store.findByStripeSubscriptionId('sub_test_1')!.expiresAt,
+    '2031-01-01T00:00:00.000Z',
+  );
 
-  fake.event = subscriptionEvent('customer.subscription.updated', {
-    id: 'sub_test_1', customer: 'cus_test_1', status: 'canceled',
-    cancel_at_period_end: false, items: { data: [{ current_period_end: 1924992000 }] },
-  }, 200);
-  const canceled = await handleStripeWebhook(Buffer.from('{}'), 'sig_valid', store.asLicenseStore(), testConfig(), { client: fake.client });
+  fake.event = subscriptionEvent(
+    'customer.subscription.updated',
+    {
+      id: 'sub_test_1',
+      customer: 'cus_test_1',
+      status: 'canceled',
+      cancel_at_period_end: false,
+      items: { data: [{ current_period_end: 1924992000 }] },
+    },
+    200,
+  );
+  const canceled = await handleStripeWebhook(
+    Buffer.from('{}'),
+    'sig_valid',
+    store.asLicenseStore(),
+    testConfig(),
+    { client: fake.client },
+  );
   assert.equal(canceled.status, 200);
-  assert.equal(store.findByStripeSubscriptionId('sub_test_1')!.status, 'canceled');
+  assert.equal(
+    store.findByStripeSubscriptionId('sub_test_1')!.status,
+    'canceled',
+  );
 });
 
 test('handleStripeWebhook customer.subscription.updated for an unknown unpaid subscription: 200, updated false', async () => {
   const store = new FakeStore();
   const fake = makeFakeStripe({
     event: subscriptionEvent('customer.subscription.updated', {
-      id: 'sub_unknown', customer: 'cus_unknown', status: 'incomplete',
-      cancel_at_period_end: false, items: { data: [{ current_period_end: 1924992000 }] },
+      id: 'sub_unknown',
+      customer: 'cus_unknown',
+      status: 'incomplete',
+      cancel_at_period_end: false,
+      items: { data: [{ current_period_end: 1924992000 }] },
     }),
   });
-  const result = await handleStripeWebhook(Buffer.from('{}'), 'sig_valid', store.asLicenseStore(), testConfig(), { client: fake.client });
+  const result = await handleStripeWebhook(
+    Buffer.from('{}'),
+    'sig_valid',
+    store.asLicenseStore(),
+    testConfig(),
+    { client: fake.client },
+  );
   assert.equal(result.status, 200);
   assert.equal(result.body.updated, false);
   assert.equal(store.issued, 0);
@@ -750,14 +1185,30 @@ test('handleStripeWebhook customer.subscription.updated for an unknown unpaid su
 
 test('handleStripeWebhook customer.subscription.deleted: cancels the license', async () => {
   const store = new FakeStore();
-  store.issue({ stripeCustomerId: 'cus_test_1', stripeSubscriptionId: 'sub_test_1' });
-  const fake = makeFakeStripe({
-    event: subscriptionEvent('customer.subscription.deleted', {
-      id: 'sub_test_1', customer: 'cus_test_1', status: 'canceled',
-      cancel_at_period_end: false, items: { data: [{ current_period_end: 1893456000 }] },
-    }, 300),
+  store.issue({
+    stripeCustomerId: 'cus_test_1',
+    stripeSubscriptionId: 'sub_test_1',
   });
-  const result = await handleStripeWebhook(Buffer.from('{}'), 'sig_valid', store.asLicenseStore(), testConfig(), { client: fake.client });
+  const fake = makeFakeStripe({
+    event: subscriptionEvent(
+      'customer.subscription.deleted',
+      {
+        id: 'sub_test_1',
+        customer: 'cus_test_1',
+        status: 'canceled',
+        cancel_at_period_end: false,
+        items: { data: [{ current_period_end: 1893456000 }] },
+      },
+      300,
+    ),
+  });
+  const result = await handleStripeWebhook(
+    Buffer.from('{}'),
+    'sig_valid',
+    store.asLicenseStore(),
+    testConfig(),
+    { client: fake.client },
+  );
   assert.equal(result.status, 200);
   assert.equal(result.body.updated, true);
   assert.equal(result.body.status, 'canceled');
@@ -766,11 +1217,24 @@ test('handleStripeWebhook customer.subscription.deleted: cancels the license', a
 
   // A stale subscription.updated delivered after deleted must not resurrect
   // the canceled license (#676).
-  fake.event = subscriptionEvent('customer.subscription.updated', {
-    id: 'sub_test_1', customer: 'cus_test_1', status: 'active',
-    cancel_at_period_end: false, items: { data: [{ current_period_end: 1924992000 }] },
-  }, 200);
-  const stale = await handleStripeWebhook(Buffer.from('{}'), 'sig_valid', store.asLicenseStore(), testConfig(), { client: fake.client });
+  fake.event = subscriptionEvent(
+    'customer.subscription.updated',
+    {
+      id: 'sub_test_1',
+      customer: 'cus_test_1',
+      status: 'active',
+      cancel_at_period_end: false,
+      items: { data: [{ current_period_end: 1924992000 }] },
+    },
+    200,
+  );
+  const stale = await handleStripeWebhook(
+    Buffer.from('{}'),
+    'sig_valid',
+    store.asLicenseStore(),
+    testConfig(),
+    { client: fake.client },
+  );
   assert.equal(stale.status, 200);
   const after = store.findByStripeSubscriptionId('sub_test_1')!;
   assert.equal(after.status, 'canceled');
@@ -785,20 +1249,52 @@ test('handleStripeWebhook with the REAL LicenseStore: deleted then stale updated
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'librepool-stripe-stale-'));
   const store = new LicenseStore(path.join(dir, 'licenses.db'));
   try {
-    const { key } = store.issue({ stripeCustomerId: 'cus_test_1', stripeSubscriptionId: 'sub_test_1' });
-    const fake = makeFakeStripe({
-      event: subscriptionEvent('customer.subscription.deleted', {
-        id: 'sub_test_1', customer: 'cus_test_1', status: 'canceled',
-        cancel_at_period_end: false, items: { data: [{ current_period_end: 1893456000 }] },
-      }, 300),
+    const { key } = store.issue({
+      stripeCustomerId: 'cus_test_1',
+      stripeSubscriptionId: 'sub_test_1',
     });
-    await handleStripeWebhook(Buffer.from('{}'), 'sig_valid', store, testConfig(), { client: fake.client });
-    fake.event = subscriptionEvent('customer.subscription.updated', {
-      id: 'sub_test_1', customer: 'cus_test_1', status: 'active',
-      cancel_at_period_end: false, items: { data: [{ current_period_end: 1924992000 }] },
-    }, 200);
-    await handleStripeWebhook(Buffer.from('{}'), 'sig_valid', store, testConfig(), { client: fake.client });
-    assert.equal(store.findByStripeSubscriptionId('sub_test_1')?.status, 'canceled');
+    const fake = makeFakeStripe({
+      event: subscriptionEvent(
+        'customer.subscription.deleted',
+        {
+          id: 'sub_test_1',
+          customer: 'cus_test_1',
+          status: 'canceled',
+          cancel_at_period_end: false,
+          items: { data: [{ current_period_end: 1893456000 }] },
+        },
+        300,
+      ),
+    });
+    await handleStripeWebhook(
+      Buffer.from('{}'),
+      'sig_valid',
+      store,
+      testConfig(),
+      { client: fake.client },
+    );
+    fake.event = subscriptionEvent(
+      'customer.subscription.updated',
+      {
+        id: 'sub_test_1',
+        customer: 'cus_test_1',
+        status: 'active',
+        cancel_at_period_end: false,
+        items: { data: [{ current_period_end: 1924992000 }] },
+      },
+      200,
+    );
+    await handleStripeWebhook(
+      Buffer.from('{}'),
+      'sig_valid',
+      store,
+      testConfig(),
+      { client: fake.client },
+    );
+    assert.equal(
+      store.findByStripeSubscriptionId('sub_test_1')?.status,
+      'canceled',
+    );
     assert.equal(store.activate(key).valid, false);
   } finally {
     store.close();
@@ -811,37 +1307,71 @@ test('handleStripeWebhook checkout.session.completed: subscription.deleted deliv
   const os = await import('node:os');
   const path = await import('node:path');
   const { LicenseStore } = await import('./license-store.ts');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'librepool-stripe-race-del-'));
+  const dir = fs.mkdtempSync(
+    path.join(os.tmpdir(), 'librepool-stripe-race-del-'),
+  );
   const store = new LicenseStore(path.join(dir, 'licenses.db'));
   try {
     const fake = makeFakeStripe({
-      event: checkoutCompletedEvent({ subscription: 'sub_race_del', customer: 'cus_race_del', email: 'race@example.com' }),
+      event: checkoutCompletedEvent({
+        subscription: 'sub_race_del',
+        customer: 'cus_race_del',
+        email: 'race@example.com',
+      }),
     });
     let releaseRetrieve!: (sub: StripeSubscriptionLike) => void;
-    const pendingRetrieve = new Promise<StripeSubscriptionLike>((resolve) => { releaseRetrieve = resolve; });
+    const pendingRetrieve = new Promise<StripeSubscriptionLike>((resolve) => {
+      releaseRetrieve = resolve;
+    });
     let started!: () => void;
-    const retrieveStarted = new Promise<void>((resolve) => { started = resolve; });
+    const retrieveStarted = new Promise<void>((resolve) => {
+      started = resolve;
+    });
     fake.client.subscriptions.retrieve = () => {
       started();
       return pendingRetrieve;
     };
     const sent: PurchaseEmailInput[] = [];
-    const checkout = handleStripeWebhook(Buffer.from('{}'), 'sig_valid', store, testConfig(), {
-      client: fake.client,
-      sendEmail: async (input) => { sent.push(input); },
-    });
+    const checkout = handleStripeWebhook(
+      Buffer.from('{}'),
+      'sig_valid',
+      store,
+      testConfig(),
+      {
+        client: fake.client,
+        sendEmail: async (input) => {
+          sent.push(input);
+        },
+      },
+    );
     await retrieveStarted;
 
-    fake.event = subscriptionEvent('customer.subscription.deleted', {
-      id: 'sub_race_del', customer: 'cus_race_del', status: 'canceled',
-      cancel_at_period_end: false, items: { data: [{ current_period_end: 1893456000 }] },
-    }, 500);
-    const deleted = await handleStripeWebhook(Buffer.from('{}'), 'sig_valid', store, testConfig(), { client: fake.client });
+    fake.event = subscriptionEvent(
+      'customer.subscription.deleted',
+      {
+        id: 'sub_race_del',
+        customer: 'cus_race_del',
+        status: 'canceled',
+        cancel_at_period_end: false,
+        items: { data: [{ current_period_end: 1893456000 }] },
+      },
+      500,
+    );
+    const deleted = await handleStripeWebhook(
+      Buffer.from('{}'),
+      'sig_valid',
+      store,
+      testConfig(),
+      { client: fake.client },
+    );
     assert.equal(deleted.status, 200);
 
     releaseRetrieve({
-      id: 'sub_race_del', customer: 'cus_race_del', status: 'active',
-      cancel_at_period_end: false, items: { data: [{ current_period_end: 1893456000 }] },
+      id: 'sub_race_del',
+      customer: 'cus_race_del',
+      status: 'active',
+      cancel_at_period_end: false,
+      items: { data: [{ current_period_end: 1893456000 }] },
     });
     const issued = await checkout;
     assert.equal(issued.status, 200);
@@ -861,36 +1391,68 @@ test('handleStripeWebhook checkout.session.completed: subscription.updated→can
   const os = await import('node:os');
   const path = await import('node:path');
   const { LicenseStore } = await import('./license-store.ts');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'librepool-stripe-race-upd-'));
+  const dir = fs.mkdtempSync(
+    path.join(os.tmpdir(), 'librepool-stripe-race-upd-'),
+  );
   const store = new LicenseStore(path.join(dir, 'licenses.db'));
   try {
     const fake = makeFakeStripe({
-      event: checkoutCompletedEvent({ subscription: 'sub_race_upd', customer: 'cus_race_upd', email: 'race@example.com' }),
+      event: checkoutCompletedEvent({
+        subscription: 'sub_race_upd',
+        customer: 'cus_race_upd',
+        email: 'race@example.com',
+      }),
     });
     let releaseRetrieve!: (sub: StripeSubscriptionLike) => void;
-    const pendingRetrieve = new Promise<StripeSubscriptionLike>((resolve) => { releaseRetrieve = resolve; });
+    const pendingRetrieve = new Promise<StripeSubscriptionLike>((resolve) => {
+      releaseRetrieve = resolve;
+    });
     let started!: () => void;
-    const retrieveStarted = new Promise<void>((resolve) => { started = resolve; });
+    const retrieveStarted = new Promise<void>((resolve) => {
+      started = resolve;
+    });
     fake.client.subscriptions.retrieve = () => {
       started();
       return pendingRetrieve;
     };
-    const checkout = handleStripeWebhook(Buffer.from('{}'), 'sig_valid', store, testConfig(), {
-      client: fake.client,
-      sendEmail: async () => {},
-    });
+    const checkout = handleStripeWebhook(
+      Buffer.from('{}'),
+      'sig_valid',
+      store,
+      testConfig(),
+      {
+        client: fake.client,
+        sendEmail: async () => {},
+      },
+    );
     await retrieveStarted;
 
-    fake.event = subscriptionEvent('customer.subscription.updated', {
-      id: 'sub_race_upd', customer: 'cus_race_upd', status: 'canceled',
-      cancel_at_period_end: false, items: { data: [{ current_period_end: 1924992000 }] },
-    }, 600);
-    const updated = await handleStripeWebhook(Buffer.from('{}'), 'sig_valid', store, testConfig(), { client: fake.client });
+    fake.event = subscriptionEvent(
+      'customer.subscription.updated',
+      {
+        id: 'sub_race_upd',
+        customer: 'cus_race_upd',
+        status: 'canceled',
+        cancel_at_period_end: false,
+        items: { data: [{ current_period_end: 1924992000 }] },
+      },
+      600,
+    );
+    const updated = await handleStripeWebhook(
+      Buffer.from('{}'),
+      'sig_valid',
+      store,
+      testConfig(),
+      { client: fake.client },
+    );
     assert.equal(updated.status, 200);
 
     releaseRetrieve({
-      id: 'sub_race_upd', customer: 'cus_race_upd', status: 'active',
-      cancel_at_period_end: false, items: { data: [{ current_period_end: 1893456000 }] },
+      id: 'sub_race_upd',
+      customer: 'cus_race_upd',
+      status: 'active',
+      cancel_at_period_end: false,
+      items: { data: [{ current_period_end: 1893456000 }] },
     });
     const issued = await checkout;
     assert.equal(issued.status, 200);
@@ -907,14 +1469,35 @@ test('handleStripeWebhook checkout.session.completed: subscription.updated→can
 
 test('handleStripeWebhook invoice.payment_failed: logged only, no license change', async () => {
   const store = new FakeStore();
-  store.issue({ stripeCustomerId: 'cus_test_1', stripeSubscriptionId: 'sub_test_1' });
-  const fake = makeFakeStripe({
-    event: { type: 'invoice.payment_failed', data: { object: { id: 'in_test_1', customer: 'cus_test_1', subscription: 'sub_test_1' } } },
+  store.issue({
+    stripeCustomerId: 'cus_test_1',
+    stripeSubscriptionId: 'sub_test_1',
   });
-  const result = await handleStripeWebhook(Buffer.from('{}'), 'sig_valid', store.asLicenseStore(), testConfig(), { client: fake.client });
+  const fake = makeFakeStripe({
+    event: {
+      type: 'invoice.payment_failed',
+      data: {
+        object: {
+          id: 'in_test_1',
+          customer: 'cus_test_1',
+          subscription: 'sub_test_1',
+        },
+      },
+    },
+  });
+  const result = await handleStripeWebhook(
+    Buffer.from('{}'),
+    'sig_valid',
+    store.asLicenseStore(),
+    testConfig(),
+    { client: fake.client },
+  );
   assert.equal(result.status, 200);
   assert.equal(result.body.ignored, 'invoice.payment_failed');
-  assert.equal(store.findByStripeSubscriptionId('sub_test_1')!.status, 'active');
+  assert.equal(
+    store.findByStripeSubscriptionId('sub_test_1')!.status,
+    'active',
+  );
   assert.equal(store.issued, 1);
 });
 
@@ -923,24 +1506,45 @@ test('handleStripeWebhook: unknown events are acknowledged and ignored', async (
   const fake = makeFakeStripe({
     event: { type: 'customer.created', data: { object: { id: 'cus_test_1' } } },
   });
-  const result = await handleStripeWebhook(Buffer.from('{}'), 'sig_valid', store.asLicenseStore(), testConfig(), { client: fake.client });
+  const result = await handleStripeWebhook(
+    Buffer.from('{}'),
+    'sig_valid',
+    store.asLicenseStore(),
+    testConfig(),
+    { client: fake.client },
+  );
   assert.equal(result.status, 200);
   assert.equal(result.body.ignored, 'customer.created');
 });
 
 test('handleStripeWebhook customer.subscription.updated: a legacy top-level current_period_end still updates expiry', async () => {
   const store = new FakeStore();
-  store.issue({ stripeCustomerId: 'cus_test_1', stripeSubscriptionId: 'sub_test_1' });
+  store.issue({
+    stripeCustomerId: 'cus_test_1',
+    stripeSubscriptionId: 'sub_test_1',
+  });
   const fake = makeFakeStripe({
     event: subscriptionEvent('customer.subscription.updated', {
-      id: 'sub_test_1', customer: 'cus_test_1', status: 'active',
-      cancel_at_period_end: false, current_period_end: 1924992000,
+      id: 'sub_test_1',
+      customer: 'cus_test_1',
+      status: 'active',
+      cancel_at_period_end: false,
+      current_period_end: 1924992000,
     }),
   });
-  const result = await handleStripeWebhook(Buffer.from('{}'), 'sig_valid', store.asLicenseStore(), testConfig(), { client: fake.client });
+  const result = await handleStripeWebhook(
+    Buffer.from('{}'),
+    'sig_valid',
+    store.asLicenseStore(),
+    testConfig(),
+    { client: fake.client },
+  );
   assert.equal(result.status, 200);
   assert.equal(result.body.updated, true);
-  assert.equal(store.findByStripeSubscriptionId('sub_test_1')!.expiresAt, '2031-01-01T00:00:00.000Z');
+  assert.equal(
+    store.findByStripeSubscriptionId('sub_test_1')!.expiresAt,
+    '2031-01-01T00:00:00.000Z',
+  );
 });
 
 // #577: the webhook needs only the secret key and signing secret — a
@@ -948,46 +1552,95 @@ test('handleStripeWebhook customer.subscription.updated: a legacy top-level curr
 // process events instead of 501 stripe_not_configured.
 test('handleStripeWebhook processes events without STRIPE_PRICE_ID (#577)', async () => {
   const store = new FakeStore();
-  store.issue({ stripeCustomerId: 'cus_test_1', stripeSubscriptionId: 'sub_test_1' });
+  store.issue({
+    stripeCustomerId: 'cus_test_1',
+    stripeSubscriptionId: 'sub_test_1',
+  });
   const fake = makeFakeStripe({
     event: subscriptionEvent('customer.subscription.deleted', {
-      id: 'sub_test_1', customer: 'cus_test_1', status: 'canceled',
-      cancel_at_period_end: false, items: { data: [{ current_period_end: 1893456000 }] },
+      id: 'sub_test_1',
+      customer: 'cus_test_1',
+      status: 'canceled',
+      cancel_at_period_end: false,
+      items: { data: [{ current_period_end: 1893456000 }] },
     }),
   });
   const webhookOnly: StripeConfig = { ...testConfig(), priceId: null };
-  assert.equal(stripeIsConfigured(webhookOnly), false, 'checkout config stays unconfigured');
+  assert.equal(
+    stripeIsConfigured(webhookOnly),
+    false,
+    'checkout config stays unconfigured',
+  );
   assert.equal(stripeWebhookConfigured(webhookOnly), true);
-  const result = await handleStripeWebhook(Buffer.from('{}'), 'sig_valid', store.asLicenseStore(), webhookOnly, { client: fake.client });
+  const result = await handleStripeWebhook(
+    Buffer.from('{}'),
+    'sig_valid',
+    store.asLicenseStore(),
+    webhookOnly,
+    { client: fake.client },
+  );
   assert.equal(result.status, 200);
   assert.equal(result.body.updated, true);
-  assert.equal(store.findByStripeSubscriptionId('sub_test_1')?.status, 'canceled');
+  assert.equal(
+    store.findByStripeSubscriptionId('sub_test_1')?.status,
+    'canceled',
+  );
 
   // Missing either webhook requirement still 501s.
   const noKey: StripeConfig = { ...testConfig(), secretKey: null };
-  const missing = await handleStripeWebhook(Buffer.from('{}'), 'sig_valid', store.asLicenseStore(), noKey, { client: fake.client });
+  const missing = await handleStripeWebhook(
+    Buffer.from('{}'),
+    'sig_valid',
+    store.asLicenseStore(),
+    noKey,
+    { client: fake.client },
+  );
   assert.equal(missing.status, 501);
   assert.equal(missing.body.error, 'stripe_not_configured');
 });
 
-test('handleStripeWebhook with the REAL Stripe client verifies a genuinely signed payload (no network)', async () => {  // The fake client above proves the handler logic; this proves the real
+test('handleStripeWebhook with the REAL Stripe client verifies a genuinely signed payload (no network)', async () => {
+  // The fake client above proves the handler logic; this proves the real
   // SDK wiring: generateTestHeaderString signs the payload exactly the
   // way Stripe does, and constructEvent verifies it. The event type is
   // invoice.payment_failed, which needs no further Stripe API calls, so
   // no network is involved.
   const { default: Stripe } = await import('stripe');
-  const realClient = new Stripe('sk_test_fake', { apiVersion: '2026-10-28.endive' });
+  const realClient = new Stripe('sk_test_fake', {
+    apiVersion: '2026-10-28.endive',
+  });
   const payload = JSON.stringify({
     id: 'evt_test_1',
     type: 'invoice.payment_failed',
-    data: { object: { id: 'in_test_1', customer: 'cus_test_1', subscription: 'sub_test_1' } },
+    data: {
+      object: {
+        id: 'in_test_1',
+        customer: 'cus_test_1',
+        subscription: 'sub_test_1',
+      },
+    },
   });
-  const header = realClient.webhooks.generateTestHeaderString({ payload, secret: 'whsec_test_fake' });
+  const header = realClient.webhooks.generateTestHeaderString({
+    payload,
+    secret: 'whsec_test_fake',
+  });
   const store = new FakeStore();
-  const ok = await handleStripeWebhook(Buffer.from(payload), header, store.asLicenseStore(), testConfig(), { client: realClient });
+  const ok = await handleStripeWebhook(
+    Buffer.from(payload),
+    header,
+    store.asLicenseStore(),
+    testConfig(),
+    { client: realClient },
+  );
   assert.equal(ok.status, 200);
   assert.equal(ok.body.ignored, 'invoice.payment_failed');
-  const tampered = await handleStripeWebhook(Buffer.from(payload), 't=1,v1=deadbeef', store.asLicenseStore(), testConfig(), { client: realClient });
+  const tampered = await handleStripeWebhook(
+    Buffer.from(payload),
+    't=1,v1=deadbeef',
+    store.asLicenseStore(),
+    testConfig(),
+    { client: realClient },
+  );
   assert.equal(tampered.status, 400);
   assert.equal(tampered.body.error, 'invalid_signature');
 });

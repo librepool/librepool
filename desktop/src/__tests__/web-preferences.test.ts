@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { dashboardWebPreferences, popoverWebPreferences } from '../web-preferences.js';
+import {
+  dashboardWebPreferences,
+  popoverWebPreferences,
+} from '../web-preferences.js';
 
 // #135: both desktop windows disabled Electron's renderer sandbox even though
 // their preloads only use contextBridge/ipcRenderer (plus the sandboxed
@@ -8,7 +11,11 @@ import { dashboardWebPreferences, popoverWebPreferences } from '../web-preferenc
 // pass sandbox: false.
 describe('desktop window sandbox (#135)', () => {
   it('runs the dashboard preload inside the renderer sandbox', () => {
-    const prefs = dashboardWebPreferences('/app/preload.cjs', 'secret-token', '1.2.3');
+    const prefs = dashboardWebPreferences(
+      '/app/preload.cjs',
+      'secret-token',
+      '1.2.3',
+    );
     expect(prefs.preload).toBe('/app/preload.cjs');
     expect(prefs.sandbox).toBe(true);
     expect(prefs.contextIsolation).toBe(true);

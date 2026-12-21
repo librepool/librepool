@@ -17,7 +17,10 @@ const { events, appEvents, autoUpdater, notices } = vi.hoisted(() => {
   const autoUpdater = {
     autoInstallOnAppQuit: false,
     netSession: { setProxy: async () => {} },
-    on: vi.fn((name: string, fn: (...args: unknown[]) => void) => { events.set(name, fn); return autoUpdater; }),
+    on: vi.fn((name: string, fn: (...args: unknown[]) => void) => {
+      events.set(name, fn);
+      return autoUpdater;
+    }),
     setFeedURL: vi.fn(),
     checkForUpdates: vi.fn(),
     downloadUpdate: vi.fn(),
@@ -31,14 +34,23 @@ vi.mock('electron', () => ({
     getVersion: () => '0.0.0',
     getName: () => 'LibrePool',
     isReady: () => true,
-    on: vi.fn((name: string, fn: (...args: unknown[]) => void) => { appEvents.set(name, fn); }),
+    on: vi.fn((name: string, fn: (...args: unknown[]) => void) => {
+      appEvents.set(name, fn);
+    }),
     whenReady: vi.fn(() => Promise.resolve()),
   },
-  BrowserWindow: { fromWebContents: vi.fn(() => null), getAllWindows: vi.fn(() => []) },
+  BrowserWindow: {
+    fromWebContents: vi.fn(() => null),
+    getAllWindows: vi.fn(() => []),
+  },
   dialog: { showMessageBox: vi.fn(async () => ({ response: 0 })) },
   Notification: class {
-    static isSupported() { return true; }
-    constructor(options: { body: string }) { notices.push(options); }
+    static isSupported() {
+      return true;
+    }
+    constructor(options: { body: string }) {
+      notices.push(options);
+    }
     show() {}
   },
   shell: { openExternal: vi.fn(async () => {}) },
@@ -66,8 +78,9 @@ function downloadAndQuit(): void {
 }
 
 const hostPlatform = process.platform;
-const setPlatform = (value: NodeJS.Platform) => Object.defineProperty(process, 'platform', { value });
-const nextTick = () => new Promise(resolve => setImmediate(resolve));
+const setPlatform = (value: NodeJS.Platform) =>
+  Object.defineProperty(process, 'platform', { value });
+const nextTick = () => new Promise((resolve) => setImmediate(resolve));
 
 beforeEach(() => {
   // A dev build only gets an updater when a test feed is configured.
@@ -97,7 +110,9 @@ describe('the quit-time install needs the same backup as the Restart button (#23
   });
 
   it('turns the quit-time install off when the backup throws', async () => {
-    const backup = vi.fn((): string | null => { throw new Error('ENOSPC: no space left on device'); });
+    const backup = vi.fn((): string | null => {
+      throw new Error('ENOSPC: no space left on device');
+    });
     const updater = await start(backup);
     expect(autoUpdater.autoInstallOnAppQuit).toBe(true);
     downloadAndQuit();
@@ -115,7 +130,9 @@ describe('the quit-time install needs the same backup as the Restart button (#23
   });
 
   it('keeps the quit-time install off after the Restart button backup fails', async () => {
-    const backup = vi.fn((): string | null => { throw new Error('ENOSPC: no space left on device'); });
+    const backup = vi.fn((): string | null => {
+      throw new Error('ENOSPC: no space left on device');
+    });
     const updater = await start(backup);
     events.get('update-downloaded')?.({ version: '9.9.9' });
     const result = await updater.installUpdate();
@@ -171,7 +188,10 @@ describe('on macOS only the Restart button installs (#12)', () => {
     await updater.installUpdate();
     await nextTick();
     events.get('error')?.(new Error('code signature did not pass validation'));
-    expect(updater.getUpdateState()).toMatchObject({ phase: 'error', during: 'install' });
+    expect(updater.getUpdateState()).toMatchObject({
+      phase: 'error',
+      during: 'install',
+    });
     events.get('update-downloaded')?.({ version: '9.9.10' });
     await updater.installUpdate();
     await nextTick();
@@ -180,7 +200,8 @@ describe('on macOS only the Restart button installs (#12)', () => {
 
   it('names the menu item as each language spells it', () => {
     for (const locale of NATIVE_LOCALES) {
-      const { restartToUpdateTray, updateReadyBodyRestartOnly } = nativeStrings(locale);
+      const { restartToUpdateTray, updateReadyBodyRestartOnly } =
+        nativeStrings(locale);
       const menuItem = restartToUpdateTray.replace(/\s*\(v\{version\}\)$/, '');
       expect(menuItem, locale).not.toContain('{');
       expect(updateReadyBodyRestartOnly, locale).toContain(menuItem);

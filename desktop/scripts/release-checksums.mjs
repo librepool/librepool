@@ -29,7 +29,12 @@ const CHECKSUM_EXTENSIONS = [
 export function isReleaseChecksumAsset(fileName) {
   const lower = basename(fileName).toLowerCase();
   if (lower === 'sha256sums.txt') return false;
-  if (lower.endsWith('.blockmap') || lower.endsWith('.yml') || lower.endsWith('.yaml')) return false;
+  if (
+    lower.endsWith('.blockmap') ||
+    lower.endsWith('.yml') ||
+    lower.endsWith('.yaml')
+  )
+    return false;
   return CHECKSUM_EXTENSIONS.some((ext) => lower.endsWith(ext));
 }
 
@@ -66,7 +71,9 @@ export function computeChecksums(dirs) {
       const sha256 = sha256File(filePath);
       const existing = byName.get(fileName);
       if (existing && existing !== sha256) {
-        throw new Error(`release-checksums: conflicting SHA-256 for duplicate asset "${fileName}"`);
+        throw new Error(
+          `release-checksums: conflicting SHA-256 for duplicate asset "${fileName}"`,
+        );
       }
       byName.set(fileName, sha256);
     }
@@ -134,12 +141,17 @@ function parseArgs(argv) {
     else throw new Error(`release-checksums: unknown argument "${arg}"`);
   }
   if (opts.dirs.length === 0) {
-    throw new Error('usage: release-checksums.mjs --dir <path> [--sums-out <file>] [--notes-in <file> --notes-out <file>]');
+    throw new Error(
+      'usage: release-checksums.mjs --dir <path> [--sums-out <file>] [--notes-in <file> --notes-out <file>]',
+    );
   }
   return opts;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(resolve(process.argv[1])).href
+) {
   const opts = parseArgs(process.argv.slice(2));
   const entries = computeChecksums(opts.dirs);
   if (entries.length === 0) {
@@ -148,12 +160,19 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   }
   if (opts.sumsOut) {
     writeFileSync(opts.sumsOut, formatSha256Sums(entries));
-    console.log(`release-checksums: wrote ${entries.length} hash(es) to ${opts.sumsOut}`);
+    console.log(
+      `release-checksums: wrote ${entries.length} hash(es) to ${opts.sumsOut}`,
+    );
   }
   if (opts.notesOut) {
     const existing = opts.notesIn ? readFileSync(opts.notesIn, 'utf8') : '';
-    const merged = mergeReleaseNotes(existing, formatReleaseNotesSection(entries));
+    const merged = mergeReleaseNotes(
+      existing,
+      formatReleaseNotesSection(entries),
+    );
     writeFileSync(opts.notesOut, merged);
-    console.log(`release-checksums: wrote updated release notes to ${opts.notesOut}`);
+    console.log(
+      `release-checksums: wrote updated release notes to ${opts.notesOut}`,
+    );
   }
 }

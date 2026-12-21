@@ -18,7 +18,10 @@
  * operator step with a portal key.
  */
 import { OpenAICompatibleScraper } from './openai-compatible.ts';
-import type { ModelListEntry, OpenAICompatibleScraperOptions } from './openai-compatible.ts';
+import type {
+  ModelListEntry,
+  OpenAICompatibleScraperOptions,
+} from './openai-compatible.ts';
 
 export const NOUS_BASE_URL = 'https://inference-api.nousresearch.com/v1';
 

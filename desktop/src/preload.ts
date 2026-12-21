@@ -9,7 +9,10 @@ const TOKEN_KEY = 'librepool_dashboard_token';
 const arg = process.argv.find((a) => a.startsWith('--librepool-token='));
 if (arg) {
   try {
-    window.localStorage.setItem(TOKEN_KEY, arg.slice('--librepool-token='.length));
+    window.localStorage.setItem(
+      TOKEN_KEY,
+      arg.slice('--librepool-token='.length),
+    );
   } catch {
     // localStorage unavailable — the dashboard will show its login screen.
   }
@@ -28,7 +31,9 @@ contextBridge.exposeInMainWorld('__LIBREPOOL_PLATFORM__', process.platform);
 // and every extra capability handed to that world is one an XSS could use —
 // this one only ever hands back a session for the account the window already
 // runs as.
-contextBridge.exposeInMainWorld('__LIBREPOOL_SESSION__', () => ipcRenderer.invoke('librepool:session-token'));
+contextBridge.exposeInMainWorld('__LIBREPOOL_SESSION__', () =>
+  ipcRenderer.invoke('librepool:session-token'),
+);
 
 // "Start on system startup" for the dashboard's Settings dialog. Mirrors the
 // popover's login-item toggle, but as a narrow get/set pair the dashboard can
@@ -44,7 +49,8 @@ if (process.platform === 'darwin' || process.platform === 'win32') {
   });
   contextBridge.exposeInMainWorld('__LIBREPOOL_LOGIN_ITEM__', {
     get: () => ipcRenderer.invoke('librepool:get-login-item'),
-    set: (open: boolean) => ipcRenderer.invoke('librepool:set-login-item', open),
+    set: (open: boolean) =>
+      ipcRenderer.invoke('librepool:set-login-item', open),
   });
 }
 
@@ -52,7 +58,9 @@ if (process.platform === 'darwin' || process.platform === 'win32') {
 // offer a check against the published releases (#703). Arrives the same way the
 // token does; absent in a browser, where the dashboard simply omits the row
 // rather than guessing from the server's own (unrelated) package version.
-const versionArg = process.argv.find((a) => a.startsWith('--librepool-version='));
+const versionArg = process.argv.find((a) =>
+  a.startsWith('--librepool-version='),
+);
 contextBridge.exposeInMainWorld(
   '__LIBREPOOL_VERSION__',
   versionArg ? versionArg.slice('--librepool-version='.length) : null,
@@ -70,7 +78,9 @@ contextBridge.exposeInMainWorld('__LIBREPOOL_UPDATER__', {
   subscribe: (listener: (state: unknown) => void) => {
     const handler = (_event: unknown, state: unknown) => listener(state);
     ipcRenderer.on('librepool:update-state', handler);
-    return () => { ipcRenderer.removeListener('librepool:update-state', handler); };
+    return () => {
+      ipcRenderer.removeListener('librepool:update-state', handler);
+    };
   },
 });
 
@@ -98,7 +108,9 @@ try {
 // nativeTheme.themeSource back to the OS when the user picks System.
 function reportTheme() {
   ipcRenderer.send('librepool:theme-changed', {
-    resolved: document.documentElement.classList.contains('dark') ? 'dark' : 'light',
+    resolved: document.documentElement.classList.contains('dark')
+      ? 'dark'
+      : 'light',
     choice: document.documentElement.dataset.themeChoice,
   });
 }

@@ -31,5 +31,7 @@ export function trayIsInMenuBar(
   displays: readonly DisplayLike[],
 ): boolean {
   if (bounds.width <= 0 || bounds.height <= 0) return false;
-  return displays.some((d) => Math.abs(bounds.y - d.bounds.y) <= TOP_EDGE_SLACK_PX);
+  return displays.some(
+    (d) => Math.abs(bounds.y - d.bounds.y) <= TOP_EDGE_SLACK_PX,
+  );
 }

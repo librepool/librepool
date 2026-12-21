@@ -84,19 +84,19 @@ host; Fly can serve static files but that is not its strength).
 
 **Cost (verified, fly.io/pricing, crawled 2026-11-08):**
 
-| Item | Price |
-|---|---|
-| `shared-cpu-1x`, 256 MB, always on | $2.19/mo |
-| `shared-cpu-1x`, 512 MB, always on | $3.69/mo (per Oct 2026 checks; the live page table in this crawl showed the 256 MB and 2 GB presets — treat the 512 MB figure as secondary, Oct 2026) |
-| `shared-cpu-1x`, 1 GB, always on | $6.70/mo |
-| Extra RAM | $6.00/GB/mo |
-| Volumes (provisioned size) | $0.15/GB/mo |
-| Volume snapshots | $0.08/GB/mo beyond the first 10 GB free |
-| Egress, North America / Europe | $0.02/GB |
-| Egress, Asia-Pacific / Oceania / South America | $0.04/GB |
-| Egress, Africa / India | $0.12/GB |
-| Dedicated IPv4 | $2.00/mo (shared IPv4 + unlimited Anycast IPv6 included) |
-| Trial | $1 credit to start, no card needed (per the live pricing page) |
+| Item                                           | Price                                                                                                                                                 |
+| ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `shared-cpu-1x`, 256 MB, always on             | $2.19/mo                                                                                                                                              |
+| `shared-cpu-1x`, 512 MB, always on             | $3.69/mo (per Oct 2026 checks; the live page table in this crawl showed the 256 MB and 2 GB presets — treat the 512 MB figure as secondary, Oct 2026) |
+| `shared-cpu-1x`, 1 GB, always on               | $6.70/mo                                                                                                                                              |
+| Extra RAM                                      | $6.00/GB/mo                                                                                                                                           |
+| Volumes (provisioned size)                     | $0.15/GB/mo                                                                                                                                           |
+| Volume snapshots                               | $0.08/GB/mo beyond the first 10 GB free                                                                                                               |
+| Egress, North America / Europe                 | $0.02/GB                                                                                                                                              |
+| Egress, Asia-Pacific / Oceania / South America | $0.04/GB                                                                                                                                              |
+| Egress, Africa / India                         | $0.12/GB                                                                                                                                              |
+| Dedicated IPv4                                 | $2.00/mo (shared IPv4 + unlimited Anycast IPv6 included)                                                                                              |
+| Trial                                          | $1 credit to start, no card needed (per the live pricing page)                                                                                        |
 
 No platform/plan fee: billing is pure pay-as-you-go, per second while a
 Machine runs. Support is community-only unless you pay: Standard $29/mo,
@@ -104,8 +104,9 @@ Premium $199/mo (same page).
 
 **Estimated monthly cost for LibrePool:** ~$3.85–$6.85/mo — one
 `shared-cpu-1x` at 512 MB ($3.69) or 1 GB ($6.70) + a 1 GB volume ($0.15)
-+ ~$0 egress at this traffic. A stopped Machine still bills its root
-filesystem at $0.15/GB/mo.
+
+- ~$0 egress at this traffic. A stopped Machine still bills its root
+  filesystem at $0.15/GB/mo.
 
 **Ops burden:** medium. Deploy with `flyctl` from a Dockerfile /
 `fly.toml`; one `fly deploy` from git. TLS is automatic (shared IPv4 /
@@ -147,13 +148,13 @@ net; they are not a substitute for an off-box export.
 **Cost (metered rates verified, railway.com/pricing, crawled 2026-11-08;
 plan fees corroborated — see note):**
 
-| Item | Price |
-|---|---|
-| CPU | $0.00000772/vCPU-sec ≈ $20/vCPU/mo |
-| Memory | $0.00000386/GB-sec ≈ $10/GB/mo |
-| Volumes | $0.00000006/GB-sec ≈ $0.15/GB/mo |
-| Egress | $0.05/GB |
-| Object storage | $0.015/GB-mo, free egress |
+| Item           | Price                              |
+| -------------- | ---------------------------------- |
+| CPU            | $0.00000772/vCPU-sec ≈ $20/vCPU/mo |
+| Memory         | $0.00000386/GB-sec ≈ $10/GB/mo     |
+| Volumes        | $0.00000006/GB-sec ≈ $0.15/GB/mo   |
+| Egress         | $0.05/GB                           |
+| Object storage | $0.015/GB-mo, free egress          |
 
 Plans: Free ($0; 30-day trial with $5 one-time credit, then $1/mo
 credit; 1 vCPU / 0.5 GB RAM per service; 0.5 GB volume) · Hobby $5/mo ·
@@ -221,18 +222,18 @@ only (prices are JS-rendered). Figures below are from independent checks
 of render.com/pricing in Oct 2026 that agree with each other. Re-check
 on the live page before committing.
 
-| Item | Price (secondary, Oct 2026) |
-|---|---|
-| Workspace: Hobby | $0/mo |
-| Workspace: Pro | $25/mo flat, unlimited seats |
-| Workspace: Scale | $499/mo |
-| Web service: Free | $0 (512 MB, sleeps — see below) |
-| Web service: Starter | $7/mo (0.5 CPU / 512 MB) |
-| Web service: Standard | $25/mo (1 CPU / 2 GB) |
-| Web service: Pro | $85/mo (2 CPU / 4 GB) |
-| Persistent disk | $0.25/GB/mo |
-| Bandwidth overage | $0.15/GB past the included allowance (5 GB Hobby / 25 GB Pro) |
-| Postgres Basic-256mb (for reference only — LibrePool uses SQLite, not Postgres) | $6/mo |
+| Item                                                                            | Price (secondary, Oct 2026)                                   |
+| ------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| Workspace: Hobby                                                                | $0/mo                                                         |
+| Workspace: Pro                                                                  | $25/mo flat, unlimited seats                                  |
+| Workspace: Scale                                                                | $499/mo                                                       |
+| Web service: Free                                                               | $0 (512 MB, sleeps — see below)                               |
+| Web service: Starter                                                            | $7/mo (0.5 CPU / 512 MB)                                      |
+| Web service: Standard                                                           | $25/mo (1 CPU / 2 GB)                                         |
+| Web service: Pro                                                                | $85/mo (2 CPU / 4 GB)                                         |
+| Persistent disk                                                                 | $0.25/GB/mo                                                   |
+| Bandwidth overage                                                               | $0.15/GB past the included allowance (5 GB Hobby / 25 GB Pro) |
+| Postgres Basic-256mb (for reference only — LibrePool uses SQLite, not Postgres) | $6/mo                                                         |
 
 Render bills three things separately: workspace plan (flat) + compute
 per service (prorated per second) + metered features (bandwidth). The
@@ -287,13 +288,13 @@ has the steps; they work on any server with systemd.
 **Cost — [secondary, Oct 2026 for prices; availability verified on the
 live page in this pass]:**
 
-| Item | Price |
-|---|---|
-| CX23 (2 shared vCPU / 4 GB / 40 GB NVMe, 20 TB traffic, EU) | €5.49/mo excl. VAT, excl. IPv4 — June 15 2026 list price [secondary, Oct 2026] |
-| Same, incl. primary IPv4 (€0.50/mo) | €5.99/mo excl. VAT [secondary, Oct 2026] |
-| Automated backups (7 daily slots) | +20% of server price (≈ €1.10/mo on a CX23) [secondary, Oct 2026] |
-| Snapshots | €0.0143/GB/mo [secondary, Oct 2026] |
-| Fallback if CX is unorderable: CPX22 (2 vCPU / 4 GB / 80 GB) | €19.49/mo excl. VAT (≈ €19.99 incl. IPv4) [secondary, Oct 2026] |
+| Item                                                         | Price                                                                          |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------ |
+| CX23 (2 shared vCPU / 4 GB / 40 GB NVMe, 20 TB traffic, EU)  | €5.49/mo excl. VAT, excl. IPv4 — June 15 2026 list price [secondary, Oct 2026] |
+| Same, incl. primary IPv4 (€0.50/mo)                          | €5.99/mo excl. VAT [secondary, Oct 2026]                                       |
+| Automated backups (7 daily slots)                            | +20% of server price (≈ €1.10/mo on a CX23) [secondary, Oct 2026]              |
+| Snapshots                                                    | €0.0143/GB/mo [secondary, Oct 2026]                                            |
+| Fallback if CX is unorderable: CPX22 (2 vCPU / 4 GB / 80 GB) | €19.49/mo excl. VAT (≈ €19.99 incl. IPv4) [secondary, Oct 2026]                |
 
 Older figures still circulating (€3.79, €4.35/mo for the CX22) are **stale**:
 Hetzner raised cloud prices 1 Apr 2026 (+30–37%) and again 15 Jun 2026
@@ -336,7 +337,7 @@ backup restores the whole box; a file export restores just the licenses).
   ~3× the headline price and erases the cost advantage over a $6–$7
   Droplet or a PaaS.
 - **No free tier.** Hetzner Cloud has no free VPS tier (and no free
-  trial for cloud servers). Separately, the Hetzner *inference-provider*
+  trial for cloud servers). Separately, the Hetzner _inference-provider_
   free tier (the LLM provider, not the VPS) is also gone for new users —
   "Token creation disabled" in its own dashboard, checked Nov 2026.
   Do not confuse the two; neither is available.
@@ -356,15 +357,15 @@ static website on one Droplet (Nginx/Caddy + Node).
 
 **Cost (verified, digitalocean.com/pricing/droplets, crawled 2026-11-08):**
 
-| Item | Price |
-|---|---|
-| Basic Droplet, 512 MiB / 1 vCPU / 10 GiB SSD / 500 GiB transfer | $4.00/mo |
-| Basic Droplet, 1 GiB / 1 vCPU / 25 GiB SSD / 1,000 GiB transfer | $6.00/mo |
-| Basic Droplet, 2 GiB / 1 vCPU / 50 GiB SSD / 2,000 GiB transfer | $12.00/mo |
-| Basic Droplet, 4 GiB / 2 vCPU / 80 GiB SSD / 4,000 GiB transfer | $24.00/mo |
-| Backups | +20% (weekly) or +30% (daily) of Droplet cost |
-| Droplet snapshots | $0.06/GB/mo |
-| Transfer overage | $0.01/GiB beyond the included allowance |
+| Item                                                            | Price                                         |
+| --------------------------------------------------------------- | --------------------------------------------- |
+| Basic Droplet, 512 MiB / 1 vCPU / 10 GiB SSD / 500 GiB transfer | $4.00/mo                                      |
+| Basic Droplet, 1 GiB / 1 vCPU / 25 GiB SSD / 1,000 GiB transfer | $6.00/mo                                      |
+| Basic Droplet, 2 GiB / 1 vCPU / 50 GiB SSD / 2,000 GiB transfer | $12.00/mo                                     |
+| Basic Droplet, 4 GiB / 2 vCPU / 80 GiB SSD / 4,000 GiB transfer | $24.00/mo                                     |
+| Backups                                                         | +20% (weekly) or +30% (daily) of Droplet cost |
+| Droplet snapshots                                               | $0.06/GB/mo                                   |
+| Transfer overage                                                | $0.01/GiB beyond the included allowance       |
 
 Per-second billing since 1 Jan 2026 (60-second / $0.01 minimum), with a
 monthly cap — an always-on Droplet never exceeds its flat monthly price.
@@ -408,13 +409,13 @@ invocation on the free plan). Do not try to fit the feed service here.
 **Cloudflare Pages — cost (verified, cloudflare.com Pages page, crawled
 2026-11-08):**
 
-| Item | Price |
-|---|---|
-| Free | $0 forever — unlimited sites, seats, requests, bandwidth |
-| Pro | $25/mo billed monthly; $240/yr billed annually (= $20/mo) |
-| Business | $250/mo billed monthly; $2,400/yr billed annually (= $200/mo) |
-| Builds | 500/mo (Free) · 5,000/mo (Pro) · 20,000/mo (Business); 1 / 5 / 20 concurrent |
-| Custom domains | 100 / 250 / 500 per project |
+| Item                      | Price                                                                                                 |
+| ------------------------- | ----------------------------------------------------------------------------------------------------- |
+| Free                      | $0 forever — unlimited sites, seats, requests, bandwidth                                              |
+| Pro                       | $25/mo billed monthly; $240/yr billed annually (= $20/mo)                                             |
+| Business                  | $250/mo billed monthly; $2,400/yr billed annually (= $200/mo)                                         |
+| Builds                    | 500/mo (Free) · 5,000/mo (Pro) · 20,000/mo (Business); 1 / 5 / 20 concurrent                          |
+| Custom domains            | 100 / 250 / 500 per project                                                                           |
 | Pages Functions (Workers) | billed separately on the Workers plan: Free 100,000 req/day; Workers Paid $5/mo [secondary, Oct 2026] |
 
 **Estimated monthly cost for LibrePool:** **$0** on the Free plan — a
@@ -437,7 +438,7 @@ $0, custom domain with automatic HTTPS, 1 GB published site, soft
 100 GB/mo bandwidth, 10 builds/hour [secondary, Oct–Nov 2026]. Two
 reasons it ranks below Cloudflare Pages for LibrePool: GitHub's terms
 say Pages is not for running an online business / e-commerce / SaaS
-site, and the LibrePool site *is* the storefront for a paid product;
+site, and the LibrePool site _is_ the storefront for a paid product;
 and the free tier requires a public repository (fine for an open-source
 project, but the site repo would be public by necessity). If the site
 were pure docs with no commerce, GitHub Pages would be equally good —
@@ -455,14 +456,14 @@ Estimated costs are for LibrePool's actual shape (small always-on feed
 service + static site), not the providers' headline minimums. Hetzner
 EUR ≠ USD; do not compare the currencies directly.
 
-| Option | Runs | Est. cost/mo | Persistent disk for the license store? | TLS | Secrets | Ops burden | Backups |
-|---|---|---|---|---|---|---|---|
-| Fly.io | Feed only | ~$3.85–$6.85 | Yes — Volume, 1 Machine, 1 region; daily snapshots, 5-day retention | Automatic | `fly secrets` | Medium | Volume snapshots (built-in); off-box export still needed |
-| Railway | Feed only | ~$5–$10 (Hobby) | Yes — Volumes, built-in DB/volume backups | Automatic | Dashboard env vars | Low | Built-in (per pricing page); off-box export still needed |
-| Render | Feed (+ static site free) | ~$7.25 (Hobby + Starter + 1 GB disk) | Only on paid instance ($0.25/GB/mo); Free = ephemeral, data lost | Automatic | Dashboard env vars | Low | Disk backup is your job; managed backups are Postgres-only |
-| Hetzner VPS | Feed + site, one box | ~€7.19 if CX23 orderable (€5.99 + backups); ~€19.99+ on CPX22 fallback | Yes — local NVMe, persistent by nature | Your job (Caddy/Let's Encrypt) | Env files / systemd, your job | High | +20% add-on (7 slots) + snapshots €0.0143/GB/mo |
-| DigitalOcean Droplet | Feed + site, one box | ~$7.20 (1 GiB + weekly backups) | Yes — local SSD, persistent by nature | Your job (Caddy/Let's Encrypt) | Env files / systemd, your job | High | +20% weekly / +30% daily; snapshots $0.06/GB/mo |
-| Cloudflare Pages | Website only | $0 | **No — cannot host the feed service or its SQLite file** | Automatic | n/a (static) | Very low | Git is the backup |
+| Option               | Runs                      | Est. cost/mo                                                           | Persistent disk for the license store?                              | TLS                            | Secrets                       | Ops burden | Backups                                                    |
+| -------------------- | ------------------------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------- | ------------------------------ | ----------------------------- | ---------- | ---------------------------------------------------------- |
+| Fly.io               | Feed only                 | ~$3.85–$6.85                                                           | Yes — Volume, 1 Machine, 1 region; daily snapshots, 5-day retention | Automatic                      | `fly secrets`                 | Medium     | Volume snapshots (built-in); off-box export still needed   |
+| Railway              | Feed only                 | ~$5–$10 (Hobby)                                                        | Yes — Volumes, built-in DB/volume backups                           | Automatic                      | Dashboard env vars            | Low        | Built-in (per pricing page); off-box export still needed   |
+| Render               | Feed (+ static site free) | ~$7.25 (Hobby + Starter + 1 GB disk)                                   | Only on paid instance ($0.25/GB/mo); Free = ephemeral, data lost    | Automatic                      | Dashboard env vars            | Low        | Disk backup is your job; managed backups are Postgres-only |
+| Hetzner VPS          | Feed + site, one box      | ~€7.19 if CX23 orderable (€5.99 + backups); ~€19.99+ on CPX22 fallback | Yes — local NVMe, persistent by nature                              | Your job (Caddy/Let's Encrypt) | Env files / systemd, your job | High       | +20% add-on (7 slots) + snapshots €0.0143/GB/mo            |
+| DigitalOcean Droplet | Feed + site, one box      | ~$7.20 (1 GiB + weekly backups)                                        | Yes — local SSD, persistent by nature                               | Your job (Caddy/Let's Encrypt) | Env files / systemd, your job | High       | +20% weekly / +30% daily; snapshots $0.06/GB/mo            |
+| Cloudflare Pages     | Website only              | $0                                                                     | **No — cannot host the feed service or its SQLite file**            | Automatic                      | n/a (static)                  | Very low   | Git is the backup                                          |
 
 What the table does not show, and matters more than the $2–$4/mo
 spread: Railway's October 2026 secrets breach (the platform would hold

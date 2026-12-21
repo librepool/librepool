@@ -92,13 +92,13 @@ jobs:
       - name: Install root dependencies
         run: npm ci
 
-      - name: Test and typecheck catalog
+      - name: Test, typecheck and format-check catalog
         working-directory: catalog
-        run: npm ci && npm test && npm run typecheck
+        run: npm ci && npm test && npm run typecheck && npm run format:check
 
-      - name: Test desktop
+      - name: Test and format-check desktop
         working-directory: desktop
-        run: npm ci && npm test
+        run: npm ci && npm test && npm run format:check
 
       - name: Typecheck desktop
         working-directory: desktop

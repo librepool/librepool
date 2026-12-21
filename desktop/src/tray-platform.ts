@@ -26,15 +26,30 @@ export interface TrayPlatform {
 
 export function trayPlatform(platform: NodeJS.Platform): TrayPlatform {
   if (platform === 'darwin') {
-    return { iconFile: 'trayTemplate.png', templateImage: true, leftClick: 'popover', menu: 'popup' };
+    return {
+      iconFile: 'trayTemplate.png',
+      templateImage: true,
+      leftClick: 'popover',
+      menu: 'popup',
+    };
   }
   if (platform === 'win32') {
     // Multi-size .ico (16 to 64 px) so every DPI scale gets a crisp frame.
-    return { iconFile: 'tray.ico', templateImage: false, leftClick: 'dashboard', menu: 'popup' };
+    return {
+      iconFile: 'tray.ico',
+      templateImage: false,
+      leftClick: 'dashboard',
+      menu: 'popup',
+    };
   }
   // Linux panels do not tint either, and most are dark, where the black
   // template glyph disappears; use the full-colour icon instead.
-  return { iconFile: 'tray.png', templateImage: false, leftClick: 'popover', menu: 'attached' };
+  return {
+    iconFile: 'tray.png',
+    templateImage: false,
+    leftClick: 'popover',
+    menu: 'attached',
+  };
 }
 
 // #1412: the compact popover has no keyboard shortcut and no window of its own,

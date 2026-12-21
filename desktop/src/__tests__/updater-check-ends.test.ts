@@ -10,8 +10,13 @@ import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 const { events, autoUpdater } = vi.hoisted(() => {
   const events = new Map<string, (...args: unknown[]) => void>();
   const autoUpdater = {
-    netSession: { setProxy: async () => {} } as { setProxy?: (cfg: unknown) => Promise<void> },
-    on: vi.fn((name: string, fn: (...args: unknown[]) => void) => { events.set(name, fn); return autoUpdater; }),
+    netSession: { setProxy: async () => {} } as {
+      setProxy?: (cfg: unknown) => Promise<void>;
+    },
+    on: vi.fn((name: string, fn: (...args: unknown[]) => void) => {
+      events.set(name, fn);
+      return autoUpdater;
+    }),
     setFeedURL: vi.fn(),
     checkForUpdates: vi.fn(),
     downloadUpdate: vi.fn(),
@@ -21,10 +26,21 @@ const { events, autoUpdater } = vi.hoisted(() => {
 });
 
 vi.mock('electron', () => ({
-  app: { getVersion: () => '0.0.0', getName: () => 'LibrePool', isReady: () => true, on: vi.fn(), whenReady: vi.fn(() => Promise.resolve()) },
-  BrowserWindow: { fromWebContents: vi.fn(() => null), getAllWindows: vi.fn(() => []) },
+  app: {
+    getVersion: () => '0.0.0',
+    getName: () => 'LibrePool',
+    isReady: () => true,
+    on: vi.fn(),
+    whenReady: vi.fn(() => Promise.resolve()),
+  },
+  BrowserWindow: {
+    fromWebContents: vi.fn(() => null),
+    getAllWindows: vi.fn(() => []),
+  },
   dialog: { showMessageBox: vi.fn(async () => ({ response: 0 })) },
-  Notification: class { show() {} },
+  Notification: class {
+    show() {}
+  },
   shell: { openExternal: vi.fn(async () => {}) },
 }));
 

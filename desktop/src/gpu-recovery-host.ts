@@ -20,7 +20,10 @@ const STARTUP_WINDOW_MS = 60_000;
 const CRASHES_BEFORE_RELAUNCH = 3;
 
 function persistStep(step: GpuRecoveryStep): void {
-  saveConfig({ ...loadConfig(), gpuRecovery: { version: app.getVersion(), step } });
+  saveConfig({
+    ...loadConfig(),
+    gpuRecovery: { version: app.getVersion(), step },
+  });
 }
 
 /** Call once, before app 'ready'. A no-op on macOS and Linux. */
@@ -33,25 +36,39 @@ export function installGpuRecovery(): void {
 
   if (flags.disableGpuSandbox) {
     app.commandLine.appendSwitch('disable-gpu-sandbox');
-    console.log(`[gpu] recovery step "${state?.step}": GPU sandbox disabled for this run`);
+    console.log(
+      `[gpu] recovery step "${state?.step}": GPU sandbox disabled for this run`,
+    );
   }
   if (flags.disableHardwareAcceleration) {
     app.disableHardwareAcceleration();
-    console.log('[gpu] recovery step "no-gpu": hardware acceleration disabled for this run');
+    console.log(
+      '[gpu] recovery step "no-gpu": hardware acceleration disabled for this run',
+    );
   }
 
   if (flags.repairAcl && app.isPackaged) {
     const dir = path.dirname(process.execPath);
     app.whenReady().then(() => {
-      execFile(icaclsPath(), aclGrantArgs(dir), { windowsHide: true, timeout: 120_000 }, (err, _out, stderr) => {
-        if (err) {
-          console.warn(`[gpu] could not grant the GPU sandbox read access to ${dir}:`, stderr || err.message);
-          persistStep('no-sandbox');
-          return;
-        }
-        console.log(`[gpu] granted the GPU sandbox read access to ${dir}; the next launch runs sandboxed`);
-        persistStep('repaired');
-      });
+      execFile(
+        icaclsPath(),
+        aclGrantArgs(dir),
+        { windowsHide: true, timeout: 120_000 },
+        (err, _out, stderr) => {
+          if (err) {
+            console.warn(
+              `[gpu] could not grant the GPU sandbox read access to ${dir}:`,
+              stderr || err.message,
+            );
+            persistStep('no-sandbox');
+            return;
+          }
+          console.log(
+            `[gpu] granted the GPU sandbox read access to ${dir}; the next launch runs sandboxed`,
+          );
+          persistStep('repaired');
+        },
+      );
     });
   }
 
@@ -62,13 +79,17 @@ export function installGpuRecovery(): void {
     if (handled || !isGpuCrash(process.platform, details)) return;
     crashes += 1;
     const sandboxCrash = details.exitCode === GPU_SANDBOX_CRASH_EXIT_CODE;
-    const burst = Date.now() - startedAt < STARTUP_WINDOW_MS && crashes >= CRASHES_BEFORE_RELAUNCH;
+    const burst =
+      Date.now() - startedAt < STARTUP_WINDOW_MS &&
+      crashes >= CRASHES_BEFORE_RELAUNCH;
     if (!sandboxCrash && !burst) return;
 
     const next = nextStepAfterCrash(state);
     console.warn(
       `[gpu] GPU process gone (reason=${details.reason}, exit_code=${details.exitCode}); ` +
-        (next ? `relaunching with recovery step "${next}"` : 'no recovery step left'),
+        (next
+          ? `relaunching with recovery step "${next}"`
+          : 'no recovery step left'),
     );
     if (!next) return;
     handled = true;

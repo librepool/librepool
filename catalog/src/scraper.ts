@@ -45,13 +45,23 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { writeTextFileAtomic } from './atomic-write.ts';
 import { RobotsDisallowedError } from './scrapers/robots.ts';
-import { MAX_SERVING_PROBE_RESPONSE_BYTES, readCappedJsonOrNull } from './capped-body.ts';
+import {
+  MAX_SERVING_PROBE_RESPONSE_BYTES,
+  readCappedJsonOrNull,
+} from './capped-body.ts';
 import { nextSeedVersion } from './seed-version.ts';
 import type { CatalogModel, SeedCatalog } from './types.ts';
 
-export { RobotsDisallowedError, SCRAPER_USER_AGENT } from './scrapers/robots.ts';
+export {
+  RobotsDisallowedError,
+  SCRAPER_USER_AGENT,
+} from './scrapers/robots.ts';
 export type { RobotsCheckResult, RobotsRules } from './scrapers/robots.ts';
-export { checkRobotsTxt, isPathAllowed, parseRobotsTxt } from './scrapers/robots.ts';
+export {
+  checkRobotsTxt,
+  isPathAllowed,
+  parseRobotsTxt,
+} from './scrapers/robots.ts';
 
 export type ScraperKind = 'official-api' | 'page' | 'feed';
 
@@ -77,7 +87,8 @@ export interface ScrapeChange {
  * How a candidate model id was verified. `unverified` means the check was
  * attempted and the id was NOT confirmed — never present it as verified.
  */
-export type VerificationLevel = 'list-verified' | 'serving-verified' | 'unverified';
+export type VerificationLevel =
+  'list-verified' | 'serving-verified' | 'unverified';
 
 export interface VerificationResult {
   modelId: string;
@@ -122,7 +133,10 @@ export interface CatalogScraper {
    * an Error on fetch/parse failure; the scheduler records those as a
    * report with status 'skipped' / 'error', never as "unchanged".
    */
-  poll(lastHash: string | null, lastModelIds?: string[]): Promise<ScrapeChange | null>;
+  poll(
+    lastHash: string | null,
+    lastModelIds?: string[],
+  ): Promise<ScrapeChange | null>;
   /** Verify a candidate model id against the provider before catalog entry. */
   verify(modelId: string): Promise<boolean>;
   /**
@@ -158,13 +172,20 @@ export class ScraperStateStore {
       const raw = fs.readFileSync(filePath, 'utf8');
       const parsed: unknown = JSON.parse(raw);
       if (parsed && typeof parsed === 'object') {
-        for (const [platform, entry] of Object.entries(parsed as Record<string, unknown>)) {
+        for (const [platform, entry] of Object.entries(
+          parsed as Record<string, unknown>,
+        )) {
           if (entry && typeof entry === 'object') {
             const e = entry as Partial<ScraperStateEntry>;
             this.state[platform] = {
               lastHash: typeof e.lastHash === 'string' ? e.lastHash : null,
-              lastCheckedAt: typeof e.lastCheckedAt === 'string' ? e.lastCheckedAt : null,
-              lastModelIds: Array.isArray(e.lastModelIds) ? e.lastModelIds.filter((x): x is string => typeof x === 'string') : [],
+              lastCheckedAt:
+                typeof e.lastCheckedAt === 'string' ? e.lastCheckedAt : null,
+              lastModelIds: Array.isArray(e.lastModelIds)
+                ? e.lastModelIds.filter(
+                    (x): x is string => typeof x === 'string',
+                  )
+                : [],
             };
           }
         }
@@ -174,7 +195,9 @@ export class ScraperStateStore {
       // also treated as empty (the next poll rebuilds state from the seed
       // baseline) rather than crashing the run — but say so loudly.
       if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
-        console.error(`[scraper-state] ignoring unreadable state file ${filePath}: ${(err as Error).message}`);
+        console.error(
+          `[scraper-state] ignoring unreadable state file ${filePath}: ${(err as Error).message}`,
+        );
       }
     }
   }
@@ -196,7 +219,10 @@ export class ScraperStateStore {
     // A --state path may point into a directory that does not exist yet; the
     // runner saves state before creating the report's directory, so a missing
     // parent used to kill the whole run with ENOENT after polling (#643).
-    writeTextFileAtomic(this.filePath, JSON.stringify(this.state, null, 2) + '\n');
+    writeTextFileAtomic(
+      this.filePath,
+      JSON.stringify(this.state, null, 2) + '\n',
+    );
   }
 }
 
@@ -210,7 +236,11 @@ export function writeSeedAtomic(seedPath: string, seed: SeedCatalog): void {
     fs.writeFileSync(tmpPath, JSON.stringify(seed, null, 2) + '\n', 'utf8');
     fs.renameSync(tmpPath, seedPath);
   } catch (err) {
-    try { fs.unlinkSync(tmpPath); } catch { /* already renamed or never created */ }
+    try {
+      fs.unlinkSync(tmpPath);
+    } catch {
+      /* already renamed or never created */
+    }
     throw err;
   }
 }
@@ -265,23 +295,37 @@ export async function runScraper(
   } catch (err) {
     if (err instanceof RobotsDisallowedError) {
       return {
-        ...base, status: 'skipped', listHash: prior?.lastHash ?? null,
-        addedModelIds: [], removedModelIds: [], verification: [],
+        ...base,
+        status: 'skipped',
+        listHash: prior?.lastHash ?? null,
+        addedModelIds: [],
+        removedModelIds: [],
+        verification: [],
         skippedReason: err.message,
       };
     }
     return {
-      ...base, status: 'error', listHash: prior?.lastHash ?? null,
-      addedModelIds: [], removedModelIds: [], verification: [],
+      ...base,
+      status: 'error',
+      listHash: prior?.lastHash ?? null,
+      addedModelIds: [],
+      removedModelIds: [],
+      verification: [],
       error: err instanceof Error ? err.message : String(err),
     };
   }
   if (change === null) {
     return {
-      ...base, status: 'unchanged',
+      ...base,
+      status: 'unchanged',
       listHash: prior?.lastHash ?? null,
-      addedModelIds: [], removedModelIds: [], verification: [],
-      notes: prior === null ? ['first run: no prior state; baseline is the seed catalog'] : undefined,
+      addedModelIds: [],
+      removedModelIds: [],
+      verification: [],
+      notes:
+        prior === null
+          ? ['first run: no prior state; baseline is the seed catalog']
+          : undefined,
     };
   }
   const verification: VerificationResult[] = [];
@@ -294,13 +338,17 @@ export async function runScraper(
         modelId,
         level: ok ? 'list-verified' : 'unverified',
         checkedAt: new Date().toISOString(),
-        detail: ok ? 'present in live model list' : 'NOT present in live model list on re-check',
+        detail: ok
+          ? 'present in live model list'
+          : 'NOT present in live model list on re-check',
       });
     }
   }
   const extraNotes = typeof scraper.notes === 'function' ? scraper.notes() : [];
   const notes = [
-    ...(prior === null ? ['first run: diff is live list vs seed catalog baseline'] : []),
+    ...(prior === null
+      ? ['first run: diff is live list vs seed catalog baseline']
+      : []),
     ...extraNotes,
   ];
   return {
@@ -331,29 +379,65 @@ export async function probeServing(
 ): Promise<VerificationResult> {
   const checkedAt = new Date().toISOString();
   if (!apiKey) {
-    return { modelId, level: 'unverified', checkedAt, detail: 'no provider key supplied — serving probe not attempted' };
+    return {
+      modelId,
+      level: 'unverified',
+      checkedAt,
+      detail: 'no provider key supplied — serving probe not attempted',
+    };
   }
   try {
-    const res = await fetchImpl(`${baseUrl.replace(/\/$/, '')}/chat/completions`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-        'User-Agent': 'LibrePool-scraper/1.0',
+    const res = await fetchImpl(
+      `${baseUrl.replace(/\/$/, '')}/chat/completions`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+          'User-Agent': 'LibrePool-scraper/1.0',
+        },
+        body: JSON.stringify({
+          model: modelId,
+          messages: [{ role: 'user', content: 'ping' }],
+          max_tokens: 1,
+          stream: false,
+        }),
+        signal: AbortSignal.timeout(30_000),
       },
-      body: JSON.stringify({ model: modelId, messages: [{ role: 'user', content: 'ping' }], max_tokens: 1, stream: false }),
-      signal: AbortSignal.timeout(30_000),
-    });
+    );
     if (!res.ok) {
-      return { modelId, level: 'unverified', checkedAt, detail: `serving probe HTTP ${res.status} — not confirmed (key/quota/model may all be at fault)` };
+      return {
+        modelId,
+        level: 'unverified',
+        checkedAt,
+        detail: `serving probe HTTP ${res.status} — not confirmed (key/quota/model may all be at fault)`,
+      };
     }
-    const body = (await readCappedJsonOrNull(res, MAX_SERVING_PROBE_RESPONSE_BYTES)) as { choices?: Array<{ message?: { content?: string } }> } | null;
+    const body = (await readCappedJsonOrNull(
+      res,
+      MAX_SERVING_PROBE_RESPONSE_BYTES,
+    )) as { choices?: Array<{ message?: { content?: string } }> } | null;
     if (body && Array.isArray(body.choices) && body.choices.length > 0) {
-      return { modelId, level: 'serving-verified', checkedAt, detail: '1-token chat completion succeeded' };
+      return {
+        modelId,
+        level: 'serving-verified',
+        checkedAt,
+        detail: '1-token chat completion succeeded',
+      };
     }
-    return { modelId, level: 'unverified', checkedAt, detail: 'serving probe returned 2xx but no choices — not confirmed' };
+    return {
+      modelId,
+      level: 'unverified',
+      checkedAt,
+      detail: 'serving probe returned 2xx but no choices — not confirmed',
+    };
   } catch (err) {
-    return { modelId, level: 'unverified', checkedAt, detail: `serving probe failed: ${err instanceof Error ? err.message : String(err)}` };
+    return {
+      modelId,
+      level: 'unverified',
+      checkedAt,
+      detail: `serving probe failed: ${err instanceof Error ? err.message : String(err)}`,
+    };
   }
 }
 
@@ -364,7 +448,11 @@ export async function probeServing(
  * speed 5, Medium) and leaves limits/context null for operator curation.
  * `enabled: true` because the model was verified present in the live list.
  */
-export function defaultScrapedModel(platform: string, modelId: string, premiumSince: string): CatalogModel {
+export function defaultScrapedModel(
+  platform: string,
+  modelId: string,
+  premiumSince: string,
+): CatalogModel {
   return {
     platform,
     modelId,
@@ -405,7 +493,11 @@ export interface ApplyResult {
  * NEVER deleted — they are returned in `removedReported` for an operator to
  * decide (outage vs retirement).
  */
-export function applyScrapeToSeed(seed: SeedCatalog, reports: ScrapeReport[], nowMs: number = Date.now()): ApplyResult {
+export function applyScrapeToSeed(
+  seed: SeedCatalog,
+  reports: ScrapeReport[],
+  nowMs: number = Date.now(),
+): ApplyResult {
   const next: SeedCatalog = JSON.parse(JSON.stringify(seed)) as SeedCatalog;
   const stamp = todayStamp(nowMs);
   const added: ApplyResult['added'] = [];
@@ -422,19 +514,29 @@ export function applyScrapeToSeed(seed: SeedCatalog, reports: ScrapeReport[], no
     verifiedByPlatform.set(report.platform, byId);
   }
 
-  const existing = new Set(next.models.map((m) => `${m.platform}:${m.modelId}`));
+  const existing = new Set(
+    next.models.map((m) => `${m.platform}:${m.modelId}`),
+  );
   for (const report of reports) {
     if (report.status !== 'changed') continue;
     const levels = verifiedByPlatform.get(report.platform) ?? new Map();
     for (const modelId of report.addedModelIds) {
       const key = `${report.platform}:${modelId}`;
       if (existing.has(key)) {
-        skipped.push({ platform: report.platform, modelId, reason: 'already in seed catalog' });
+        skipped.push({
+          platform: report.platform,
+          modelId,
+          reason: 'already in seed catalog',
+        });
         continue;
       }
       const level = levels.get(modelId);
       if (level !== 'list-verified' && level !== 'serving-verified') {
-        skipped.push({ platform: report.platform, modelId, reason: `not verified (level: ${level ?? 'none'})` });
+        skipped.push({
+          platform: report.platform,
+          modelId,
+          reason: `not verified (level: ${level ?? 'none'})`,
+        });
         continue;
       }
       next.models.push(defaultScrapedModel(report.platform, modelId, stamp));
@@ -460,7 +562,10 @@ export class StubScraper implements CatalogScraper {
     this.source = source;
   }
 
-  async poll(_lastHash: string | null, _lastModelIds?: string[]): Promise<ScrapeChange | null> {
+  async poll(
+    _lastHash: string | null,
+    _lastModelIds?: string[],
+  ): Promise<ScrapeChange | null> {
     // No live polling yet: the feed's catalog comes from the seed data.
     return null;
   }

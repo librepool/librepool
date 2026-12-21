@@ -40,13 +40,19 @@ function configPath(): string {
 }
 
 function isValidPort(value: unknown): value is number {
-  return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 65535;
+  return (
+    typeof value === 'number' &&
+    Number.isInteger(value) &&
+    value >= 1 &&
+    value <= 65535
+  );
 }
 
 export function loadConfig(): DesktopConfig {
   try {
     const parsed: unknown = JSON.parse(fs.readFileSync(configPath(), 'utf8'));
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
+      return {};
     const cfg = { ...(parsed as Record<string, unknown>) } as DesktopConfig;
     // A hand-edited or damaged port would otherwise become a Unix socket path
     // ("abc") or an out-of-range scan start; drop it so callers fall back to
@@ -66,7 +72,10 @@ export function saveConfig(cfg: DesktopConfig): void {
     fs.mkdirSync(dir, { recursive: true });
     // Write beside the target and rename into place: a crash or full disk
     // mid-write leaves the last good config intact instead of truncated JSON.
-    tmp = path.join(dir, `.${path.basename(target)}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`);
+    tmp = path.join(
+      dir,
+      `.${path.basename(target)}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`,
+    );
     const fd = fs.openSync(tmp, 'wx', 0o600);
     try {
       fs.writeFileSync(fd, JSON.stringify(cfg, null, 2));
@@ -80,12 +89,22 @@ export function saveConfig(cfg: DesktopConfig): void {
     if (process.platform !== 'win32') {
       try {
         const dirFd = fs.openSync(dir, 'r');
-        try { fs.fsyncSync(dirFd); } finally { fs.closeSync(dirFd); }
-      } catch { /* best effort */ }
+        try {
+          fs.fsyncSync(dirFd);
+        } finally {
+          fs.closeSync(dirFd);
+        }
+      } catch {
+        /* best effort */
+      }
     }
   } catch (err) {
     if (tmp) {
-      try { fs.rmSync(tmp, { force: true }); } catch { /* best effort */ }
+      try {
+        fs.rmSync(tmp, { force: true });
+      } catch {
+        /* best effort */
+      }
     }
     console.warn('[desktop] could not persist config:', err);
   }

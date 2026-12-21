@@ -9,7 +9,10 @@
  * `.HHMMSS` suffix on repeat bumps the same UTC day
  * (`2026.12.13` < `2026.12.13.041700` < `2026.12.13.235959` < `2026.12.14`).
  */
-export function nextSeedVersion(current: string, nowMs: number = Date.now()): string {
+export function nextSeedVersion(
+  current: string,
+  nowMs: number = Date.now(),
+): string {
   const d = new Date(nowMs);
   const p2 = (n: number): string => String(n).padStart(2, '0');
   const today = `${d.getUTCFullYear()}.${p2(d.getUTCMonth() + 1)}.${p2(d.getUTCDate())}`;
@@ -29,9 +32,10 @@ export function nextSeedVersion(current: string, nowMs: number = Date.now()): st
     return `${current}~`;
   }
   const n = Number(m[1]) + 1;
-  candidate = n <= 999999
-    ? `${today}.${String(n).padStart(6, '0')}${m[2]}`
-    : `${today}.999999${m[2]}`;
+  candidate =
+    n <= 999999
+      ? `${today}.${String(n).padStart(6, '0')}${m[2]}`
+      : `${today}.999999${m[2]}`;
   while (candidate <= current) candidate += '~';
   return candidate;
 }

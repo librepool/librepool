@@ -9,7 +9,10 @@ const { events, autoUpdater } = vi.hoisted(() => {
   const events = new Map<string, (...args: unknown[]) => void>();
   const autoUpdater = {
     netSession: {} as { setProxy?: (cfg: unknown) => Promise<void> },
-    on: vi.fn((name: string, fn: (...args: unknown[]) => void) => { events.set(name, fn); return autoUpdater; }),
+    on: vi.fn((name: string, fn: (...args: unknown[]) => void) => {
+      events.set(name, fn);
+      return autoUpdater;
+    }),
     setFeedURL: vi.fn(),
     checkForUpdates: vi.fn(),
     downloadUpdate: vi.fn(),
@@ -19,16 +22,32 @@ const { events, autoUpdater } = vi.hoisted(() => {
 });
 
 vi.mock('electron', () => ({
-  app: { getVersion: () => '0.0.0', getName: () => 'LibrePool', isReady: () => true, on: vi.fn(), whenReady: vi.fn(() => Promise.resolve()) },
-  BrowserWindow: { fromWebContents: vi.fn(() => null), getAllWindows: vi.fn(() => []) },
+  app: {
+    getVersion: () => '0.0.0',
+    getName: () => 'LibrePool',
+    isReady: () => true,
+    on: vi.fn(),
+    whenReady: vi.fn(() => Promise.resolve()),
+  },
+  BrowserWindow: {
+    fromWebContents: vi.fn(() => null),
+    getAllWindows: vi.fn(() => []),
+  },
   dialog: { showMessageBox: vi.fn(async () => ({ response: 0 })) },
-  Notification: class { show() {} },
+  Notification: class {
+    show() {}
+  },
   shell: { openExternal: vi.fn(async () => {}) },
 }));
 
 vi.mock('electron-updater', () => ({ default: { autoUpdater } }));
 
-import { checkForUpdates, getUpdateState, initUpdater, _setCheckTimeoutMsForTests } from '../updater.js';
+import {
+  checkForUpdates,
+  getUpdateState,
+  initUpdater,
+  _setCheckTimeoutMsForTests,
+} from '../updater.js';
 
 describe('updater check timeout (#1666)', () => {
   beforeEach(() => {
@@ -83,13 +102,16 @@ describe('updater check timeout (#1666)', () => {
     expect(settled).toHaveBeenCalled();
     const after = getUpdateState();
     expect(after.phase).toBe('error');
-    if (after.phase === 'error') expect(after.message).toContain('applying the update proxy');
+    if (after.phase === 'error')
+      expect(after.message).toContain('applying the update proxy');
   });
 
   it('ignores late events from a timed-out check and keeps the error', async () => {
     autoUpdater.netSession = { setProxy: vi.fn(async () => {}) };
     let resolveCheck!: (value: unknown) => void;
-    const pending = new Promise((resolve) => { resolveCheck = resolve; });
+    const pending = new Promise((resolve) => {
+      resolveCheck = resolve;
+    });
     autoUpdater.checkForUpdates.mockReturnValue(pending);
 
     const result = checkForUpdates();
@@ -114,7 +136,9 @@ describe('updater check timeout (#1666)', () => {
   it('does not let a timed-out check overwrite a retry check', async () => {
     autoUpdater.netSession = { setProxy: vi.fn(async () => {}) };
     let resolveOld!: (value: unknown) => void;
-    const oldCheck = new Promise((resolve) => { resolveOld = resolve; });
+    const oldCheck = new Promise((resolve) => {
+      resolveOld = resolve;
+    });
     autoUpdater.checkForUpdates.mockReturnValueOnce(oldCheck);
 
     const first = checkForUpdates();
@@ -124,7 +148,9 @@ describe('updater check timeout (#1666)', () => {
     expect(getUpdateState().phase).toBe('error');
 
     let resolveRetry!: (value: unknown) => void;
-    const retryCheck = new Promise((resolve) => { resolveRetry = resolve; });
+    const retryCheck = new Promise((resolve) => {
+      resolveRetry = resolve;
+    });
     autoUpdater.checkForUpdates.mockImplementationOnce(() => {
       events.get('checking-for-update')?.();
       return retryCheck;

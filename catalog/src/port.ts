@@ -9,7 +9,9 @@ export function parseListenPort(
   if (raw === undefined) return fallback;
   const n = typeof raw === 'number' ? raw : Number(raw);
   if (!Number.isInteger(n) || n < 1 || n > 65535) {
-    throw new Error(`${label}=${raw} is not a valid port (expected an integer between 1 and 65535)`);
+    throw new Error(
+      `${label}=${raw} is not a valid port (expected an integer between 1 and 65535)`,
+    );
   }
   return n;
 }

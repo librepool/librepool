@@ -1,26 +1,59 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error -- plain .mjs build script, no types
-import sign, { applySignedInnerFiles, collectSignableFile, injectSignedFile, isSetupInstaller, isUninstaller } from '../../scripts/win-sign-hook.mjs';
+import sign, {
+  applySignedInnerFiles,
+  collectSignableFile,
+  injectSignedFile,
+  isSetupInstaller,
+  isUninstaller,
+} from '../../scripts/win-sign-hook.mjs';
 
 const require = createRequire(import.meta.url);
 const yaml = require('js-yaml');
-const { createYargs, configureBuildCommand, normalizeOptions } = require('electron-builder/out/builder.js');
-const { validateConfiguration, doMergeConfigs } = require('app-builder-lib/out/util/config/config.js');
+const {
+  createYargs,
+  configureBuildCommand,
+  normalizeOptions,
+} = require('electron-builder/out/builder.js');
+const {
+  validateConfiguration,
+  doMergeConfigs,
+} = require('app-builder-lib/out/util/config/config.js');
 
 const here = dirname(fileURLToPath(import.meta.url));
 const desktopRoot = resolve(here, '../..');
 const repoRoot = resolve(here, '../../..');
-const ebConfig = yaml.load(readFileSync(join(desktopRoot, 'electron-builder.yml'), 'utf8')) as Record<string, any>;
-const pkg = JSON.parse(readFileSync(join(desktopRoot, 'package.json'), 'utf8')) as Record<string, any>;
+const ebConfig = yaml.load(
+  readFileSync(join(desktopRoot, 'electron-builder.yml'), 'utf8'),
+) as Record<string, any>;
+const pkg = JSON.parse(
+  readFileSync(join(desktopRoot, 'package.json'), 'utf8'),
+) as Record<string, any>;
 
-type Step = { name?: string; id?: string; if?: string; uses?: string; run?: string; shell?: string; with?: Record<string, unknown> };
-const workflow = yaml.load(readFileSync(join(repoRoot, '.github/workflows/desktop-release.yml'), 'utf8')) as {
+type Step = {
+  name?: string;
+  id?: string;
+  if?: string;
+  uses?: string;
+  run?: string;
+  shell?: string;
+  with?: Record<string, unknown>;
+};
+const workflow = yaml.load(
+  readFileSync(join(repoRoot, '.github/workflows/desktop-release.yml'), 'utf8'),
+) as {
   jobs: {
     build: { steps: Step[] };
     publish: { needs: string[]; steps: Step[] };
@@ -35,7 +68,9 @@ describe('Windows electron-builder metadata and config', () => {
     expect(pkg.description).toMatch(/^[\x20-\x7E]+$/);
     expect(ebConfig.win.requestedExecutionLevel).toBe('asInvoker');
     expect(ebConfig.win.signAndEditExecutable).toBe(true);
-    expect(ebConfig.win.signtoolOptions?.signingHashAlgorithms).toEqual(['sha256']);
+    expect(ebConfig.win.signtoolOptions?.signingHashAlgorithms).toEqual([
+      'sha256',
+    ]);
     expect(ebConfig.nsis.unicode).toBe(true);
     // Unsigned builds must not embed publisherName in app-update.yml, or unsigned -> unsigned updates fail.
     expect(ebConfig.win.publisherName).toBeUndefined();
@@ -43,12 +78,18 @@ describe('Windows electron-builder metadata and config', () => {
     expect(ebConfig.win.signtoolOptions?.sign).toBeUndefined();
   });
 
-  it('publishes and checks for updates under the repository\'s current name', () => {
-    expect(ebConfig.publish).toMatchObject({ provider: 'github', owner: 'librepool', repo: 'librepool' });
+  it("publishes and checks for updates under the repository's current name", () => {
+    expect(ebConfig.publish).toMatchObject({
+      provider: 'github',
+      owner: 'librepool',
+      repo: 'librepool',
+    });
   });
 
   it('passes electron-builder schema validation for both unsigned and SignPath-signed overrides', async () => {
-    await expect(validateConfiguration(ebConfig, () => {})).resolves.toBeUndefined();
+    await expect(
+      validateConfiguration(ebConfig, () => {}),
+    ).resolves.toBeUndefined();
 
     const parsed = configureBuildCommand(createYargs()).parse([
       '--win',
@@ -59,7 +100,9 @@ describe('Windows electron-builder metadata and config', () => {
     const normalized = normalizeOptions(parsed);
     const merged = doMergeConfigs([ebConfig, normalized.config]);
 
-    await expect(validateConfiguration(merged, () => {})).resolves.toBeUndefined();
+    await expect(
+      validateConfiguration(merged, () => {}),
+    ).resolves.toBeUndefined();
     expect(merged.win.signtoolOptions).toEqual({
       signingHashAlgorithms: ['sha256'],
       sign: './scripts/win-sign-hook.mjs',
@@ -70,9 +113,13 @@ describe('Windows electron-builder metadata and config', () => {
 
 describe('win-sign-hook.mjs two-pass SignPath signing', () => {
   it('classifies NSIS setup installers and uninstallers accurately', () => {
-    expect(isSetupInstaller('C:\\dist\\LibrePool-Setup-0.16.57.exe')).toBe(true);
+    expect(isSetupInstaller('C:\\dist\\LibrePool-Setup-0.16.57.exe')).toBe(
+      true,
+    );
     expect(isSetupInstaller('/tmp/LibrePool.exe')).toBe(false);
-    expect(isUninstaller('C:\\dist\\__uninstaller-nsis-librepool-desktop.exe')).toBe(true);
+    expect(
+      isUninstaller('C:\\dist\\__uninstaller-nsis-librepool-desktop.exe'),
+    ).toBe(true);
     expect(isUninstaller('C:\\dist\\LibrePool.exe')).toBe(false);
   });
 
@@ -93,19 +140,34 @@ describe('win-sign-hook.mjs two-pass SignPath signing', () => {
       writeFileSync(setupExe, 'unsigned-setup');
 
       // Pass 1: collect mode
-      const collectEnv = { WIN_SIGN_MODE: 'collect', WIN_SIGN_STAGE_DIR: stageDir };
+      const collectEnv = {
+        WIN_SIGN_MODE: 'collect',
+        WIN_SIGN_STAGE_DIR: stageDir,
+      };
       await sign({ path: appExe, isNest: false }, collectEnv);
       await sign({ path: appExe, isNest: true }, collectEnv); // ignored nested dual-sign call
       await sign({ path: uninstExe, isNest: false }, collectEnv);
       await sign({ path: setupExe, isNest: false }, collectEnv);
 
-      expect(readFileSync(join(stageDir, 'LibrePool.exe'), 'utf8')).toBe('unsigned-app');
-      expect(readFileSync(join(stageDir, '__uninstaller-nsis-librepool-desktop.exe'), 'utf8')).toBe('unsigned-uninstaller');
-      expect(() => readFileSync(join(stageDir, 'LibrePool-Setup-0.16.57.exe'))).toThrow();
+      expect(readFileSync(join(stageDir, 'LibrePool.exe'), 'utf8')).toBe(
+        'unsigned-app',
+      );
+      expect(
+        readFileSync(
+          join(stageDir, '__uninstaller-nsis-librepool-desktop.exe'),
+          'utf8',
+        ),
+      ).toBe('unsigned-uninstaller');
+      expect(() =>
+        readFileSync(join(stageDir, 'LibrePool-Setup-0.16.57.exe')),
+      ).toThrow();
 
       // Simulate SignPath returning signed copies
       writeFileSync(join(signedDir, 'LibrePool.exe'), 'signed-app');
-      writeFileSync(join(signedDir, '__uninstaller-nsis-librepool-desktop.exe'), 'signed-uninstaller');
+      writeFileSync(
+        join(signedDir, '__uninstaller-nsis-librepool-desktop.exe'),
+        'signed-uninstaller',
+      );
 
       // Between passes: copy signed inner app back into win-unpacked
       const applied = applySignedInnerFiles(signedDir, stageDir);
@@ -114,7 +176,10 @@ describe('win-sign-hook.mjs two-pass SignPath signing', () => {
 
       // Pass 2: inject mode replaces freshly generated uninstaller, defers setup exe
       writeFileSync(uninstExe, 'regenerated-unsigned-uninstaller');
-      const injectEnv = { WIN_SIGN_MODE: 'inject', WIN_SIGN_SIGNED_DIR: signedDir };
+      const injectEnv = {
+        WIN_SIGN_MODE: 'inject',
+        WIN_SIGN_SIGNED_DIR: signedDir,
+      };
       await sign({ path: uninstExe, isNest: false }, injectEnv);
       await sign({ path: setupExe, isNest: false }, injectEnv);
 
@@ -140,9 +205,15 @@ describe('win-sign-hook.mjs two-pass SignPath signing', () => {
       collectSignableFile(uninstExe, stageDir);
       writeFileSync(join(signedDir, 'LibrePool.exe'), 'signed-app');
       // Missing signed uninstaller
-      expect(() => applySignedInnerFiles(signedDir, stageDir)).toThrow(/missing __uninstaller-nsis-librepool-desktop\.exe/i);
-      expect(() => injectSignedFile(uninstExe, signedDir)).toThrow(/no signed replacement/i);
-      await expect(sign({ path: appExe }, {})).rejects.toThrow(/unsupported WIN_SIGN_MODE/i);
+      expect(() => applySignedInnerFiles(signedDir, stageDir)).toThrow(
+        /missing __uninstaller-nsis-librepool-desktop\.exe/i,
+      );
+      expect(() => injectSignedFile(uninstExe, signedDir)).toThrow(
+        /no signed replacement/i,
+      );
+      await expect(sign({ path: appExe }, {})).rejects.toThrow(
+        /unsupported WIN_SIGN_MODE/i,
+      );
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -152,11 +223,15 @@ describe('win-sign-hook.mjs two-pass SignPath signing', () => {
 describe('desktop-release.yml Windows signing workflow', () => {
   const buildSteps = workflow.jobs.build.steps;
   const winCreds = buildSteps.find((s) => s.id === 'wincreds')!;
-  const signSteps = buildSteps.filter((s) => s.uses?.startsWith('signpath/github-action-submit-signing-request@'));
+  const signSteps = buildSteps.filter((s) =>
+    s.uses?.startsWith('signpath/github-action-submit-signing-request@'),
+  );
 
   it('wires optional SignPath signing, verification, and checksum publishing cleanly', () => {
     expect(winCreds).toBeDefined();
-    expect(winCreds.if).toBe("runner.os == 'Windows' && startsWith(github.ref, 'refs/tags/')");
+    expect(winCreds.if).toBe(
+      "runner.os == 'Windows' && startsWith(github.ref, 'refs/tags/')",
+    );
 
     // Two SignPath signing submissions (inner app + uninstaller, then NSIS setup), both pinned to a 40-char SHA.
     expect(signSteps).toHaveLength(2);
@@ -165,84 +240,114 @@ describe('desktop-release.yml Windows signing workflow', () => {
       expect(step.uses).toMatch(/@[0-9a-f]{40}$/);
     }
 
-    const smokeIdx = buildSteps.findIndex((s) => s.name === 'Smoke-test Windows GPU sandbox recovery');
-    const verifyIdx = buildSteps.findIndex((s) => s.name === 'Verify Windows code signatures');
+    const smokeIdx = buildSteps.findIndex(
+      (s) => s.name === 'Smoke-test Windows GPU sandbox recovery',
+    );
+    const verifyIdx = buildSteps.findIndex(
+      (s) => s.name === 'Verify Windows code signatures',
+    );
     expect(verifyIdx).toBeGreaterThan(smokeIdx);
-    expect(buildSteps[verifyIdx].if).toBe("steps.wincreds.outputs.signed == 'true'");
+    expect(buildSteps[verifyIdx].if).toBe(
+      "steps.wincreds.outputs.signed == 'true'",
+    );
     expect(buildSteps[verifyIdx].run).toContain('verify-win-signatures.ps1');
 
     // Verify script checks signtool verify /pa /v, Get-AuthenticodeSignature, and app-update.yml publisherName.
-    const verifyScript = readFileSync(join(desktopRoot, 'scripts/verify-win-signatures.ps1'), 'utf8');
+    const verifyScript = readFileSync(
+      join(desktopRoot, 'scripts/verify-win-signatures.ps1'),
+      'utf8',
+    );
     expect(verifyScript).toContain('verify /pa /v');
     expect(verifyScript).toContain('Get-AuthenticodeSignature');
     expect(verifyScript).toContain('Uninstall LibrePool.exe');
     expect(verifyScript).toContain('publisherName:');
 
     // Microsoft Store MSIX build stays clean (never --prepackaged with a non-Store signature).
-    const msixStep = buildSteps.find((s) => s.name === 'Package Microsoft Store MSIX')!;
+    const msixStep = buildSteps.find(
+      (s) => s.name === 'Package Microsoft Store MSIX',
+    )!;
     expect(msixStep.run).not.toContain('--prepackaged');
 
     // Publish job attaches SHA256SUMS.txt and updates release notes while keeping existing job dependencies.
     expect(workflow.jobs.publish.needs).toEqual(['build', 'macos-release']);
-    const checksumStep = workflow.jobs.publish.steps.find((s) => s.name === 'Attach SHA-256 checksums and update release notes')!;
+    const checksumStep = workflow.jobs.publish.steps.find(
+      (s) => s.name === 'Attach SHA-256 checksums and update release notes',
+    )!;
     expect(checksumStep.run).toContain('release-checksums.mjs');
     expect(checksumStep.run).toContain('SHA256SUMS.txt');
   });
 
-  describe.skipIf(process.platform === 'win32')('Validate Windows signing credentials shell behavior', () => {
-    function runWinCreds(envOverrides: Record<string, string>) {
-      const dir = mkdtempSync(join(tmpdir(), 'wincreds-test-'));
-      const outFile = join(dir, 'github-output');
-      writeFileSync(outFile, '');
-      try {
-        const res = spawnSync('bash', ['-c', winCreds.run!], {
-          env: {
-            PATH: process.env.PATH ?? '',
-            GITHUB_OUTPUT: outFile,
-            ...envOverrides,
-          },
-          encoding: 'utf8',
-          timeout: 5000,
-        });
-        if (res.error) throw res.error;
-        return {
-          status: res.status,
-          stdout: res.stdout,
-          output: readFileSync(outFile, 'utf8'),
-        };
-      } finally {
-        rmSync(dir, { recursive: true, force: true });
+  describe.skipIf(process.platform === 'win32')(
+    'Validate Windows signing credentials shell behavior',
+    () => {
+      function runWinCreds(envOverrides: Record<string, string>) {
+        const dir = mkdtempSync(join(tmpdir(), 'wincreds-test-'));
+        const outFile = join(dir, 'github-output');
+        writeFileSync(outFile, '');
+        try {
+          const res = spawnSync('bash', ['-c', winCreds.run!], {
+            env: {
+              PATH: process.env.PATH ?? '',
+              GITHUB_OUTPUT: outFile,
+              ...envOverrides,
+            },
+            encoding: 'utf8',
+            timeout: 5000,
+          });
+          if (res.error) throw res.error;
+          return {
+            status: res.status,
+            stdout: res.stdout,
+            output: readFileSync(outFile, 'utf8'),
+          };
+        } finally {
+          rmSync(dir, { recursive: true, force: true });
+        }
       }
-    }
 
-    it('warns and falls back to unsigned when SIGNPATH_API_TOKEN is absent', () => {
-      const res = runWinCreds({ SIGNPATH_API_TOKEN: '', SIGNPATH_ORGANIZATION_ID: '' });
-      expect(res.status).toBe(0);
-      expect(res.stdout).toContain('::warning::');
-      expect(res.output).toContain('signed=false');
-    });
+      it('warns and falls back to unsigned when SIGNPATH_API_TOKEN is absent', () => {
+        const res = runWinCreds({
+          SIGNPATH_API_TOKEN: '',
+          SIGNPATH_ORGANIZATION_ID: '',
+        });
+        expect(res.status).toBe(0);
+        expect(res.stdout).toContain('::warning::');
+        expect(res.output).toContain('signed=false');
+      });
 
-    it('fails fast when SIGNPATH_API_TOKEN is set without SIGNPATH_ORGANIZATION_ID', () => {
-      const res = runWinCreds({ SIGNPATH_API_TOKEN: 'dummy-token', SIGNPATH_ORGANIZATION_ID: '' });
-      expect(res.status).toBe(1);
-      expect(res.stdout).toContain('::error::');
-    });
+      it('fails fast when SIGNPATH_API_TOKEN is set without SIGNPATH_ORGANIZATION_ID', () => {
+        const res = runWinCreds({
+          SIGNPATH_API_TOKEN: 'dummy-token',
+          SIGNPATH_ORGANIZATION_ID: '',
+        });
+        expect(res.status).toBe(1);
+        expect(res.stdout).toContain('::error::');
+      });
 
-    it('enables signing when both SIGNPATH_API_TOKEN and SIGNPATH_ORGANIZATION_ID are set', () => {
-      const res = runWinCreds({ SIGNPATH_API_TOKEN: 'dummy-token', SIGNPATH_ORGANIZATION_ID: 'org-guid' });
-      expect(res.status).toBe(0);
-      expect(res.output).toContain('signed=true');
-    });
-  });
+      it('enables signing when both SIGNPATH_API_TOKEN and SIGNPATH_ORGANIZATION_ID are set', () => {
+        const res = runWinCreds({
+          SIGNPATH_API_TOKEN: 'dummy-token',
+          SIGNPATH_ORGANIZATION_ID: 'org-guid',
+        });
+        expect(res.status).toBe(0);
+        expect(res.output).toContain('signed=true');
+      });
+    },
+  );
 });
 
 describe('Microsoft Store package', () => {
   // The identity in electron-builder.yml is upstream's publisher, so nothing is packaged for the Store
   // until someone with their own listing turns submission on.
   it('is only built when Store submission is turned on', () => {
-    for (const name of ['Package Microsoft Store MSIX', 'Upload Microsoft Store package']) {
+    for (const name of [
+      'Package Microsoft Store MSIX',
+      'Upload Microsoft Store package',
+    ]) {
       const step = workflow.jobs.build.steps.find((s) => s.name === name)!;
-      expect(step.if).toBe("runner.os == 'Windows' && (vars.MSSTORE_SUBMIT == 'draft' || vars.MSSTORE_SUBMIT == 'auto')");
+      expect(step.if).toBe(
+        "runner.os == 'Windows' && (vars.MSSTORE_SUBMIT == 'draft' || vars.MSSTORE_SUBMIT == 'auto')",
+      );
     }
   });
 });

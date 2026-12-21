@@ -1,4 +1,12 @@
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -23,7 +31,9 @@ describe('linux chrome-sandbox packaging (#1229)', () => {
       afterPack?: string;
       linux?: { target?: Array<{ target?: string }> };
     };
-    const linuxTargets = (config.linux?.target ?? []).map((entry) => entry.target);
+    const linuxTargets = (config.linux?.target ?? []).map(
+      (entry) => entry.target,
+    );
     expect(linuxTargets).toContain('deb');
     expect(config.afterPack).toBe(afterPackRel);
     expect(existsSync(afterPackPath)).toBe(true);
@@ -43,30 +53,43 @@ describe('linux chrome-sandbox packaging (#1229)', () => {
     async function loadHelper() {
       return import(pathToFileURL(afterPackPath).href) as Promise<{
         chmodLinuxChromeSandbox: (appOutDir: string) => void;
-        default: (context: { electronPlatformName: string; appOutDir: string }) => Promise<void>;
+        default: (context: {
+          electronPlatformName: string;
+          appOutDir: string;
+        }) => Promise<void>;
       }>;
     }
 
     // Windows chmod/stat does not preserve Unix mode bits (0o755 → 0o666).
-    it.skipIf(process.platform !== 'linux')('chmodSyncs a 0755 chrome-sandbox to 0o4755 on linux', async () => {
-      const { chmodLinuxChromeSandbox, default: afterPack } = await loadHelper();
-      directory = mkdtempSync(join(tmpdir(), 'linux-sandbox-'));
-      const sandbox = join(directory, 'chrome-sandbox');
-      writeFileSync(sandbox, 'fake-sandbox');
-      // 0o755 — the mode electron-builder leaves the helper at today.
-      chmodSync(sandbox, 0o755);
-      expect(statSync(sandbox).mode & 0o7777).toBe(0o755);
+    it.skipIf(process.platform !== 'linux')(
+      'chmodSyncs a 0755 chrome-sandbox to 0o4755 on linux',
+      async () => {
+        const { chmodLinuxChromeSandbox, default: afterPack } =
+          await loadHelper();
+        directory = mkdtempSync(join(tmpdir(), 'linux-sandbox-'));
+        const sandbox = join(directory, 'chrome-sandbox');
+        writeFileSync(sandbox, 'fake-sandbox');
+        // 0o755 — the mode electron-builder leaves the helper at today.
+        chmodSync(sandbox, 0o755);
+        expect(statSync(sandbox).mode & 0o7777).toBe(0o755);
 
-      chmodLinuxChromeSandbox(directory);
-      expect(statSync(sandbox).mode & 0o7777).toBe(0o4755);
+        chmodLinuxChromeSandbox(directory);
+        expect(statSync(sandbox).mode & 0o7777).toBe(0o4755);
 
-      // Default hook is the electron-builder afterPack entry: linux only.
-      chmodSync(sandbox, 0o755);
-      await afterPack({ electronPlatformName: 'darwin', appOutDir: directory });
-      expect(statSync(sandbox).mode & 0o7777).toBe(0o755);
-      await afterPack({ electronPlatformName: 'linux', appOutDir: directory });
-      expect(statSync(sandbox).mode & 0o7777).toBe(0o4755);
-    });
+        // Default hook is the electron-builder afterPack entry: linux only.
+        chmodSync(sandbox, 0o755);
+        await afterPack({
+          electronPlatformName: 'darwin',
+          appOutDir: directory,
+        });
+        expect(statSync(sandbox).mode & 0o7777).toBe(0o755);
+        await afterPack({
+          electronPlatformName: 'linux',
+          appOutDir: directory,
+        });
+        expect(statSync(sandbox).mode & 0o7777).toBe(0o4755);
+      },
+    );
 
     it('is a no-op when chrome-sandbox is absent', async () => {
       const { chmodLinuxChromeSandbox } = await loadHelper();

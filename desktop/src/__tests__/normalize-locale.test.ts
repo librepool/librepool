@@ -3,7 +3,14 @@ import { normalizeLocale } from '../i18n.js';
 
 describe('normalizeLocale', () => {
   it('falls back to en for non-string input instead of throwing', () => {
-    for (const raw of [42, {}, [], true, Symbol('x'), { toString: () => 'fr' }]) {
+    for (const raw of [
+      42,
+      {},
+      [],
+      true,
+      Symbol('x'),
+      { toString: () => 'fr' },
+    ]) {
       expect(normalizeLocale(raw as unknown as string)).toBe('en');
     }
     expect(normalizeLocale(null)).toBe('en');

@@ -9,23 +9,30 @@ import { applyEnvFiles } from './ranking-fetch.ts';
 
 function withTempDir(fn: (dir: string) => void) {
   const dir = mkdtempSync(join(tmpdir(), 'librepool-dotenv-'));
-  try { fn(dir); } finally { rmSync(dir, { recursive: true, force: true }); }
+  try {
+    fn(dir);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 test('loadDotEnv understands export, quotes, comments and multiline values while shell env wins', () => {
   withTempDir((dir) => {
     const file = join(dir, '.env');
-    fs.writeFileSync(file, [
-      '# comment',
-      'export EXPORTED="quoted # hash"',
-      "SINGLE='single # hash'",
-      'INLINE=val # trailing note',
-      'EMPTY=',
-      'MULTI="line1',
-      'line2"',
-      'SHELL=from-file',
-      '',
-    ].join('\n'));
+    fs.writeFileSync(
+      file,
+      [
+        '# comment',
+        'export EXPORTED="quoted # hash"',
+        "SINGLE='single # hash'",
+        'INLINE=val # trailing note',
+        'EMPTY=',
+        'MULTI="line1',
+        'line2"',
+        'SHELL=from-file',
+        '',
+      ].join('\n'),
+    );
     const env: Record<string, string | undefined> = { SHELL: 'from-shell' };
     loadDotEnv(file, env);
     assert.equal(env.EXPORTED, 'quoted # hash');
@@ -42,23 +49,29 @@ test('applyEnvFiles parses dotenv syntax while keeping first-file and shell prec
   withTempDir((dir) => {
     const first = join(dir, 'a.env');
     const second = join(dir, 'b.env');
-    fs.writeFileSync(first, [
-      'export FIRST="first # hash" # trailing',
-      "SINGLE='single # hash'",
-      'EMPTY=',
-      'SHARED=from-first',
-      'SHELL=from-file',
-      '',
-    ].join('\n'));
-    fs.writeFileSync(second, [
-      'SHARED=from-second',
-      'EMPTY=from-second',
-      'MULTI="line1',
-      'line2"',
-      'INLINE=val # note',
-      'SHELL=also-file',
-      '',
-    ].join('\n'));
+    fs.writeFileSync(
+      first,
+      [
+        'export FIRST="first # hash" # trailing',
+        "SINGLE='single # hash'",
+        'EMPTY=',
+        'SHARED=from-first',
+        'SHELL=from-file',
+        '',
+      ].join('\n'),
+    );
+    fs.writeFileSync(
+      second,
+      [
+        'SHARED=from-second',
+        'EMPTY=from-second',
+        'MULTI="line1',
+        'line2"',
+        'INLINE=val # note',
+        'SHELL=also-file',
+        '',
+      ].join('\n'),
+    );
     const env: Record<string, string | undefined> = { SHELL: 'from-shell' };
     applyEnvFiles([first, second], env);
     assert.equal(env.FIRST, 'first # hash');

@@ -119,8 +119,16 @@ export function defaultPaths(): {
     map: path.join(CATALOG_ROOT, 'data', 'ranking-model-map.json'),
     budget: path.join(CATALOG_ROOT, 'data', 'catalog.ranking-budget.json'),
     cacheAa: path.join(CATALOG_ROOT, 'data', 'catalog.ranking-cache-aa.json'),
-    cacheBenchlm: path.join(CATALOG_ROOT, 'data', 'catalog.ranking-cache-benchlm.json'),
-    cacheLlmstats: path.join(CATALOG_ROOT, 'data', 'catalog.ranking-cache-llmstats.json'),
+    cacheBenchlm: path.join(
+      CATALOG_ROOT,
+      'data',
+      'catalog.ranking-cache-benchlm.json',
+    ),
+    cacheLlmstats: path.join(
+      CATALOG_ROOT,
+      'data',
+      'catalog.ranking-cache-llmstats.json',
+    ),
   };
 }
 
@@ -151,30 +159,47 @@ export const BENCHLM_DEFAULT_LIMIT = 100; // live-proven ceiling (freellmapi gen
  * at the window — the top-100 ranked rows, which are the models that
  * matter for the intelligence aggregate.
  */
-export function benchlmFreeWindow(message: string): { limit: number; maxRows: number } | null {
+export function benchlmFreeWindow(
+  message: string,
+): { limit: number; maxRows: number } | null {
   const limit = /"rowsPerRead":(\d+)/.exec(message)?.[1];
   const maxRows = /"rowWindow":(\d+)/.exec(message)?.[1];
   if (!limit || !maxRows) return null;
   const l = Number(limit);
   const m = Number(maxRows);
-  return Number.isFinite(l) && Number.isFinite(m) && l > 0 && m > 0 ? { limit: l, maxRows: m } : null;
+  return Number.isFinite(l) && Number.isFinite(m) && l > 0 && m > 0
+    ? { limit: l, maxRows: m }
+    : null;
 }
 export const BENCHLM_MONTHLY_LIMIT = 250;
 
 export const LLMSTATS_BASE_URL = 'https://api.llm-stats.com';
 export const LLMSTATS_RANKINGS_PATH = '/stats/v1/rankings';
 /** Categories whose TrueSkill conservative_ratings are averaged per model. */
-export const LLMSTATS_CATEGORIES = ['general', 'reasoning', 'code', 'math', 'knowledge', 'science', 'agents'] as const;
+export const LLMSTATS_CATEGORIES = [
+  'general',
+  'reasoning',
+  'code',
+  'math',
+  'knowledge',
+  'science',
+  'agents',
+] as const;
 
 /**
  * Load KEY=VALUE pairs from each existing env file, in order; earlier files
  * win per key and the passed-in env (shell) always wins. Both files are
  * read — catalog/.env and the repo-root .env hold different keys.
  */
-export function applyEnvFiles(paths: string[], env: Record<string, string | undefined> = process.env): void {
+export function applyEnvFiles(
+  paths: string[],
+  env: Record<string, string | undefined> = process.env,
+): void {
   for (const envPath of paths) {
     if (!fs.existsSync(envPath)) continue;
-    for (const [name, value] of Object.entries(parseEnv(fs.readFileSync(envPath, 'utf8')))) {
+    for (const [name, value] of Object.entries(
+      parseEnv(fs.readFileSync(envPath, 'utf8')),
+    )) {
       // Empty values never shadow: an empty KEY= placeholder in the first
       // file must not block the real value in the second (or shell "").
       if (name && value && !env[name]) env[name] = value;
@@ -248,20 +273,28 @@ export function loadModelMap(mapPath: string): ModelMap {
   try {
     parsed = JSON.parse(fs.readFileSync(mapPath, 'utf8')) as unknown;
   } catch (err) {
-    throw new Error(`cannot read ranking model map at ${mapPath}: ${(err as Error).message}`);
+    throw new Error(
+      `cannot read ranking model map at ${mapPath}: ${(err as Error).message}`,
+    );
   }
-  if (!parsed || typeof parsed !== 'object') throw new Error(`ranking model map at ${mapPath} is not an object`);
+  if (!parsed || typeof parsed !== 'object')
+    throw new Error(`ranking model map at ${mapPath} is not an object`);
   const raw = parsed as Record<string, unknown>;
   const map: ModelMap = { aa: {}, benchlm: {}, llmstats: {} };
   if (typeof raw.version === 'string') map.version = raw.version;
-  if (Array.isArray(raw.notes)) map.notes = raw.notes.filter((n): n is string => typeof n === 'string');
+  if (Array.isArray(raw.notes))
+    map.notes = raw.notes.filter((n): n is string => typeof n === 'string');
   for (const source of ['aa', 'benchlm', 'llmstats'] as const) {
     const section = raw[source];
     if (section === undefined) continue;
     if (!section || typeof section !== 'object' || Array.isArray(section)) {
-      throw new Error(`ranking model map at ${mapPath}: "${source}" must be an object`);
+      throw new Error(
+        `ranking model map at ${mapPath}: "${source}" must be an object`,
+      );
     }
-    for (const [key, value] of Object.entries(section as Record<string, unknown>)) {
+    for (const [key, value] of Object.entries(
+      section as Record<string, unknown>,
+    )) {
       const targets = Array.isArray(value) ? value : [value];
       for (const t of targets) {
         if (typeof t !== 'string' || !t.includes(':')) {
@@ -270,7 +303,9 @@ export function loadModelMap(mapPath: string): ModelMap {
           );
         }
       }
-      map[source][key] = Array.isArray(value) ? (value as string[]) : (value as string);
+      map[source][key] = Array.isArray(value)
+        ? (value as string[])
+        : (value as string);
     }
   }
   return map;
@@ -283,13 +318,18 @@ export function loadModelMap(mapPath: string): ModelMap {
  * v4 ≠ v4.1); release/date suffixes stripped. Deterministic, never fuzzy.
  */
 export function canonicalize(name: unknown): string {
-  let s = String(name ?? '').toLowerCase().trim();
+  let s = String(name ?? '')
+    .toLowerCase()
+    .trim();
   s = s.replace(/(\d)\.(\d)/g, '$1-$2');
   s = s.replace(/^deepseek(?=v\d)/, 'deepseek-');
   s = s.replace(/-\d{4,8}$/, '');
   s = s.replace(/^@[^/]+\//, '');
   s = s.replace(/\(.*?\)/g, ' ');
-  s = s.replace(/^claude-(\d+)(?:-(\d+))?-(haiku|sonnet|opus|fable)(-?\w*)?$/, 'claude-$3-$1-$2');
+  s = s.replace(
+    /^claude-(\d+)(?:-(\d+))?-(haiku|sonnet|opus|fable)(-?\w*)?$/,
+    'claude-$3-$1-$2',
+  );
   s = s.replace(/[^a-z0-9]+/g, '-');
   s = s.replace(/-+$/, '');
   s = s.replace(/(?:-|:)(?:free|extended)$/g, '');
@@ -316,9 +356,12 @@ export function candidateKeys(modelId: string, displayName?: string): string[] {
   // the prefix yields the poison key `free`.
   const colon = modelId.indexOf(':');
   const slash = modelId.indexOf('/');
-  if (colon > 0 && (slash === -1 || colon < slash)) addDerived(modelId.slice(colon + 1));
+  if (colon > 0 && (slash === -1 || colon < slash))
+    addDerived(modelId.slice(colon + 1));
   addDerived(modelId.replace(/:/g, '-'));
-  const versionedDeepSeek = modelId.match(/^deepseek[-/]?v(\d+)\.(\d+)([-:].+)$/i);
+  const versionedDeepSeek = modelId.match(
+    /^deepseek[-/]?v(\d+)\.(\d+)([-:].+)$/i,
+  );
   if (versionedDeepSeek) {
     const [, major, minor, suffix] = versionedDeepSeek;
     add(`deepseek-v${major}-${minor}${suffix}`);
@@ -343,7 +386,11 @@ export function buildCanonicalModelMap(
   models: Array<{ platform: string; modelId: string; displayName?: string }>,
 ): ModelMap {
   const merged: ModelMap = { aa: {}, benchlm: {}, llmstats: {} };
-  const add = (section: Record<string, string | string[]>, key: string, target: string): void => {
+  const add = (
+    section: Record<string, string | string[]>,
+    key: string,
+    target: string,
+  ): void => {
     const prev = section[key];
     const list = prev === undefined ? [] : Array.isArray(prev) ? prev : [prev];
     if (!list.includes(target)) section[key] = [...list, target];
@@ -351,7 +398,8 @@ export function buildCanonicalModelMap(
   for (const m of models) {
     const target = `${m.platform}:${m.modelId}`;
     for (const source of ['aa', 'benchlm', 'llmstats'] as const) {
-      for (const k of candidateKeys(m.modelId, m.displayName)) add(merged[source], k, target);
+      for (const k of candidateKeys(m.modelId, m.displayName))
+        add(merged[source], k, target);
     }
   }
   for (const source of ['aa', 'benchlm', 'llmstats'] as const) {
@@ -372,7 +420,11 @@ export function buildCanonicalModelMap(
  * fuzzy matching — canonicalize() is deterministic, so a near-miss that
  * canonicalizes differently stays unmatched (Unranked, never 0).
  */
-export function resolveModel(map: ModelMap, source: RankingSource, sourceIds: string[]): string[] {
+export function resolveModel(
+  map: ModelMap,
+  source: RankingSource,
+  sourceIds: string[],
+): string[] {
   const section = map[source];
   for (const id of sourceIds) {
     if (typeof id !== 'string' || id.length === 0) continue;
@@ -393,7 +445,10 @@ export function resolveModel(map: ModelMap, source: RankingSource, sourceIds: st
 
 /** Map targets that do not exist in the seed catalog (stale map entries).
  *  Returns the unknown `platform:modelId` keys. */
-export function validateModelMapTargets(map: ModelMap, catalogKeys: Set<string>): string[] {
+export function validateModelMapTargets(
+  map: ModelMap,
+  catalogKeys: Set<string>,
+): string[] {
   const unknown = new Set<string>();
   for (const source of ['aa', 'benchlm', 'llmstats'] as const) {
     for (const value of Object.values(map[source])) {
@@ -428,7 +483,10 @@ export function emptyBudget(nowMs: number = Date.now()): BudgetState {
   };
 }
 
-export function loadBudget(budgetPath: string, nowMs: number = Date.now()): BudgetState {
+export function loadBudget(
+  budgetPath: string,
+  nowMs: number = Date.now(),
+): BudgetState {
   if (!fs.existsSync(budgetPath)) return emptyBudget(nowMs);
   let parsed: unknown;
   try {
@@ -437,21 +495,31 @@ export function loadBudget(budgetPath: string, nowMs: number = Date.now()): Budg
     // Corrupt budget file: fail closed by treating it as empty BUT keep the
     // file — the caller overwrites it on the next record. Never silently
     // grant quota on a file we could not read, so surface it loudly.
-    throw new Error(`ranking budget file at ${budgetPath} is not valid JSON — fix or delete it before fetching`);
+    throw new Error(
+      `ranking budget file at ${budgetPath} is not valid JSON — fix or delete it before fetching`,
+    );
   }
-  if (!parsed || typeof parsed !== 'object') throw new Error(`ranking budget file at ${budgetPath} is not an object`);
+  if (!parsed || typeof parsed !== 'object')
+    throw new Error(`ranking budget file at ${budgetPath} is not an object`);
   const raw = parsed as Partial<BudgetState>;
   const state = emptyBudget(nowMs);
   if (raw.aa && typeof raw.aa.used === 'number') state.aa.used = raw.aa.used;
-  if (raw.aa && typeof raw.aa.windowStartMs === 'number') state.aa.windowStartMs = raw.aa.windowStartMs;
-  if (raw.benchlm && typeof raw.benchlm.used === 'number') state.benchlm.used = raw.benchlm.used;
-  if (raw.benchlm && typeof raw.benchlm.month === 'string') state.benchlm.month = raw.benchlm.month;
-  if (raw.serverRemaining && typeof raw.serverRemaining === 'object') state.serverRemaining = raw.serverRemaining;
+  if (raw.aa && typeof raw.aa.windowStartMs === 'number')
+    state.aa.windowStartMs = raw.aa.windowStartMs;
+  if (raw.benchlm && typeof raw.benchlm.used === 'number')
+    state.benchlm.used = raw.benchlm.used;
+  if (raw.benchlm && typeof raw.benchlm.month === 'string')
+    state.benchlm.month = raw.benchlm.month;
+  if (raw.serverRemaining && typeof raw.serverRemaining === 'object')
+    state.serverRemaining = raw.serverRemaining;
   return state;
 }
 
 export function saveBudget(budgetPath: string, state: BudgetState): void {
-  const toWrite: BudgetState = { ...state, updatedAt: new Date().toISOString() };
+  const toWrite: BudgetState = {
+    ...state,
+    updatedAt: new Date().toISOString(),
+  };
   writeTextFileAtomic(budgetPath, JSON.stringify(toWrite, null, 2) + '\n');
 }
 
@@ -471,7 +539,11 @@ export interface BudgetStatus {
 
 /** Rolling-window status. AA: fixed 24h window anchored at the first
  *  request in the window (per AA docs). BenchLM: UTC calendar month. */
-export function budgetStatus(state: BudgetState, source: 'aa' | 'benchlm', nowMs: number = Date.now()): BudgetStatus {
+export function budgetStatus(
+  state: BudgetState,
+  source: 'aa' | 'benchlm',
+  nowMs: number = Date.now(),
+): BudgetStatus {
   if (source === 'aa') {
     const start = state.aa.windowStartMs;
     if (start === null || nowMs - start >= AA_WINDOW_MS) {
@@ -527,7 +599,10 @@ export function recordUsage(
   serverRemaining?: number,
 ): BudgetState {
   if (source === 'aa') {
-    if (state.aa.windowStartMs === null || nowMs - state.aa.windowStartMs >= AA_WINDOW_MS) {
+    if (
+      state.aa.windowStartMs === null ||
+      nowMs - state.aa.windowStartMs >= AA_WINDOW_MS
+    ) {
       state.aa = { used: 0, windowStartMs: nowMs };
     }
     state.aa.used += count;
@@ -537,7 +612,10 @@ export function recordUsage(
     state.benchlm.used += count;
   }
   if (serverRemaining !== undefined) {
-    state.serverRemaining = { ...(state.serverRemaining ?? {}), [source]: serverRemaining };
+    state.serverRemaining = {
+      ...(state.serverRemaining ?? {}),
+      [source]: serverRemaining,
+    };
   }
   state.updatedAt = new Date(nowMs).toISOString();
   return state;
@@ -574,27 +652,36 @@ export interface MinimalResponse {
   text(): Promise<string>;
 }
 
-export type FetchFn = (url: string, init?: Record<string, unknown>) => Promise<MinimalResponse>;
+export type FetchFn = (
+  url: string,
+  init?: Record<string, unknown>,
+) => Promise<MinimalResponse>;
 
 export const DEFAULT_RANKING_FETCH_TIMEOUT_MS = 30_000;
 
 function defaultFetchFn(timeoutMs: number): FetchFn {
   return (async (url: string, init?: Record<string, unknown>) => {
-    const signal = init?.signal instanceof AbortSignal ? init.signal : AbortSignal.timeout(timeoutMs);
+    const signal =
+      init?.signal instanceof AbortSignal
+        ? init.signal
+        : AbortSignal.timeout(timeoutMs);
     const res = await fetch(url, { ...init, signal } as RequestInit);
     return res as unknown as MinimalResponse;
   }) as FetchFn;
 }
 
 function parseRetryAfter(res: MinimalResponse): number | undefined {
-  const raw = res.headers?.get('retry-after') ?? res.headers?.get('Retry-After');
+  const raw =
+    res.headers?.get('retry-after') ?? res.headers?.get('Retry-After');
   if (!raw) return undefined;
   const n = Number(raw);
   return Number.isFinite(n) ? n : undefined;
 }
 
 function parseServerRemaining(res: MinimalResponse): number | undefined {
-  const raw = res.headers?.get('x-ratelimit-remaining') ?? res.headers?.get('X-RateLimit-Remaining');
+  const raw =
+    res.headers?.get('x-ratelimit-remaining') ??
+    res.headers?.get('X-RateLimit-Remaining');
   if (!raw) return undefined;
   const n = Number(raw);
   return Number.isFinite(n) ? n : undefined;
@@ -609,7 +696,12 @@ async function readErrorBody(res: MinimalResponse): Promise<string> {
   }
 }
 
-function httpErrorFor(source: RankingSource, status: number, body: string, retryAfter?: number): RankingFetchError {
+function httpErrorFor(
+  source: RankingSource,
+  status: number,
+  body: string,
+  retryAfter?: number,
+): RankingFetchError {
   if (status === 401) {
     return new RankingFetchError(
       source,
@@ -634,7 +726,12 @@ function httpErrorFor(source: RankingSource, status: number, body: string, retry
       { status, retryAfterSeconds: retryAfter },
     );
   }
-  return new RankingFetchError(source, 'http_error', `${source}: HTTP ${status}. ${body}`, { status });
+  return new RankingFetchError(
+    source,
+    'http_error',
+    `${source}: HTTP ${status}. ${body}`,
+    { status },
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -663,7 +760,11 @@ export interface SourceResult {
   fromCache?: boolean;
 }
 
-function emptyResult(source: RankingSource, fetchedAt: string, version: string): SourceResult {
+function emptyResult(
+  source: RankingSource,
+  fetchedAt: string,
+  version: string,
+): SourceResult {
   return {
     source,
     fetchedAt,
@@ -692,7 +793,9 @@ function finiteScore(v: unknown): number | null {
 export function extractAaScore(row: Record<string, unknown>): number | null {
   const evaluations = row.evaluations;
   if (isRecord(evaluations)) {
-    const direct = finiteScore(evaluations.artificial_analysis_intelligence_index);
+    const direct = finiteScore(
+      evaluations.artificial_analysis_intelligence_index,
+    );
     if (direct !== null) return direct;
     const nested = evaluations.artificial_analysis_intelligence_index;
     if (isRecord(nested)) {
@@ -700,7 +803,9 @@ export function extractAaScore(row: Record<string, unknown>): number | null {
       if (v !== null) return v;
     }
     // Fallbacks for a renamed field — same composite, other spellings.
-    const alt = finiteScore(evaluations.intelligence_index) ?? finiteScore(evaluations.intelligenceIndex);
+    const alt =
+      finiteScore(evaluations.intelligence_index) ??
+      finiteScore(evaluations.intelligenceIndex);
     if (alt !== null) return alt;
   }
   return finiteScore(row.artificial_analysis_intelligence_index);
@@ -708,10 +813,16 @@ export function extractAaScore(row: Record<string, unknown>): number | null {
 
 function parseAaVersion(raw: unknown): number | undefined {
   if (raw === undefined || raw === null) return undefined;
-  const n = typeof raw === 'number' ? raw
-    : typeof raw === 'string' && raw.trim() !== '' ? Number(raw)
-    : NaN;
-  if (!Number.isFinite(n) || Math.floor(n) !== AA_EXPECTED_INTELLIGENCE_INDEX_MAJOR) {
+  const n =
+    typeof raw === 'number'
+      ? raw
+      : typeof raw === 'string' && raw.trim() !== ''
+        ? Number(raw)
+        : NaN;
+  if (
+    !Number.isFinite(n) ||
+    Math.floor(n) !== AA_EXPECTED_INTELLIGENCE_INDEX_MAJOR
+  ) {
     const shown = typeof raw === 'number' ? `v${raw}` : JSON.stringify(raw);
     throw new RankingFetchError(
       'aa',
@@ -730,22 +841,37 @@ function aaVersionKey(raw: unknown): unknown {
   return raw;
 }
 
-export function parseAaResponse(payload: unknown, map: ModelMap, fetchedAt: string): SourceResult {
+export function parseAaResponse(
+  payload: unknown,
+  map: ModelMap,
+  fetchedAt: string,
+): SourceResult {
   if (!isRecord(payload)) {
-    throw new RankingFetchError('aa', 'malformed_payload', 'AA response is not a JSON object');
+    throw new RankingFetchError(
+      'aa',
+      'malformed_payload',
+      'AA response is not a JSON object',
+    );
   }
   // Never mix versions: the aggregate is defined on Intelligence Index v5.
   const versionNumber = parseAaVersion(payload.intelligence_index_version);
-  const version = versionNumber !== undefined
-    ? `aa-v${versionNumber}`
-    : `aa-v${AA_EXPECTED_INTELLIGENCE_INDEX_MAJOR} (version not reported by API)`;
+  const version =
+    versionNumber !== undefined
+      ? `aa-v${versionNumber}`
+      : `aa-v${AA_EXPECTED_INTELLIGENCE_INDEX_MAJOR} (version not reported by API)`;
   const result = emptyResult('aa', fetchedAt, version);
   const aaPrio = new Map<string, number>();
   const data = payload.data;
   if (!Array.isArray(data)) {
-    throw new RankingFetchError('aa', 'malformed_payload', 'AA response has no `data` array');
+    throw new RankingFetchError(
+      'aa',
+      'malformed_payload',
+      'AA response has no `data` array',
+    );
   }
-  const pagination = isRecord(payload.pagination) ? payload.pagination : undefined;
+  const pagination = isRecord(payload.pagination)
+    ? payload.pagination
+    : undefined;
   result.partial = pagination?.has_more === true;
   result.rawCount = data.length;
   for (const entry of data) {
@@ -787,7 +913,9 @@ export function parseAaResponse(payload: unknown, map: ModelMap, fetchedAt: stri
  *  is not clearly Supported is treated as Estimated (the Low-confidence
  *  branch) unless it is unrecognised, in which case quality is left unset
  *  rather than guessed. */
-export function benchlmQualityFromLabel(label: unknown): 'supported' | 'estimated' | undefined {
+export function benchlmQualityFromLabel(
+  label: unknown,
+): 'supported' | 'estimated' | undefined {
   if (typeof label !== 'string') return undefined;
   if (/support/i.test(label)) return 'supported';
   if (/estimat/i.test(label)) return 'estimated';
@@ -801,8 +929,15 @@ function benchlmRowFields(row: Record<string, unknown>): {
   quality: 'supported' | 'estimated' | undefined;
 } {
   // Live shape (freellmapi): { slug | modelKey, name, score } per items[] row.
-  const ids = [row.slug, row.modelKey, row.model, row.model_name, row.name, row.canonical_id, row.model_id]
-    .filter((v): v is string => typeof v === 'string' && v.length > 0);
+  const ids = [
+    row.slug,
+    row.modelKey,
+    row.model,
+    row.model_name,
+    row.name,
+    row.canonical_id,
+    row.model_id,
+  ].filter((v): v is string => typeof v === 'string' && v.length > 0);
   const model = ids[0] ?? '';
   const score =
     finiteScore(row.score) ??
@@ -816,7 +951,11 @@ function benchlmRowFields(row: Record<string, unknown>): {
   return { model, ids, score, quality };
 }
 
-export function parseBenchlmResponse(payload: unknown, map: ModelMap, fetchedAt: string): SourceResult {
+export function parseBenchlmResponse(
+  payload: unknown,
+  map: ModelMap,
+  fetchedAt: string,
+): SourceResult {
   // BenchAlign v5.8 Overall is the version ranking.ts is defined on.
   const result = emptyResult('benchlm', fetchedAt, 'benchlm-v5.8');
   let rows: unknown;
@@ -825,10 +964,15 @@ export function parseBenchlmResponse(payload: unknown, map: ModelMap, fetchedAt:
   } else if (isRecord(payload)) {
     rows = payload.data ?? payload.rankings ?? payload.results ?? payload.items;
     const methodology = payload.methodology_version ?? payload.version;
-    if (typeof methodology === 'string' && methodology.length > 0) result.version = `benchlm-${methodology}`;
-    if (typeof methodology === 'number') result.version = `benchlm-v${methodology}`;
+    if (typeof methodology === 'string' && methodology.length > 0)
+      result.version = `benchlm-${methodology}`;
+    if (typeof methodology === 'number')
+      result.version = `benchlm-v${methodology}`;
     // Live shape: methodology is an object, e.g. { version: "bench-align-v6.0-2026-11-19" }.
-    if (isRecord(payload.methodology) && typeof payload.methodology.version === 'string') {
+    if (
+      isRecord(payload.methodology) &&
+      typeof payload.methodology.version === 'string'
+    ) {
       result.version = `benchlm-${payload.methodology.version}`;
     }
   }
@@ -858,7 +1002,11 @@ export function parseBenchlmResponse(payload: unknown, map: ModelMap, fetchedAt:
     }
     for (const key of targets) {
       const prev = result.scores.get(key) ?? {};
-      const next: BenchmarkInputs = { ...prev, benchlm: score, sourceDate: fetchedAt };
+      const next: BenchmarkInputs = {
+        ...prev,
+        benchlm: score,
+        sourceDate: fetchedAt,
+      };
       if (quality !== undefined) next.benchlmQuality = quality;
       result.scores.set(key, next);
     }
@@ -888,16 +1036,29 @@ export function parseLlmStatsRankings(
   const seenInCategory = new Set<string>();
   for (const [category, payload] of Object.entries(payloadByCategory)) {
     if (!isRecord(payload) || !Array.isArray(payload.models)) {
-      throw new RankingFetchError('llmstats', 'malformed_payload', `LLM Stats rankings response for "${category}" has no models array`);
+      throw new RankingFetchError(
+        'llmstats',
+        'malformed_payload',
+        `LLM Stats rankings response for "${category}" has no models array`,
+      );
     }
-    const rankedAt = typeof payload.ranked_at === 'string' ? payload.ranked_at : fetchedAt;
+    const rankedAt =
+      typeof payload.ranked_at === 'string' ? payload.ranked_at : fetchedAt;
     result.version = `llmstats-rankings-${rankedAt.slice(0, 10)}`;
     result.rawCount += payload.models.length;
     for (const entry of payload.models) {
-      if (!isRecord(entry)) { result.unscored.push(`(${category}: non-object row)`); continue; }
-      const ids = [entry.model_id, entry.model_name].filter((v): v is string => typeof v === 'string' && v.length > 0);
+      if (!isRecord(entry)) {
+        result.unscored.push(`(${category}: non-object row)`);
+        continue;
+      }
+      const ids = [entry.model_id, entry.model_name].filter(
+        (v): v is string => typeof v === 'string' && v.length > 0,
+      );
       const score = finiteScore(entry.conservative_rating);
-      if (ids.length === 0 || score === null) { result.unscored.push(ids[0] ?? `(${category}: unnamed row)`); continue; }
+      if (ids.length === 0 || score === null) {
+        result.unscored.push(ids[0] ?? `(${category}: unnamed row)`);
+        continue;
+      }
       const targets = resolveModel(map, 'llmstats', ids);
       if (targets.length === 0) {
         if (!result.unmatched.includes(ids[0])) result.unmatched.push(ids[0]);
@@ -936,9 +1097,15 @@ export async function fetchLlmStats(
   opts: FetchOptions = {},
 ): Promise<SourceResult> {
   if (!apiKey) {
-    throw new RankingFetchError('llmstats', 'missing_key', `LLM Stats key missing: set ${ENV_LLMSTATS_KEY} or ${ENV_LLM_STATS_API_KEY} in the environment (never in code)`);
+    throw new RankingFetchError(
+      'llmstats',
+      'missing_key',
+      `LLM Stats key missing: set ${ENV_LLMSTATS_KEY} or ${ENV_LLM_STATS_API_KEY} in the environment (never in code)`,
+    );
   }
-  const fetchFn = opts.fetchFn ?? defaultFetchFn(opts.timeoutMs ?? DEFAULT_RANKING_FETCH_TIMEOUT_MS);
+  const fetchFn =
+    opts.fetchFn ??
+    defaultFetchFn(opts.timeoutMs ?? DEFAULT_RANKING_FETCH_TIMEOUT_MS);
   const nowMs = opts.nowMs ?? Date.now();
   const fetchedAt = new Date(nowMs).toISOString();
   const day = fetchedAt.slice(0, 10);
@@ -947,11 +1114,16 @@ export async function fetchLlmStats(
   for (const category of LLMSTATS_CATEGORIES) {
     const url = `${LLMSTATS_BASE_URL}${LLMSTATS_RANKINGS_PATH}?category=${encodeURIComponent(category)}&limit=50`;
     try {
-      const { payload } = await fetchJson('llmstats', url, {
-        Authorization: `Bearer ${apiKey}`,
-        Accept: 'application/json',
-        'Idempotency-Key': `librepool-rankings-${day}-${category}`,
-      }, fetchFn);
+      const { payload } = await fetchJson(
+        'llmstats',
+        url,
+        {
+          Authorization: `Bearer ${apiKey}`,
+          Accept: 'application/json',
+          'Idempotency-Key': `librepool-rankings-${day}-${category}`,
+        },
+        fetchFn,
+      );
       byCategory[category] = payload;
     } catch (err) {
       failures.push(`${category}: ${(err as Error).message}`);
@@ -962,13 +1134,20 @@ export async function fetchLlmStats(
   // let the previous day's seed benchmarks stand.
   const minCategories = Math.ceil(LLMSTATS_CATEGORIES.length / 2);
   if (Object.keys(byCategory).length < minCategories) {
-    throw new RankingFetchError('llmstats', 'network_error', `LLM Stats rankings succeeded in only ${Object.keys(byCategory).length}/${LLMSTATS_CATEGORIES.length} categories (need >= ${minCategories}): ${failures.join('; ')}`);
+    throw new RankingFetchError(
+      'llmstats',
+      'network_error',
+      `LLM Stats rankings succeeded in only ${Object.keys(byCategory).length}/${LLMSTATS_CATEGORIES.length} categories (need >= ${minCategories}): ${failures.join('; ')}`,
+    );
   }
   const cachePath = opts.cachePath ?? defaultPaths().cacheLlmstats;
   writeCache(cachePath, { source: 'llmstats', fetchedAt, payload: byCategory });
   const result = parseLlmStatsRankings(byCategory, map, fetchedAt);
   result.partial = failures.length > 0;
-  if (failures.length > 0) console.warn(`warning: LLM Stats categories failed (${failures.join('; ')}) — averaging the rest`);
+  if (failures.length > 0)
+    console.warn(
+      `warning: LLM Stats categories failed (${failures.join('; ')}) — averaging the rest`,
+    );
   return result;
 }
 
@@ -992,7 +1171,10 @@ interface BudgetHandle {
   nowMs: number;
 }
 
-function loadBudgetHandle(source: 'aa' | 'benchlm', opts: FetchOptions): BudgetHandle {
+function loadBudgetHandle(
+  source: 'aa' | 'benchlm',
+  opts: FetchOptions,
+): BudgetHandle {
   const paths = defaultPaths();
   const nowMs = opts.nowMs ?? Date.now();
   const budgetPath = opts.budgetPath ?? paths.budget;
@@ -1008,7 +1190,9 @@ function writeCache(cachePath: string | undefined, payload: unknown): void {
   } catch (err) {
     // A failed cache write must not fail the fetch — the in-memory result
     // is still valid; the operator just loses the offline fallback.
-    console.warn(`warning: could not write ranking cache to ${cachePath}: ${(err as Error).message}`);
+    console.warn(
+      `warning: could not write ranking cache to ${cachePath}: ${(err as Error).message}`,
+    );
   }
 }
 
@@ -1017,12 +1201,20 @@ async function fetchJson(
   url: string,
   headers: Record<string, string>,
   fetchFn: FetchFn,
-): Promise<{ payload: unknown; serverRemaining?: number; retryAfter?: number }> {
+): Promise<{
+  payload: unknown;
+  serverRemaining?: number;
+  retryAfter?: number;
+}> {
   let res: MinimalResponse;
   try {
     res = await fetchFn(url, { headers });
   } catch (err) {
-    throw new RankingFetchError(source, 'network_error', `${source}: network error fetching ${url}: ${(err as Error).message}`);
+    throw new RankingFetchError(
+      source,
+      'network_error',
+      `${source}: network error fetching ${url}: ${(err as Error).message}`,
+    );
   }
   const serverRemaining = parseServerRemaining(res);
   const retryAfter = parseRetryAfter(res);
@@ -1035,10 +1227,17 @@ async function fetchJson(
     payload = await readCappedJson(
       res,
       MAX_RANKING_RESPONSE_BYTES,
-      () => new Error(`response body exceeded ${MAX_RANKING_RESPONSE_BYTES} byte cap`),
+      () =>
+        new Error(
+          `response body exceeded ${MAX_RANKING_RESPONSE_BYTES} byte cap`,
+        ),
     );
   } catch (err) {
-    throw new RankingFetchError(source, 'malformed_payload', `${source}: response is not valid JSON: ${(err as Error).message}`);
+    throw new RankingFetchError(
+      source,
+      'malformed_payload',
+      `${source}: response is not valid JSON: ${(err as Error).message}`,
+    );
   }
   return { payload, serverRemaining, retryAfter };
 }
@@ -1049,11 +1248,17 @@ export async function fetchAa(
   opts: FetchOptions = {},
 ): Promise<SourceResult> {
   if (!apiKey) {
-    throw new RankingFetchError('aa', 'missing_key', `AA key missing: set ${ENV_AA_KEY} or ${ENV_AA_KEY_ALIAS} in the environment (never in code)`);
+    throw new RankingFetchError(
+      'aa',
+      'missing_key',
+      `AA key missing: set ${ENV_AA_KEY} or ${ENV_AA_KEY_ALIAS} in the environment (never in code)`,
+    );
   }
   const { state, path: budgetFile, nowMs } = loadBudgetHandle('aa', opts);
   const fetchedAt = new Date(nowMs).toISOString();
-  const fetchFn = opts.fetchFn ?? defaultFetchFn(opts.timeoutMs ?? DEFAULT_RANKING_FETCH_TIMEOUT_MS);
+  const fetchFn =
+    opts.fetchFn ??
+    defaultFetchFn(opts.timeoutMs ?? DEFAULT_RANKING_FETCH_TIMEOUT_MS);
   // Paginate the /free list (freellmapi-proven): every page until has_more
   // is false / total_pages reached, one budget unit per request. Stopping
   // early on budget keeps what we have and flags partial in the parser.
@@ -1061,12 +1266,20 @@ export async function fetchAa(
   let version: unknown;
   let partial = false;
   for (let page = 1; ; page++) {
-    if (page > 1 && !budgetStatus(state, 'aa', nowMs).allowed) { partial = true; break; }
+    if (page > 1 && !budgetStatus(state, 'aa', nowMs).allowed) {
+      partial = true;
+      break;
+    }
     const url = `${AA_BASE_URL}${AA_MODELS_FREE_PATH}?page=${page}`;
     let payload: unknown;
     let serverRemaining: number | undefined;
     try {
-      ({ payload, serverRemaining } = await fetchJson('aa', url, { 'x-api-key': apiKey, Accept: 'application/json' }, fetchFn));
+      ({ payload, serverRemaining } = await fetchJson(
+        'aa',
+        url,
+        { 'x-api-key': apiKey, Accept: 'application/json' },
+        fetchFn,
+      ));
     } catch (err) {
       // Any HTTP response received counts against AA's quota, even a 401/429:
       // record it before rethrowing. A network error never reached AA and is
@@ -1080,7 +1293,11 @@ export async function fetchAa(
     recordUsage(state, 'aa', nowMs, 1, serverRemaining);
     saveBudget(budgetFile, state);
     if (!isRecord(payload) || !Array.isArray(payload.data)) {
-      throw new RankingFetchError('aa', 'malformed_payload', 'AA response has no `data` array');
+      throw new RankingFetchError(
+        'aa',
+        'malformed_payload',
+        'AA response has no `data` array',
+      );
     }
     const pageVersion = payload.intelligence_index_version;
     if (pageVersion !== undefined && pageVersion !== null) {
@@ -1100,10 +1317,18 @@ export async function fetchAa(
     // the T46 page cap still bound the loop). The loop below never ends with
     // has_more still true: every other exit records the result partial.
     if (!pg?.has_more) break;
-    if (typeof pg.total_pages === 'number' && Number.isFinite(pg.total_pages) && page >= pg.total_pages) break;
+    if (
+      typeof pg.total_pages === 'number' &&
+      Number.isFinite(pg.total_pages) &&
+      page >= pg.total_pages
+    )
+      break;
     // #84: absolute ceiling on pages per refresh so an upstream stuck on
     // has_more: true cannot loop forever even with budget disabled.
-    if (page >= AA_MAX_PAGES) { partial = true; break; }
+    if (page >= AA_MAX_PAGES) {
+      partial = true;
+      break;
+    }
   }
   const payload = {
     intelligence_index_version: version,
@@ -1129,7 +1354,9 @@ export async function fetchBenchlm(
   }
   const { state, path: budgetFile, nowMs } = loadBudgetHandle('benchlm', opts);
   const fetchedAt = new Date(nowMs).toISOString();
-  const fetchFn = opts.fetchFn ?? defaultFetchFn(opts.timeoutMs ?? DEFAULT_RANKING_FETCH_TIMEOUT_MS);
+  const fetchFn =
+    opts.fetchFn ??
+    defaultFetchFn(opts.timeoutMs ?? DEFAULT_RANKING_FETCH_TIMEOUT_MS);
   // Paginate (freellmapi-proven): limit<=100, offset stepping, stop when
   // pagination.nextOffset is null/absent or does not advance. One budget
   // unit per request; running dry mid-pagination parses what we have.
@@ -1140,9 +1367,15 @@ export async function fetchBenchlm(
   let maxRows = Infinity;
   let freeWindowRetried = false;
   let requestsMade = 0;
-  for (let offset = 0; ; ) {
-    if (requestsMade > 0 && !budgetStatus(state, 'benchlm', nowMs).allowed) { partial = true; break; }
-    if (offset >= maxRows) { partial = true; break; }
+  for (let offset = 0; ;) {
+    if (requestsMade > 0 && !budgetStatus(state, 'benchlm', nowMs).allowed) {
+      partial = true;
+      break;
+    }
+    if (offset >= maxRows) {
+      partial = true;
+      break;
+    }
     const url =
       `${BENCHLM_BASE_URL}${BENCHLM_RANKINGS_PATH}` +
       `?surface=${encodeURIComponent(BENCHLM_DEFAULT_SURFACE)}&limit=${limit}&offset=${offset}`;
@@ -1164,7 +1397,10 @@ export async function fetchBenchlm(
       // Free tier: limit=100 is refused (25 rows/read, first-rowWindow only).
       // Restart once at the free page size — the rejected request still
       // counted against the local monthly budget above.
-      const win = err instanceof RankingFetchError ? benchlmFreeWindow(err.message) : null;
+      const win =
+        err instanceof RankingFetchError
+          ? benchlmFreeWindow(err.message)
+          : null;
       if (win && !freeWindowRetried && offset === 0) {
         freeWindowRetried = true;
         limit = win.limit;
@@ -1183,25 +1419,44 @@ export async function fetchBenchlm(
     recordUsage(state, 'benchlm', nowMs, 1, serverRemaining);
     saveBudget(budgetFile, state);
     if (!isRecord(payload)) {
-      throw new RankingFetchError('benchlm', 'malformed_payload', 'BenchLM response is not a JSON object');
+      throw new RankingFetchError(
+        'benchlm',
+        'malformed_payload',
+        'BenchLM response is not a JSON object',
+      );
     }
     methodology = payload.methodology ?? methodology;
-    const items = payload.items ?? payload.data ?? payload.rankings ?? payload.results;
+    const items =
+      payload.items ?? payload.data ?? payload.rankings ?? payload.results;
     if (!Array.isArray(items)) {
-      throw new RankingFetchError('benchlm', 'malformed_payload', 'BenchLM response has no row array (`items` / `data` / `rankings` / `results`)');
+      throw new RankingFetchError(
+        'benchlm',
+        'malformed_payload',
+        'BenchLM response has no row array (`items` / `data` / `rankings` / `results`)',
+      );
     }
     allItems.push(...items);
     const pg = isRecord(payload.pagination) ? payload.pagination : undefined;
     const next = pg?.nextOffset;
-    if (next === null || next === undefined || typeof next !== 'number' || next <= offset) {
-      if (typeof pg?.total === 'number' && allItems.length < pg.total) partial = true;
+    if (
+      next === null ||
+      next === undefined ||
+      typeof next !== 'number' ||
+      next <= offset
+    ) {
+      if (typeof pg?.total === 'number' && allItems.length < pg.total)
+        partial = true;
       break;
     }
     // Advance by the SERVER's nextOffset, not our requested limit: Free
     // tier silently serves 25 rows/read even when limit=100 is asked.
     offset = next;
   }
-  const payload = { items: allItems, methodology, pagination: { has_more: partial } };
+  const payload = {
+    items: allItems,
+    methodology,
+    pagination: { has_more: partial },
+  };
   const cachePath = opts.cachePath ?? defaultPaths().cacheBenchlm;
   writeCache(cachePath, { source: 'benchlm', fetchedAt, payload });
   const result = parseBenchlmResponse(payload, map, fetchedAt);
@@ -1228,15 +1483,26 @@ export function fetchFromCache(
     );
   }
   if (!isRecord(parsed) || !('payload' in parsed)) {
-    throw new RankingFetchError(source, 'malformed_payload', `ranking cache at ${cachePath} has no "payload"`);
+    throw new RankingFetchError(
+      source,
+      'malformed_payload',
+      `ranking cache at ${cachePath} has no "payload"`,
+    );
   }
-  const fetchedAt = typeof parsed.fetchedAt === 'string' ? parsed.fetchedAt : new Date().toISOString();
+  const fetchedAt =
+    typeof parsed.fetchedAt === 'string'
+      ? parsed.fetchedAt
+      : new Date().toISOString();
   const result =
     source === 'aa'
       ? parseAaResponse(parsed.payload, map, fetchedAt)
       : source === 'benchlm'
         ? parseBenchlmResponse(parsed.payload, map, fetchedAt)
-        : parseLlmStatsRankings(parsed.payload as Record<string, unknown>, map, fetchedAt);
+        : parseLlmStatsRankings(
+            parsed.payload as Record<string, unknown>,
+            map,
+            fetchedAt,
+          );
   result.fromCache = true;
   return result;
 }
@@ -1252,10 +1518,16 @@ export interface MergeResult {
   /** Catalog keys that received at least one score this run. */
   matched: string[];
   /** Per-source coverage: matched catalog keys / unmatched source rows. */
-  coverage: Record<RankingSource, { matched: number; unmatched: string[]; unscored: string[] }>;
+  coverage: Record<
+    RankingSource,
+    { matched: number; unmatched: string[]; unscored: string[] }
+  >;
 }
 
-export function mergeBenchmarks(seed: SeedCatalog, results: SourceResult[]): MergeResult {
+export function mergeBenchmarks(
+  seed: SeedCatalog,
+  results: SourceResult[],
+): MergeResult {
   const byKey = new Map<string, BenchmarkInputs>();
   const coverage: MergeResult['coverage'] = {
     aa: { matched: 0, unmatched: [], unscored: [] },
@@ -1274,13 +1546,19 @@ export function mergeBenchmarks(seed: SeedCatalog, results: SourceResult[]): Mer
       // Only overwrite a source's score when this run has a value for it;
       // every other source's score (and its date) is preserved.
       if (inputs.aa !== undefined && inputs.aa !== null) next.aa = inputs.aa;
-      if (inputs.llmstats !== undefined && inputs.llmstats !== null) next.llmstats = inputs.llmstats;
-      if (inputs.benchlm !== undefined && inputs.benchlm !== null) next.benchlm = inputs.benchlm;
-      if (inputs.benchlmQuality !== undefined) next.benchlmQuality = inputs.benchlmQuality;
+      if (inputs.llmstats !== undefined && inputs.llmstats !== null)
+        next.llmstats = inputs.llmstats;
+      if (inputs.benchlm !== undefined && inputs.benchlm !== null)
+        next.benchlm = inputs.benchlm;
+      if (inputs.benchlmQuality !== undefined)
+        next.benchlmQuality = inputs.benchlmQuality;
       // sourceDate = the newest contributing fetch for this model.
       const prevDate = prev.sourceDate ? Date.parse(prev.sourceDate) : NaN;
       const newDate = inputs.sourceDate ? Date.parse(inputs.sourceDate) : NaN;
-      if (!Number.isNaN(newDate) && (Number.isNaN(prevDate) || newDate >= prevDate)) {
+      if (
+        !Number.isNaN(newDate) &&
+        (Number.isNaN(prevDate) || newDate >= prevDate)
+      ) {
         next.sourceDate = inputs.sourceDate;
       } else if (prev.sourceDate) {
         next.sourceDate = prev.sourceDate;
@@ -1296,13 +1574,21 @@ export function mergeBenchmarks(seed: SeedCatalog, results: SourceResult[]): Mer
     const incoming = byKey.get(key);
     if (!incoming) return model;
     matched.push(key);
-    const merged: BenchmarkInputs = { ...(model.benchmarks ?? {}), ...incoming };
+    const merged: BenchmarkInputs = {
+      ...(model.benchmarks ?? {}),
+      ...incoming,
+    };
     // sourceDate is per-model, not per-source: keep the NEWEST date the
     // model has ever carried, so an older run for one source can never
     // rewind a newer date earned from another source.
-    const existingDate = model.benchmarks?.sourceDate ? Date.parse(model.benchmarks.sourceDate) : NaN;
+    const existingDate = model.benchmarks?.sourceDate
+      ? Date.parse(model.benchmarks.sourceDate)
+      : NaN;
     const mergedDate = merged.sourceDate ? Date.parse(merged.sourceDate) : NaN;
-    if (!Number.isNaN(existingDate) && (Number.isNaN(mergedDate) || existingDate > mergedDate)) {
+    if (
+      !Number.isNaN(existingDate) &&
+      (Number.isNaN(mergedDate) || existingDate > mergedDate)
+    ) {
       merged.sourceDate = model.benchmarks!.sourceDate;
     }
     if (benchmarksEqual(model.benchmarks, merged)) return model;
@@ -1316,7 +1602,10 @@ export function mergeBenchmarks(seed: SeedCatalog, results: SourceResult[]): Mer
 // Shared strictly-increasing version bump (also used by scraper apply).
 export { nextSeedVersion } from './seed-version.ts';
 
-function benchmarksEqual(a: BenchmarkInputs | undefined, b: BenchmarkInputs): boolean {
+function benchmarksEqual(
+  a: BenchmarkInputs | undefined,
+  b: BenchmarkInputs,
+): boolean {
   return (
     (a?.aa ?? null) === (b.aa ?? null) &&
     (a?.llmstats ?? null) === (b.llmstats ?? null) &&

@@ -9,7 +9,10 @@ const { events, autoUpdater, dialog, shell } = vi.hoisted(() => {
   const autoUpdater = {
     autoInstallOnAppQuit: false,
     netSession: { setProxy: async () => {} },
-    on: vi.fn((name: string, fn: (...args: unknown[]) => void) => { events.set(name, fn); return autoUpdater; }),
+    on: vi.fn((name: string, fn: (...args: unknown[]) => void) => {
+      events.set(name, fn);
+      return autoUpdater;
+    }),
     setFeedURL: vi.fn(),
     checkForUpdates: vi.fn(),
     downloadUpdate: vi.fn(),
@@ -24,10 +27,24 @@ const { events, autoUpdater, dialog, shell } = vi.hoisted(() => {
 });
 
 vi.mock('electron', () => ({
-  app: { getVersion: () => '0.0.0', getName: () => 'LibrePool', isReady: () => true, on: vi.fn(), whenReady: vi.fn(() => Promise.resolve()) },
-  BrowserWindow: { fromWebContents: vi.fn(() => null), getAllWindows: vi.fn(() => []) },
+  app: {
+    getVersion: () => '0.0.0',
+    getName: () => 'LibrePool',
+    isReady: () => true,
+    on: vi.fn(),
+    whenReady: vi.fn(() => Promise.resolve()),
+  },
+  BrowserWindow: {
+    fromWebContents: vi.fn(() => null),
+    getAllWindows: vi.fn(() => []),
+  },
   dialog,
-  Notification: class { static isSupported() { return false; } show() {} },
+  Notification: class {
+    static isSupported() {
+      return false;
+    }
+    show() {}
+  },
   shell,
 }));
 
@@ -70,7 +87,10 @@ describe('tray update action rejection handling (#192)', () => {
     dialog.showMessageBox.mockRejectedValueOnce(new Error('dialog destroyed'));
 
     await expect(updater.checkFromTray()).resolves.toBeUndefined();
-    expect(updater.getUpdateState()).toEqual({ phase: 'ready', version: '9.9.9' });
+    expect(updater.getUpdateState()).toEqual({
+      phase: 'ready',
+      version: '9.9.9',
+    });
     expect(console.warn).toHaveBeenCalled();
   });
 
@@ -85,7 +105,10 @@ describe('tray update action rejection handling (#192)', () => {
     shell.openExternal.mockRejectedValueOnce(new Error('no default browser'));
 
     await expect(updater.checkFromTray()).resolves.toBeUndefined();
-    expect(updater.getUpdateState()).toEqual({ phase: 'available', version: '9.9.9' });
+    expect(updater.getUpdateState()).toEqual({
+      phase: 'available',
+      version: '9.9.9',
+    });
     expect(console.warn).toHaveBeenCalled();
   });
 });

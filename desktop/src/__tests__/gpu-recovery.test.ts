@@ -20,8 +20,13 @@ import {
 const yaml = createRequire(import.meta.url)('js-yaml');
 const desktopRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 
-const at = (step: GpuRecoveryState['step']): GpuRecoveryState => ({ version: '1.0.0', step });
-const gone = (over: Partial<{ type: string; reason: string; exitCode: number }> = {}) => ({
+const at = (step: GpuRecoveryState['step']): GpuRecoveryState => ({
+  version: '1.0.0',
+  step,
+});
+const gone = (
+  over: Partial<{ type: string; reason: string; exitCode: number }> = {},
+) => ({
   type: 'GPU',
   reason: 'crashed',
   exitCode: GPU_SANDBOX_CRASH_EXIT_CODE,
@@ -44,12 +49,34 @@ describe('gpu recovery state', () => {
   });
 
   it('maps each step to launch switches on Windows only', () => {
-    expect(launchFlags('win32', null)).toEqual({ disableGpuSandbox: false, disableHardwareAcceleration: false, repairAcl: false });
-    expect(launchFlags('win32', at('repair'))).toEqual({ disableGpuSandbox: true, disableHardwareAcceleration: false, repairAcl: true });
-    expect(launchFlags('win32', at('repaired'))).toEqual({ disableGpuSandbox: false, disableHardwareAcceleration: false, repairAcl: false });
-    expect(launchFlags('win32', at('no-sandbox'))).toEqual({ disableGpuSandbox: true, disableHardwareAcceleration: false, repairAcl: false });
-    expect(launchFlags('win32', at('no-gpu'))).toEqual({ disableGpuSandbox: true, disableHardwareAcceleration: true, repairAcl: false });
-    expect(launchFlags('darwin', at('no-gpu')).disableHardwareAcceleration).toBe(false);
+    expect(launchFlags('win32', null)).toEqual({
+      disableGpuSandbox: false,
+      disableHardwareAcceleration: false,
+      repairAcl: false,
+    });
+    expect(launchFlags('win32', at('repair'))).toEqual({
+      disableGpuSandbox: true,
+      disableHardwareAcceleration: false,
+      repairAcl: true,
+    });
+    expect(launchFlags('win32', at('repaired'))).toEqual({
+      disableGpuSandbox: false,
+      disableHardwareAcceleration: false,
+      repairAcl: false,
+    });
+    expect(launchFlags('win32', at('no-sandbox'))).toEqual({
+      disableGpuSandbox: true,
+      disableHardwareAcceleration: false,
+      repairAcl: false,
+    });
+    expect(launchFlags('win32', at('no-gpu'))).toEqual({
+      disableGpuSandbox: true,
+      disableHardwareAcceleration: true,
+      repairAcl: false,
+    });
+    expect(
+      launchFlags('darwin', at('no-gpu')).disableHardwareAcceleration,
+    ).toBe(false);
   });
 
   it('only treats abnormal Windows GPU exits as crashes', () => {
@@ -61,15 +88,26 @@ describe('gpu recovery state', () => {
   });
 
   it('grants ALL RESTRICTED APPLICATION PACKAGES inheritable read/execute', () => {
-    expect(aclGrantArgs('C:\\App')).toEqual(['C:\\App', '/grant', '*S-1-15-2-2:(OI)(CI)(RX)', '/T', '/C', '/Q']);
+    expect(aclGrantArgs('C:\\App')).toEqual([
+      'C:\\App',
+      '/grant',
+      '*S-1-15-2-2:(OI)(CI)(RX)',
+      '/T',
+      '/C',
+      '/Q',
+    ]);
   });
 });
 
 describe('NSIS installer hook', () => {
   it('is wired into electron-builder and grants the same SID on $INSTDIR', () => {
-    const cfg = yaml.load(readFileSync(join(desktopRoot, 'electron-builder.yml'), 'utf8'));
+    const cfg = yaml.load(
+      readFileSync(join(desktopRoot, 'electron-builder.yml'), 'utf8'),
+    );
     expect(cfg.nsis.include).toBe('installer/installer.nsh');
     const nsh = readFileSync(join(desktopRoot, cfg.nsis.include), 'utf8');
-    expect(nsh).toMatch(/!macro customInstall[\s\S]*icacls\.exe" "\$INSTDIR" \/grant \*S-1-15-2-2:\(OI\)\(CI\)\(RX\)[\s\S]*!macroend/);
+    expect(nsh).toMatch(
+      /!macro customInstall[\s\S]*icacls\.exe" "\$INSTDIR" \/grant \*S-1-15-2-2:\(OI\)\(CI\)\(RX\)[\s\S]*!macroend/,
+    );
   });
 });

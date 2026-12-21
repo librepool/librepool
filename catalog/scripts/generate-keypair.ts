@@ -38,9 +38,15 @@ const publicPath = path.join(outDir, 'signing-public.pem');
 
 const existing = [privatePath, publicPath].filter((p) => fs.existsSync(p));
 if (existing.length > 0 && !force) {
-  console.error(`error: refusing to overwrite existing key file(s):\n  ${existing.join('\n  ')}`);
-  console.error('Pass --force to overwrite (the old keypair will be destroyed — only do this');
-  console.error('if the old key was never pinned anywhere, or after completing a key rotation).');
+  console.error(
+    `error: refusing to overwrite existing key file(s):\n  ${existing.join('\n  ')}`,
+  );
+  console.error(
+    'Pass --force to overwrite (the old keypair will be destroyed — only do this',
+  );
+  console.error(
+    'if the old key was never pinned anywhere, or after completing a key rotation).',
+  );
   process.exit(1);
 }
 if (existing.length > 0 && force) {
@@ -55,18 +61,34 @@ const fingerprint = keyFingerprint(publicPem);
 console.log(`Wrote keypair to ${outDir}/`);
 console.log(`Public key fingerprint: ${fingerprint}`);
 console.log('');
-console.log('Public key (paste into PINNED_CATALOG_PUBKEY in server/src/services/catalog-sync.ts):');
+console.log(
+  'Public key (paste into PINNED_CATALOG_PUBKEY in server/src/services/catalog-sync.ts):',
+);
 console.log(publicPem.trim());
 console.log('');
-console.log('Exact replacement snippet for server/src/services/catalog-sync.ts:');
+console.log(
+  'Exact replacement snippet for server/src/services/catalog-sync.ts:',
+);
 console.log('const PINNED_CATALOG_PUBKEY = `');
 console.log(publicPem.trim());
 console.log('`;');
-console.log(`// Fingerprint: ${fingerprint} — compare it with the fingerprint printed by the`);
-console.log('// feed service at startup (or by keyFingerprint()) before deploying the router.');
+console.log(
+  `// Fingerprint: ${fingerprint} — compare it with the fingerprint printed by the`,
+);
+console.log(
+  '// feed service at startup (or by keyFingerprint()) before deploying the router.',
+);
 console.log('');
-console.log('WARNING: the private key must never be committed, and must leave the feed host only as the');
-console.log('one encrypted backup in catalog/docs/key-rotation.md ("Backing up the key").');
-console.log('For PRODUCTION, generate the keypair ON the feed host (or in its secret store),');
-console.log('never on a dev machine — a key generated here is a DEV key only. See');
+console.log(
+  'WARNING: the private key must never be committed, and must leave the feed host only as the',
+);
+console.log(
+  'one encrypted backup in catalog/docs/key-rotation.md ("Backing up the key").',
+);
+console.log(
+  'For PRODUCTION, generate the keypair ON the feed host (or in its secret store),',
+);
+console.log(
+  'never on a dev machine — a key generated here is a DEV key only. See',
+);
 console.log('catalog/docs/key-rotation.md for the full rotation flow.');

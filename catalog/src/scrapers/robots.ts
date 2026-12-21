@@ -47,7 +47,8 @@ async function readRobotsTxt(res: Response): Promise<string> {
   const body = res.body;
   if (!body || typeof body.getReader !== 'function') {
     const text = await res.text();
-    if (Buffer.byteLength(text, 'utf8') > MAX_ROBOTS_TXT_BYTES) throw new RobotsBodyTooLargeError();
+    if (Buffer.byteLength(text, 'utf8') > MAX_ROBOTS_TXT_BYTES)
+      throw new RobotsBodyTooLargeError();
     return text;
   }
   const reader = body.getReader();
@@ -65,7 +66,9 @@ async function readRobotsTxt(res: Response): Promise<string> {
   } finally {
     await reader.cancel().catch(() => {});
   }
-  return Buffer.concat(chunks.map(chunk => Buffer.from(chunk))).toString('utf8');
+  return Buffer.concat(chunks.map((chunk) => Buffer.from(chunk))).toString(
+    'utf8',
+  );
 }
 
 /** Thrown by a poll when the provider's robots.txt disallows the list URL. */
@@ -74,7 +77,9 @@ export class RobotsDisallowedError extends Error {
   readonly robotsUrl: string;
 
   constructor(listUrl: string, robotsUrl: string, reason: string) {
-    super(`robots.txt disallows polling ${listUrl}: ${reason} (see ${robotsUrl})`);
+    super(
+      `robots.txt disallows polling ${listUrl}: ${reason} (see ${robotsUrl})`,
+    );
     this.name = 'RobotsDisallowedError';
     this.listUrl = listUrl;
     this.robotsUrl = robotsUrl;
@@ -95,8 +100,15 @@ export interface RobotsRules {
  * `LibrePool-scraper` matches a `User-agent: LibrePool-scraper` group.
  * Unknown directives, comments (`# …`), and blank lines are ignored.
  */
-export function parseRobotsTxt(text: string, userAgent: string = SCRAPER_USER_AGENT): RobotsRules {
-  interface Group { agents: string[]; disallows: string[]; allows: string[] }
+export function parseRobotsTxt(
+  text: string,
+  userAgent: string = SCRAPER_USER_AGENT,
+): RobotsRules {
+  interface Group {
+    agents: string[];
+    disallows: string[];
+    allows: string[];
+  }
   const groups: Group[] = [];
   let current: Group | null = null;
 
@@ -117,7 +129,11 @@ export function parseRobotsTxt(text: string, userAgent: string = SCRAPER_USER_AG
       // rules stay inert instead of leaking into the previous group or
       // prefix-matching every agent.
       if (token === '') {
-        if (!current || current.disallows.length > 0 || current.allows.length > 0) {
+        if (
+          !current ||
+          current.disallows.length > 0 ||
+          current.allows.length > 0
+        ) {
           current = { agents: [], disallows: [], allows: [] };
           groups.push(current);
         }
@@ -126,7 +142,11 @@ export function parseRobotsTxt(text: string, userAgent: string = SCRAPER_USER_AG
       // A new User-agent line after rules starts a new group, unless the
       // previous group has no rules yet (consecutive User-agent lines
       // belong to the same group).
-      if (!current || current.disallows.length > 0 || current.allows.length > 0) {
+      if (
+        !current ||
+        current.disallows.length > 0 ||
+        current.allows.length > 0
+      ) {
         current = { agents: [], disallows: [], allows: [] };
         groups.push(current);
       }
@@ -140,10 +160,17 @@ export function parseRobotsTxt(text: string, userAgent: string = SCRAPER_USER_AG
   }
 
   const matches = (group: Group): boolean =>
-    group.agents.some((a) => a === '*' || a === agentToken || agentToken.startsWith(a));
+    group.agents.some(
+      (a) => a === '*' || a === agentToken || agentToken.startsWith(a),
+    );
 
-  const named = groups.filter((g) => g.agents.some((a) => a !== '*' && (a === agentToken || agentToken.startsWith(a))));
-  const applicable = named.length > 0 ? named : groups.filter((g) => g.agents.includes('*'));
+  const named = groups.filter((g) =>
+    g.agents.some(
+      (a) => a !== '*' && (a === agentToken || agentToken.startsWith(a)),
+    ),
+  );
+  const applicable =
+    named.length > 0 ? named : groups.filter((g) => g.agents.includes('*'));
 
   const disallows: string[] = [];
   const allows: string[] = [];
@@ -161,11 +188,16 @@ function ruleMatches(pathname: string, rule: string): boolean {
   if (!/[*$]/.test(rule)) return pathname.startsWith(rule);
   const anchored = rule.endsWith('$');
   const body = anchored ? rule.slice(0, -1) : rule;
-  const source = body.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*');
+  const source = body
+    .replace(/[.+?^${}()|[\]\\]/g, '\\$&')
+    .replace(/\*/g, '.*');
   return new RegExp(`^${source}${anchored ? '$' : ''}`).test(pathname);
 }
 
-function longestRuleMatch(pathname: string, rules: string[]): { rule: string; length: number } | null {
+function longestRuleMatch(
+  pathname: string,
+  rules: string[],
+): { rule: string; length: number } | null {
   let best: { rule: string; length: number } | null = null;
   for (const rule of rules) {
     if (ruleMatches(pathname, rule) && (!best || rule.length > best.length)) {
@@ -218,7 +250,12 @@ export async function checkRobotsTxt(
   }
   if (!res.ok) {
     // 4xx (except 403/429) means robots.txt is unavailable: no restriction.
-    if (res.status >= 400 && res.status < 500 && res.status !== 403 && res.status !== 429) {
+    if (
+      res.status >= 400 &&
+      res.status < 500 &&
+      res.status !== 403 &&
+      res.status !== 429
+    ) {
       return { allowed: true, reason: `no robots.txt (HTTP ${res.status})` };
     }
     // 5xx/429 are unreachable (RFC 9309 fail closed); 403 is present but
@@ -235,7 +272,8 @@ export async function checkRobotsTxt(
     if (err instanceof RobotsBodyTooLargeError) {
       return {
         allowed: false,
-        reason: 'robots.txt is too large to read safely — poll skipped, will retry next run',
+        reason:
+          'robots.txt is too large to read safely — poll skipped, will retry next run',
       };
     }
     throw err;

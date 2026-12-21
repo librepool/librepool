@@ -13,7 +13,12 @@ import { LicenseStore } from './license-store.ts';
 import { createFeedHandler, startFeedService } from './server.ts';
 import { generateKeypair, publicKeyPem, verifyBytes } from './signing.ts';
 import type { StripeClient, StripeConfig, StripeEventLike } from './stripe.ts';
-import type { LicenseActivation, LicenseStatus, LicenseStatusValue, SeedCatalog } from './types.ts';
+import type {
+  LicenseActivation,
+  LicenseStatus,
+  LicenseStatusValue,
+  SeedCatalog,
+} from './types.ts';
 
 const LIMITS = { rpm: null, rpd: null, tpm: null, tpd: null };
 
@@ -26,11 +31,46 @@ function seed(): SeedCatalog {
   return {
     version: '2026.11.06',
     models: [
-      { platform: 'groq', modelId: 'old-chat', displayName: 'Old', intelligenceRank: 100, speedRank: 1, sizeLabel: 'Small', limits: LIMITS, monthlyTokenBudget: null, contextWindow: null, enabled: true, supportsVision: false, supportsTools: true, premiumSince: '2026-09-01T00:00:00.000Z' },
-      { platform: 'groq', modelId: 'new-chat', displayName: 'New', intelligenceRank: 100, speedRank: 1, sizeLabel: 'Small', limits: LIMITS, monthlyTokenBudget: null, contextWindow: null, enabled: true, supportsVision: false, supportsTools: true, premiumSince: fiveDaysAgo.toISOString() },
+      {
+        platform: 'groq',
+        modelId: 'old-chat',
+        displayName: 'Old',
+        intelligenceRank: 100,
+        speedRank: 1,
+        sizeLabel: 'Small',
+        limits: LIMITS,
+        monthlyTokenBudget: null,
+        contextWindow: null,
+        enabled: true,
+        supportsVision: false,
+        supportsTools: true,
+        premiumSince: '2026-09-01T00:00:00.000Z',
+      },
+      {
+        platform: 'groq',
+        modelId: 'new-chat',
+        displayName: 'New',
+        intelligenceRank: 100,
+        speedRank: 1,
+        sizeLabel: 'Small',
+        limits: LIMITS,
+        monthlyTokenBudget: null,
+        contextWindow: null,
+        enabled: true,
+        supportsVision: false,
+        supportsTools: true,
+        premiumSince: fiveDaysAgo.toISOString(),
+      },
     ],
     searchEngines: [
-      { platform: 'tavily', engineId: 'old-search', displayName: 'Old', priority: 1, enabled: true, premiumSince: '2026-09-01T00:00:00.000Z' },
+      {
+        platform: 'tavily',
+        engineId: 'old-search',
+        displayName: 'Old',
+        priority: 1,
+        enabled: true,
+        premiumSince: '2026-09-01T00:00:00.000Z',
+      },
     ],
     quirks: [],
   };
@@ -48,12 +88,17 @@ async function startServer(): Promise<Running> {
   const licenseStore = new LicenseStore(path.join(dir, 'licenses.json'));
   const { key } = licenseStore.issue();
   const kp = generateKeypair();
-  const privateKey = crypto.createPrivateKey({ key: kp.privatePem, format: 'pem' });
-  const server = http.createServer(createFeedHandler({
-    catalogStore: new CatalogStore(seed()),
-    licenseStore,
-    privateKey,
-  }));
+  const privateKey = crypto.createPrivateKey({
+    key: kp.privatePem,
+    format: 'pem',
+  });
+  const server = http.createServer(
+    createFeedHandler({
+      catalogStore: new CatalogStore(seed()),
+      licenseStore,
+      privateKey,
+    }),
+  );
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const addr = server.address();
   if (!addr || typeof addr === 'string') throw new Error('no address');
@@ -69,7 +114,9 @@ function rawHttp(port: number, request: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const socket = net.connect(port, '127.0.0.1', () => socket.write(request));
     let data = '';
-    socket.on('data', (chunk) => { data += chunk.toString('utf8'); });
+    socket.on('data', (chunk) => {
+      data += chunk.toString('utf8');
+    });
     socket.on('end', () => resolve(data));
     socket.on('error', reject);
   });
@@ -79,7 +126,10 @@ test('malformed Host header gets 400 and leaves the server alive (#145)', async 
   const s = await startServer();
   t.after(s.close);
   const port = Number(new URL(s.base).port);
-  const raw = await rawHttp(port, 'GET /healthz HTTP/1.1\r\nHost: [::1\r\nConnection: close\r\n\r\n');
+  const raw = await rawHttp(
+    port,
+    'GET /healthz HTTP/1.1\r\nHost: [::1\r\nConnection: close\r\n\r\n',
+  );
   assert.match(raw, /^HTTP\/1\.1 400 /);
 
   const health = await fetch(`${s.base}/healthz`);
@@ -91,7 +141,10 @@ test('missing Host header still serves /healthz (#145)', async (t) => {
   const s = await startServer();
   t.after(s.close);
   const port = Number(new URL(s.base).port);
-  const raw = await rawHttp(port, 'GET /healthz HTTP/1.0\r\nConnection: close\r\n\r\n');
+  const raw = await rawHttp(
+    port,
+    'GET /healthz HTTP/1.0\r\nConnection: close\r\n\r\n',
+  );
   assert.match(raw, /^HTTP\/1\.1 200 /);
   assert.match(raw, /"ok":true/);
 });
@@ -105,20 +158,35 @@ test('GET /v1/latest without a key serves the monthly snapshot, signed', async (
   const sig = res.headers.get('x-catalog-signature');
   assert.ok(sig, 'missing x-catalog-signature');
   assert.equal(verifyBytes(s.publicPem, bytes, sig!), true);
-  const doc = JSON.parse(bytes.toString('utf8')) as { tier: string; version: string; models: Array<{ modelId: string }> };
+  const doc = JSON.parse(bytes.toString('utf8')) as {
+    tier: string;
+    version: string;
+    models: Array<{ modelId: string }>;
+  };
   assert.equal(doc.tier, 'monthly');
   assert.equal(doc.version, '2026.11.06');
-  assert.deepEqual(doc.models.map((m) => m.modelId), ['old-chat']);
+  assert.deepEqual(
+    doc.models.map((m) => m.modelId),
+    ['old-chat'],
+  );
   assert.equal(JSON.stringify(doc).includes('benchmarks'), false);
 });
 
 test('GET /v1/latest with a valid Bearer key serves the live tier', async (t) => {
   const s = await startServer();
   t.after(s.close);
-  const res = await fetch(`${s.base}/v1/latest`, { headers: { Authorization: `Bearer ${s.key}` } });
-  const doc = await res.json() as { tier: string; models: Array<{ modelId: string }> };
+  const res = await fetch(`${s.base}/v1/latest`, {
+    headers: { Authorization: `Bearer ${s.key}` },
+  });
+  const doc = (await res.json()) as {
+    tier: string;
+    models: Array<{ modelId: string }>;
+  };
   assert.equal(doc.tier, 'live');
-  assert.deepEqual(doc.models.map((m) => m.modelId).sort(), ['new-chat', 'old-chat']);
+  assert.deepEqual(doc.models.map((m) => m.modelId).sort(), [
+    'new-chat',
+    'old-chat',
+  ]);
 });
 
 // #642: the bearer scheme is case-insensitive (RFC 7235) and may be separated
@@ -126,15 +194,31 @@ test('GET /v1/latest with a valid Bearer key serves the live tier', async (t) =>
 test('bearer scheme matching is case-insensitive and whitespace-tolerant', async (t) => {
   const s = await startServer();
   t.after(s.close);
-  for (const header of [`bearer ${s.key}`, `BEARER ${s.key}`, `BeArEr\t${s.key}`, `bearer    ${s.key}`]) {
-    const latest = await fetch(`${s.base}/v1/latest`, { headers: { Authorization: header } });
-    const doc = await latest.json() as { tier: string; models: Array<{ modelId: string }> };
+  for (const header of [
+    `bearer ${s.key}`,
+    `BEARER ${s.key}`,
+    `BeArEr\t${s.key}`,
+    `bearer    ${s.key}`,
+  ]) {
+    const latest = await fetch(`${s.base}/v1/latest`, {
+      headers: { Authorization: header },
+    });
+    const doc = (await latest.json()) as {
+      tier: string;
+      models: Array<{ modelId: string }>;
+    };
     assert.equal(doc.tier, 'live', `${header} should serve live tier`);
-    assert.deepEqual(doc.models.map(m => m.modelId).sort(), ['new-chat', 'old-chat']);
+    assert.deepEqual(doc.models.map((m) => m.modelId).sort(), [
+      'new-chat',
+      'old-chat',
+    ]);
 
-    const check = await fetch(`${s.base}/v1/license/check`, { method: 'POST', headers: { Authorization: header } });
+    const check = await fetch(`${s.base}/v1/license/check`, {
+      method: 'POST',
+      headers: { Authorization: header },
+    });
     assert.equal(check.status, 200, `${header} should pass license check`);
-    const body = await check.json() as { valid: boolean };
+    const body = (await check.json()) as { valid: boolean };
     assert.equal(body.valid, true);
   }
 });
@@ -142,8 +226,10 @@ test('bearer scheme matching is case-insensitive and whitespace-tolerant', async
 test('GET /v1/latest with an invalid Bearer key falls back to monthly', async (t) => {
   const s = await startServer();
   t.after(s.close);
-  const res = await fetch(`${s.base}/v1/latest`, { headers: { Authorization: 'Bearer lp_invalid' } });
-  const doc = await res.json() as { tier: string };
+  const res = await fetch(`${s.base}/v1/latest`, {
+    headers: { Authorization: 'Bearer lp_invalid' },
+  });
+  const doc = (await res.json()) as { tier: string };
   assert.equal(doc.tier, 'monthly');
 });
 
@@ -163,33 +249,60 @@ test('GET /v1/latest?since is tier-aware, so a tier change refetches (#147)', as
 
   // Monthly entitlement: matching monthly token 304s; a live token, wrong
   // version, or legacy bare version gets the full monthly document.
-  const monthly304 = await fetch(`${s.base}/v1/latest?since=${version}:monthly`);
+  const monthly304 = await fetch(
+    `${s.base}/v1/latest?since=${version}:monthly`,
+  );
   assert.equal(monthly304.status, 304);
-  const monthlyFromLive = await fetch(`${s.base}/v1/latest?since=${version}:live`);
+  const monthlyFromLive = await fetch(
+    `${s.base}/v1/latest?since=${version}:live`,
+  );
   assert.equal(monthlyFromLive.status, 200);
-  assert.equal((await monthlyFromLive.json() as { tier: string }).tier, 'monthly');
+  assert.equal(
+    ((await monthlyFromLive.json()) as { tier: string }).tier,
+    'monthly',
+  );
   const monthlyBare = await fetch(`${s.base}/v1/latest?since=${version}`);
   assert.equal(monthlyBare.status, 200);
-  assert.equal((await monthlyBare.json() as { tier: string }).tier, 'monthly');
+  assert.equal(
+    ((await monthlyBare.json()) as { tier: string }).tier,
+    'monthly',
+  );
 
   // Live entitlement: matching live token 304s; a monthly token gets the full
   // live document so a renewed/upgraded license stops serving the lagged tier.
   const headers = { Authorization: `Bearer ${s.key}` };
-  const live304 = await fetch(`${s.base}/v1/latest?since=${version}:live`, { headers });
+  const live304 = await fetch(`${s.base}/v1/latest?since=${version}:live`, {
+    headers,
+  });
   assert.equal(live304.status, 304);
-  const liveFromMonthly = await fetch(`${s.base}/v1/latest?since=${version}:monthly`, { headers });
+  const liveFromMonthly = await fetch(
+    `${s.base}/v1/latest?since=${version}:monthly`,
+    { headers },
+  );
   assert.equal(liveFromMonthly.status, 200);
-  assert.equal((await liveFromMonthly.json() as { tier: string }).tier, 'live');
+  assert.equal(
+    ((await liveFromMonthly.json()) as { tier: string }).tier,
+    'live',
+  );
 });
 
 test('GET /v1/latest keeps shared caches out: private, no-store and Vary: Authorization on 200 and 304, with or without a key', async (t) => {
   const s = await startServer();
   t.after(s.close);
-  const callers: Array<Record<string, string>> = [{}, { Authorization: `Bearer ${s.key}` }];
+  const callers: Array<Record<string, string>> = [
+    {},
+    { Authorization: `Bearer ${s.key}` },
+  ];
   for (const headers of callers) {
     const ok = await fetch(`${s.base}/v1/latest`, { headers });
-    const { version, tier } = await ok.json() as { version: string; tier: string };
-    const notModified = await fetch(`${s.base}/v1/latest?since=${version}:${tier}`, { headers });
+    const { version, tier } = (await ok.json()) as {
+      version: string;
+      tier: string;
+    };
+    const notModified = await fetch(
+      `${s.base}/v1/latest?since=${version}:${tier}`,
+      { headers },
+    );
     assert.equal(ok.status, 200);
     assert.equal(notModified.status, 304);
     for (const res of [ok, notModified]) {
@@ -202,13 +315,22 @@ test('GET /v1/latest keeps shared caches out: private, no-store and Vary: Author
 test('POST /v1/license/activate: valid, unknown, and missing keys', async (t) => {
   const s = await startServer();
   t.after(s.close);
-  const post = (body: unknown): Promise<Response> => fetch(`${s.base}/v1/license/activate`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-  });
-  const ok = await (await post({ key: s.key })).json() as { valid: boolean; plan: string };
+  const post = (body: unknown): Promise<Response> =>
+    fetch(`${s.base}/v1/license/activate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  const ok = (await (await post({ key: s.key })).json()) as {
+    valid: boolean;
+    plan: string;
+  };
   assert.equal(ok.valid, true);
   assert.equal(ok.plan, 'annual');
-  const unknown = await (await post({ key: 'lp_nope' })).json() as { valid: boolean; reason: string };
+  const unknown = (await (await post({ key: 'lp_nope' })).json()) as {
+    valid: boolean;
+    reason: string;
+  };
   assert.equal(unknown.valid, false);
   assert.equal(unknown.reason, 'unknown_key');
   const missing = await post({});
@@ -218,8 +340,15 @@ test('POST /v1/license/activate: valid, unknown, and missing keys', async (t) =>
 test('POST /v1/license/check: Bearer valid → LicenseStatus; none → 401', async (t) => {
   const s = await startServer();
   t.after(s.close);
-  const ok = await fetch(`${s.base}/v1/license/check`, { method: 'POST', headers: { Authorization: `Bearer ${s.key}` } });
-  const body = await ok.json() as { valid: boolean; plan: string; checkedAtMs: number };
+  const ok = await fetch(`${s.base}/v1/license/check`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${s.key}` },
+  });
+  const body = (await ok.json()) as {
+    valid: boolean;
+    plan: string;
+    checkedAtMs: number;
+  };
   assert.equal(ok.status, 200);
   assert.equal(body.valid, true);
   assert.equal(body.plan, 'annual');
@@ -232,19 +361,24 @@ test('POST /v1/portal without Stripe configured returns a clear error', async (t
   const s = await startServer();
   t.after(s.close);
   const res = await fetch(`${s.base}/v1/portal`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: s.key }),
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ key: s.key }),
   });
   assert.equal(res.status, 501);
-  const body = await res.json() as { error: string };
+  const body = (await res.json()) as { error: string };
   assert.equal(body.error, 'billing_portal_not_configured');
 });
 
 test('POST /v1/stripe/webhook without Stripe configured returns not_configured', async (t) => {
   const s = await startServer();
   t.after(s.close);
-  const res = await fetch(`${s.base}/v1/stripe/webhook`, { method: 'POST', body: '{}' });
+  const res = await fetch(`${s.base}/v1/stripe/webhook`, {
+    method: 'POST',
+    body: '{}',
+  });
   assert.equal(res.status, 501);
-  const body = await res.json() as { error: string };
+  const body = (await res.json()) as { error: string };
   assert.equal(body.error, 'stripe_not_configured');
 });
 
@@ -256,39 +390,63 @@ test('POST /v1/stripe/webhook without Stripe configured returns not_configured',
 class FakeLicenseStore {
   private byKey = new Map<string, LicenseRecord>();
   private bySub = new Map<string, LicenseRecord>();
-  private pendingBySub = new Map<string, {
-    status?: LicenseStatusValue;
-    cancelAtPeriodEnd?: boolean;
-    expiresAt?: string;
-    eventCreated?: number;
-  }>();
+  private pendingBySub = new Map<
+    string,
+    {
+      status?: LicenseStatusValue;
+      cancelAtPeriodEnd?: boolean;
+      expiresAt?: string;
+      eventCreated?: number;
+    }
+  >();
 
-  issue(opts: { stripeCustomerId?: string; stripeSubscriptionId?: string; expiresAt?: string } = {}): { key: string; record: LicenseRecord } {
+  issue(
+    opts: {
+      stripeCustomerId?: string;
+      stripeSubscriptionId?: string;
+      expiresAt?: string;
+    } = {},
+  ): { key: string; record: LicenseRecord } {
     const key = `lp_${crypto.randomBytes(32).toString('base64url')}`;
     const now = new Date();
     const record: LicenseRecord = {
       keyHash: `hash-${key}`,
       plan: 'annual',
       status: 'active',
-      expiresAt: opts.expiresAt ?? new Date(now.getTime() + 365 * 24 * 60 * 60 * 1000).toISOString(),
+      expiresAt:
+        opts.expiresAt ??
+        new Date(now.getTime() + 365 * 24 * 60 * 60 * 1000).toISOString(),
       createdAt: now.toISOString(),
-      ...(opts.stripeCustomerId ? { stripeCustomerId: opts.stripeCustomerId } : {}),
-      ...(opts.stripeSubscriptionId ? { stripeSubscriptionId: opts.stripeSubscriptionId } : {}),
+      ...(opts.stripeCustomerId
+        ? { stripeCustomerId: opts.stripeCustomerId }
+        : {}),
+      ...(opts.stripeSubscriptionId
+        ? { stripeSubscriptionId: opts.stripeSubscriptionId }
+        : {}),
     };
-    const pending = opts.stripeSubscriptionId ? this.pendingBySub.get(opts.stripeSubscriptionId) : undefined;
+    const pending = opts.stripeSubscriptionId
+      ? this.pendingBySub.get(opts.stripeSubscriptionId)
+      : undefined;
     if (pending) {
       if (pending.status !== undefined) record.status = pending.status;
-      if (pending.cancelAtPeriodEnd !== undefined) record.cancelAtPeriodEnd = pending.cancelAtPeriodEnd;
+      if (pending.cancelAtPeriodEnd !== undefined)
+        record.cancelAtPeriodEnd = pending.cancelAtPeriodEnd;
       if (pending.expiresAt !== undefined) record.expiresAt = pending.expiresAt;
-      if (pending.eventCreated !== undefined) record.lastStripeEventCreated = pending.eventCreated;
+      if (pending.eventCreated !== undefined)
+        record.lastStripeEventCreated = pending.eventCreated;
       this.pendingBySub.delete(opts.stripeSubscriptionId!);
     }
     this.byKey.set(key, record);
-    if (record.stripeSubscriptionId) this.bySub.set(record.stripeSubscriptionId, record);
+    if (record.stripeSubscriptionId)
+      this.bySub.set(record.stripeSubscriptionId, record);
     return { key, record };
   }
 
-  issueForSubscription(opts: { stripeCustomerId?: string; stripeSubscriptionId: string; expiresAt?: string }): { key: string; record: LicenseRecord } | null {
+  issueForSubscription(opts: {
+    stripeCustomerId?: string;
+    stripeSubscriptionId: string;
+    expiresAt?: string;
+  }): { key: string; record: LicenseRecord } | null {
     if (this.bySub.get(opts.stripeSubscriptionId)) return null;
     return this.issue(opts);
   }
@@ -302,28 +460,40 @@ class FakeLicenseStore {
   }
 
   findByStripeCustomerId(customerId: string): LicenseRecord | null {
-    const found = [...this.byKey.values()].filter((r) => r.stripeCustomerId === customerId);
+    const found = [...this.byKey.values()].filter(
+      (r) => r.stripeCustomerId === customerId,
+    );
     return found[found.length - 1] ?? null;
   }
 
   updateBySubscription(
     subscriptionId: string,
-    patch: { status?: LicenseStatusValue; cancelAtPeriodEnd?: boolean; expiresAt?: string; eventCreated?: number },
+    patch: {
+      status?: LicenseStatusValue;
+      cancelAtPeriodEnd?: boolean;
+      expiresAt?: string;
+      eventCreated?: number;
+    },
   ): boolean {
     const rec = this.bySub.get(subscriptionId);
     if (!rec) {
       const existing = this.pendingBySub.get(subscriptionId);
       if (existing) {
         if (
-          patch.eventCreated !== undefined
-          && existing.eventCreated !== undefined
-          && patch.eventCreated <= existing.eventCreated
-        ) return false;
-        const terminal = existing.status === 'canceled' || existing.status === 'refunded' || existing.status === 'expired';
+          patch.eventCreated !== undefined &&
+          existing.eventCreated !== undefined &&
+          patch.eventCreated <= existing.eventCreated
+        )
+          return false;
+        const terminal =
+          existing.status === 'canceled' ||
+          existing.status === 'refunded' ||
+          existing.status === 'expired';
         if (terminal && patch.status === 'active') return false;
         this.pendingBySub.set(subscriptionId, {
           status: patch.status ?? existing.status,
-          cancelAtPeriodEnd: patch.cancelAtPeriodEnd ?? existing.cancelAtPeriodEnd,
+          cancelAtPeriodEnd:
+            patch.cancelAtPeriodEnd ?? existing.cancelAtPeriodEnd,
           expiresAt: patch.expiresAt ?? existing.expiresAt,
           eventCreated: patch.eventCreated ?? existing.eventCreated,
         });
@@ -332,34 +502,76 @@ class FakeLicenseStore {
       }
       return false;
     }
-    const terminal = rec.status === 'canceled' || rec.status === 'refunded' || rec.status === 'expired';
+    const terminal =
+      rec.status === 'canceled' ||
+      rec.status === 'refunded' ||
+      rec.status === 'expired';
     if (terminal && patch.status === 'active') return true;
     if (
-      patch.eventCreated !== undefined
-      && rec.lastStripeEventCreated !== undefined
-      && patch.eventCreated <= rec.lastStripeEventCreated
-    ) return true;
+      patch.eventCreated !== undefined &&
+      rec.lastStripeEventCreated !== undefined &&
+      patch.eventCreated <= rec.lastStripeEventCreated
+    )
+      return true;
     if (patch.status !== undefined) rec.status = patch.status;
-    if (patch.cancelAtPeriodEnd !== undefined) rec.cancelAtPeriodEnd = patch.cancelAtPeriodEnd;
+    if (patch.cancelAtPeriodEnd !== undefined)
+      rec.cancelAtPeriodEnd = patch.cancelAtPeriodEnd;
     if (patch.expiresAt !== undefined) rec.expiresAt = patch.expiresAt;
-    if (patch.eventCreated !== undefined) rec.lastStripeEventCreated = patch.eventCreated;
+    if (patch.eventCreated !== undefined)
+      rec.lastStripeEventCreated = patch.eventCreated;
     return true;
   }
 
   activate(key: string): LicenseActivation {
     const rec = this.find(key);
-    if (!rec) return { valid: false, plan: null, status: null, expiresAt: null, reason: 'unknown_key' };
-    if (rec.status === 'canceled') return { valid: false, plan: rec.plan, status: 'canceled', expiresAt: rec.expiresAt, reason: 'canceled' };
-    if (rec.status === 'refunded') return { valid: false, plan: rec.plan, status: 'refunded', expiresAt: rec.expiresAt, reason: 'refunded' };
+    if (!rec)
+      return {
+        valid: false,
+        plan: null,
+        status: null,
+        expiresAt: null,
+        reason: 'unknown_key',
+      };
+    if (rec.status === 'canceled')
+      return {
+        valid: false,
+        plan: rec.plan,
+        status: 'canceled',
+        expiresAt: rec.expiresAt,
+        reason: 'canceled',
+      };
+    if (rec.status === 'refunded')
+      return {
+        valid: false,
+        plan: rec.plan,
+        status: 'refunded',
+        expiresAt: rec.expiresAt,
+        reason: 'refunded',
+      };
     if (rec.status === 'expired' || Date.parse(rec.expiresAt) <= Date.now()) {
-      return { valid: false, plan: rec.plan, status: 'expired', expiresAt: rec.expiresAt, reason: 'expired' };
+      return {
+        valid: false,
+        plan: rec.plan,
+        status: 'expired',
+        expiresAt: rec.expiresAt,
+        reason: 'expired',
+      };
     }
-    return { valid: true, plan: rec.plan, status: 'active', expiresAt: rec.expiresAt };
+    return {
+      valid: true,
+      plan: rec.plan,
+      status: 'active',
+      expiresAt: rec.expiresAt,
+    };
   }
 
   check(key: string): LicenseStatus {
     const base: LicenseStatus = {
-      valid: false, plan: null, status: null, expiresAt: null, checkedAtMs: Date.now(),
+      valid: false,
+      plan: null,
+      status: null,
+      expiresAt: null,
+      checkedAtMs: Date.now(),
     };
     const rec = this.find(key);
     if (!rec) return { ...base, reason: 'unknown_key' };
@@ -389,9 +601,15 @@ interface HttpFakeStripe {
   checkoutSessionsCreated: number;
 }
 
-function makeHttpFakeStripe(opts: {
-  price?: { recurring: { interval: string; interval_count?: number | null } | null; unit_amount: number | null; currency: string };
-} = {}): HttpFakeStripe {
+function makeHttpFakeStripe(
+  opts: {
+    price?: {
+      recurring: { interval: string; interval_count?: number | null } | null;
+      unit_amount: number | null;
+      currency: string;
+    };
+  } = {},
+): HttpFakeStripe {
   const fake: HttpFakeStripe = {
     event: null,
     portalCreated: [],
@@ -401,19 +619,34 @@ function makeHttpFakeStripe(opts: {
       prices: {
         retrieve: async () => {
           fake.priceRetrieved++;
-          return opts.price ?? { recurring: { interval: 'year', interval_count: 1 }, unit_amount: 1900, currency: 'usd' };
+          return (
+            opts.price ?? {
+              recurring: { interval: 'year', interval_count: 1 },
+              unit_amount: 1900,
+              currency: 'usd',
+            }
+          );
         },
       },
       checkout: {
         sessions: {
           create: async () => {
             fake.checkoutSessionsCreated++;
-            return { id: 'cs_test_123', url: 'https://checkout.stripe.com/pay/cs_test_123' };
+            return {
+              id: 'cs_test_123',
+              url: 'https://checkout.stripe.com/pay/cs_test_123',
+            };
           },
         },
       },
       subscriptions: {
-        retrieve: async (id: string) => ({ id, customer: 'cus_http_2', status: 'active', items: { data: [{ current_period_end: 1893456000 }] }, cancel_at_period_end: false }),
+        retrieve: async (id: string) => ({
+          id,
+          customer: 'cus_http_2',
+          status: 'active',
+          items: { data: [{ current_period_end: 1893456000 }] },
+          cancel_at_period_end: false,
+        }),
       },
       customers: {
         retrieve: async (id: string) => ({ id, email: 'buyer@example.com' }),
@@ -427,7 +660,11 @@ function makeHttpFakeStripe(opts: {
         },
       },
       webhooks: {
-        constructEvent: (_payload: Buffer, signature: string, _secret: string) => {
+        constructEvent: (
+          _payload: Buffer,
+          signature: string,
+          _secret: string,
+        ) => {
           if (signature !== 'sig_valid') throw new Error('bad signature');
           if (!fake.event) throw new Error('no fake event configured');
           return fake.event;
@@ -448,39 +685,56 @@ interface StripeRunning {
   close: () => Promise<void>;
 }
 
-async function startStripeServer(opts: {
-  price?: { recurring: { interval: string; interval_count?: number | null } | null; unit_amount: number | null; currency: string };
-  portalUrl?: string | null;
-  priceId?: string | null;
-  webhookSecret?: string | null;
-  secretKey?: string | null;
-  now?: () => number;
-} = {}): Promise<StripeRunning> {
+async function startStripeServer(
+  opts: {
+    price?: {
+      recurring: { interval: string; interval_count?: number | null } | null;
+      unit_amount: number | null;
+      currency: string;
+    };
+    portalUrl?: string | null;
+    priceId?: string | null;
+    webhookSecret?: string | null;
+    secretKey?: string | null;
+    now?: () => number;
+  } = {},
+): Promise<StripeRunning> {
   const store = new FakeLicenseStore();
-  const { key } = store.issue({ stripeCustomerId: 'cus_http_1', stripeSubscriptionId: 'sub_http_1' });
+  const { key } = store.issue({
+    stripeCustomerId: 'cus_http_1',
+    stripeSubscriptionId: 'sub_http_1',
+  });
   const { key: keyNoCustomer } = store.issue();
   const emails: PurchaseEmailInput[] = [];
   const fake = makeHttpFakeStripe(opts);
   const kp = generateKeypair();
-  const privateKey = crypto.createPrivateKey({ key: kp.privatePem, format: 'pem' });
+  const privateKey = crypto.createPrivateKey({
+    key: kp.privatePem,
+    format: 'pem',
+  });
   const stripeConfig: StripeConfig = {
     secretKey: opts.secretKey === undefined ? 'sk_test_fake' : opts.secretKey,
     priceId: opts.priceId === undefined ? 'price_test_19yr' : opts.priceId,
-    webhookSecret: opts.webhookSecret === undefined ? 'whsec_test_fake' : opts.webhookSecret,
+    webhookSecret:
+      opts.webhookSecret === undefined ? 'whsec_test_fake' : opts.webhookSecret,
     portalUrl: opts.portalUrl ?? null,
     successUrl: 'https://example.test/premium/success',
     cancelUrl: 'https://example.test/premium/cancel',
     portalReturnUrl: null,
   };
-  const server = http.createServer(createFeedHandler({
-    catalogStore: new CatalogStore(seed()),
-    licenseStore: store.asLicenseStore(),
-    privateKey,
-    stripeConfig,
-    stripeClient: fake.client,
-    emailSender: async (input) => { emails.push(input); },
-    now: opts.now,
-  }));
+  const server = http.createServer(
+    createFeedHandler({
+      catalogStore: new CatalogStore(seed()),
+      licenseStore: store.asLicenseStore(),
+      privateKey,
+      stripeConfig,
+      stripeClient: fake.client,
+      emailSender: async (input) => {
+        emails.push(input);
+      },
+      now: opts.now,
+    }),
+  );
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const addr = server.address();
   if (!addr || typeof addr === 'string') throw new Error('no address');
@@ -499,10 +753,12 @@ test('POST /v1/checkout with Stripe configured returns a Checkout URL', async (t
   const s = await startStripeServer();
   t.after(s.close);
   const res = await fetch(`${s.base}/v1/checkout`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'buyer@example.com' }),
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: 'buyer@example.com' }),
   });
   assert.equal(res.status, 200);
-  const body = await res.json() as { url: string; sessionId: string };
+  const body = (await res.json()) as { url: string; sessionId: string };
   assert.equal(body.url, 'https://checkout.stripe.com/pay/cs_test_123');
   assert.equal(body.sessionId, 'cs_test_123');
 });
@@ -510,22 +766,31 @@ test('POST /v1/checkout with Stripe configured returns a Checkout URL', async (t
 test('POST /v1/checkout without Stripe configured returns not_configured', async (t) => {
   const s = await startServer();
   t.after(s.close);
-  const res = await fetch(`${s.base}/v1/checkout`, { method: 'POST', body: '{}' });
+  const res = await fetch(`${s.base}/v1/checkout`, {
+    method: 'POST',
+    body: '{}',
+  });
   assert.equal(res.status, 501);
-  const body = await res.json() as { error: string };
+  const body = (await res.json()) as { error: string };
   assert.equal(body.error, 'stripe_not_configured');
 });
 
 test('POST /v1/checkout works without a webhook secret while the webhook stays not_configured (#419)', async (t) => {
   const s = await startStripeServer({ webhookSecret: null });
   t.after(s.close);
-  const res = await fetch(`${s.base}/v1/checkout`, { method: 'POST', body: '{}' });
+  const res = await fetch(`${s.base}/v1/checkout`, {
+    method: 'POST',
+    body: '{}',
+  });
   assert.equal(res.status, 200);
-  const body = await res.json() as { url: string };
+  const body = (await res.json()) as { url: string };
   assert.equal(body.url, 'https://checkout.stripe.com/pay/cs_test_123');
-  const hook = await fetch(`${s.base}/v1/stripe/webhook`, { method: 'POST', body: '{}' });
+  const hook = await fetch(`${s.base}/v1/stripe/webhook`, {
+    method: 'POST',
+    body: '{}',
+  });
   assert.equal(hook.status, 501);
-  const hookBody = await hook.json() as { error: string };
+  const hookBody = (await hook.json()) as { error: string };
   assert.equal(hookBody.error, 'stripe_not_configured');
 });
 
@@ -533,22 +798,31 @@ test('POST /v1/portal works with only the Stripe secret key configured (#419)', 
   const s = await startStripeServer({ priceId: null, webhookSecret: null });
   t.after(s.close);
   const res = await fetch(`${s.base}/v1/portal`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: s.key }),
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ key: s.key }),
   });
   assert.equal(res.status, 200);
-  const body = await res.json() as { url: string };
+  const body = (await res.json()) as { url: string };
   assert.equal(body.url, 'https://billing.stripe.com/session/http-test');
   assert.deepEqual(s.fake.portalCreated, [{ customer: 'cus_http_1' }]);
 });
 
 test('POST /v1/checkout with a non-annual price returns stripe_price_misconfigured', async (t) => {
   const s = await startStripeServer({
-    price: { recurring: { interval: 'month', interval_count: 1 }, unit_amount: 1900, currency: 'usd' },
+    price: {
+      recurring: { interval: 'month', interval_count: 1 },
+      unit_amount: 1900,
+      currency: 'usd',
+    },
   });
   t.after(s.close);
-  const res = await fetch(`${s.base}/v1/checkout`, { method: 'POST', body: '{}' });
+  const res = await fetch(`${s.base}/v1/checkout`, {
+    method: 'POST',
+    body: '{}',
+  });
   assert.equal(res.status, 500);
-  const body = await res.json() as { error: string };
+  const body = (await res.json()) as { error: string };
   assert.equal(body.error, 'stripe_price_misconfigured');
 });
 
@@ -556,22 +830,28 @@ test('POST /v1/portal with a checkout-issued key creates a real portal session',
   const s = await startStripeServer();
   t.after(s.close);
   const res = await fetch(`${s.base}/v1/portal`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: s.key }),
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ key: s.key }),
   });
   assert.equal(res.status, 200);
-  const body = await res.json() as { url: string };
+  const body = (await res.json()) as { url: string };
   assert.equal(body.url, 'https://billing.stripe.com/session/http-test');
   assert.deepEqual(s.fake.portalCreated, [{ customer: 'cus_http_1' }]);
 });
 
 test('POST /v1/portal with a key with no customer id falls back to STRIPE_PORTAL_URL when set', async (t) => {
-  const s = await startStripeServer({ portalUrl: 'https://example.test/fixed-portal' });
+  const s = await startStripeServer({
+    portalUrl: 'https://example.test/fixed-portal',
+  });
   t.after(s.close);
   const res = await fetch(`${s.base}/v1/portal`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: s.keyNoCustomer }),
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ key: s.keyNoCustomer }),
   });
   assert.equal(res.status, 200);
-  const body = await res.json() as { url: string };
+  const body = (await res.json()) as { url: string };
   assert.equal(body.url, 'https://example.test/fixed-portal');
   assert.equal(s.fake.portalCreated.length, 0);
 });
@@ -580,10 +860,12 @@ test('POST /v1/portal with a key with no customer id and no fallback returns bil
   const s = await startStripeServer();
   t.after(s.close);
   const res = await fetch(`${s.base}/v1/portal`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: s.keyNoCustomer }),
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ key: s.keyNoCustomer }),
   });
   assert.equal(res.status, 501);
-  const body = await res.json() as { error: string };
+  const body = (await res.json()) as { error: string };
   assert.equal(body.error, 'billing_portal_no_customer');
 });
 
@@ -593,10 +875,12 @@ test('POST /v1/portal works for a canceled or expired key, so a lapsed buyer can
   for (const status of ['canceled', 'expired', 'refunded'] as const) {
     s.store.updateBySubscription('sub_http_1', { status });
     const res = await fetch(`${s.base}/v1/portal`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: s.key }),
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key: s.key }),
     });
     assert.equal(res.status, 200, status);
-    const body = await res.json() as { url: string };
+    const body = (await res.json()) as { url: string };
     assert.equal(body.url, 'https://billing.stripe.com/session/http-test');
   }
   assert.equal(s.fake.portalCreated.length, 3);
@@ -605,7 +889,10 @@ test('POST /v1/portal works for a canceled or expired key, so a lapsed buyer can
 test('POST /v1/portal leaves the real license row untouched', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'librepool-portal-'));
   const store = new LicenseStore(path.join(dir, 'licenses.json'));
-  const { key } = store.issue({ stripeCustomerId: 'cus_real_1', stripeSubscriptionId: 'sub_real_1' });
+  const { key } = store.issue({
+    stripeCustomerId: 'cus_real_1',
+    stripeSubscriptionId: 'sub_real_1',
+  });
   const before = JSON.stringify(store.find(key));
   const fake = makeHttpFakeStripe();
   const kp = generateKeypair();
@@ -618,19 +905,26 @@ test('POST /v1/portal leaves the real license row untouched', async (t) => {
     cancelUrl: 'https://example.test/premium/cancel',
     portalReturnUrl: null,
   };
-  const server = http.createServer(createFeedHandler({
-    catalogStore: new CatalogStore(seed()),
-    licenseStore: store,
-    privateKey: crypto.createPrivateKey({ key: kp.privatePem, format: 'pem' }),
-    stripeConfig,
-    stripeClient: fake.client,
-  }));
+  const server = http.createServer(
+    createFeedHandler({
+      catalogStore: new CatalogStore(seed()),
+      licenseStore: store,
+      privateKey: crypto.createPrivateKey({
+        key: kp.privatePem,
+        format: 'pem',
+      }),
+      stripeConfig,
+      stripeClient: fake.client,
+    }),
+  );
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
   const addr = server.address();
   if (!addr || typeof addr === 'string') throw new Error('no address');
   const res = await fetch(`http://127.0.0.1:${addr.port}/v1/portal`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key }),
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ key }),
   });
   assert.equal(res.status, 200);
   assert.equal(fake.portalCreated.length, 1);
@@ -641,7 +935,9 @@ test('POST /v1/portal rejects an unknown key', async (t) => {
   const s = await startStripeServer();
   t.after(s.close);
   const res = await fetch(`${s.base}/v1/portal`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'lp_not_a_real_key' }),
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ key: 'lp_not_a_real_key' }),
   });
   assert.equal(res.status, 400);
   assert.deepEqual(s.fake.portalCreated, []);
@@ -663,12 +959,15 @@ test('POST /v1/stripe/webhook checkout.session.completed issues a license and em
       },
     },
   };
-  const postWebhook = (sig: string): Promise<Response> => fetch(`${s.base}/v1/stripe/webhook`, {
-    method: 'POST', headers: { 'stripe-signature': sig }, body: '{}',
-  });
+  const postWebhook = (sig: string): Promise<Response> =>
+    fetch(`${s.base}/v1/stripe/webhook`, {
+      method: 'POST',
+      headers: { 'stripe-signature': sig },
+      body: '{}',
+    });
   const first = await postWebhook('sig_valid');
   assert.equal(first.status, 200);
-  const firstBody = await first.json() as { issued: boolean };
+  const firstBody = (await first.json()) as { issued: boolean };
   assert.equal(firstBody.issued, true);
   const record = s.store.findByStripeSubscriptionId('sub_http_2');
   assert.ok(record);
@@ -680,14 +979,14 @@ test('POST /v1/stripe/webhook checkout.session.completed issues a license and em
 
   const replay = await postWebhook('sig_valid');
   assert.equal(replay.status, 200);
-  const replayBody = await replay.json() as { duplicate: boolean };
+  const replayBody = (await replay.json()) as { duplicate: boolean };
   assert.equal(replayBody.duplicate, true);
   assert.equal(s.emails.length, 1);
   assert.ok(s.store.findByStripeSubscriptionId('sub_http_2'));
 
   const bad = await postWebhook('sig_bad');
   assert.equal(bad.status, 400);
-  const badBody = await bad.json() as { error: string };
+  const badBody = (await bad.json()) as { error: string };
   assert.equal(badBody.error, 'invalid_signature');
 });
 
@@ -698,22 +997,32 @@ test('POST /v1/stripe/webhook customer.subscription.deleted cancels the license'
     type: 'customer.subscription.deleted',
     data: {
       object: {
-        id: 'sub_http_1', customer: 'cus_http_1', status: 'canceled',
-        cancel_at_period_end: false, items: { data: [{ current_period_end: 1893456000 }] },
+        id: 'sub_http_1',
+        customer: 'cus_http_1',
+        status: 'canceled',
+        cancel_at_period_end: false,
+        items: { data: [{ current_period_end: 1893456000 }] },
       },
     },
   };
   const res = await fetch(`${s.base}/v1/stripe/webhook`, {
-    method: 'POST', headers: { 'stripe-signature': 'sig_valid' }, body: '{}',
+    method: 'POST',
+    headers: { 'stripe-signature': 'sig_valid' },
+    body: '{}',
   });
   assert.equal(res.status, 200);
-  const body = await res.json() as { updated: boolean; status: string };
+  const body = (await res.json()) as { updated: boolean; status: string };
   assert.equal(body.updated, true);
   assert.equal(body.status, 'canceled');
   const check = await fetch(`${s.base}/v1/license/check`, {
-    method: 'POST', headers: { Authorization: `Bearer ${s.key}` },
+    method: 'POST',
+    headers: { Authorization: `Bearer ${s.key}` },
   });
-  const status = await check.json() as { valid: boolean; status: string; reason: string };
+  const status = (await check.json()) as {
+    valid: boolean;
+    status: string;
+    reason: string;
+  };
   assert.equal(status.valid, false);
   assert.equal(status.status, 'canceled');
   assert.equal(status.reason, 'canceled');
@@ -723,14 +1032,23 @@ test('POST /v1/checkout is rate limited: burst past the limit gets 429 and never
   let now = 1_000_000;
   const s = await startStripeServer({ now: () => now });
   t.after(s.close);
-  const postCheckout = (): Promise<Response> => fetch(`${s.base}/v1/checkout`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'burst@example.com' }),
-  });
+  const postCheckout = (): Promise<Response> =>
+    fetch(`${s.base}/v1/checkout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'burst@example.com' }),
+    });
   const statuses: number[] = [];
   for (let i = 0; i < 20; i++) statuses.push((await postCheckout()).status);
   const okCount = statuses.filter((status) => status === 200).length;
-  assert.ok(okCount > 0, 'expected some checkout requests to succeed before the limit');
-  assert.ok(okCount < statuses.length, `expected the burst to be rate limited, got ${statuses.join(',')}`);
+  assert.ok(
+    okCount > 0,
+    'expected some checkout requests to succeed before the limit',
+  );
+  assert.ok(
+    okCount < statuses.length,
+    `expected the burst to be rate limited, got ${statuses.join(',')}`,
+  );
   assert.ok(statuses.includes(429), `expected a 429 in ${statuses.join(',')}`);
   // Every request past the limit stopped before calling the Stripe client.
   assert.equal(s.fake.checkoutSessionsCreated, okCount);
@@ -739,8 +1057,11 @@ test('POST /v1/checkout is rate limited: burst past the limit gets 429 and never
   const limited = await postCheckout();
   assert.equal(limited.status, 429);
   const retryAfter = Number(limited.headers.get('retry-after'));
-  assert.ok(Number.isInteger(retryAfter) && retryAfter > 0, `expected positive integer Retry-After, got ${limited.headers.get('retry-after')}`);
-  const body = await limited.json() as { error: string };
+  assert.ok(
+    Number.isInteger(retryAfter) && retryAfter > 0,
+    `expected positive integer Retry-After, got ${limited.headers.get('retry-after')}`,
+  );
+  const body = (await limited.json()) as { error: string };
   assert.equal(body.error, 'rate_limited');
   assert.equal(s.fake.checkoutSessionsCreated, okCount);
 
@@ -756,24 +1077,32 @@ test('POST /v1/license/check stays available under a checkout burst (separate, l
   t.after(s.close);
   for (let i = 0; i < 20; i++) {
     const res = await fetch(`${s.base}/v1/checkout`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
     });
     assert.ok(res.status === 200 || res.status === 429);
   }
   const limitedCheckout = await fetch(`${s.base}/v1/checkout`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{}',
   });
   assert.equal(limitedCheckout.status, 429);
   for (let i = 0; i < 20; i++) {
     const res = await fetch(`${s.base}/v1/license/check`, {
-      method: 'POST', headers: { Authorization: `Bearer ${s.key}` },
+      method: 'POST',
+      headers: { Authorization: `Bearer ${s.key}` },
     });
-    assert.equal(res.status, 200, `license check ${i} should still succeed under a checkout burst`);
-    const body = await res.json() as { valid: boolean };
+    assert.equal(
+      res.status,
+      200,
+      `license check ${i} should still succeed under a checkout burst`,
+    );
+    const body = (await res.json()) as { valid: boolean };
     assert.equal(body.valid, true);
   }
 });
-
 
 // #102: every POST route reads its body through readBody, so a client that
 // declares or streams more than the cap must be rejected without the handler
@@ -797,7 +1126,7 @@ test('POST routes reject a body over the declared size cap with 413 (#102)', asy
       body,
     });
     assert.equal(res.status, 413, `${route} should reject an oversized body`);
-    const payload = await res.json() as { error?: string };
+    const payload = (await res.json()) as { error?: string };
     assert.equal(payload.error, 'payload_too_large');
   }
   // The server still serves normal requests afterwards.
@@ -813,10 +1142,17 @@ test('streaming a chunked body past the cap is rejected without waiting for the 
   const s = await startServer();
   t.after(s.close);
   const port = Number(new URL(s.base).port);
-  for (const route of ['/v1/license/activate', '/v1/checkout', '/v1/portal', '/v1/stripe/webhook']) {
+  for (const route of [
+    '/v1/license/activate',
+    '/v1/checkout',
+    '/v1/portal',
+    '/v1/stripe/webhook',
+  ]) {
     const raw = await new Promise<string>((resolve, reject) => {
       const socket = net.connect(port, '127.0.0.1', () => {
-        socket.write(`POST ${route} HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n`);
+        socket.write(
+          `POST ${route} HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n`,
+        );
         const chunk = 'a'.repeat(64 * 1024);
         const frame = `${chunk.length.toString(16)}\r\n${chunk}\r\n`;
         // 17 × 64 KiB = 1.0625 MiB, just past the 1 MiB cap, then stop without
@@ -834,7 +1170,9 @@ test('streaming a chunked body past the cap is rejected without waiting for the 
       };
       const timer = setTimeout(() => {
         socket.destroy();
-        reject(new Error(`timed out waiting for oversize rejection on ${route}`));
+        reject(
+          new Error(`timed out waiting for oversize rejection on ${route}`),
+        );
       }, 2000);
       socket.on('data', (c) => {
         data += c.toString('utf8');
@@ -851,11 +1189,19 @@ test('streaming a chunked body past the cap is rejected without waiting for the 
       });
     });
     if (raw.trim().length > 0) {
-      assert.match(raw, /^HTTP\/1\.1 413 /, `${route} must only answer 413, never run the route handler`);
+      assert.match(
+        raw,
+        /^HTTP\/1\.1 413 /,
+        `${route} must only answer 413, never run the route handler`,
+      );
       assert.match(raw, /payload_too_large/);
     }
     const health = await fetch(`${s.base}/healthz`);
-    assert.equal(health.status, 200, `${route} overflow must leave the server alive`);
+    assert.equal(
+      health.status,
+      200,
+      `${route} overflow must leave the server alive`,
+    );
   }
 });
 
@@ -863,14 +1209,21 @@ test('startFeedService sets bounded header and request timeouts (#102)', async (
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'librepool-feed-'));
   const licenseStore = new LicenseStore(path.join(dir, 'licenses.json'));
   const kp = generateKeypair();
-  const privateKey = crypto.createPrivateKey({ key: kp.privatePem, format: 'pem' });
+  const privateKey = crypto.createPrivateKey({
+    key: kp.privatePem,
+    format: 'pem',
+  });
   const log = console.log;
   console.log = () => {};
-  const server = startFeedService({
-    catalogStore: new CatalogStore(seed()),
-    licenseStore,
-    privateKey,
-  }, 0, '127.0.0.1');
+  const server = startFeedService(
+    {
+      catalogStore: new CatalogStore(seed()),
+      licenseStore,
+      privateKey,
+    },
+    0,
+    '127.0.0.1',
+  );
   try {
     await new Promise<void>((resolve) => server.once('listening', resolve));
     assert.equal(server.headersTimeout, 10_000);

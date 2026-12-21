@@ -18,7 +18,10 @@ const { app, events, autoUpdater } = vi.hoisted(() => {
     forceDevUpdateConfig: false,
     autoInstallOnAppQuit: false,
     netSession: { setProxy: async () => {} },
-    on: vi.fn((name: string, fn: (...args: unknown[]) => void) => { events.set(name, fn); return autoUpdater; }),
+    on: vi.fn((name: string, fn: (...args: unknown[]) => void) => {
+      events.set(name, fn);
+      return autoUpdater;
+    }),
     setFeedURL: vi.fn(),
     checkForUpdates: vi.fn(),
     downloadUpdate: vi.fn(),
@@ -31,7 +34,12 @@ vi.mock('electron', () => ({
   app,
   BrowserWindow: { getAllWindows: vi.fn(() => []) },
   dialog: { showMessageBox: vi.fn(async () => ({ response: 0 })) },
-  Notification: class { static isSupported() { return false; } show() {} },
+  Notification: class {
+    static isSupported() {
+      return false;
+    }
+    show() {}
+  },
   shell: { openExternal: vi.fn(async () => {}) },
 }));
 
@@ -52,7 +60,8 @@ async function start() {
 
 const hostPlatform = process.platform;
 const hostAppImage = process.env.APPIMAGE;
-const setPlatform = (value: NodeJS.Platform) => Object.defineProperty(process, 'platform', { value });
+const setPlatform = (value: NodeJS.Platform) =>
+  Object.defineProperty(process, 'platform', { value });
 
 beforeEach(() => {
   app.isPackaged = false;
@@ -76,11 +85,18 @@ describe('LIBREPOOL_UPDATE_FEED is dev-only (#372)', () => {
     delete process.env.APPIMAGE;
     process.env.LIBREPOOL_UPDATE_FEED = 'http://127.0.0.1:8099/';
     const updater = await start();
-    expect(updater.getUpdateState()).toEqual({ phase: 'unsupported', reason: 'package' });
+    expect(updater.getUpdateState()).toEqual({
+      phase: 'unsupported',
+      reason: 'package',
+    });
     expect(autoUpdater.setFeedURL).not.toHaveBeenCalled();
     expect(autoUpdater.forceDevUpdateConfig).toBe(false);
-    expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('LIBREPOOL_UPDATE_FEED'));
-    expect(console.warn).toHaveBeenCalledWith(expect.stringMatching(/packaged|ignoring/i));
+    expect(console.warn).toHaveBeenCalledWith(
+      expect.stringContaining('LIBREPOOL_UPDATE_FEED'),
+    );
+    expect(console.warn).toHaveBeenCalledWith(
+      expect.stringMatching(/packaged|ignoring/i),
+    );
   });
 
   it('unpackaged build still applies a loopback http test feed', async () => {
@@ -88,7 +104,10 @@ describe('LIBREPOOL_UPDATE_FEED is dev-only (#372)', () => {
     setPlatform('darwin');
     process.env.LIBREPOOL_UPDATE_FEED = 'http://127.0.0.1:8099/';
     const updater = await start();
-    expect(autoUpdater.setFeedURL).toHaveBeenCalledWith({ provider: 'generic', url: 'http://127.0.0.1:8099/' });
+    expect(autoUpdater.setFeedURL).toHaveBeenCalledWith({
+      provider: 'generic',
+      url: 'http://127.0.0.1:8099/',
+    });
     expect(autoUpdater.forceDevUpdateConfig).toBe(true);
     expect(updater.getUpdateState()).toEqual({ phase: 'idle' });
   });
@@ -98,7 +117,10 @@ describe('LIBREPOOL_UPDATE_FEED is dev-only (#372)', () => {
     setPlatform('darwin');
     process.env.LIBREPOOL_UPDATE_FEED = 'https://updates.example.test/';
     await start();
-    expect(autoUpdater.setFeedURL).toHaveBeenCalledWith({ provider: 'generic', url: 'https://updates.example.test/' });
+    expect(autoUpdater.setFeedURL).toHaveBeenCalledWith({
+      provider: 'generic',
+      url: 'https://updates.example.test/',
+    });
     expect(autoUpdater.forceDevUpdateConfig).toBe(true);
   });
 
@@ -109,7 +131,12 @@ describe('LIBREPOOL_UPDATE_FEED is dev-only (#372)', () => {
     const updater = await start();
     expect(autoUpdater.setFeedURL).not.toHaveBeenCalled();
     expect(autoUpdater.forceDevUpdateConfig).toBe(false);
-    expect(updater.getUpdateState()).toEqual({ phase: 'unsupported', reason: 'dev' });
-    expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('LIBREPOOL_UPDATE_FEED'));
+    expect(updater.getUpdateState()).toEqual({
+      phase: 'unsupported',
+      reason: 'dev',
+    });
+    expect(console.warn).toHaveBeenCalledWith(
+      expect.stringContaining('LIBREPOOL_UPDATE_FEED'),
+    );
   });
 });
