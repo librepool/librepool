@@ -1,8 +1,10 @@
 import type { KeyValidationResult } from './base.js';
 import { OpenAICompatProvider } from './openai-compat.js';
 import { recordQuotaObservationsFromResponse, type QuotaObservationContext } from '../services/provider-quota.js';
+import { readCappedJsonOrNull } from '../lib/capped-body.js';
 
 const BASE_URL = 'https://api.router9.com/v1';
+const MAX_VALIDATION_BODY_BYTES = 16 * 1024;
 
 /** Router9's public /models returns 200 even for a bogus key. Authenticate
  * with a deliberately incomplete chat request instead: no model or prompt
@@ -30,7 +32,7 @@ export class Router9Provider extends OpenAICompatProvider {
     });
     if (res.status === 401) return this.validationResult(res);
 
-    const body = await res.json().catch(() => null) as { error?: { code?: string } } | null;
+    const body = await readCappedJsonOrNull(res, MAX_VALIDATION_BODY_BYTES) as { error?: { code?: string } } | null;
     const accountHeaders = ['x-credits-limit', 'x-credits-remaining'].every(name => {
       const value = res.headers.get(name);
       return value !== null && value.trim() !== '' && Number.isFinite(Number(value));

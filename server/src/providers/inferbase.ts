@@ -2,8 +2,10 @@ import type { ChatCompletionChunk, ChatCompletionResponse, ChatMessage } from '@
 import { providerHttpError, type CompletionOptions, type KeyValidationResult } from './base.js';
 import type { QuotaObservationContext } from '../services/provider-quota.js';
 import { OpenAICompatProvider } from './openai-compat.js';
+import { readCappedJsonOrNull } from '../lib/capped-body.js';
 
 export const INFERBASE_BASE_URL = 'https://api.inferbase.ai/v1';
+const MAX_VALIDATION_BODY_BYTES = 16 * 1024;
 
 function checkModel(requested: string, returned: string): void {
   // `auto` is the vendor's router, not a model: the upstream answers with
@@ -32,7 +34,7 @@ export class InferbaseProvider extends OpenAICompatProvider {
   protected override async validationResult(response: Response): Promise<KeyValidationResult> {
     if ([401, 403].includes(response.status)) return super.validationResult(response);
     if (!response.ok) throw providerHttpError(response, 'Inferbase key validation is temporarily inconclusive');
-    const body = await response.json().catch(() => null) as { balance_micros?: unknown } | null;
+    const body = await readCappedJsonOrNull(response, MAX_VALIDATION_BODY_BYTES) as { balance_micros?: unknown } | null;
     if (typeof body?.balance_micros !== 'number' || !Number.isFinite(body.balance_micros)) {
       throw Object.assign(new Error('Inferbase returned an invalid credits response'), { status: 502 });
     }

@@ -119,7 +119,13 @@ export class WatsonxProvider extends BaseProvider {
       }
       throw providerHttpError(res, `watsonx.ai IAM token exchange failed (HTTP ${res.status})`);
     }
-    const data = await res.json().catch(() => null) as { access_token?: unknown; expires_in?: unknown } | null;
+    let data: { access_token?: unknown; expires_in?: unknown } | null = null;
+    try {
+      const text = await readCappedText(res, 16 * 1024, () => new Error('watsonx.ai IAM token response exceeded the byte cap'));
+      data = JSON.parse(text) as { access_token?: unknown; expires_in?: unknown };
+    } catch {
+      data = null;
+    }
     if (typeof data?.access_token !== 'string' || data.access_token.length === 0) {
       throw providerHttpError(res, 'watsonx.ai IAM token exchange returned no access token');
     }

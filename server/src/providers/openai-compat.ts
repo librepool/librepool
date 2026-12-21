@@ -18,7 +18,7 @@ import { recordQuotaObservation, recordQuotaObservationsFromResponse, type Quota
 import type { QuotaMetric } from '@librepool/shared/types.js';
 import { providerTimeoutMs } from '../lib/provider-timeout.js';
 import { isAbortLikeError } from '../lib/error-classify.js';
-import { readCappedText } from '../lib/capped-body.js';
+import { readCappedJsonOrNull, readCappedText } from '../lib/capped-body.js';
 import { contentToString } from '../lib/content.js';
 import { bearerAuthHeader, isAnonymousCredential } from '../lib/credential.js';
 import { normalizeHostname } from '../lib/url-guard.js';
@@ -1006,7 +1006,7 @@ export class OpenAICompatProvider extends BaseProvider {
       throw providerHttpError(res, `${this.name} key validation is temporarily inconclusive`);
     }
     if (!res.ok) return this.validationResult(res);
-    const body = await res.json().catch(() => null) as { data?: unknown } | unknown[] | null;
+    const body = await readCappedJsonOrNull(res, 2 * 1024 * 1024) as { data?: unknown } | unknown[] | null;
     const list = Array.isArray(body) ? body : body?.data;
     const hasModel = Array.isArray(list) && list.some((e) =>
       typeof (e as { id?: unknown } | null)?.id === 'string' && (e as { id: string }).id.length > 0);
@@ -1040,7 +1040,7 @@ export class OpenAICompatProvider extends BaseProvider {
         },
       }, 10_000, { timeoutBounds: 'request' });
       if (!res.ok) return false;
-      const body: any = await res.json().catch(() => null);
+      const body: any = await readCappedJsonOrNull(res, 16 * 1024);
       const scope = (body && typeof body === 'object' && body.data && typeof body.data === 'object')
         ? [body.data, body]
         : [body];

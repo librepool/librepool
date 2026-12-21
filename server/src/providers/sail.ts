@@ -20,6 +20,9 @@ import {
   type QuotaObservationContext,
 } from '../services/provider-quota.js';
 import { providerTimeoutMs } from '../lib/provider-timeout.js';
+import { readCappedText } from '../lib/capped-body.js';
+
+const MAX_SAIL_RESPONSE_BYTES = 32 * 1024 * 1024;
 
 const BASE_URL = 'https://api.sailresearch.com/v1';
 const DEFAULT_TIMEOUT_MS = 10 * 60_000;
@@ -224,7 +227,13 @@ export class SailProvider extends BaseProvider {
   }
 
   private async parseResponse(res: Response): Promise<SailResponse> {
-    const body = await res.json().catch(() => ({})) as SailResponse;
+    let body: SailResponse;
+    try {
+      const text = await readCappedText(res, MAX_SAIL_RESPONSE_BYTES, () => new Error('Sail response body too large'));
+      body = JSON.parse(text) as SailResponse;
+    } catch {
+      body = {} as SailResponse;
+    }
     if (!res.ok) {
       throw providerHttpError(
         res,

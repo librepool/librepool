@@ -125,11 +125,7 @@ describe('CloudflareProvider', () => {
       const calls: string[] = [];
       vi.spyOn(global, 'fetch').mockImplementation(async (url) => {
         calls.push(url as string);
-        return {
-          ok: true,
-          status: 200,
-          json: () => Promise.resolve({ success: true, result: { status: 'active' } }),
-        } as any;
+        return Response.json({ success: true, result: { status: 'active' } });
       });
 
       expect(await provider.validateKey('acc123:tok')).toBe(true);
@@ -144,11 +140,7 @@ describe('CloudflareProvider', () => {
         if ((url as string).includes('/user/tokens/verify')) {
           return { ok: false, status: 403, json: () => Promise.resolve({}) } as any;
         }
-        return {
-          ok: true,
-          status: 200,
-          json: () => Promise.resolve({ success: true, result: { status: 'active' } }),
-        } as any;
+        return Response.json({ success: true, result: { status: 'active' } });
       });
 
       expect(await provider.validateKey('acc123:tok')).toBe(true);
@@ -177,11 +169,7 @@ describe('CloudflareProvider', () => {
         if ((url as string).includes('/user/tokens/verify')) {
           return { ok: false, status: 403, json: () => Promise.resolve({}) } as any;
         }
-        return {
-          ok: true,
-          status: 200,
-          json: () => Promise.resolve({ success: true, result: { status: 'disabled' } }),
-        } as any;
+        return Response.json({ success: true, result: { status: 'disabled' } });
       });
 
       const result = await provider.validateKey('acc123:tok');

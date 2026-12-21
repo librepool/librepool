@@ -3,6 +3,7 @@ import { BaseProvider, providerHttpError, type CompletionOptions, type KeyValida
 import { resolveMaxTokens } from '../lib/sampling-params.js';
 import { providerTimeoutMs } from '../lib/provider-timeout.js';
 import { recordQuotaObservationsFromResponse, type QuotaObservationContext } from '../services/provider-quota.js';
+import { readCappedText } from '../lib/capped-body.js';
 
 export const JAMAI_BASE_URL = 'https://api.jamaibase.com/api/v1';
 const upstreamError = (message: string) => Object.assign(new Error(`JamAI ${message}`), { status: 502 });
@@ -58,7 +59,8 @@ export class JamaiProvider extends BaseProvider {
     if (res.headers.get('cf-mitigated') === 'challenge') throw providerHttpError(res, 'JamAI key validation was blocked; credentials were not checked');
     if ([401, 403].includes(res.status)) return { valid: false, error: 'JamAI rejected the PAT or its access to this project' };
     if (!res.ok) throw providerHttpError(res, 'JamAI key validation is temporarily inconclusive');
-    const roster = await res.json() as { data?: unknown };
+    const text = await readCappedText(res, 2 * 1024 * 1024, () => upstreamError('returned an invalid model roster'));
+    const roster = JSON.parse(text) as { data?: unknown };
     if (!Array.isArray(roster.data) || !roster.data.every(row => typeof row?.id === 'string')) throw upstreamError('returned an invalid model roster');
     return true;
   }

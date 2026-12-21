@@ -11,6 +11,7 @@ import { recordQuotaObservationsFromResponse, type QuotaObservationContext } fro
 import { providerTimeoutMs } from '../lib/provider-timeout.js';
 import { estimateInputTokens } from '../lib/content.js';
 import { startCloudflareCall, type CloudflareNeuronCall } from '../services/cloudflare-neurons.js';
+import { readCappedText } from '../lib/capped-body.js';
 
 /**
  * Cloudflare Workers AI provider.
@@ -263,7 +264,9 @@ export class CloudflareProvider extends BaseProvider {
       return { authFailed: await this.validationResult(res) as KeyValidationFailure };
     }
     if (!res.ok) return { result: true }; // unexpected non-2xx that isn't auth — don't disable
-    const data = await res.json() as any;
+    const text = await readCappedText(res, 16 * 1024, () =>
+      new Error(`${this.name} token-verify response exceeded the byte cap`));
+    const data = JSON.parse(text) as any;
     if (data.success === true && data.result?.status === 'active') return { result: true };
     const reason = data.result?.status
       ? `token status is "${data.result.status}"`

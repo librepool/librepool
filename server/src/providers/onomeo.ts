@@ -2,8 +2,10 @@ import type { ChatCompletionChunk, ChatCompletionResponse, ChatMessage } from '@
 import { providerHttpError, type CompletionOptions, type KeyValidationResult } from './base.js';
 import type { QuotaObservationContext } from '../services/provider-quota.js';
 import { OpenAICompatProvider } from './openai-compat.js';
+import { readCappedJsonOrNull } from '../lib/capped-body.js';
 
 export const ONOMEO_BASE_URL = 'https://onomeo.com/v1';
+const MAX_MODELS_RESPONSE_BYTES = 2 * 1024 * 1024;
 
 // Retired IDs can return HTTP 200 with a different model (observed 2026-10-24).
 // Fail over instead of attributing that answer to the requested catalog route.
@@ -62,7 +64,7 @@ export class OnomeoProvider extends OpenAICompatProvider {
     // 403/429 are quota/throttle verdicts on a valid key (see class docs), and
     // every other failure is an outage — all inconclusive, none key-fatal.
     if (!response.ok) throw providerHttpError(response, 'onomeo key validation is temporarily inconclusive');
-    const body = await response.json().catch(() => null) as { data?: unknown; error?: unknown } | null;
+    const body = await readCappedJsonOrNull(response, MAX_MODELS_RESPONSE_BYTES) as { data?: unknown; error?: unknown } | null;
     if (!Array.isArray(body?.data) || body?.error) {
       throw Object.assign(new Error('onomeo returned an invalid model list'), { status: 502 });
     }

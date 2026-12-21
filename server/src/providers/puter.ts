@@ -122,7 +122,8 @@ export class PuterProvider extends BaseProvider {
     const r=await this.fetchWithTimeout(origin+'/metering/usage',{headers:{Authorization:'Bearer '+key},redirect:'error'},15000,{timeoutBounds:'request'});
     if(r.status===401||r.status===403){await r.body?.cancel();return false;}
     if(!r.ok){await r.body?.cancel();throw providerHttpError(r,'Puter metering unavailable');}
-    return Number.isFinite((await r.json() as {allowanceInfo?:{monthUsageAllowance?:number}}).allowanceInfo?.monthUsageAllowance);
+    const text=await readCappedText(r,16*1024,()=>new Error('Puter allowance response exceeded the byte cap'));
+    return Number.isFinite((JSON.parse(text) as {allowanceInfo?:{monthUsageAllowance?:number}}).allowanceInfo?.monthUsageAllowance);
   }
   private async call(key:string,messages:ChatMessage[],model:string,opts:CompletionOptions={},stream:boolean){
     if(!Object.hasOwn(pinned,model))throw new Error('Unsupported Puter model');
