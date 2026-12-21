@@ -629,11 +629,15 @@ export function loadCacheFromDb(now = Date.now()): void {
     // Hydration only when the operator actually wants the cache (and its
     // on-disk half). Off by default, so this is inert on an untouched install.
     if (!cachePersistenceEnabled()) return;
+    const cap = cacheMaxEntries();
+    // Bound the read itself to the cap: newest entries win, then reverse so
+    // insertion into the LRU stays oldest-first like before.
     const rows = db.prepare(
       `SELECT cache_key, body_json, platform, model_id, key_id, prompt_tokens, completion_tokens, hit_count, created_at_ms, last_hit_at_ms
          FROM response_cache
-        ORDER BY COALESCE(last_hit_at_ms, created_at_ms) ASC, created_at_ms ASC, cache_key ASC`,
-    ).all() as Array<{
+        ORDER BY COALESCE(last_hit_at_ms, created_at_ms) DESC, created_at_ms DESC, cache_key DESC
+        LIMIT ?`,
+    ).all(cap) as Array<{
       cache_key: string;
       body_json: string;
       platform: string;
@@ -645,12 +649,19 @@ export function loadCacheFromDb(now = Date.now()): void {
       created_at_ms: number;
       last_hit_at_ms: number | null;
     }>;
-    const cap = cacheMaxEntries();
-    // Newest last use wins: drop rows past the cap from the FRONT (least
-    // recently used first). The remaining rows stay in last-use order, which
-    // is the LRU order the in-memory map and eviction expect.
-    const keep = rows.length > cap ? rows.slice(rows.length - cap) : rows;
-    for (const row of keep) {
+    rows.reverse();
+    // Trim rows past the cap (including all rows when cap is 0) so the table
+    // converges to the configured bound instead of carrying overshoot to TTL.
+    // Keep the most recently used entries: LRU order matches the in-memory map.
+    db.prepare(
+      `DELETE FROM response_cache
+        WHERE cache_key NOT IN (
+          SELECT cache_key FROM response_cache
+           ORDER BY COALESCE(last_hit_at_ms, created_at_ms) DESC, created_at_ms DESC, cache_key DESC
+           LIMIT ?
+        )`,
+    ).run(cap);
+    for (const row of rows) {
       if (now - row.created_at_ms > cacheTtlMs()) continue; // aged between purge and read
       try {
         store.set(row.cache_key, {

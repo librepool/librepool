@@ -735,7 +735,28 @@ describe('response cache', () => {
       // Newest two win; the oldest row is dropped past the cap.
       expect(getCacheStats().entries).toBe(2);
       expect(getCachedResponse(keys[0]!, base + 10)).toBeNull();
+      expect(getCachedResponse(keys[1]!, base + 10)).not.toBeNull();
       expect(getCachedResponse(keys[2]!, base + 10)).not.toBeNull();
+      // Hydration also trims the table to the cap instead of leaving the
+      // overshoot to expire on its own.
+      expect(rowCount()).toBe(2);
+      expect(getDb().prepare('SELECT cache_key FROM response_cache ORDER BY created_at_ms ASC').all())
+        .toEqual([{ cache_key: keys[1] }, { cache_key: keys[2] }]);
+    });
+
+    it('prunes every row when hydration runs with a zero cap (#180)', () => {
+      const base = 1_700_000_000_000;
+      const key = computeCacheKey({ callerScope: 'unified', model: 'auto', messages: [msg('user', 'zero-cap')] });
+      store(key, 'answer', base);
+      __flushPersistenceForTests();
+      expect(rowCount()).toBe(1);
+
+      process.env.RESPONSE_CACHE_MAX_ENTRIES = '0';
+      __resetMemoryForTests();
+      loadCacheFromDb(base + 10);
+      expect(getCacheStats().entries).toBe(0);
+      expect(getCachedResponse(key, base + 10)).toBeNull();
+      expect(rowCount()).toBe(0);
     });
 
     it('keeps recently-hit older entries over never-hit newer ones when reloading under the cap (#591)', () => {
