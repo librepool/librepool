@@ -158,4 +158,62 @@ describe('POST /api/keys/import-selected — custom endpoints (#687)', () => {
     expect(custom).toBeTruthy();
     expect(custom.baseUrl).toBe('https://relay.example.com/v1');
   });
+
+  it('marks only the stored custom endpoint duplicate when two endpoints share no-key (#242)', async () => {
+    const db = getDb();
+    const { encrypted, iv, authTag } = encrypt('no-key');
+    db.prepare(`
+      INSERT INTO api_keys (platform, label, encrypted_key, iv, auth_tag, status, enabled, base_url)
+      VALUES ('custom', 'Local Ollama', ?, ?, ?, 'unknown', 1, ?)
+    `).run(encrypted, iv, authTag, 'http://localhost:11434/v1');
+
+    const exportFile = JSON.stringify({
+      version: 1,
+      exportedAt: '2026-08-02T00:00:00Z',
+      source: 'librepool',
+      keys: [
+        { platform: 'custom', key: 'no-key', label: 'Local Ollama', baseUrl: 'http://localhost:11434/v1' },
+        { platform: 'custom', key: 'no-key', label: 'Second relay', baseUrl: 'http://localhost:8000/v1' },
+      ],
+    });
+
+    const { status, body } = await previewFile(app, 'librepool-keys.json', exportFile);
+    expect(status).toBe(200);
+    const custom = body.keys.filter((k: any) => k.detectedPlatform === 'custom');
+    expect(custom.map((k: any) => [k.baseUrl, k.isDuplicate])).toEqual([
+      ['http://localhost:11434/v1', true],
+      ['http://localhost:8000/v1', false],
+    ]);
+    expect(body.duplicates).toBe(1);
+  });
+
+  it('keys catalog duplicates by platform as well as credential (#242)', async () => {
+    const db = getDb();
+    const { encrypted, iv, authTag } = encrypt('shared-secret');
+    db.prepare(`
+      INSERT INTO api_keys (platform, label, encrypted_key, iv, auth_tag, status, enabled)
+      VALUES ('groq', 'Groq copy', ?, ?, ?, 'unknown', 1)
+    `).run(encrypted, iv, authTag);
+
+    const exportFile = JSON.stringify({
+      version: 1,
+      exportedAt: '2026-08-02T00:00:00Z',
+      source: 'librepool',
+      keys: [{ platform: 'mistral', key: 'shared-secret', label: 'Mistral copy' }],
+    });
+
+    const preview = await previewFile(app, 'librepool-keys.json', exportFile);
+    expect(preview.status).toBe(200);
+    expect(preview.body.keys).toEqual([
+      expect.objectContaining({ detectedPlatform: 'mistral', isDuplicate: false }),
+    ]);
+    expect(preview.body.duplicates).toBe(0);
+
+    const imported = await post(app, '/api/keys/import-selected', {
+      keys: [{ keyName: 'Mistral copy', keyValue: 'shared-secret', platform: 'mistral' }],
+    });
+    expect(imported.status).toBe(200);
+    expect(imported.body.imported).toBe(1);
+    expect(imported.body.errors).toEqual([]);
+  });
 });
