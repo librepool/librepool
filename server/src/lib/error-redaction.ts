@@ -8,6 +8,8 @@ const REDACTIONS: Array<[RegExp, string]> = [
   [/\bsk-[A-Za-z0-9_-]{8,}\b/g, '[redacted-key]'],
   [/\bgsk_[A-Za-z0-9_-]{8,}\b/g, '[redacted-key]'],
   [/\b(?:librepool|freellmapi)-[A-Za-z0-9_-]{8,}\b/g, '[redacted-key]'], // pre-rebrand freellmapi- keys still redact
+  [/\blp_[A-Za-z0-9_-]{20,}/g, '[redacted-key]'], // Premium license keys
+  [/\bflmurl_[A-Za-z0-9_-]{16,}/g, '[redacted-key]'], // Shareable URL tokens
   [/\bAIza[0-9A-Za-z_-]{20,}\b/g, '[redacted-key]'],
   [/\b[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\b/g, '[redacted-token]'],
   // Bare high-entropy tokens with no known prefix: any unbroken alphanumeric

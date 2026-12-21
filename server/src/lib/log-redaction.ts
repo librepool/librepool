@@ -47,6 +47,8 @@ const PATTERNS: Array<[RegExp, string]> = [
   [/\balv2_[A-Za-z0-9]{16,}/g, REDACTED],              // Aion Labs
   [/\brqsty-sk-[A-Za-z0-9_\-/+=]{16,}/g, REDACTED],    // Requesty
   [/\b(?:librepool|freellmapi)-[A-Za-z0-9_\-]{8,}/g, REDACTED],      // Keys this gateway issues (freellmapi- is the pre-rebrand prefix)
+  [/\blp_[A-Za-z0-9_\-]{20,}/g, REDACTED],                          // Premium license keys (lp_<base64url>)
+  [/\bflmurl_[A-Za-z0-9_\-]{16,}/g, REDACTED],                      // Shareable URL tokens (flmurl_<base64url>)
 
   // Authorization headers, in prose or serialised objects. The (?!\[redacted)
   // guard keeps a value an earlier pattern already replaced from being matched a

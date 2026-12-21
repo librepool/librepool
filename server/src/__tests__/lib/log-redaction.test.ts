@@ -15,6 +15,7 @@ import { redactSecrets, installLogRedaction } from '../../lib/log-redaction.js';
 const ALNUM = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
 const LOWER = 'abcdefghijklmnopqrstuvwxyz0123456789';
 const HEX = '0123456789abcdef';
+const URLSAFE = `${ALNUM}_-`;
 
 function filler(length: number, charset: string = ALNUM): string {
   let out = '';
@@ -41,6 +42,8 @@ const SPECS: Array<[string, string, number, string]> = [
   // Pre-rebrand prefix: installs created before the rename keep freellmapi-
   // keys, and they must still redact.
   ['Own gateway key (pre-rebrand)', 'freellmapi-', 48, HEX],
+  ['Premium license', 'lp_', 43, URLSAFE],
+  ['URL token', 'flmurl_', 32, URLSAFE],
 ];
 
 const SAMPLES: Array<[string, string]> = SPECS.map(
@@ -62,6 +65,47 @@ describe('redactSecrets', () => {
       expect(out).toContain('attempt 2');
     });
   }
+
+  it('redacts bare lp_ license keys even with -/_ breaks in the body (#174)', () => {
+    const secrets = [
+      `lp_${filler(43, URLSAFE)}`,
+      `lp_${filler(20, URLSAFE)}-${filler(10, URLSAFE)}_${filler(11, URLSAFE)}`,
+    ];
+    for (const secret of secrets) {
+      const out = redactSecrets(`license ${secret} revoked`);
+      expect(out).not.toContain(secret);
+      expect(out).toContain('[redacted-key]');
+      expect(out).toContain('revoked');
+    }
+  });
+
+  it('redacts bare flmurl_ URL tokens even with -/_ breaks in the body (#174)', () => {
+    const secrets = [
+      `flmurl_${filler(32, URLSAFE)}`,
+      `flmurl_${filler(14, URLSAFE)}-${filler(7, URLSAFE)}_${filler(9, URLSAFE)}`,
+    ];
+    for (const secret of secrets) {
+      const out = redactSecrets(`GET /v1/t/${secret}/chat 401`);
+      expect(out).not.toContain(secret);
+      expect(out).toContain('[redacted-key]');
+      expect(out).toContain('401');
+    }
+  });
+
+  it('redacts labelled lp_ and flmurl_ values exactly once (#174)', () => {
+    const license = `lp_${filler(43, URLSAFE)}`;
+    const urlToken = `flmurl_${filler(32, URLSAFE)}`;
+    const out = redactSecrets(`key=${license} token: ${urlToken}`);
+    expect(out).not.toContain(license);
+    expect(out).not.toContain(urlToken);
+    expect(out).not.toContain(']]');
+    expect(out.match(/\[redacted/g)).toHaveLength(2);
+  });
+
+  it('leaves short or embedded lp_ / flmurl_ words untouched (#174)', () => {
+    const line = 'lp_ flmurl_ lp_short flmurl_short help_me';
+    expect(redactSecrets(line)).toBe(line);
+  });
 
   it('redacts a key embedded in a URL query string', () => {
     const secret = GOOGLE_LIKE;
