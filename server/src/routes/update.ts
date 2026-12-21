@@ -29,6 +29,7 @@ const COMPARE_STATUSES = ['identical', 'ahead', 'behind', 'diverged'] as const;
 const MAX_CHANGES = 8;
 const MAX_CHANGE_MESSAGE_LENGTH = 160;
 const MAX_ATOM_FEED_LENGTH = 1_000_000;
+const MAX_GITHUB_JSON_LENGTH = 5_000_000;
 
 // Express's Response is imported into this module, so name the fetch one via the
 // fetch signature rather than the shadowed global.
@@ -259,15 +260,19 @@ function safeCodePoint(code: number, entity: string): string {
 }
 
 /**
- * Read a response body with a hard byte ceiling, so an oversized feed is refused
- * on the way in rather than after it is already resident. Checking `.length`
- * after `await response.text()` — as this used to — is a cap that never bounds
- * anything.
+ * Read a response body with a hard byte ceiling, so an oversized response is
+ * refused on the way in rather than after it is already resident. Checking
+ * `.length` after `await response.text()` — as this used to — is a cap that
+ * never bounds anything.
  */
-async function readCapped(response: FetchResponse, limit: number): Promise<string> {
+async function readCapped(
+  response: FetchResponse,
+  limit: number,
+  tooLarge = 'GitHub Atom feed is too large',
+): Promise<string> {
   const declared = Number(response.headers.get('content-length'));
   if (Number.isFinite(declared) && declared > limit) {
-    throw new Error('GitHub Atom feed is too large');
+    throw new Error(tooLarge);
   }
 
   const body = response.body;
@@ -275,7 +280,7 @@ async function readCapped(response: FetchResponse, limit: number): Promise<strin
     // A fetch implementation without a readable body (or a stub); fall back to
     // buffering, and still refuse anything over the ceiling.
     const text = await response.text();
-    if (text.length > limit) throw new Error('GitHub Atom feed is too large');
+    if (text.length > limit) throw new Error(tooLarge);
     return text;
   }
 
@@ -288,7 +293,7 @@ async function readCapped(response: FetchResponse, limit: number): Promise<strin
       const { done, value } = await reader.read();
       if (done) break;
       read += value.byteLength;
-      if (read > limit) throw new Error('GitHub Atom feed is too large');
+      if (read > limit) throw new Error(tooLarge);
       text += decoder.decode(value, { stream: true });
     }
   } finally {
@@ -475,7 +480,9 @@ export function createUpdateRouter(options: UpdateRouterOptions = {}): Router {
       throw new Error(`GitHub compare request returned HTTP ${response.status}`);
     }
 
-    const body: unknown = await response.json();
+    const body: unknown = JSON.parse(
+      await readCapped(response, MAX_GITHUB_JSON_LENGTH, 'GitHub compare response is too large'),
+    );
     if (!isRecord(body)) throw new Error('GitHub compare response is not an object');
     const upstreamStatus = compareStatus(body.status);
     if (!upstreamStatus) throw new Error('GitHub compare response has an invalid status');
@@ -529,7 +536,9 @@ export function createUpdateRouter(options: UpdateRouterOptions = {}): Router {
       throw new Error(`GitHub latest-release request returned HTTP ${response.status}`);
     }
 
-    const body: unknown = await response.json();
+    const body: unknown = JSON.parse(
+      await readCapped(response, MAX_GITHUB_JSON_LENGTH, 'GitHub latest-release response is too large'),
+    );
     if (!isRecord(body)) throw new Error('GitHub latest-release response is not an object');
     if (typeof body.tag_name !== 'string' || body.tag_name.trim().length === 0) {
       throw new Error('GitHub latest-release response has no tag');
