@@ -45,8 +45,9 @@ function validWave(audio: Buffer): boolean {
     && !!data && data.length > 0 && data.length % 2 === 0;
 }
 
-async function request(platform: 'typecast' | 'cartesia', url: string, init: RequestInit, maximum: number): Promise<Buffer> {
-  const signal = AbortSignal.timeout(60_000);
+async function request(platform: 'typecast' | 'cartesia', url: string, init: RequestInit, maximum: number, clientSignal?: AbortSignal): Promise<Buffer> {
+  const timeout = AbortSignal.timeout(60_000);
+  const signal = clientSignal ? AbortSignal.any([timeout, clientSignal]) : timeout;
   try {
     const response = await proxyFetch(url, { ...init, redirect: 'error', signal }, platform, 'audio', 60_000);
     if (!response.ok) {
@@ -56,15 +57,17 @@ async function request(platform: 'typecast' | 'cartesia', url: string, init: Req
     }
     return await boundedBody(response, maximum);
   } catch (error) {
-    if (signal.aborted) throw new VoiceGatewayMediaError(`${platform} speech request timed out`, 504);
+    if (clientSignal?.aborted) throw new VoiceGatewayMediaError('client closed the request', 499);
+    if (timeout.aborted) throw new VoiceGatewayMediaError(`${platform} speech request timed out`, 504);
     throw error;
   }
 }
 
 /** Defaults are the same voices that passed the live tests on all three model
  * versions. No cloning, voice discovery or synthetic quota-spending key probe. */
-export async function voiceGatewaySpeech(platform: 'typecast' | 'cartesia', model: string, key: string | null, p: SpeechParams): Promise<{ audio: Buffer; contentType: string }> {
+export async function voiceGatewaySpeech(platform: 'typecast' | 'cartesia', model: string, key: string | null, p: SpeechParams, clientSignal?: AbortSignal): Promise<{ audio: Buffer; contentType: string }> {
   if (!key?.trim()) throw new VoiceGatewayMediaError(`${platform} API key required`, 401);
+  if (clientSignal?.aborted) throw new VoiceGatewayMediaError('client closed the request', 499);
   if (!(platform === 'typecast' ? TYPECAST_MODELS : CARTESIA_MODELS).has(model)) throw new VoiceGatewayMediaError('Unknown speech model', 400);
   if (!p.input.trim() || platform === 'typecast' && [...p.input].length > 2000) throw new VoiceGatewayMediaError('Speech input is empty or exceeds the native model input limit', 400);
   if (p.format && p.format !== 'wav') throw new VoiceGatewayMediaError(`${platform} currently supports wav output through this adapter`, 400);
@@ -79,27 +82,28 @@ export async function voiceGatewaySpeech(platform: 'typecast' | 'cartesia', mode
     : { model_id: model, voice, transcript: p.input, language: 'en', output_format: { container: 'wav', encoding: 'pcm_s16le', sample_rate: 44100 } };
   const audio = await request(platform, platform === 'typecast' ? 'https://api.typecast.ai/v1/text-to-speech' : 'https://api.cartesia.ai/tts/bytes', {
     method: 'POST', headers: { ...headers, 'Content-Type': 'application/json', Accept: 'audio/wav' }, body: JSON.stringify(body),
-  }, 20 * 1024 * 1024);
+  }, 20 * 1024 * 1024, clientSignal);
   if (!validWave(audio)) throw new VoiceGatewayMediaError(`${platform} returned no valid PCM WAV audio`, 502);
   return { audio, contentType: 'audio/wav' };
 }
 
-export async function cartesiaTranscription(model: string, key: string | null, p: TranscriptionParams): Promise<{ text: string; language?: string; duration?: number }> {
+export async function cartesiaTranscription(model: string, key: string | null, p: TranscriptionParams, clientSignal?: AbortSignal): Promise<{ text: string; language?: string; duration?: number }> {
   if (!key?.trim()) throw new VoiceGatewayMediaError('Cartesia API key required', 401);
+  if (clientSignal?.aborted) throw new VoiceGatewayMediaError('client closed the request', 499);
   if (!['ink-whisper', 'ink-2'].includes(model)) throw new VoiceGatewayMediaError('Unknown Cartesia transcription model', 400);
   if (!p.file.length || p.file.length > 25 * 1024 * 1024) throw new VoiceGatewayMediaError('Cartesia transcription requires a nonempty file up to 25 MiB', 400);
   if (p.prompt || p.temperature != null && p.temperature !== 0 || !['json', 'text', 'verbose_json'].includes(p.responseFormat)) {
     throw new VoiceGatewayMediaError('Cartesia transcription does not support prompts, temperature or subtitles through this adapter', 400);
   }
   if (p.language && !/^[a-z]{2}$/i.test(p.language)) throw new VoiceGatewayMediaError('Cartesia requires a two-letter language code', 400);
-  if (model === 'ink-2') return cartesiaInk2(key, p);
+  if (model === 'ink-2') return cartesiaInk2(key, p, clientSignal);
   const form = new FormData();
   form.append('model', model);
   if (p.language) form.append('language', p.language);
   form.append('file', new Blob([new Uint8Array(p.file)], { type: p.mimeType ?? 'application/octet-stream' }), p.filename.replace(/[^a-z0-9._-]/gi, '_').slice(0, 128) || 'audio.wav');
   const bytes = await request('cartesia', 'https://api.cartesia.ai/stt', {
     method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Cartesia-Version': CARTESIA_VERSION }, body: form,
-  }, 1024 * 1024);
+  }, 1024 * 1024, clientSignal);
   let result: { text?: unknown; language?: unknown; duration?: unknown; model?: unknown; error?: unknown } | null;
   try { result = JSON.parse(bytes.toString('utf8')); } catch { throw new VoiceGatewayMediaError('Cartesia returned invalid transcription JSON', 502); }
   if (!result || result.error || typeof result.text !== 'string' || result.model != null && result.model !== model
@@ -113,7 +117,8 @@ export async function cartesiaTranscription(model: string, key: string | null, p
 /** Bridge uploaded PCM16 WAV to Ink 2's manual-finalization socket. Reuse the
  * desktop-safe WAV downmix/resampler; never require a system ffmpeg binary.
  * The socket inherits the same per-key proxy policy as other native media. */
-async function cartesiaInk2(key: string, p: TranscriptionParams): Promise<{ text: string; language: string; duration: number }> {
+async function cartesiaInk2(key: string, p: TranscriptionParams, clientSignal?: AbortSignal): Promise<{ text: string; language: string; duration: number }> {
+  if (clientSignal?.aborted) throw new VoiceGatewayMediaError('client closed the request', 499);
   const language = (p.language ?? 'en').toLowerCase();
   if (!['en', 'fr', 'hi', 'ja', 'es'].includes(language)) throw new VoiceGatewayMediaError('Ink 2 supports en, fr, hi, ja and es', 400);
   let pcm: Buffer;
@@ -129,14 +134,18 @@ async function cartesiaInk2(key: string, p: TranscriptionParams): Promise<{ text
     let settled = false, finalized = false, flushed = false, pendingPartial = false, offset = 0, characters = 0;
     let pump: ReturnType<typeof setTimeout> | undefined;
     const transcript: string[] = [];
+    const onAbort = () => finish(new VoiceGatewayMediaError('client closed the request', 499));
     const finish = (error?: VoiceGatewayMediaError) => {
       if (settled) return;
-      settled = true; clearTimeout(timer); clearTimeout(pump); socket.close();
+      settled = true; clearTimeout(timer); clearTimeout(pump);
+      clientSignal?.removeEventListener('abort', onAbort);
+      socket.close();
       if (error) reject(error); else resolve({ text: transcript.join(' ').trim(), language, duration: pcm.length / 32000 });
     };
     // Bound connection/finalization as well as upload; no background pump or
     // partial hypothesis can survive a failed request.
     const timer = setTimeout(() => finish(new VoiceGatewayMediaError('Cartesia Ink 2 transcription timed out', 504)), Math.max(115_000, Math.ceil(pcm.length / 32) + 30_000));
+    clientSignal?.addEventListener('abort', onAbort, { once: true });
     const send = () => {
       if (settled) return;
       try {
