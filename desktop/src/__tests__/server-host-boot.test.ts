@@ -196,6 +196,36 @@ describe('desktop server boot sequence (#949)', () => {
     ]);
   });
 
+  it('surfaces a non-EADDRINUSE bind error instead of reporting no free port (#138)', async () => {
+    const { createApp } = await import('../../../server/src/app.js');
+    const ports: number[] = [];
+    vi.mocked(createApp).mockImplementationOnce(() => ({
+      listen: (port: number, _host: string) => {
+        ports.push(port);
+        const server = new EventEmitter();
+        setImmediate(() => {
+          const error = Object.assign(
+            new Error('listen EACCES: permission denied 127.0.0.1:45999'),
+            { code: 'EACCES' },
+          );
+          server.emit('error', error);
+        });
+        return server as any;
+      },
+    }) as any);
+    const { startServer } = await import('../server-host.js');
+    await expect(startServer({
+      dbPath: ':memory:',
+      clientDist: '/tmp/client-dist',
+      host: '127.0.0.1',
+      preferredPort: 45999,
+    })).rejects.toMatchObject({
+      code: 'EACCES',
+      message: expect.stringContaining('listen EACCES'),
+    });
+    expect(ports).toEqual([45999]);
+  });
+
   // The literal list above froze an incomplete sequence once already: it was
   // written for #949 with six steps and then green-lit eight later omissions,
   // including startBackupScheduler — the Backups page saved a schedule that
