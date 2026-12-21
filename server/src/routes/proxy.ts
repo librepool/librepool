@@ -263,7 +263,16 @@ function restoreSessionReasoning(messages: ChatMessage[], reasoning: string, pla
     const m = messages[i];
     if (m.role !== 'assistant') continue;
     // The client kept the field — nothing was dropped, leave it alone.
-    if (typeof m.reasoning_content === 'string' && m.reasoning_content.length > 0) continue;
+    if (typeof m.reasoning_content === 'string' && m.reasoning_content.length > 0) {
+      // This is the newest assistant turn; mark it handled so an older blank
+      // turn is never mistaken for the latest and given this trace. Echo
+      // platforms still need older blanks filled with ""; elsewhere stop.
+      if (!restoredLatest) {
+        restoredLatest = true;
+        if (!fillOlderTurns) break;
+      }
+      continue;
+    }
     restored ??= [...messages];
     restored[i] = { ...m, reasoning_content: restoredLatest ? '' : reasoning };
     if (!restoredLatest && !fillOlderTurns) break;
