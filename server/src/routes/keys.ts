@@ -1228,9 +1228,11 @@ keysRouter.post('/', (req: Request, res: Response) => {
     };
 
     if (!rawKey) {
-      // Only one sentinel row is needed: re-enable an existing row instead of
-      // piling up duplicates each time the user clicks "Enable".
-      const existing = sentinel ?? rows[0];
+      // Only one sentinel row is needed: re-enable an existing anonymous row
+      // instead of piling up duplicates each time the user clicks "Enable".
+      // Never reuse a real-key row for an anonymous request (#144): that would
+      // silently re-enable a credential the user disabled and send it upstream.
+      const existing = sentinel;
       if (existing) {
         const updates = [
           'enabled = 1',
