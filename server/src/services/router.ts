@@ -2524,8 +2524,11 @@ export function getOrderedFusionChain(estimatedTokens: number, exactOutputReserv
       !isOnCooldown(e.platform, e.model_id, kid) &&
       canUseProvider(e.platform, kid) &&
       canUseProviderMinute(e.platform, kid) &&
+      canUseKeyConcurrency(e.platform, kid) &&
       canMakeRequest(e.platform, e.model_id, kid, limits) &&
-      canUseProviderTokens(e.platform, kid, e.model_id, estimatedTokens),
+      canUseTokens(e.platform, e.model_id, kid, estimatedTokens, limits) &&
+      canUseProviderTokens(e.platform, kid, e.model_id, estimatedTokens) &&
+      checkMonthlyBudget(kid, estimatedTokens).allowed,
     );
   });
   let servable = servableFilter(false);
