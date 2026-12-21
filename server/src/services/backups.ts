@@ -738,31 +738,39 @@ function localDayKey(now: Date): string {
 }
 
 export function startBackupScheduler(scheduler: Scheduler): () => void {
-  let lastRunDay: string | null = getSetting(LAST_RUN_SETTING) ?? null;
+  let lastRunDay: string | null = null;
+  try {
+    lastRunDay = getSetting(LAST_RUN_SETTING) ?? null;
+  } catch (err) {
+    console.error('[backups] scheduled backup tick failed:', err);
+  }
 
   const tick = (): void => {
-    const schedule = readBackupSchedule();
-    if (!schedule.enabled) return;
-
-    const now = new Date();
-    const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-    if (hhmm < schedule.time) return;
-
-    const today = localDayKey(now);
-    if (lastRunDay === today) return;
-
-    const intervalDays = Math.max(1, schedule.intervalDays);
-    if (lastRunDay) {
-      const daysSince = Math.floor((Date.parse(today) - Date.parse(lastRunDay)) / 86_400_000);
-      if (daysSince < intervalDays) return;
-    }
-
-    lastRunDay = today;
-    setSetting(LAST_RUN_SETTING, today);
     try {
+      const schedule = readBackupSchedule();
+      if (!schedule.enabled) return;
+
+      const now = new Date();
+      const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+      if (hhmm < schedule.time) return;
+
+      const today = localDayKey(now);
+      if (lastRunDay === today) return;
+
+      const intervalDays = Math.max(1, schedule.intervalDays);
+      if (lastRunDay) {
+        const daysSince = Math.floor((Date.parse(today) - Date.parse(lastRunDay)) / 86_400_000);
+        if (daysSince < intervalDays) return;
+      }
+
       createBackup(getDb(), { tables: [], source: 'scheduled', backupPath: schedule.backupPath });
+      // Only record the day after the backup has actually been written, so a
+      // transient failure retries on the next tick instead of costing a full
+      // intervalDays cycle.
+      lastRunDay = today;
+      setSetting(LAST_RUN_SETTING, today);
     } catch (err) {
-      console.error('[backups] scheduled backup failed:', err);
+      console.error('[backups] scheduled backup tick failed:', err);
     }
   };
 
