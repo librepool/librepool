@@ -81,7 +81,9 @@ export async function runCustomModelSync(db: Db): Promise<CustomModelSyncResult>
       // what the endpoint already has on record. Keyless local servers keep the
       // 'no-key' sentinel, which the provider turns into an anonymous call
       // with no Authorization header (#1331).
-      const discovered = await discoverEndpointModels(endpoint.baseUrl, endpoint.apiKey ?? 'no-key');
+      const discovered = await discoverEndpointModels(endpoint.baseUrl, endpoint.apiKey ?? 'no-key', {
+        proxyUrl: endpoint.proxyUrl,
+      });
 
       const scope = endpointScopeForBaseUrl(endpoint.baseUrl);
       const registeredIds = new Set(

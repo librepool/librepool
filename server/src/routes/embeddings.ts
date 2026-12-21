@@ -6,6 +6,7 @@ import { QUOTA_LABEL_MAX, sanitizeLabel } from '../lib/label.js';
 import { getDb, setSetting } from '../db/index.js';
 import { listUsableKeys } from '../services/key-counts.js';
 import { decrypt, maskKey } from '../lib/crypto.js';
+import { decryptProxyUrl } from '../lib/key-proxy.js';
 import { deleteUnusedCustomEndpointKey } from '../lib/custom-provider-cleanup.js';
 import { resolveCustomEndpointKey } from '../services/custom-endpoint.js';
 import { parseModelScope, scopeAllows } from '../lib/model-scope.js';
@@ -142,7 +143,7 @@ embeddingsRouter.post('/custom', async (req: Request, res: Response) => {
   // rest; skip undecryptable rows instead of falling back to 'no-key' while a
   // usable sibling exists (#272).
   const existingKeys = db.prepare(`
-    SELECT id, encrypted_key, iv, auth_tag
+    SELECT id, encrypted_key, iv, auth_tag, proxy_encrypted, proxy_iv, proxy_auth_tag
       FROM api_keys
      WHERE platform = 'custom' AND base_url = ?
      ORDER BY CASE
@@ -150,16 +151,21 @@ embeddingsRouter.post('/custom', async (req: Request, res: Response) => {
        WHEN enabled = 1 THEN 1
        ELSE 2
      END, id
-  `).all(baseUrl) as Array<{ id: number; encrypted_key: string; iv: string; auth_tag: string }>;
-  const probeCandidates: Array<{ id?: number; key: string }> = [];
+  `).all(baseUrl) as Array<{
+    id: number; encrypted_key: string; iv: string; auth_tag: string;
+    proxy_encrypted: string | null; proxy_iv: string | null; proxy_auth_tag: string | null;
+  }>;
+  const probeCandidates: Array<{ id?: number; key: string; proxyUrl: string }> = [];
   if (providedKey) {
-    probeCandidates.push({ key: providedKey });
+    // A submitted credential for an existing endpoint uses the endpoint's
+    // stored proxy override as the representative route (#562).
+    probeCandidates.push({ key: providedKey, proxyUrl: decryptProxyUrl(existingKeys[0]) });
   } else {
     for (const row of existingKeys) {
       const secret = decryptExistingKey(row);
-      if (secret !== null) probeCandidates.push({ id: row.id, key: secret });
+      if (secret !== null) probeCandidates.push({ id: row.id, key: secret, proxyUrl: decryptProxyUrl(row) });
     }
-    if (probeCandidates.length === 0) probeCandidates.push({ key: 'no-key' });
+    if (probeCandidates.length === 0) probeCandidates.push({ key: 'no-key', proxyUrl: '' });
   }
 
   // A model that is already on record keeps the input_type it has, for the
@@ -186,7 +192,7 @@ embeddingsRouter.post('/custom', async (req: Request, res: Response) => {
   let probeError: any;
   for (const candidate of probeCandidates) {
     try {
-      dimensions = await probeEmbeddingDimensions(baseUrl, candidate.key, modelId, probeInputType);
+      dimensions = await probeEmbeddingDimensions(baseUrl, candidate.key, modelId, probeInputType, candidate.proxyUrl);
       chosenProbeKeyId = candidate.id;
       probeError = undefined;
       break;

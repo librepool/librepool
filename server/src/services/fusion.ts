@@ -18,7 +18,7 @@ import {
 } from '../lib/error-classify.js';
 import { contentToString, stripImagesFromMessages } from '../lib/content.js';
 import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
-import { withModelEgress } from '../lib/proxy.js';
+import { withKeyProxy, withModelEgress } from '../lib/proxy.js';
 import { getSetting, setSetting } from '../db/index.js';
 import type { CompletionOptions } from '../providers/base.js';
 import { routeOutputBudget } from '../lib/output-cap.js';
@@ -427,7 +427,7 @@ export async function runModelCall(
       // #653: the model's own network route rides the same AsyncLocalStorage
       // the shared fallback loop sets (proxyFetch reads it); without it fusion
       // sent every panel slot through the global proxy or direct path.
-      let pending = withModelEgress(route.egress, () => route.provider.chatCompletion(route.apiKey, messages, route.modelId, guard ? { ...routeOpts, signal: guard.signal } : routeOpts));
+      let pending = withKeyProxy(route.proxyUrl, () => withModelEgress(route.egress, () => route.provider.chatCompletion(route.apiKey, messages, route.modelId, guard ? { ...routeOpts, signal: guard.signal } : routeOpts)));
       if (guard && judge) {
         const waitMs = Math.min(judge.attemptMs, judge.deadlineAt - Date.now());
         guard.arm(waitMs, `fusion judge ${route.displayName}: no answer within ${Math.max(1, waitMs)}ms (judge timeout)`);
@@ -626,7 +626,7 @@ async function runJudgeStreaming(
       armWatchdog();
       // #653: an async generator resumes in the context of the .next() call, so
       // the whole stream lifecycle must run inside the route's ALS scope.
-      const outcome = await withModelEgress(route.egress, async (): Promise<CallOutcome | { emptyAttempt: true }> => {
+      const outcome = await withKeyProxy(route.proxyUrl, () => withModelEgress(route.egress, async (): Promise<CallOutcome | { emptyAttempt: true }> => {
         iterator = route.provider.streamChatCompletion(route.apiKey, messages, route.modelId, routeOpts)[Symbol.asyncIterator]();
         while (true) {
           const step = await guard.race(iterator.next());
@@ -655,7 +655,7 @@ async function runJudgeStreaming(
         recordSuccess(route.modelDbId);
         logRequest(route.platform, route.modelId, route.keyId, 'success', estimatedTokens, out, Date.now() - startedAt, null, null, FUSION_TAG, null, 'http');
         return { ok: true, route, text, usage };
-      });
+      }));
       if ('emptyAttempt' in outcome) continue;
       return outcome;
     } catch (caught: any) {
