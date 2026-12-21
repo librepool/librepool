@@ -6,7 +6,7 @@ import { parseModelScope, scopeAllows } from '../lib/model-scope.js';
 import { checkMonthlyBudget, reserveMonthlyBudget, secondsUntilNextMonth } from './key-budget.js';
 import { noteBudgetAlerts } from './budget-alerts.js';
 import { markKeyHealthyFromRequest } from './health.js';
-import { getClientContext } from '../lib/client-context.js';
+import { logAuxRequest } from '../lib/request-log.js';
 import { proxyFetch } from '../lib/proxy.js';
 import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
 import {
@@ -91,11 +91,10 @@ async function upstreamError(r: Response): Promise<RerankError> {
 function logRerankRequest(cand: { platform: string }, keyId: number, modelId: string,
   status: 'success' | 'error', inputTokens: number, latencyMs: number, error: string | null): void {
   try {
-    const client = getClientContext();
-    getDb().prepare(`
-      INSERT INTO requests (platform, model_id, key_id, status, input_tokens, output_tokens, latency_ms, error, request_type, client_ip, client_user_agent, client_agent)
-      VALUES (?, ?, ?, ?, ?, 0, ?, ?, 'rerank', ?, ?, ?)
-    `).run(cand.platform, modelId, keyId, status, inputTokens, latencyMs, error, client.ip, client.userAgent, client.agent);
+    logAuxRequest({
+      platform: cand.platform, modelId, keyId, status,
+      inputTokens, outputTokens: 0, latencyMs, error, requestType: 'rerank',
+    });
     // Soft budget alert (#1158 follow-on): the ledger trigger fired with this
     // row, so compare the caps once. No-op for uncapped keys.
     if (status === 'success' && keyId != null) noteBudgetAlerts(keyId);

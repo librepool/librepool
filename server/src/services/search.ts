@@ -2,6 +2,7 @@ import { getDb, getSetting, setSetting } from '../db/index.js';
 import { parseRetryAfterMs, parseStatedRetryMs } from '../providers/base.js';
 import { RetryHintTracker } from '../lib/retry-hint.js';
 import { getClientContext } from '../lib/client-context.js';
+import { logAuxRequest } from '../lib/request-log.js';
 import { proxyFetch } from '../lib/proxy.js';
 import { isSearchPlatform } from '../lib/search-platforms.js';
 import { TAVILY_BASE_URL } from '../providers/tavily.js';
@@ -577,11 +578,12 @@ function logSearch(row: SearchEngineRow, keyId: number | null, status: 'ok' | 'e
   // (#1621/#1627). request_type='search' follows the rerank/embeddings
   // precedent; the dashboard's Search page keeps reading search_requests.
   try {
-    const client = getClientContext();
-    getDb().prepare(`
-      INSERT INTO requests (platform, model_id, key_id, status, input_tokens, output_tokens, latency_ms, error, request_type, client_ip, client_user_agent, client_agent)
-      VALUES (?, ?, ?, ?, ?, 0, ?, ?, 'search', ?, ?, ?)
-    `).run(row.platform, row.model_id, keyId, status === 'ok' ? 'success' : 'error', estimatedTokens, latencyMs, error, client.ip, client.userAgent, client.agent ?? clientAgent);
+    logAuxRequest({
+      platform: row.platform, modelId: row.model_id, keyId,
+      status: status === 'ok' ? 'success' : 'error',
+      inputTokens: estimatedTokens, outputTokens: 0, latencyMs, error,
+      requestType: 'search', clientAgent,
+    });
     // Soft budget alert (#1158 follow-on): the ledger trigger fired with this
     // row, so compare the caps once. No-op for uncapped keys.
     if (status === 'ok' && keyId != null) noteBudgetAlerts(keyId);
