@@ -106,6 +106,18 @@ export interface CatalogDecisionModel {
   premiumSince?: string;
 }
 
+export interface CatalogSpecialistTextModel {
+  platform: string;
+  modelId: string;
+  displayName: string;
+  enabled: boolean;
+  task: 'translation' | 'summarization';
+  quotaLabel?: string;
+  /** Feed-internal: the router stores specialist rows without premiumSince, so
+   *  the monthly document omits young entries and the field is stripped. */
+  premiumSince?: string;
+}
+
 export interface CatalogQuirk {
   slug: string;
   title: string;
@@ -124,6 +136,7 @@ export interface Catalog {
   videoModels?: CatalogVideoModel[];
   searchEngines?: CatalogSearchEngine[];
   decisionModels?: CatalogDecisionModel[];
+  specialistTextModels?: CatalogSpecialistTextModel[];
   managedPlatforms?: string[];
   quirks: CatalogQuirk[];
 }
