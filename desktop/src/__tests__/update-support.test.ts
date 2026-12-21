@@ -76,4 +76,10 @@ describe('updaterProxy', () => {
   it('splits the credentials off for the login event', () => {
     expect(updaterProxy('http://me:p%40ss@proxy.lan:3128')).toEqual({ rules: 'http://proxy.lan:3128', username: 'me', password: 'p@ss' });
   });
+
+  it('keeps malformed percent-encoded proxy credentials literal instead of throwing (#185)', () => {
+    expect(updaterProxy('http://m%ZZe:p%ZZ@proxy.lan:3128')).toEqual({
+      rules: 'http://proxy.lan:3128', username: 'm%ZZe', password: 'p%ZZ',
+    });
+  });
 });

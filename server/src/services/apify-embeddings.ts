@@ -7,11 +7,12 @@ const BUILD = '0.0.13';
 const MODEL = 'nomic-embed-text-v1.5';
 const CAP = 0.025;
 
-export async function apifyEmbed(model: string, key: string, inputs: string[], dimensions: number, query = false) {
+export async function apifyEmbed(model: string, key: string, inputs: string[], dimensions: number, query = false, clientSignal?: AbortSignal) {
   if (!key || key === 'no-key') return fail('Apify token required', 401);
   if (model !== MODEL || dimensions !== 768) return fail('Unsupported Apify embedding model or dimensions', 400);
   if (!inputs.length || inputs.length > 128) return fail('Apify accepts 1–128 texts per batch', 400);
-  const { json, requireFreeCredit, submit } = apifyClient(key, 'embedding', AbortSignal.timeout(130_000));
+  const timeout = AbortSignal.timeout(130_000);
+  const { json, requireFreeCredit, submit } = apifyClient(key, 'embedding', clientSignal ? AbortSignal.any([timeout, clientSignal]) : timeout);
   await requireFreeCredit(CAP);
   const { data: actor } = await json<{ data?: { id?: string; isPublic?: boolean; actorPermissionLevel?: string;
     pricingInfos?: { pricingModel?: string }[] | null } }>('/v2/acts/' + ACTOR);

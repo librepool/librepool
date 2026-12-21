@@ -6,6 +6,18 @@ import { getDb, getSetting, initDb, setSetting } from '../../db/index.js';
 import { NodeScheduler } from '../../lib/scheduler.js';
 import { readBackupSchedule, startBackupScheduler, writeBackupSchedule } from '../../services/backups.js';
 
+const dbFaults = vi.hoisted(() => ({ failGetSetting: false }));
+vi.mock('../../db/index.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../db/index.js')>();
+  return {
+    ...actual,
+    getSetting: (key: string) => {
+      if (dbFaults.failGetSetting) throw new Error('settings read failed');
+      return actual.getSetting(key);
+    },
+  };
+});
+
 // #1888: the scheduler compared the configured HH:MM to local time but stamped
 // backup_last_run_day with the UTC date, so a non-UTC host ran at the local
 // hour UTC midnight crossed — and twice on the first day.
@@ -180,5 +192,99 @@ describe('backup scheduler local day (#1888)', () => {
       runs: ['2026-11-11 03:00', '2026-11-12 03:00'],
       lastRunDay: '2026-11-12',
     });
+  });
+});
+
+describe('backup scheduler tick guards (#172)', () => {
+  let dataDir = '';
+  let loggedErrors: unknown[][] = [];
+
+  beforeAll(() => {
+    process.env.ENCRYPTION_KEY = '0'.repeat(64);
+    dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'freeapi-backup-guard-'));
+    process.env.LIBREPOOL_DB_PATH = path.join(dataDir, 'freeapi.db');
+    initDb(':memory:');
+  });
+
+  afterAll(() => {
+    delete process.env.LIBREPOOL_DB_PATH;
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+
+  beforeEach(() => {
+    dbFaults.failGetSetting = false;
+    loggedErrors = [];
+    vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
+      loggedErrors.push(args);
+    });
+    getDb().prepare('DELETE FROM backups').run();
+    getDb().prepare('DELETE FROM settings WHERE key = ?').run(LAST_RUN_SETTING);
+  });
+
+  afterEach(() => {
+    dbFaults.failGetSetting = false;
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    restoreTz();
+  });
+
+  it('does not throw at registration or on ticks when the schedule read fails, and retries later', () => {
+    useTz('UTC');
+    writeBackupSchedule({ enabled: true, time: '03:00', intervalDays: 1, backupPath: '' });
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 10, 10, 2, 59, 0));
+    dbFaults.failGetSetting = true;
+
+    let stop: (() => void) | undefined;
+    expect(() => {
+      stop = startBackupScheduler(new NodeScheduler());
+    }).not.toThrow();
+    try {
+      // Registration tick (02:59) fails on the day read instead of throwing.
+      expect(loggedErrors.length).toBeGreaterThanOrEqual(1);
+      expect(String(loggedErrors[0][0])).toContain('[backups] scheduled backup tick failed:');
+
+      // 03:00 tick fails again on readBackupSchedule, logs, and schedules nothing.
+      vi.advanceTimersByTime(60_000);
+      expect(loggedErrors.length).toBeGreaterThanOrEqual(2);
+      expect(scheduledRuns()).toEqual([]);
+      dbFaults.failGetSetting = false;
+      expect(getSetting(LAST_RUN_SETTING)).toBeUndefined();
+
+      // Healthy DB: the next minute retries and runs the scheduled backup.
+      vi.advanceTimersByTime(60_000);
+      expect(scheduledRuns()).toEqual(['2026-11-10 03:01']);
+      expect(getSetting(LAST_RUN_SETTING)).toBe('2026-11-10');
+    } finally {
+      stop?.();
+    }
+  });
+
+  it('leaves the last-run day unmarked when the backup fails and retries on the next tick', () => {
+    useTz('UTC');
+    writeBackupSchedule({ enabled: true, time: '03:00', intervalDays: 1, backupPath: '../escape' });
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 10, 10, 2, 59, 0));
+
+    const stop = startBackupScheduler(new NodeScheduler());
+    try {
+      // 03:00: createBackup fails; nothing is recorded as run.
+      vi.advanceTimersByTime(60_000);
+      expect(loggedErrors.some(args => String(args[0]).includes('[backups] scheduled backup tick failed:'))).toBe(true);
+      expect(scheduledRuns()).toEqual([]);
+      expect(getSetting(LAST_RUN_SETTING)).toBeUndefined();
+
+      // Fix the destination: 03:01 retries and succeeds.
+      writeBackupSchedule({ enabled: true, time: '03:00', intervalDays: 1, backupPath: '' });
+      vi.advanceTimersByTime(60_000);
+      expect(scheduledRuns()).toEqual(['2026-11-10 03:01']);
+      expect(getSetting(LAST_RUN_SETTING)).toBe('2026-11-10');
+
+      // Later ticks that same day do not duplicate the backup.
+      vi.advanceTimersByTime(60_000);
+      expect(scheduledRuns()).toEqual(['2026-11-10 03:01']);
+    } finally {
+      stop();
+    }
   });
 });

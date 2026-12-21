@@ -1215,6 +1215,7 @@ async function callSpeechProvider(
   row: MediaModelRow,
   credential: ProviderCredential,
   p: SpeechParams,
+  clientSignal?: AbortSignal,
 ): Promise<{ audio: Buffer; contentType: string }> {
   const key = credential.key;
   switch (row.platform) {
@@ -1233,7 +1234,7 @@ async function callSpeechProvider(
         method: 'POST', redirect: 'error',
         headers: { 'Content-Type': 'application/json', ...bearerAuthHeader(key) },
         body: JSON.stringify({ model: row.model_id, input: p.input, voice, response_format: 'wav' }),
-      });
+      }, undefined, clientSignal);
       const audio = await boundedMediaBody(r, MAX_SPEECH_BYTES);
       // Validate the bytes, not a provider MIME header: HTTP 200 JSON errors
       // or truncated RIFF responses must fail over rather than become audio.
@@ -1263,14 +1264,14 @@ async function callSpeechProvider(
       return { audio, contentType: 'audio/wav' };
     }
     case 'rime':
-      return nativeMediaResult(rimeSpeech(row.model_id, key, p));
+      return nativeMediaResult(rimeSpeech(row.model_id, key, p, clientSignal));
     case 'typecast':
     case 'cartesia':
-      return nativeMediaResult(voiceGatewaySpeech(row.platform, row.model_id, key, p));
+      return nativeMediaResult(voiceGatewaySpeech(row.platform, row.model_id, key, p, clientSignal));
     case 'freetts':
-      return nativeMediaResult(freeTtsSpeech(row.model_id, key, p));
+      return nativeMediaResult(freeTtsSpeech(row.model_id, key, p, clientSignal));
     case 'varosity':
-      return nativeMediaResult(varositySpeech(row.model_id, key, p));
+      return nativeMediaResult(varositySpeech(row.model_id, key, p, clientSignal));
     case 'freeai': {
       if (!key) throw new MediaError('Free.ai API key required', 401);
       if (!['kokoro', 'melotts', 'chatterbox', 'qwen3-tts', 'vibevoice'].includes(row.model_id)) throw new MediaError('Free.ai speech model is not a tested free route', 400);
@@ -1282,7 +1283,7 @@ async function callSpeechProvider(
         method: 'POST', redirect: 'error',
         headers: { 'Content-Type': 'application/json', ...bearerAuthHeader(key) },
         body: JSON.stringify({ model: row.model_id, text: p.input, voice }),
-      });
+      }, undefined, clientSignal);
       const body: unknown = await boundedMediaJson(r, MAX_MEDIA_JOB_JSON_BYTES);
       if (body && typeof body === 'object' && 'queued' in body && body.queued === true) {
         // The website uses session-based polling for queued jobs; its
@@ -1294,7 +1295,7 @@ async function callSpeechProvider(
       if (!url) throw new MediaError('Free.ai returned a missing or unsafe audio URL', 502);
       // Output is public on the same fixed host. Never forward the credential,
       // follow redirects or download arbitrary URLs supplied by an upstream.
-      const output = await mediaFetch(url, 'freeai', 'audio', { method: 'GET', redirect: 'error' });
+      const output = await mediaFetch(url, 'freeai', 'audio', { method: 'GET', redirect: 'error' }, undefined, clientSignal);
       const maxBytes = 20 * 1024 * 1024;
       if (Number(output.headers.get('content-length')) > maxBytes || !output.body) {
         await output.body?.cancel();
@@ -1333,7 +1334,7 @@ async function callSpeechProvider(
       const r = await mediaFetch(`https://${row.model_id}.endpoints.kepler.ai.cloud.ovh.net/api/v1/tts/text_to_audio`, 'ovh', 'audio', {
         method: 'POST', redirect: 'error', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text: p.input, language_code: selected[0], voice_name: selected[1], encoding: 1, sample_rate_hz: 16000 }),
-      });
+      }, undefined, clientSignal);
       const audio = await boundedMediaBody(r, MAX_SPEECH_BYTES);
       if (audio.length <= 44 || audio.toString('ascii', 0, 4) !== 'RIFF' || audio.toString('ascii', 8, 12) !== 'WAVE') throw new MediaError('OVH returned no recognized WAV audio', 502);
       return { audio, contentType: 'audio/wav' };
@@ -1345,7 +1346,7 @@ async function callSpeechProvider(
       const r = await mediaFetch('https://api.mistral.ai/v1/audio/speech', 'mistral', 'audio', {
         method: 'POST', redirect: 'error', headers: { 'Content-Type': 'application/json', ...bearerAuthHeader(key) },
         body: JSON.stringify({ model: row.model_id, input: p.input, voice_id: voice, response_format: 'mp3' }),
-      });
+      }, undefined, clientSignal);
       const j = await boundedMediaJson(r, MAX_SPEECH_JSON_BYTES) as { audio_data?: unknown } | null;
       const audio = typeof j?.audio_data === 'string' ? Buffer.from(j.audio_data, 'base64') : Buffer.alloc(0);
       if (audio.length < 10 || !(audio.toString('ascii', 0, 3) === 'ID3' || (audio[0] === 255 && (audio[1] & 224) === 224))) throw new MediaError('Mistral returned no recognized MP3 audio', 502);
@@ -1364,7 +1365,7 @@ async function callSpeechProvider(
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}`, 'Speechify-Version': SPEECHIFY_VERSION },
         body: JSON.stringify({ model: row.model_id, input: p.input, voice_id: voice, audio_format: fmt }),
-      });
+      }, undefined, clientSignal);
       const j = await boundedMediaJson(r, MAX_SPEECH_JSON_BYTES) as { audio_data?: unknown; audio_format?: unknown };
       const b64 = j.audio_data;
       if (typeof b64 !== 'string' || !b64 || b64.length % 4 !== 0 || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(b64)) {
@@ -1388,7 +1389,7 @@ async function callSpeechProvider(
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...bearerAuthHeader(key) },
         body: JSON.stringify({ model: row.model_id, input: p.input, voice, response_format: format }),
-      });
+      }, undefined, clientSignal);
       const audio = await boundedMediaBody(r, MAX_SPEECH_BYTES);
       const wav = audio.length > 44 && audio.toString('ascii', 0, 4) === 'RIFF'
         && audio.toString('ascii', 8, 12) === 'WAVE';
@@ -1407,7 +1408,7 @@ async function callSpeechProvider(
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...bearerAuthHeader(key) },
         body: JSON.stringify(body),
-      });
+      }, undefined, clientSignal);
       return {
         audio: await boundedMediaBody(r, MAX_SPEECH_BYTES),
         contentType: r.headers.get('content-type') ?? contentTypeFor(fmt),
@@ -1425,7 +1426,7 @@ async function callSpeechProvider(
         // MeloTTS has a language selector, not a voice selector. In particular,
         // OpenAI's default `alloy` must never be sent as `lang`.
         body: JSON.stringify(aura ? { text: p.input } : { prompt: p.input, lang: 'en' }),
-      }), () => speechUsage, capAsMediaError);
+      }, undefined, clientSignal), () => speechUsage, capAsMediaError);
       if (aura) {
         const audio = await boundedMediaBody(r, MAX_SPEECH_BYTES);
         if (audio.length < 10 || !(audio.toString('ascii', 0, 3) === 'ID3' || (audio[0] === 255 && (audio[1] & 224) === 224))) throw new MediaError('Cloudflare returned no recognized MP3 audio', 502);
@@ -1447,7 +1448,7 @@ async function callSpeechProvider(
           voice: siliconFlowVoice(row.model_id, p.voice),
           response_format: fmt,
         }),
-      });
+      }, undefined, clientSignal);
       return { audio: await boundedMediaBody(r, MAX_SPEECH_BYTES), contentType: contentTypeFor(fmt) };
     }
     case 'pollinations': {
@@ -1463,7 +1464,7 @@ async function callSpeechProvider(
           audio: { voice: pollinationsVoice(p.voice), format: p.format ?? 'mp3' },
           messages: [{ role: 'user', content: p.input }],
         }),
-      });
+      }, undefined, clientSignal);
       const j = (await boundedMediaJson(r, MAX_SPEECH_JSON_BYTES)) as { choices?: { message?: { audio?: { data?: string } } }[] };
       const b64 = j.choices?.[0]?.message?.audio?.data;
       if (!b64) throw new MediaError('pollinations returned no audio', 502);
@@ -1487,6 +1488,8 @@ async function callSpeechProvider(
             },
           }),
         },
+        undefined,
+        clientSignal,
       );
       const j = (await boundedMediaJson(r, MAX_SPEECH_JSON_BYTES)) as {
         candidates?: { content?: { parts?: { inlineData?: { data?: string; mimeType?: string } }[] } }[];
@@ -1973,7 +1976,7 @@ function resolveTranscriptionChain(model: string | undefined, responseFormat: st
 }
 
 // This is one async ASR service, not a separate model for every language.
-async function speechFlowTranscription(model: string, key: string | null, p: TranscriptionParams) {
+async function speechFlowTranscription(model: string, key: string | null, p: TranscriptionParams, clientSignal?: AbortSignal) {
   const headers = speechFlowCredentials(key ?? '');
   if (!headers) throw new MediaError('SpeechFlow requires keyId:keySecret', 401);
   if (model !== 'speechflow-asr' || !['text', 'json', 'verbose_json'].includes(p.responseFormat) || p.prompt || (p.temperature ?? 0) !== 0)
@@ -1988,7 +1991,7 @@ async function speechFlowTranscription(model: string, key: string | null, p: Tra
   async function request(path: string, init: RequestInit) {
     const remaining = deadline - Date.now();
     if (remaining <= 0) throw new MediaError('SpeechFlow transcription timed out', 504);
-    const r = await mediaFetch(base + path, 'speechflow', 'transcription', { ...init, headers: headers!, redirect: 'error' }, Math.min(remaining, 30_000));
+    const r = await mediaFetch(base + path, 'speechflow', 'transcription', { ...init, headers: headers!, redirect: 'error' }, Math.min(remaining, 30_000), clientSignal);
     return await boundedMediaJson(r, 4 * 1024 * 1024) as { code?: number; taskId?: unknown; result?: unknown } | null;
   }
   const job = await request('create?lang=' + lang, { method: 'POST', body: form });
@@ -1996,15 +1999,16 @@ async function speechFlowTranscription(model: string, key: string | null, p: Tra
     throw new MediaError('SpeechFlow did not accept the transcription job', 502);
   const query = 'query?' + new URLSearchParams({ taskId: job.taskId, resultType: '4' });
   for (;;) {
+    throwIfClientGone(clientSignal);
     const state = await request(query, { method: 'GET' });
     if (state?.code === 11000 && typeof state.result === 'string') return { text: state.result, language: lang };
     if (state?.code !== 11001) throw new MediaError('SpeechFlow returned an unsuccessful or malformed transcription', 502);
-    await new Promise(resolve => setTimeout(resolve, 3000));
+    await wait(3000, undefined, { signal: clientSignal });
   }
 }
 
 // A provider may silently substitute another model even on HTTP 200.
-async function nativeFileTranscript(platform: 'sttai' | 'puter', model: string, key: string | null, p: TranscriptionParams): Promise<{ text: string }> {
+async function nativeFileTranscript(platform: 'sttai' | 'puter', model: string, key: string | null, p: TranscriptionParams, clientSignal?: AbortSignal): Promise<{ text: string }> {
   if (!['text', 'json', 'verbose_json'].includes(p.responseFormat) || p.prompt || (p.temperature ?? 0) !== 0)
     throw new MediaError('Unsupported file transcription options', 400);
   const headers = bearerAuthHeader(key);
@@ -2029,7 +2033,7 @@ async function nativeFileTranscript(platform: 'sttai' | 'puter', model: string, 
       ...(p.language ? { language: p.language } : {}), response_format: 'json', test_mode: false,
     } });
   }
-  const response = await mediaFetch(url, platform, 'transcription', { method: 'POST', headers, body, redirect: 'error' });
+  const response = await mediaFetch(url, platform, 'transcription', { method: 'POST', headers, body, redirect: 'error' }, undefined, clientSignal);
   type Payload = { model_used?: unknown; model?: unknown; text?: unknown; transcript?: unknown; error?: unknown };
   const envelope = await boundedMediaJson(response, MAX_TRANSCRIPTION_JSON_BYTES) as (Payload & { result?: Payload; success?: boolean }) | null;
   const result = envelope?.result ?? envelope;
@@ -2045,11 +2049,12 @@ async function callTranscriptionProvider(
   m: SttCandidate,
   credential: ProviderCredential,
   p: TranscriptionParams,
+  clientSignal?: AbortSignal,
 ): Promise<Omit<TranscriptionResult, 'platform' | 'modelId'>> {
   const key = credential.key;
   switch (m.platform) {
-    case 'sttai': case 'puter': return nativeFileTranscript(m.platform, m.modelId, key, p);
-    case 'speechflow': return speechFlowTranscription(m.modelId, key, p);
+    case 'sttai': case 'puter': return nativeFileTranscript(m.platform, m.modelId, key, p, clientSignal);
+    case 'speechflow': return speechFlowTranscription(m.modelId, key, p, clientSignal);
     case 'silvr': {
       if (!key) throw new MediaError('SilvR API key required', 401);
       if (!['whisper-large-v3-turbo', 'whisper-large-v3'].includes(m.modelId)) throw new MediaError('Unknown SilvR transcription model', 400);
@@ -2062,7 +2067,7 @@ async function callTranscriptionProvider(
       form.append('file', transcriptionBlob(p), p.filename.replace(/[^a-z0-9._-]/gi, '_').slice(0, 128) || 'audio.wav');
       const r = await mediaFetch(`${SILVR_BASE_URL}/audio/transcriptions`, 'silvr', 'transcription', {
         method: 'POST', redirect: 'error', headers: bearerAuthHeader(key), body: form,
-      });
+      }, undefined, clientSignal);
       const body = await boundedMediaJson(r, 1024 * 1024) as { model?: unknown; text?: unknown; language?: unknown; duration?: unknown; error?: unknown } | null;
       if (!body || body.error || typeof body.text !== 'string' || body.model !== undefined && body.model !== m.modelId ||
           body.language !== undefined && typeof body.language !== 'string' || body.duration !== undefined && (typeof body.duration !== 'number' || !Number.isFinite(body.duration) || body.duration < 0)) {
@@ -2071,16 +2076,16 @@ async function callTranscriptionProvider(
       return { text: body.text, ...(typeof body.language === 'string' ? { language: body.language } : {}), ...(typeof body.duration === 'number' ? { duration: body.duration } : {}) };
     }
     case 'rime':
-      return nativeMediaResult(rimeTranscription(m.modelId, key, p));
+      return nativeMediaResult(rimeTranscription(m.modelId, key, p, clientSignal));
     case 'cartesia':
-      return nativeMediaResult(cartesiaTranscription(m.modelId, key, p));
+      return nativeMediaResult(cartesiaTranscription(m.modelId, key, p, clientSignal));
     case 'google': {
-      if (m.modelId === 'gemini-3.5-transcribe-live') return nativeMediaResult(googleLiveTranscription(key, p));
+      if (m.modelId === 'gemini-3.5-transcribe-live') return nativeMediaResult(googleLiveTranscription(key, p, clientSignal));
       if (m.modelId !== 'gemini-3.5-transcribe') throw new MediaError('Unknown Google transcription model', 400);
       const r = await mediaFetch('https://generativelanguage.googleapis.com/v1beta/interactions', 'google', 'transcription', {
         method: 'POST', redirect: 'error', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key ?? '' },
         body: JSON.stringify({ model: m.modelId, store: false, input: [{ type: 'audio', data: p.file.toString('base64'), mime_type: p.mimeType || 'audio/wav' }] }),
-      });
+      }, undefined, clientSignal);
       const j = await boundedMediaJson(r, MAX_TRANSCRIPTION_JSON_BYTES) as { status?: string; model?: string; steps?: { type?: string; content?: { type?: string; text?: unknown }[] }[] } | null;
       if (j?.status !== 'completed' || (j.model && j.model !== m.modelId)) throw new MediaError('Google returned an incomplete or substituted transcription', 502);
       const parts = j.steps?.filter(s => s.type === 'model_output').flatMap(s => s.content ?? []).filter(c => c.type === 'text' && typeof c.text === 'string');
@@ -2091,7 +2096,7 @@ async function callTranscriptionProvider(
     case 'cohere':
     case 'electronhub':
     case 'ovh': {
-      if (m.platform === 'ovh' && m.modelId === 'solaria-3') return nativeMediaResult(solariaTranscription(p));
+      if (m.platform === 'ovh' && m.modelId === 'solaria-3') return nativeMediaResult(solariaTranscription(p, clientSignal));
       if (m.platform === 'electronhub' && ![
         'voxtral-mini-2602', 'deepgram-nova-3', 'whisper-large-v3-turbo', 'distil-whisper-large-v2',
         'nvidia-parakeet-v3', 'grok-stt', 'assemblyai-universal-3-6-pro', 'deepgram-nova-2',
@@ -2115,7 +2120,7 @@ async function callTranscriptionProvider(
       form.append('file', transcriptionBlob(p), p.filename);
       const r = await mediaFetch(url, m.platform, 'transcription', {
         method: 'POST', redirect: 'error', headers: m.platform === 'ovh' ? {} : bearerAuthHeader(key), body: form,
-      });
+      }, undefined, clientSignal);
       const j = await boundedMediaJson(r, MAX_TRANSCRIPTION_JSON_BYTES) as { model?: unknown; text?: unknown; language?: unknown; duration?: unknown; segments?: unknown; error?: unknown } | null;
       if (m.platform === 'electronhub' && j?.model !== undefined && j.model !== m.modelId) throw new MediaError('ElectronHub returned a substituted transcription model', 502);
       if (j?.error || typeof j?.text !== 'string') throw new MediaError(`${m.platform} returned no transcription text`, 502);
@@ -2132,7 +2137,7 @@ async function callTranscriptionProvider(
       if (p.temperature !== undefined) form.append('temperature', String(p.temperature));
       const r = await mediaFetch('https://api.mistral.ai/v1/audio/transcriptions', 'mistral', 'transcription', {
         method: 'POST', redirect: 'error', headers: { ...bearerAuthHeader(key) }, body: form,
-      });
+      }, undefined, clientSignal);
       const j = await boundedMediaJson(r, MAX_TRANSCRIPTION_JSON_BYTES) as { text?: unknown; language?: unknown; segments?: unknown; error?: unknown } | null;
       if (j?.error || typeof j?.text !== 'string') throw new MediaError('mistral returned no transcription text', 502);
       return { text: j.text, language: typeof j.language === 'string' ? j.language : undefined,
@@ -2149,7 +2154,7 @@ async function callTranscriptionProvider(
         method: 'POST',
         headers: { ...bearerAuthHeader(key) },
         body: form,
-      });
+      }, undefined, clientSignal);
       const j = (await boundedMediaJson(r, MAX_TRANSCRIPTION_JSON_BYTES)) as { text?: unknown } | null;
       if (!j || typeof j.text !== 'string') throw new MediaError('typhoon returned no transcription text', 502);
       return { text: j.text };
@@ -2174,7 +2179,7 @@ async function callTranscriptionProvider(
         method: 'POST',
         headers: { ...bearerAuthHeader(key) },
         body: form,
-      });
+      }, undefined, clientSignal);
       const j = (await boundedMediaJson(r, MAX_TRANSCRIPTION_JSON_BYTES)) as { text?: string; language?: string; duration?: number; segments?: unknown[] };
       if (typeof j.text !== 'string') throw new MediaError('custom endpoint returned no transcription text', 502);
       return { text: j.text, language: j.language, duration: j.duration, segments: j.segments };
@@ -2195,7 +2200,7 @@ async function callTranscriptionProvider(
         method: 'POST',
         headers: { Authorization: `Bearer ${key}` },
         body: form,
-      });
+      }, undefined, clientSignal);
       const j = (await boundedMediaJson(r, MAX_TRANSCRIPTION_JSON_BYTES)) as { text?: string; language?: string; duration?: number; segments?: unknown[] };
       if (typeof j.text !== 'string') throw new MediaError('groq returned no transcription text', 502);
       return { text: j.text, language: j.language, duration: j.duration, segments: j.segments };
@@ -2222,7 +2227,7 @@ async function callTranscriptionProvider(
       // compressed formats clients send (an uncompressed WAV overestimates).
       const audioUsage = { audioMinutes: Math.max(1 / 60, p.file.length / 1_000_000) };
       const r = await meterCloudflare(`${accountId}:${token}`, m.modelId, audioUsage,
-        () => mediaFetch(url, 'cloudflare', 'transcription', init), () => audioUsage, capAsMediaError);
+        () => mediaFetch(url, 'cloudflare', 'transcription', init, undefined, clientSignal), () => audioUsage, capAsMediaError);
       const j = (await boundedMediaJson(r, MAX_TRANSCRIPTION_JSON_BYTES)) as {
         result?: {
           text?: string;
@@ -2253,7 +2258,7 @@ async function callTranscriptionProvider(
 /** Transcribe audio, failing over across STT providers. 429s bench the
  *  (platform, model, key) triple through the standard cooldown machinery so a
  *  rate-limited key is skipped on subsequent requests, exactly like chat. */
-export async function runTranscription(model: string | undefined, p: TranscriptionParams): Promise<TranscriptionResult> {
+export async function runTranscription(model: string | undefined, p: TranscriptionParams, clientSignal?: AbortSignal): Promise<TranscriptionResult> {
   const chain = resolveTranscriptionChain(model, p.responseFormat);
   const usable = chain.filter(m => p.file.length <= m.maxBytes);
   if (usable.length === 0) {
@@ -2264,9 +2269,11 @@ export async function runTranscription(model: string | undefined, p: Transcripti
   // Only a chain rate limited end to end earns a Retry-After (the soonest).
   const hints = new RetryHintTracker();
   for (const m of usable) {
+    throwIfClientGone(clientSignal);
     const tried = new Set<number>();
     let retrySameModel = false;
     do {
+      throwIfClientGone(clientSignal);
       retrySameModel = false;
       const { credential, budgetBlocked, cooldownBlocked, cooldownRetryAfterMs } = m.platform === 'ovh'
         ? { credential: { id: null, key: null, baseUrl: null, release: () => {} }, budgetBlocked: false, cooldownBlocked: false, cooldownRetryAfterMs: undefined }
@@ -2287,13 +2294,14 @@ export async function runTranscription(model: string | undefined, p: Transcripti
       const logRow = { id: m.id, platform: m.platform, model_id: m.modelId, modality: 'transcription' as const };
       const started = Date.now();
       try {
-        const out = await withKeyProxy(credential.proxyUrl, () => callTranscriptionProvider(m, credential, p));
+        const out = await withKeyProxy(credential.proxyUrl, () => callTranscriptionProvider(m, credential, p, clientSignal));
         if (p.responseFormat === 'vtt' && !out.vtt) {
           throw new MediaError('upstream returned no vtt subtitles', 502);
         }
         logMedia(logRow, credential.id, 'success', Date.now() - started, null);
         return { platform: m.platform, modelId: m.modelId, ...out };
       } catch (err: any) {
+        throwIfClientGone(clientSignal);
         const e = err instanceof MediaError ? err : new MediaError(String(err?.message ?? err), 502);
         logMedia(logRow, credential.id, 'error', Date.now() - started, e.message.slice(0, 300));
         if (credential.id != null) cooldownForMediaError(m.platform, m.modelId, credential.id, e);
@@ -2312,17 +2320,19 @@ export async function runTranscription(model: string | undefined, p: Transcripti
 }
 
 /** Synthesize speech, failing over across providers serving the modality. */
-export async function runSpeech(model: string | undefined, params: SpeechParams): Promise<SpeechResult> {
+export async function runSpeech(model: string | undefined, params: SpeechParams, clientSignal?: AbortSignal): Promise<SpeechResult> {
   const chain = resolveMediaChain(model, 'audio');
   let lastError: MediaError | null = null;
   // Only a chain rate limited end to end earns a Retry-After (the soonest).
   const hints = new RetryHintTracker();
   for (const row of chain) {
+    throwIfClientGone(clientSignal);
     const tried = new Set<number>();
     const cooldownHints = new RetryHintTracker();
     let cooling = false;
     let retrySameModel = false;
     do {
+      throwIfClientGone(clientSignal);
       retrySameModel = false;
       const { credential, budgetBlocked, cooldownBlocked, cooldownRetryAfterMs } = KEYLESS_CAPABLE.has(row.platform) || row.platform === 'ovh'
         ? { credential: { id: null, key: null, baseUrl: null, release: () => {} }, budgetBlocked: false, cooldownBlocked: false, cooldownRetryAfterMs: undefined }
@@ -2353,11 +2363,12 @@ export async function runSpeech(model: string | undefined, params: SpeechParams)
       if (credential.id != null) tried.add(credential.id);
       const started = Date.now();
       try {
-        const out = await withKeyProxy(credential.proxyUrl, () => callSpeechProvider(row, credential, params));
+        const out = await withKeyProxy(credential.proxyUrl, () => callSpeechProvider(row, credential, params, clientSignal));
         if (!out.audio.length) throw new MediaError('upstream returned no audio', 502);
         logMedia(row, credential.id, 'success', Date.now() - started, null);
         return { platform: row.platform, modelId: row.model_id, audio: out.audio, contentType: out.contentType };
       } catch (err: any) {
+        throwIfClientGone(clientSignal);
         const e = err instanceof MediaError ? err : new MediaError(String(err?.message ?? err), 502);
         logMedia(row, credential.id, 'error', Date.now() - started, e.message.slice(0, 300));
         // Every keyed media platform benches 401/402/403/429 alike (#276).

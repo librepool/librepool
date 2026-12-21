@@ -379,6 +379,23 @@ describe('OIDC dashboard authentication (#2008)', () => {
     expect(cbRes.headers.get('location')).toBe('/#oidc_error=invalid_state');
   });
 
+  it('treats a malformed percent-encoded transaction cookie as absent (#185)', async () => {
+    process.env.OIDC_ISSUER_URL = idpIssuer;
+    process.env.OIDC_CLIENT_ID = 'librepool-test';
+    process.env.OIDC_ALLOWED_EMAILS = 'admin@example.com';
+
+    const loginRes = await fetch(`${appOrigin}/api/auth/oidc/login`, { redirect: 'manual' });
+    const idpRes = await fetch(loginRes.headers.get('location')!, { redirect: 'manual' });
+    const callbackUrl = idpRes.headers.get('location')!;
+
+    const cbRes = await fetch(callbackUrl, {
+      redirect: 'manual',
+      headers: { Cookie: 'librepool_oidc_tx=%E0%A4%A' },
+    });
+    expect(cbRes.status).toBe(302);
+    expect(cbRes.headers.get('location')).toBe('/#oidc_error=invalid_state');
+  });
+
   it('links to an existing local password account by verified email and respects OIDC_DISABLE_PASSWORD_LOGIN', async () => {
     createUser('admin@example.com', 'local-pass-123');
     process.env.OIDC_ISSUER_URL = idpIssuer;

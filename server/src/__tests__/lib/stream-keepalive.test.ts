@@ -32,6 +32,15 @@ describe('streamKeepaliveMs (#1642, #2217)', () => {
     expect(streamKeepaliveMs({ STREAM_KEEPALIVE_MS: '5' })).toBe(1000);
     expect(streamKeepaliveMs({ STREAM_KEEPALIVE_MS: '2500.7' })).toBe(2500);
   });
+
+  it('rejects values above the 32-bit timer ceiling back to off with a warning (#186)', () => {
+    expect(streamKeepaliveMs({ STREAM_KEEPALIVE_MS: '2147483647' })).toBe(2147483647);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      expect(streamKeepaliveMs({ STREAM_KEEPALIVE_MS: '3000000000' })).toBe(0);
+      expect(warn).toHaveBeenCalled();
+    } finally { warn.mockRestore(); }
+  });
 });
 
 describe('startStreamKeepalive (#1642)', () => {

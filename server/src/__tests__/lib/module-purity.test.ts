@@ -23,6 +23,7 @@ import { describe, expect, it } from 'vitest';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const LIB = path.resolve(here, '../../lib');
+const SERVER_SRC = path.resolve(here, '../..');
 
 // NEW PURE MODULES MUST BE ADDED HERE. This is not a convention you have to
 // remember: `every pure lib module is on the list` below fails until a module
@@ -222,5 +223,27 @@ describe('pure lib modules stay pure', () => {
     expect(valueImportsIn("export { type A, type B } from './a.js';")).toEqual([]);
     expect(valueImportsIn('export { localHelper };')).toEqual([]);
     expect(valueImportsIn('export function f(): void {}')).toEqual([]);
+  });
+});
+
+function allTypeScriptFiles(dir: string): string[] {
+  const found: string[] = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) found.push(...allTypeScriptFiles(full));
+    else if (entry.name.endsWith('.ts')) found.push(full);
+  }
+  return found;
+}
+
+describe('server sources stay text-searchable (#171)', () => {
+  it('contains no literal NUL bytes in any .ts file under server/src', () => {
+    const offenders: string[] = [];
+    for (const file of allTypeScriptFiles(SERVER_SRC)) {
+      if (fs.readFileSync(file).includes(0)) {
+        offenders.push(path.relative(SERVER_SRC, file).split(path.sep).join('/'));
+      }
+    }
+    expect(offenders).toEqual([]);
   });
 });
