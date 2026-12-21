@@ -161,21 +161,48 @@ describe('tool generators', () => {
     expect(normalizeGenerationPaths(generation)).toMatchSnapshot();
   });
 
-  it('writes named Codex profiles as [profiles.NAME] inside config.toml', () => {
+  it('writes named Codex profiles as top-level keys in <profile>.config.toml', () => {
     const generation = tools.find(tool => tool.id === 'codex')!
       .generate({ ...context, profile: 'work' });
-    expect(generation.files).toHaveLength(2);
-    const file = generation.files[0];
-    // Codex only reads ~/.codex/config.toml; per-profile files are ignored.
-    expect(asPosix(file.path)).toBe('/home/tester/.codex/config.toml');
-    expect(file.content).toContain('[profiles.work]');
-    expect(file.content).toContain('model = "fast-coder"');
-    expect(file.content).toContain('model_provider = "librepool"');
-    expect(file.content).toContain('[model_providers.librepool]');
+    expect(generation.files).toHaveLength(3);
+    const config = generation.files[0];
+    expect(asPosix(config.path)).toBe('/home/tester/.codex/config.toml');
+    expect(config.content).toContain('[model_providers.librepool]');
+    expect(config.content).not.toContain('[profiles.work]');
     // A named profile must not hijack the root/default model selection.
-    expect(file.content!.split('\n').findIndex(line => line.startsWith('model =')))
-      .toBeGreaterThan(file.content!.split('\n').indexOf('[profiles.work]'));
+    expect(config.content).not.toMatch(/^model\s*=/m);
+
+    const profileFile = generation.files[1];
+    expect(asPosix(profileFile.path)).toBe('/home/tester/.codex/work.config.toml');
+    expect(profileFile.format).toBe('toml');
+    expect(profileFile.content).toContain('model = "fast-coder"');
+    expect(profileFile.content).toContain('model_provider = "librepool"');
+    expect(profileFile.content).toContain('model_context_window = 131072');
+    expect(profileFile.content).toContain('model_auto_compact_token_limit = 117964');
+    expect(profileFile.content).toContain('tool_output_token_limit = 20000');
+    expect(profileFile.content).not.toMatch(/^\s*\[/m);
+    expect(profileFile.content).not.toContain('[profiles.work]');
     expect(generation.notes.join('\n')).toContain('codex --profile work');
+  });
+
+  it('preserves user keys in a Codex profile file when setup runs again', () => {
+    const codexHome = fs.mkdtempSync(path.join(os.tmpdir(), 'librepool-codex-profile-'));
+    try {
+      const codex = tools.find(tool => tool.id === 'codex')!;
+      applyGeneratedFiles(codex.generate({ ...context, codexHome, profile: 'work' }).files, false);
+      const profilePath = path.join(codexHome, 'work.config.toml');
+      fs.writeFileSync(profilePath, ['# personal profile setting', 'my_key = "keep"', '', ...fs.readFileSync(profilePath, 'utf8')].join('\n'));
+      applyGeneratedFiles(codex.generate({ ...context, codexHome, profile: 'work' }).files, false);
+      const profile = fs.readFileSync(profilePath, 'utf8');
+      expect(profile).toContain('# personal profile setting\nmy_key = "keep"');
+      expect(profile).toContain('model = "fast-coder"');
+      expect(profile).not.toContain('[profiles.work]');
+      const config = fs.readFileSync(path.join(codexHome, 'config.toml'), 'utf8');
+      expect(config).toContain('[model_providers.librepool]');
+      expect(config).not.toContain('[profiles.work]');
+    } finally {
+      fs.rmSync(codexHome, { recursive: true, force: true });
+    }
   });
 
   it('stores the Codex key in ~/.codex/.env so env_key resolves without an export', () => {
