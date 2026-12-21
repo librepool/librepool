@@ -27,6 +27,7 @@
  * a lost lane, a wrongly-included paid model is a billing incident.
  */
 import { checkRobotsTxt, RobotsDisallowedError, SCRAPER_USER_AGENT } from './robots.ts';
+import { MAX_MODEL_LIST_RESPONSE_BYTES, readCappedJsonOrNull } from '../capped-body.ts';
 import { hashModelList } from '../scraper.ts';
 import type { CatalogScraper, ScrapeChange, ScraperSource, VerificationResult } from '../scraper.ts';
 
@@ -117,7 +118,7 @@ export class OpenAICompatibleScraper implements CatalogScraper {
     if (!res.ok) {
       throw new Error(`GET ${this.source.listUrl} returned HTTP ${res.status}`);
     }
-    const body = (await res.json().catch(() => null)) as { data?: unknown } | unknown[] | null;
+    const body = (await readCappedJsonOrNull(res, MAX_MODEL_LIST_RESPONSE_BYTES)) as { data?: unknown } | unknown[] | null;
     // Most providers return `{ "data": [{ "id": … }] }`; Typhoon returns a
     // bare array `[{ "id": … }]` instead. Both shapes are accepted.
     const data = Array.isArray(body) ? body : body?.data;

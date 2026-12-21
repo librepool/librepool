@@ -1,3 +1,8 @@
+import { readCappedText } from './capped-body.js';
+
+/** Dashboard responses are small; key lists get a generous 10MB ceiling. */
+const MAX_GATEWAY_RESPONSE_BYTES = 10 * 1024 * 1024;
+
 export interface KeyCommandOptions {
   url: string;
   args: string[];
@@ -113,7 +118,17 @@ export async function runKeys(
     }
     if (!response.ok) throw new Error(`Dashboard request failed (HTTP ${response.status})`);
     if (response.status === 204) return undefined as T;
-    try { return await response.json() as T; } catch { throw new Error('The gateway returned an invalid JSON response'); }
+    let text: string;
+    try {
+      text = await readCappedText(
+        response,
+        MAX_GATEWAY_RESPONSE_BYTES,
+        () => new Error('The gateway response was too large'),
+      );
+    } catch {
+      throw new Error('The gateway returned an invalid JSON response');
+    }
+    try { return JSON.parse(text) as T; } catch { throw new Error('The gateway returned an invalid JSON response'); }
   }
 
   async function listKeys(): Promise<KeyRow[]> {

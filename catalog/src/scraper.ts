@@ -45,6 +45,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { writeTextFileAtomic } from './atomic-write.ts';
 import { RobotsDisallowedError } from './scrapers/robots.ts';
+import { MAX_SERVING_PROBE_RESPONSE_BYTES, readCappedJsonOrNull } from './capped-body.ts';
 import { nextSeedVersion } from './seed-version.ts';
 import type { CatalogModel, SeedCatalog } from './types.ts';
 
@@ -346,7 +347,7 @@ export async function probeServing(
     if (!res.ok) {
       return { modelId, level: 'unverified', checkedAt, detail: `serving probe HTTP ${res.status} — not confirmed (key/quota/model may all be at fault)` };
     }
-    const body = (await res.json().catch(() => null)) as { choices?: Array<{ message?: { content?: string } }> } | null;
+    const body = (await readCappedJsonOrNull(res, MAX_SERVING_PROBE_RESPONSE_BYTES)) as { choices?: Array<{ message?: { content?: string } }> } | null;
     if (body && Array.isArray(body.choices) && body.choices.length > 0) {
       return { modelId, level: 'serving-verified', checkedAt, detail: '1-token chat completion succeeded' };
     }

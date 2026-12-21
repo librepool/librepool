@@ -1,6 +1,7 @@
 import { getDb } from '../db/index.js';
 import { cloudflareAccountId, benchCloudflareAccountId, msUntilUtcMidnight } from './cloudflare-daily-quota.js';
 import { proxyFetch } from '../lib/proxy.js';
+import { readCappedJsonOrNull } from '../lib/capped-body.js';
 
 // Cloudflare Workers AI: keep the free neurons free.
 //
@@ -428,6 +429,9 @@ const REMOTE_BACKOFF_MS = 6 * 60 * 60_000;
 const remoteNextCheck = new Map<string, number>();
 const remoteInFlight = new Set<string>();
 
+/** GraphQL analytics responses are one small account/group row. */
+const MAX_CLOUDFLARE_ANALYTICS_RESPONSE_BYTES = 1024 * 1024;
+
 function remoteAnalyticsEnabled(): boolean {
   return process.env.CLOUDFLARE_NEURON_ANALYTICS !== '0';
 }
@@ -467,7 +471,7 @@ export async function refreshRemoteNeurons(apiKey: string, now = Date.now()): Pr
       }),
       signal: AbortSignal.timeout(10_000),
     }, 'cloudflare', 'unknown', 10_000);
-    const json = await res.json().catch(() => null) as {
+    const json = await readCappedJsonOrNull(res, MAX_CLOUDFLARE_ANALYTICS_RESPONSE_BYTES) as {
       data?: { viewer?: { accounts?: { aiInferenceAdaptiveGroups?: { sum?: { totalNeurons?: number } }[] }[] } };
       errors?: unknown[] | null;
     } | null;

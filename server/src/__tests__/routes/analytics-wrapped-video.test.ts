@@ -11,6 +11,40 @@ const SERVICE = 'https://wrapped.test';
 let dashToken = '';
 const realFetch = globalThis.fetch;
 
+function oversizedWrappedResponse(prefix: string, chunks = 20, chunkSize = 128 * 1024): { response: Response; pulled: () => number; cancelled: () => boolean } {
+  const encoder = new TextEncoder();
+  let pulled = 0;
+  let cancelled = false;
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(encoder.encode(prefix));
+    },
+    pull(controller) {
+      if (pulled >= chunks) {
+        controller.enqueue(encoder.encode('"}'));
+        controller.close();
+        return;
+      }
+      pulled += 1;
+      controller.enqueue(encoder.encode('a'.repeat(chunkSize)));
+    },
+    cancel() { cancelled = true; },
+  });
+  return {
+    response: new Response(body, { status: 200, headers: { 'Content-Type': 'application/json' } }),
+    pulled: () => pulled,
+    cancelled: () => cancelled,
+  };
+}
+
+function mockWrappedService(respond: (init?: RequestInit) => Response) {
+  return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    if (!url.startsWith(SERVICE)) return realFetch(input, init);
+    return respond(init);
+  });
+}
+
 async function call(app: Express, path: string, init: RequestInit = {}) {
   const server = app.listen(0, '127.0.0.1');
   if (!server.listening) await new Promise<void>(resolve => server.once('listening', () => resolve()));
@@ -248,5 +282,38 @@ describe('Wrapped year video routes', () => {
     process.env.WRAPPED_ENABLED = 'false';
     expect((await call(app, '/api/analytics/wrapped/video', { method: 'POST', body: '{}' })).status).toBe(404);
     expect(serviceCalls).toHaveLength(0);
+  });
+
+  it('rejects an oversized wrapped create response without draining it', async () => {
+    insertRequest('groq', 'llama-3.3-70b', '2026-06-01 10:00:00');
+    const oversized = oversizedWrappedResponse(
+      '{"id":"AbCdEf123456","status":"queued","position":2,"etaSeconds":900,"expiresAt":"2027-01-07T00:00:00.000Z","shareUrl":"https://librepool.com/wrapped/AbCdEf123456","ownerUrl":"https://librepool.com/wrapped/AbCdEf123456#key=ownerkeyownerkeyownerkey12","ownerKey":"ownerkeyownerkeyownerkey12","padding":"',
+    );
+    mockWrappedService(() => oversized.response);
+
+    const sent = await call(app, '/api/analytics/wrapped/video', { method: 'POST', body: JSON.stringify({ locale: 'en' }) });
+
+    expect(sent.status).toBe(502);
+    expect(sent.body).toMatchObject({ error: 'service_error' });
+    expect(oversized.cancelled()).toBe(true);
+    expect(oversized.pulled()).toBeLessThan(20);
+    expect(getDb().prepare("SELECT value FROM settings WHERE key = 'wrapped_video'").get()).toBeUndefined();
+  });
+
+  it('treats an oversized wrapped status response as unknown without draining it', async () => {
+    insertRequest('groq', 'llama-3.3-70b', '2026-06-01 10:00:00');
+    const created = await call(app, '/api/analytics/wrapped/video', { method: 'POST', body: JSON.stringify({ locale: 'en' }) });
+    expect(created.status).toBe(201);
+    const oversized = oversizedWrappedResponse(
+      '{"id":"AbCdEf123456","status":"rendering","position":1,"etaSeconds":300,"padding":"',
+    );
+    mockWrappedService(() => oversized.response);
+
+    const status = await call(app, '/api/analytics/wrapped/video/status');
+
+    expect(status.status).toBe(200);
+    expect(status.body.status).toBe('unknown');
+    expect(oversized.cancelled()).toBe(true);
+    expect(oversized.pulled()).toBeLessThan(20);
   });
 });

@@ -385,6 +385,36 @@ describe('Cloudflare\'s own count (analytics)', () => {
     expect(await refreshRemoteNeurons(KEY_A1, T0)).toBeNull();
     expect(cloudflareNeuronsUsedToday('account-a', T0)).toBe(0);
   });
+
+  it('ignores an oversized analytics response without draining it', async () => {
+    process.env.CLOUDFLARE_NEURON_ANALYTICS = '1';
+    const encoder = new TextEncoder();
+    let pulled = 0;
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode(
+          '{"data":{"viewer":{"accounts":[{"aiInferenceAdaptiveGroups":[{"sum":{"totalNeurons":9500}}]}]}},"errors":null,"padding":"',
+        ));
+      },
+      pull(controller) {
+        if (pulled >= 20) {
+          controller.enqueue(encoder.encode('"}'));
+          controller.close();
+          return;
+        }
+        pulled += 1;
+        controller.enqueue(encoder.encode('a'.repeat(128 * 1024)));
+      },
+      cancel() { cancelled = true; },
+    });
+    vi.spyOn(global, 'fetch').mockResolvedValue(new Response(body, { status: 200 }));
+
+    expect(await refreshRemoteNeurons(KEY_A1, T0)).toBeNull();
+    expect(cancelled).toBe(true);
+    expect(pulled).toBeLessThan(20);
+    expect(cloudflareNeuronsUsedToday('account-a', T0)).toBe(0);
+  });
 });
 
 describe('CloudflareProvider under the meter', () => {
