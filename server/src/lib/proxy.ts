@@ -1059,6 +1059,52 @@ function proxyRequiredError(platform: string | undefined, reason: string): Error
   );
 }
 
+/** Bound on a provider WebSocket's TCP/TLS + upgrade handshake (#103). Media
+ * callers await this before arming their session timers, so a stalled proxy or
+ * silent endpoint would otherwise hang the request and its quota slot. */
+export const PROVIDER_WEBSOCKET_HANDSHAKE_TIMEOUT_MS = 15_000;
+
+/** Wait for the WebSocket `open` event with a bounded timer; clean up the
+ * timer and listeners on every outcome and close the socket if it expires. */
+function waitForProviderWebSocketOpen(socket: import('undici').WebSocket): Promise<void> {
+  return new Promise((resolve, reject) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const cleanup = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+      socket.removeEventListener('open', onOpen);
+      socket.removeEventListener('error', onError);
+      socket.removeEventListener('close', onClose);
+    };
+    const onOpen = () => {
+      cleanup();
+      resolve();
+    };
+    const onError = () => {
+      cleanup();
+      reject(new Error('Provider WebSocket handshake failed'));
+    };
+    const onClose = () => {
+      cleanup();
+      reject(new Error('Provider WebSocket closed before it opened'));
+    };
+    socket.addEventListener('open', onOpen);
+    socket.addEventListener('error', onError);
+    socket.addEventListener('close', onClose);
+    timer = setTimeout(() => {
+      cleanup();
+      try {
+        socket.close();
+      } catch {
+        // already closing or closed
+      }
+      reject(new Error(`Provider WebSocket handshake timed out after ${PROVIDER_WEBSOCKET_HANDSHAKE_TIMEOUT_MS}ms`));
+    }, PROVIDER_WEBSOCKET_HANDSHAKE_TIMEOUT_MS);
+  });
+}
+
 /** Native WebSockets use the same HTTP CONNECT/per-key proxy policy as fetch.
  * A Fetch Relay or SOCKS dispatcher cannot carry this upgrade through undici;
  * fail explicitly instead of silently leaking a credential on a direct path.
@@ -1086,7 +1132,9 @@ export async function openProviderWebSocket(url: string, platform: string, optio
     dispatcher = resolved.dispatcher;
   }
   const { WebSocket } = await loadUndici();
-  return new WebSocket(url, { ...options, ...(dispatcher ? { dispatcher: dispatcher as import('undici').Dispatcher } : {}) });
+  const socket = new WebSocket(url, { ...options, ...(dispatcher ? { dispatcher: dispatcher as import('undici').Dispatcher } : {}) });
+  await waitForProviderWebSocketOpen(socket);
+  return socket;
 }
 
 /**
