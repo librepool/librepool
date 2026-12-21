@@ -1117,16 +1117,16 @@ export function createRateGateSnapshot(platformsInput: readonly string[], now = 
 // either. Degraded-mode behavior is unchanged: the same timestamps land in the
 // same windows whenever the DB is the one that could not record them.
 function pushMemoryRequest(key: string, windowMs: number, now: number) {
-  let w = getWindow(key);
-  pruneMemoryWindow(key, w, windowMs, now);
-  if (!windows.has(key)) w = getWindow(key);
+  const w = getWindow(key);
+  // The push below keeps the window non-empty, so this only needs to clear
+  // stale timestamps before appending.
+  w.timestamps = pruneTimestamps(w.timestamps, windowMs, now);
   w.timestamps.push(now);
 }
 
 function pushMemoryTokens(key: string, windowMs: number, now: number, tokens: number) {
-  let w = getWindow(key);
-  pruneMemoryWindow(key, w, windowMs, now);
-  if (!windows.has(key)) w = getWindow(key);
+  const w = getWindow(key);
+  w.tokenTimestamps = w.tokenTimestamps.filter(t => t.ts > now - windowMs);
   w.tokenTimestamps.push({ ts: now, tokens });
 }
 

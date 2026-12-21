@@ -89,6 +89,31 @@ describe('degraded-mode memory window expiry (#126)', () => {
     expect(canUseTokens('groq', model, keyId, 200, { tpm: null, tpd: 1000 })).toBe(true);
     expect(__memoryWindowKeysForTests()).not.toContain(tpdKey);
   });
+
+  it('starts a fresh window after a read pruned the old one', () => {
+    vi.useFakeTimers();
+    const t0 = Date.UTC(2026, 8, 4, 9, 0, 0);
+    vi.setSystemTime(t0);
+    initDb(':memory:');
+    const keyId = 930003;
+    const model = 'degraded-repush-model';
+    getDb().close();
+
+    recordRequest('groq', model, keyId);
+    recordTokens('groq', model, keyId, 900);
+    vi.setSystemTime(t0 + 2 * MINUTE);
+    expect(canMakeRequest('groq', model, keyId, { rpm: 10, rpd: null, tpm: null, tpd: null })).toBe(true);
+    expect(canUseTokens('groq', model, keyId, 900, { tpm: 1000, tpd: null })).toBe(true);
+    expect(__memoryWindowKeysForTests()).not.toContain(`groq:${model}:${keyId}:rpm`);
+    expect(__memoryWindowKeysForTests()).not.toContain(`groq:${model}:${keyId}:tpm`);
+
+    recordRequest('groq', model, keyId);
+    recordTokens('groq', model, keyId, 100);
+    expect(providerMinuteRequestCount('groq', keyId, t0 + 2 * MINUTE)).toBe(1);
+    expect(canMakeRequest('groq', model, keyId, { rpm: 1, rpd: null, tpm: null, tpd: null })).toBe(false);
+    expect(canUseTokens('groq', model, keyId, 900, { tpm: 1000, tpd: null })).toBe(true);
+    expect(canUseTokens('groq', model, keyId, 900, { tpm: 999, tpd: null })).toBe(false);
+  });
 });
 
 describe('forgetKeyRateLimitState (#126)', () => {
