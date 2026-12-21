@@ -148,6 +148,27 @@ describe('Moondream hosted adapter', () => {
     await expect(provider.streamChatCompletion('k', messages, model).next()).rejects.toMatchObject({ status: 429, retryAfterMs: 12000 });
   });
 
+  it('caps an oversized error body and cancels the stream (#93)', async () => {
+    const chunk = new Uint8Array(16 * 1024).fill(69);
+    let pulls = 0;
+    let cancelled = false;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulls += 1;
+        if (pulls > 20) { controller.close(); return; }
+        controller.enqueue(chunk);
+      },
+      cancel() { cancelled = true; },
+    });
+    vi.spyOn(global, 'fetch').mockResolvedValue(new Response(stream, { status: 500 }));
+    const err = await new MoondreamProvider().chatCompletion('k', messages, model).catch((e: unknown) => e);
+    expect(err).toMatchObject({ status: 500 });
+    expect((err as Error).message).toContain('Moondream API error 500:');
+    expect((err as Error).message).toMatch(/EEEE/);
+    expect(cancelled).toBe(true);
+    expect(pulls).toBeLessThan(5);
+  });
+
   it('cancels a stalled response body on disconnect', async () => {
     vi.spyOn(global, 'fetch').mockImplementation(async (_url, init) => new Response(new ReadableStream({
       start(controller) {

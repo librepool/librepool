@@ -41,7 +41,7 @@ import { SILVR_BASE_URL } from '../providers/silvr.js';
 import { tanodEmbed, tanodStatus } from '../providers/tanod.js';
 import { apifyEmbed } from './apify-embeddings.js';
 import { ApifyRunError } from './apify-run.js';
-import { readCappedText } from '../lib/capped-body.js';
+import { readCappedErrorText, readCappedText } from '../lib/capped-body.js';
 
 // Per-key cooldowns matching search/decision routing (#268).
 const RATE_LIMIT_COOLDOWN_MS = 60_000;
@@ -181,8 +181,9 @@ export class EmbeddingsError extends Error {
  *  consumed. */
 async function upstreamEmbeddingsError(r: Response): Promise<EmbeddingsError> {
   const retryAfterMs = parseRetryAfterMs(r.headers?.get('retry-after') ?? null);
+  const body = await readCappedErrorText(r);
   return new EmbeddingsError(
-    `upstream ${r.status}: ${sanitizeProviderErrorMessage((await r.text()).slice(0, 200))}`,
+    `upstream ${r.status}: ${sanitizeProviderErrorMessage(body.slice(0, 200))}`,
     r.status,
     undefined,
     retryAfterMs,

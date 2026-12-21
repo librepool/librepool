@@ -189,3 +189,32 @@ test('sendPurchaseEmail with the resend transport throws on a non-2xx response',
     /HTTP 401.*invalid api key/,
   );
 });
+
+test('sendPurchaseEmail caps an oversized error body and cancels the stream (#93)', async () => {
+  let pulls = 0;
+  let cancelled = false;
+  const chunk = new Uint8Array(4096).fill(69);
+  const stream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      pulls += 1;
+      if (pulls > 20) { controller.close(); return; }
+      controller.enqueue(chunk);
+    },
+    cancel() { cancelled = true; },
+  });
+  const failingFetch = (async () => new Response(stream, { status: 500 })) as unknown as typeof fetch;
+  await assert.rejects(
+    sendPurchaseEmail(
+      { transport: 'resend', from: 'LibrePool <billing@librepool.com>', resendApiKey: 're_test_key', resendApiUrl: 'https://api.resend.com/emails', replyTo: null },
+      { to: 'buyer@example.com', key: 'lp_key_once', expiresAt: '2027-11-07T00:00:00.000Z' },
+      { fetchFn: failingFetch, timeoutMs: 5_000 },
+    ),
+    (err: unknown) => {
+      assert.match(String((err as Error).message), /HTTP 500/);
+      assert.match(String((err as Error).message), /EEEE/);
+      return true;
+    },
+  );
+  assert.equal(cancelled, true);
+  assert.ok(pulls < 5, `expected early cancel, pulled ${pulls} times`);
+});
