@@ -51,6 +51,7 @@ const PNG_SHA = createHash('sha256').update(PNG_BYTES).digest('hex');
 const PNG_REF = `attachment:${PNG_SHA}`;
 const JPEG_BYTES = Buffer.from('ffd8ffe000104a46494600010100', 'hex');
 const JPEG_URI = `data:image/jpeg;base64,${JPEG_BYTES.toString('base64')}`;
+const JPEG_SHA = createHash('sha256').update(JPEG_BYTES).digest('hex');
 
 function attachmentCount(): number {
   return (getDb().prepare('SELECT COUNT(*) AS c FROM playground_attachments').get() as { c: number }).c;
@@ -416,6 +417,27 @@ describe('playground conversations', () => {
 
       await request(app, 'DELETE', `/api/conversations/${b.id}`, { token: dashToken });
       expect(attachmentCount()).toBe(0);
+    });
+
+    it('deleting a conversation only touches attachments named by that transcript (#125)', async () => {
+      const a = await create({ messages: [{ ...USER_TURN, images: [PNG_URI] }] });
+      await create({ messages: [{ ...USER_TURN, images: [JPEG_URI] }] });
+      // An attachment row left orphaned by older code: delete must not run a
+      // global orphan sweep inside its write transaction; retention handles it.
+      const orphanBytes = Buffer.from('orphaned attachment');
+      const orphanSha = createHash('sha256').update(orphanBytes).digest('hex');
+      getDb().prepare(`
+        INSERT INTO playground_attachments (sha256, mime, data, size, created_at_ms)
+        VALUES (?, 'image/png', ?, ?, ?)
+      `).run(orphanSha, orphanBytes, orphanBytes.length, Date.now());
+
+      const del = await request(app, 'DELETE', `/api/conversations/${a.id}`, { token: dashToken });
+      expect(del.status).toBe(200);
+
+      const remaining = (getDb().prepare('SELECT sha256 FROM playground_attachments').all() as { sha256: string }[])
+        .map(row => row.sha256)
+        .sort();
+      expect(remaining).toEqual([JPEG_SHA, orphanSha].sort());
     });
   });
 
