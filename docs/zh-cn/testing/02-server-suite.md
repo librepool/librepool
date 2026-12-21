@@ -19,14 +19,14 @@
 | `helpers/` | 共享测试工具（`auth.ts`、`acl.ts`、`chain.ts`、`decision-models.ts`、`dns.ts`、`search-engines.ts`）。 |
 | `fixtures/` | 黄金文件（如 `compression-golden.json`）。 |
 
-## 串行 fork 执行
+## 并行 fork 执行
 
-`npm run test -w server` 以 `vitest run --pool=forks --fileParallelism=false` 运行。两个刻意的选择：
+`npm run test -w server` 以 `vitest run --pool=forks` 运行。两个刻意的选择：
 
-- **`--pool=forks`** 把每个测试文件隔离在全新进程里。套件操纵真实状态——better-sqlite3 数据库、`process.env`、模块级缓存（冷却映射、健康调度器）——这些绝不能在文件之间泄漏。
-- **`--fileParallelism=false`** 让文件串行执行，共享资源（端口、临时数据目录）就不会在并发执行的文件之间相撞。
+- **`--pool=forks` 加按文件隔离** 让每个测试文件都拥有全新进程和全新模块图。套件操纵真实状态——better-sqlite3 数据库、`process.env`、模块级缓存（冷却映射、健康调度器）——这些绝不能在文件之间泄漏。绑定服务器的测试使用临时的 `0` 端口，并通过 `mkdtempSync` 创建临时目录，因此并行文件不会相撞。
+- **文件并行** 跨 CPU 核心并发运行测试文件，把 8,600 多个测试的套件从约七分钟缩短到本地约一分钟。
 
-代价是挂钟时间；回报是4,800 多个测试的套件是确定性的。client 工作区不需要这些：它的[独立 vitest 配置](../../../client/vitest.config.ts)主要是为了避免加载 React/Tailwind 的 vite 插件，其测试就是默认 node 环境里的普通 TypeScript。
+不要把隔离关掉（`--no-isolate`）：那样 Vitest 会让每个 worker 复用同一份模块图和进程环境，一个文件设置的代理环境变量和 `fetch` 桩会泄漏到后面的文件——会有一百多个文件因此失败。client 工作区不需要这些：它的[独立 vitest 配置](../../../client/vitest.config.ts)主要是为了避免加载 React/Tailwind 的 vite 插件，其测试就是默认 node 环境里的普通 TypeScript。
 
 ## 纯库导入守卫（#858）
 

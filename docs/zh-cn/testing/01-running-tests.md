@@ -23,7 +23,7 @@ desktop 应用在 `desktop/src/__tests__/` 下有自己的 vitest 套件，但�
 ### Server (`server/package.json`)
 
 ```
-npm run test -w server            # vitest run --pool=forks --fileParallelism=false
+npm run test -w server            # vitest run --pool=forks
 npm run test:watch -w server      # watch mode
 npm run test:migrations -w server # migration roundtrip only
 ```

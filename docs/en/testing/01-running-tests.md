@@ -21,7 +21,7 @@ The desktop app has its own vitest suite under `desktop/src/__tests__/` but is n
 ### Server (`server/package.json`)
 
 ```
-npm run test -w server            # vitest run --pool=forks --fileParallelism=false
+npm run test -w server            # vitest run --pool=forks
 npm run test:watch -w server      # watch mode
 npm run test:migrations -w server # migration roundtrip only
 ```
