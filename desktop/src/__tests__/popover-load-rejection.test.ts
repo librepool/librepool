@@ -43,7 +43,7 @@ vi.mock('electron', () => {
 
 const tray = { getBounds: () => ({ x: 10, y: 10, width: 20, height: 20 }) } as any;
 const hostPlatform = process.platform;
-const setPlatform = (value: NodeJS.Platform) => Object.defineProperty(process, 'platform', { value });
+const setPlatform = (value: NodeJS.Platform) => Object.defineProperty(process, 'platform', { value, configurable: true });
 const tick = () => new Promise(resolve => setTimeout(resolve, 10));
 
 async function expectNoUnhandledRejection(run: () => void) {
