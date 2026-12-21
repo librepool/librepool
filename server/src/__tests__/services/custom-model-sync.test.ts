@@ -220,6 +220,11 @@ describe('custom model sync', () => {
     process.env.CUSTOM_MODEL_SYNC_INTERVAL_MS = '0';
     expect(customModelSyncIntervalMs()).toBe(0);
     expect(startCustomModelSync(getDb(), { every: vi.fn(), after: vi.fn() } as never)).toBeNull();
+
+    process.env.CUSTOM_MODEL_SYNC_INTERVAL_MS = '2147483647';
+    expect(customModelSyncIntervalMs()).toBe(2_147_483_647);
+    process.env.CUSTOM_MODEL_SYNC_INTERVAL_MS = '3000000000';
+    expect(customModelSyncIntervalMs()).toBe(24 * 60 * 60 * 1000);
   });
 
   it('parses free patterns from env', () => {
