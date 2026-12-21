@@ -72,6 +72,13 @@ CREATE INDEX IF NOT EXISTS idx_licenses_stripe_subscription_id
   ON licenses (stripe_subscription_id);
 CREATE INDEX IF NOT EXISTS idx_licenses_stripe_customer_id
   ON licenses (stripe_customer_id);
+CREATE TABLE IF NOT EXISTS pending_subscription_patches (
+  stripe_subscription_id TEXT PRIMARY KEY,
+  status TEXT,
+  cancel_at_period_end INTEGER,
+  expires_at TEXT,
+  last_stripe_event_created INTEGER
+);
 CREATE TABLE IF NOT EXISTS license_events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   key_hash TEXT NOT NULL,
@@ -92,6 +99,21 @@ interface LicenseRow {
   cancel_at_period_end: number;
   stripe_customer_id: string | null;
   stripe_subscription_id: string | null;
+  last_stripe_event_created: number | null;
+}
+
+interface SubscriptionPatch {
+  status?: LicenseStatusValue;
+  cancelAtPeriodEnd?: boolean;
+  expiresAt?: string;
+  eventCreated?: number;
+}
+
+interface PendingSubscriptionPatchRow {
+  stripe_subscription_id: string;
+  status: string | null;
+  cancel_at_period_end: number | null;
+  expires_at: string | null;
   last_stripe_event_created: number | null;
 }
 
@@ -236,6 +258,43 @@ export class LicenseStore {
           0, record.stripeCustomerId ?? null, record.stripeSubscriptionId ?? null,
         );
       this.audit(record.keyHash, 'issue');
+      // #371: a subscription.updated/deleted event may have raced the
+      // checkout handler's subscription retrieve. Apply the saved patch in
+      // the same transaction that inserts the row, so issuance cannot
+      // overwrite a cancellation that arrived first.
+      if (opts.stripeSubscriptionId) {
+        const pending = this.getPendingSubscriptionPatch(opts.stripeSubscriptionId);
+        if (pending) {
+          const beforeStatus = record.status;
+          const beforeExpires = record.expiresAt;
+          const beforeCancel = record.cancelAtPeriodEnd === true;
+          const beforeWatermark = record.lastStripeEventCreated;
+          this.applyPendingSubscriptionPatch(record, pending);
+          this.db
+            .prepare(
+              'UPDATE licenses SET status = ?, expires_at = ?, cancel_at_period_end = ?, last_stripe_event_created = ? WHERE key_hash = ?',
+            )
+            .run(
+              record.status,
+              record.expiresAt,
+              record.cancelAtPeriodEnd ? 1 : 0,
+              record.lastStripeEventCreated ?? null,
+              record.keyHash,
+            );
+          this.db
+            .prepare('DELETE FROM pending_subscription_patches WHERE stripe_subscription_id = ?')
+            .run(opts.stripeSubscriptionId);
+          if (record.status !== beforeStatus) {
+            this.audit(record.keyHash, statusToEvent(record.status), JSON.stringify({ pendingSubscriptionPatch: true }));
+          } else if (
+            record.expiresAt !== beforeExpires
+            || (record.cancelAtPeriodEnd === true) !== beforeCancel
+            || record.lastStripeEventCreated !== beforeWatermark
+          ) {
+            this.audit(record.keyHash, 'update', JSON.stringify({ pendingSubscriptionPatch: true }));
+          }
+        }
+      }
     });
     return { key, record };
   }
@@ -320,11 +379,77 @@ export class LicenseStore {
     return row ? this.rowToRecord(row) : null;
   }
 
+  private getPendingSubscriptionPatch(subscriptionId: string): PendingSubscriptionPatchRow | null {
+    const row = this.db
+      .prepare('SELECT * FROM pending_subscription_patches WHERE stripe_subscription_id = ?')
+      .get(subscriptionId) as unknown as PendingSubscriptionPatchRow | undefined;
+    return row ?? null;
+  }
+
+  /** Persist a subscription patch for a license that has not been issued yet
+   *  (#371). Newer event timestamps win; terminal states cannot be revived by
+   *  an older/late active update, mirroring updateBySubscription(). */
+  private mergePendingSubscriptionPatch(subscriptionId: string, patch: SubscriptionPatch): void {
+    const existing = this.getPendingSubscriptionPatch(subscriptionId);
+    if (existing) {
+      const existingCreated = existing.last_stripe_event_created;
+      if (
+        patch.eventCreated !== undefined
+        && existingCreated !== null
+        && patch.eventCreated <= existingCreated
+      ) {
+        return;
+      }
+      const existingStatus = existing.status as LicenseStatusValue | null;
+      const terminal = existingStatus === 'canceled' || existingStatus === 'refunded' || existingStatus === 'expired';
+      if (terminal && patch.status === 'active') return;
+      const status = patch.status ?? existingStatus;
+      const cancelAtPeriodEnd = patch.cancelAtPeriodEnd !== undefined
+        ? (patch.cancelAtPeriodEnd ? 1 : 0)
+        : existing.cancel_at_period_end;
+      const expiresAt = patch.expiresAt ?? existing.expires_at;
+      const eventCreated = patch.eventCreated ?? existingCreated;
+      this.db
+        .prepare(
+          'UPDATE pending_subscription_patches SET status = ?, cancel_at_period_end = ?, expires_at = ?, last_stripe_event_created = ? WHERE stripe_subscription_id = ?',
+        )
+        .run(status, cancelAtPeriodEnd, expiresAt, eventCreated, subscriptionId);
+      return;
+    }
+    this.db
+      .prepare(
+        'INSERT INTO pending_subscription_patches (stripe_subscription_id, status, cancel_at_period_end, expires_at, last_stripe_event_created) VALUES (?, ?, ?, ?, ?)',
+      )
+      .run(
+        subscriptionId,
+        patch.status ?? null,
+        patch.cancelAtPeriodEnd === undefined ? null : patch.cancelAtPeriodEnd ? 1 : 0,
+        patch.expiresAt ?? null,
+        patch.eventCreated ?? null,
+      );
+  }
+
+  private applyPendingSubscriptionPatch(record: LicenseRecord, pending: PendingSubscriptionPatchRow): void {
+    if (pending.status !== null) record.status = pending.status as LicenseStatusValue;
+    if (pending.cancel_at_period_end !== null) {
+      if (pending.cancel_at_period_end === 1) record.cancelAtPeriodEnd = true;
+      else delete record.cancelAtPeriodEnd;
+    }
+    if (pending.expires_at !== null) record.expiresAt = pending.expires_at;
+    if (pending.last_stripe_event_created !== null) record.lastStripeEventCreated = pending.last_stripe_event_created;
+  }
+
   /**
    * Stripe webhook update: apply a subscription change to the license
    * issued for it and append an audit event. Only the fields present in
    * `patch` change; an empty patch is a no-op. Returns false when no
-   * license matches the subscription id.
+   * license matches the subscription id yet.
+   *
+   * When no license exists yet, the patch is persisted in
+   * pending_subscription_patches and consumed by issue() if the checkout
+   * flow issues that subscription later (#371). This closes the race where
+   * customer.subscription.updated/deleted arrives while the checkout
+   * handler is awaiting the subscription retrieve.
    *
    * Terminal licenses (canceled/refunded/expired) cannot be moved back to
    * active by a late subscription.updated (#676), and when `eventCreated`
@@ -332,60 +457,57 @@ export class LicenseStore {
    * older than the stored watermark are ignored so an out-of-order
    * delivery cannot regress expiry/flags either.
    */
-  updateBySubscription(
-    subscriptionId: string,
-    patch: {
-      status?: LicenseStatusValue;
-      cancelAtPeriodEnd?: boolean;
-      expiresAt?: string;
-      eventCreated?: number;
-    },
-  ): boolean {
-    const rec = this.findByStripeSubscriptionId(subscriptionId);
-    if (!rec) return false;
-
-    // A canceled/refunded/expired license is terminal for this subscription:
-    // a genuine re-subscription arrives with a new subscription id.
-    const terminal = rec.status === 'canceled' || rec.status === 'refunded' || rec.status === 'expired';
-    if (terminal && patch.status === 'active') return true;
-    if (
-      patch.eventCreated !== undefined
-      && rec.lastStripeEventCreated !== undefined
-      && patch.eventCreated <= rec.lastStripeEventCreated
-    ) {
-      return true;
-    }
-
-    const sets: string[] = [];
-    const values: (string | number)[] = [];
-    if (patch.status !== undefined) {
-      sets.push('status = ?');
-      values.push(patch.status);
-    }
-    if (patch.cancelAtPeriodEnd !== undefined) {
-      sets.push('cancel_at_period_end = ?');
-      values.push(patch.cancelAtPeriodEnd ? 1 : 0);
-    }
-    if (patch.expiresAt !== undefined) {
-      sets.push('expires_at = ?');
-      values.push(patch.expiresAt);
-    }
-    if (patch.eventCreated !== undefined) {
-      sets.push('last_stripe_event_created = ?');
-      values.push(patch.eventCreated);
-    }
-    if (sets.length === 0) return true;
-    const changed = patch.status !== undefined || patch.cancelAtPeriodEnd !== undefined || patch.expiresAt !== undefined;
-    const event: LicenseEventName = patch.status !== undefined && patch.status !== rec.status
-      ? statusToEvent(patch.status)
-      : 'update';
+  updateBySubscription(subscriptionId: string, patch: SubscriptionPatch): boolean {
+    let matched = false;
     this.inTransaction(() => {
+      const rec = this.findByStripeSubscriptionId(subscriptionId);
+      if (!rec) {
+        this.mergePendingSubscriptionPatch(subscriptionId, patch);
+        return;
+      }
+      matched = true;
+
+      // A canceled/refunded/expired license is terminal for this subscription:
+      // a genuine re-subscription arrives with a new subscription id.
+      const terminal = rec.status === 'canceled' || rec.status === 'refunded' || rec.status === 'expired';
+      if (terminal && patch.status === 'active') return;
+      if (
+        patch.eventCreated !== undefined
+        && rec.lastStripeEventCreated !== undefined
+        && patch.eventCreated <= rec.lastStripeEventCreated
+      ) {
+        return;
+      }
+
+      const sets: string[] = [];
+      const values: (string | number)[] = [];
+      if (patch.status !== undefined) {
+        sets.push('status = ?');
+        values.push(patch.status);
+      }
+      if (patch.cancelAtPeriodEnd !== undefined) {
+        sets.push('cancel_at_period_end = ?');
+        values.push(patch.cancelAtPeriodEnd ? 1 : 0);
+      }
+      if (patch.expiresAt !== undefined) {
+        sets.push('expires_at = ?');
+        values.push(patch.expiresAt);
+      }
+      if (patch.eventCreated !== undefined) {
+        sets.push('last_stripe_event_created = ?');
+        values.push(patch.eventCreated);
+      }
+      if (sets.length === 0) return;
+      const changed = patch.status !== undefined || patch.cancelAtPeriodEnd !== undefined || patch.expiresAt !== undefined;
+      const event: LicenseEventName = patch.status !== undefined && patch.status !== rec.status
+        ? statusToEvent(patch.status)
+        : 'update';
       this.db
         .prepare(`UPDATE licenses SET ${sets.join(', ')} WHERE key_hash = ?`)
         .run(...values, rec.keyHash);
       if (changed) this.audit(rec.keyHash, event, JSON.stringify(patch));
     });
-    return true;
+    return matched;
   }
 
   get size(): number {

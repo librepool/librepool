@@ -522,12 +522,26 @@ async function handleSubscriptionUpdated(
   }
   if (!store.findByStripeSubscriptionId(subscriptionId)) {
     if (!isActiveSubscriptionStatus(asString(sub.status))) {
+      // The license may still be mid-issuance (checkout handler awaiting the
+      // subscription retrieve). Persist this patch so issue() applies it
+      // instead of dropping the cancellation (#371).
+      const pendingPatch: {
+        status?: LicenseStatusValue;
+        cancelAtPeriodEnd?: boolean;
+        expiresAt?: string;
+        eventCreated?: number;
+      } = { status: mapSubscriptionStatus(asString(sub.status)) };
+      if (typeof sub.cancel_at_period_end === 'boolean') pendingPatch.cancelAtPeriodEnd = sub.cancel_at_period_end;
+      const pendingPeriodEnd = eventPeriodEnd(sub);
+      if (pendingPeriodEnd !== null) pendingPatch.expiresAt = new Date(pendingPeriodEnd * 1000).toISOString();
+      if (typeof event.created === 'number') pendingPatch.eventCreated = event.created;
+      store.updateBySubscription(subscriptionId, pendingPatch);
       // Diagnostic only: findByStripeCustomerId returns the customer's most
       // recent license, which may belong to a different subscription — it
       // tells ops whether this customer is known at all.
       const customerId = idOf(sub.customer);
       const knownCustomer = customerId ? store.findByStripeCustomerId(customerId) : null;
-      console.warn(`[catalog] stripe webhook: customer.subscription.updated for unknown subscription ${subscriptionId} (customer ${customerId ?? 'unknown'}${knownCustomer ? ' has a license' : ' has no license'}); nothing updated.`);
+      console.warn(`[catalog] stripe webhook: customer.subscription.updated for subscription ${subscriptionId} before its license exists (customer ${customerId ?? 'unknown'}${knownCustomer ? ' has a license' : ' has no license'}); saved pending patch for issuance (#371).`);
       return { status: 200, body: { received: true, updated: false } };
     }
     // Deferred issuance (#236): async payment methods complete Checkout
@@ -583,6 +597,14 @@ async function handleSubscriptionUpdated(
   if (periodEnd !== null) patch.expiresAt = new Date(periodEnd * 1000).toISOString();
   if (typeof event.created === 'number') patch.eventCreated = event.created;
   const ok = store.updateBySubscription(subscriptionId, patch);
+  if (!ok) {
+    // Diagnostic only: findByStripeCustomerId returns the customer's most
+    // recent license, which may belong to a different subscription — it
+    // tells ops whether this customer is known at all.
+    const customerId = idOf(sub.customer);
+    const knownCustomer = customerId ? store.findByStripeCustomerId(customerId) : null;
+    console.warn(`[catalog] stripe webhook: customer.subscription.updated for subscription ${subscriptionId} before its license exists (customer ${customerId ?? 'unknown'}${knownCustomer ? ' has a license' : ' has no license'}); saved pending patch for issuance (#371).`);
+  }
   return { status: 200, body: { received: true, updated: ok } };
 }
 
@@ -601,7 +623,7 @@ function handleSubscriptionDeleted(
     ...(typeof event.created === 'number' ? { eventCreated: event.created } : {}),
   });
   if (!ok) {
-    console.warn(`[catalog] stripe webhook: customer.subscription.deleted for unknown subscription ${subscriptionId}; nothing updated.`);
+    console.warn(`[catalog] stripe webhook: customer.subscription.deleted for subscription ${subscriptionId} before its license exists; saved pending cancellation for issuance (#371).`);
   }
   return { status: 200, body: { received: true, updated: ok, status: 'canceled' } };
 }
