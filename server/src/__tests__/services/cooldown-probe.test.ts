@@ -138,6 +138,52 @@ describe('successful probe', () => {
   });
 });
 
+describe('successful probe clears the whole heuristic set (#251)', () => {
+  it('clears an unripe long heuristic cooldown when a ripe short one on the same key validates', async () => {
+    const keyId = ++keySeq;
+    bench('heuristic', { keyId, modelId: 'model-short', durationMs: 4 * MINUTE });
+    bench('heuristic', { keyId, modelId: 'model-long', durationMs: 24 * 60 * MINUTE });
+    const probe = probeReturning('valid');
+    const now = Date.now() + 2 * MINUTE; // short cooldown ripe, long one far from ripe
+
+    await runCooldownProbePass({ now, probe, jitter: noJitter }); // seed
+    const result = await runCooldownProbePass({ now, probe, jitter: noJitter });
+
+    expect(probe).toHaveBeenCalledTimes(1);
+    expect(result.clearedCooldowns).toBe(2);
+    expect(isOnCooldown('probefake', 'model-short', keyId)).toBe(false);
+    expect(isOnCooldown('probefake', 'model-long', keyId)).toBe(false);
+    expect(getProbeableCooldowns(now)).toHaveLength(0);
+  });
+
+  it.each(['authoritative', 'credit', 'tier'] as const)(
+    'keeps a row re-benched as %s between scan and clear, and does not count it',
+    async (source) => {
+      const keyId = bench('heuristic', { durationMs: 10 * MINUTE });
+      const now = Date.now() + 6 * MINUTE;
+      await runCooldownProbePass({ now, probe: probeReturning('invalid'), jitter: noJitter }); // seed
+
+      const probe = vi.fn(async () => {
+        getDb().prepare(`
+          UPDATE rate_limit_cooldowns
+             SET source = ?, expires_at_ms = ?
+           WHERE key_id = ? AND model_id = 'model-a'
+        `).run(source, Date.now() + 24 * 60 * MINUTE, keyId);
+        return 'valid' as KeyProbeOutcome;
+      });
+      const result = await runCooldownProbePass({ now, probe, jitter: noJitter });
+
+      expect(result.probedKeyIds).toEqual([keyId]);
+      expect(result.clearedCooldowns).toBe(0);
+      const row = getDb().prepare(
+        'SELECT source FROM rate_limit_cooldowns WHERE key_id = ? AND model_id = ?',
+      ).get(keyId, 'model-a') as { source: string } | undefined;
+      expect(row?.source).toBe(source);
+      expect(isOnCooldown('probefake', 'model-a', keyId)).toBe(true);
+    },
+  );
+});
+
 describe('failed probe', () => {
   function expiryOf(keyId: number): number {
     const row = getDb().prepare(
