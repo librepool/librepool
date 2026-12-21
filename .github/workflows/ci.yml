@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 # Superseded PR runs are pure waste (#365). Main pushes get their own group
 # per commit: GitHub keeps only one pending run per group, so a shared main
 # group would cancel an earlier commit's queued run before it starts.
