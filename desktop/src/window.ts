@@ -40,7 +40,12 @@ export function openDashboard(port: number, token: string): void {
     },
   });
 
-  dashboardWindow.loadURL(`http://127.0.0.1:${port}`);
+  // loadURL rejects on ERR_CONNECTION_REFUSED (server still starting/crashed)
+  // or when the window closes mid-load; log it instead of letting the desktop
+  // process safety net treat the unhandled rejection as fatal (#225).
+  void dashboardWindow.loadURL(`http://127.0.0.1:${port}`).catch(err => {
+    console.warn('[desktop] dashboard loadURL failed:', err);
+  });
   dashboardWindow.on('closed', () => {
     dashboardWindow = null;
   });

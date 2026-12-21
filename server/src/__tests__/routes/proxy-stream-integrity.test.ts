@@ -601,6 +601,7 @@ describe('proxy stream turn-integrity', () => {
 });
 
 describe('sticky session integrity', () => {
+  const unifiedAuth = { kind: 'unified' as const, systemPrompt: null };
   beforeAll(() => {
     process.env.ENCRYPTION_KEY = '0'.repeat(64);
     initDb(':memory:');
@@ -611,35 +612,35 @@ describe('sticky session integrity', () => {
       { role: 'system' as const, content: 'sys' },
       { role: 'user' as const, content: 'sticky turn gap probe' },
     ];
-    setStickyModel(t1, 42);
+    setStickyModel(unifiedAuth, t1, 42);
     const t2 = [...t1,
       { role: 'assistant' as const, content: 'answer' },
       { role: 'user' as const, content: 'follow-up' },
     ];
-    expect(getStickyModel(t2)).toBe(42);
+    expect(getStickyModel(unifiedAuth, t2)).toBe(42);
   });
 
   it('applies to array-of-blocks content (opencode-style agents)', () => {
     const t1 = [
       { role: 'user' as const, content: [{ type: 'text', text: 'array content sticky probe' }] as any },
     ];
-    setStickyModel(t1, 7);
+    setStickyModel(unifiedAuth, t1, 7);
     const t2 = [...t1,
       { role: 'assistant' as const, content: 'ok' },
       { role: 'user' as const, content: [{ type: 'text', text: 'next' }] as any },
     ];
-    expect(getStickyModel(t2)).toBe(7);
+    expect(getStickyModel(unifiedAuth, t2)).toBe(7);
   });
 
   it('honors an explicit x-session-id over message hashing', () => {
     const conv1 = [{ role: 'user' as const, content: 'conversation one' }];
-    setStickyModel(conv1, 11, 'session-abc');
+    setStickyModel(unifiedAuth, conv1, 11, 'session-abc');
     const conv2 = [
       { role: 'user' as const, content: 'completely different opener' },
       { role: 'assistant' as const, content: 'hi' },
       { role: 'user' as const, content: 'next' },
     ];
-    expect(getStickyModel(conv2, 'session-abc')).toBe(11);
-    expect(getStickyModel(conv2)).toBeUndefined();
+    expect(getStickyModel(unifiedAuth, conv2, 'session-abc')).toBe(11);
+    expect(getStickyModel(unifiedAuth, conv2)).toBeUndefined();
   });
 });

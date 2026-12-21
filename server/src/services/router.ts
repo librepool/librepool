@@ -36,7 +36,7 @@ import { checkMonthlyBudget, reserveMonthlyBudget } from './key-budget.js';
 import { cloudflareNeuronsAvailable } from './cloudflare-neurons.js';
 import { applyModelWeightOverride, getModelWeightOverrides } from './model-weight-overrides.js';
 import { modelsWithOverriddenField, retiredUpstreamSwitchedOffSql } from './model-state.js';
-import { usableKeyCountsByPlatform } from './key-counts.js';
+import { usableKeyCountsByPlatform, usableKeyCountsByEndpointScope } from './key-counts.js';
 import { parseBudget } from '../lib/budget.js';
 import { platformDropsResponseFormat } from '../lib/sampling-params.js';
 import { passesContextWindowFloor } from '../lib/min-context-window.js';
@@ -1390,6 +1390,17 @@ interface ScoredEntry {
 // floor after just one account's worth of tokens (#456). The shared helper in
 // services/key-counts.ts defines the usable-key filter for every surface (#88).
 
+function usableCountForEntry(
+  entry: Pick<ChainRow, 'platform' | 'endpoint_scope'>,
+  keyCounts: Map<string, number>,
+  endpointKeyCounts: Map<string, number>,
+): number {
+  if (entry.platform === 'custom' && entry.endpoint_scope) {
+    return endpointKeyCounts.get(entry.endpoint_scope) ?? 0;
+  }
+  return keyCounts.get(entry.platform) ?? 0;
+}
+
 function scoreChainEntry(
   entry: ChainRow,
   weights: RoutingWeights,
@@ -1397,6 +1408,7 @@ function scoreChainEntry(
   intelMax: number,
   sampled: boolean,
   keyCounts: Map<string, number>,
+  endpointKeyCounts: Map<string, number>,
   headroomCfg: HeadroomThresholds,
 ): ScoredEntry {
   const stats = statsCache?.get(modelStatsKey(entry.platform, entry.model_id, entry.endpoint_scope));
@@ -1423,7 +1435,7 @@ function scoreChainEntry(
   // Scale the per-key monthly budget by the usable key count for this platform,
   // matching the pooled `monthlyUsedTokens` aggregate (#456). Math.max(1, …) so a
   // model whose platform currently has no usable key isn't handed a 0 budget.
-  const budget = parseBudget(entry.monthly_token_budget) * Math.max(1, keyCounts.get(entry.platform) ?? 1);
+  const budget = parseBudget(entry.monthly_token_budget) * Math.max(1, usableCountForEntry(entry, keyCounts, endpointKeyCounts));
   // Tunable headroom thresholds (#899): persisted overrides for when demotion
   // starts and its floor; absent settings keep the scoring.ts defaults. Read
   // ONCE per chain by the caller, not per entry — getSetting is an uncached
@@ -1577,10 +1589,11 @@ function orderChain(chain: ChainRow[], strategy: RoutingStrategy, sampled = true
   const intelMin = composites.length ? Math.min(...composites) : 0;
   const intelMax = composites.length ? Math.max(...composites) : 0;
   const keyCounts = usableKeyCountsByPlatform(getDb());
+  const endpointKeyCounts = usableKeyCountsByEndpointScope(getDb());
   const headroomCfg = getHeadroomThresholds();
 
   return chain
-    .map(e => ({ e, s: scoreChainEntry(e, weights, intelMin, intelMax, sampled, keyCounts, headroomCfg).score }))
+    .map(e => ({ e, s: scoreChainEntry(e, weights, intelMin, intelMax, sampled, keyCounts, endpointKeyCounts, headroomCfg).score }))
     // Higher score first WITHIN a tier; manual priority breaks ties so the chain
     // still matters.
     .sort((a, b) => tier(a.e) - tier(b.e) || b.s - a.s || a.e.priority - b.e.priority)
@@ -2944,10 +2957,11 @@ export function getRoutingScores(): { strategy: RoutingStrategy; keySelectionStr
   const intelMin = composites.length ? Math.min(...composites) : 0;
   const intelMax = composites.length ? Math.max(...composites) : 0;
   const keyCounts = usableKeyCountsByPlatform(db);
+  const endpointKeyCounts = usableKeyCountsByEndpointScope(db);
   const headroomCfg = getHeadroomThresholds();
 
   const scores: RoutingScore[] = chain.map(entry => {
-    const scored = scoreChainEntry(entry, weights, intelMin, intelMax, false, keyCounts, headroomCfg);
+    const scored = scoreChainEntry(entry, weights, intelMin, intelMax, false, keyCounts, endpointKeyCounts, headroomCfg);
     const stats = statsCache?.get(modelStatsKey(entry.platform, entry.model_id, entry.endpoint_scope));
     return {
       modelDbId: entry.model_db_id,

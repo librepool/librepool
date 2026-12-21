@@ -67,6 +67,7 @@ import * as rateLimitUsageKeyIndex from '../migrations/20261213_000001_rate_limi
 import * as modelMonthlyUsageSuccessOnly from '../migrations/20261219_000001_model_monthly_usage_success_only.js';
 import * as migrationChecksums from '../migrations/20261220_000001_migration_checksums.js';
 import * as profileNameUniqueness from '../migrations/20261220_000002_profile_name_uniqueness.js';
+import * as modelMonthlyUsageScope from '../migrations/20261220_000003_model_monthly_usage_scope.js';
 
 export interface MigrationModule {
   up(db: Db): void;
@@ -145,6 +146,7 @@ export const RATE_LIMIT_USAGE_KEY_INDEX_FILENAME = '20261213_000001_rate_limit_u
 export const MODEL_MONTHLY_USAGE_SUCCESS_ONLY_FILENAME = '20261219_000001_model_monthly_usage_success_only.ts';
 export const MIGRATION_CHECKSUMS_FILENAME = '20261220_000001_migration_checksums.ts';
 export const PROFILE_NAME_UNIQUENESS_FILENAME = '20261220_000002_profile_name_uniqueness.ts';
+export const MODEL_MONTHLY_USAGE_SCOPE_FILENAME = '20261220_000003_model_monthly_usage_scope.ts';
 
 export const DEFAULT_MIGRATIONS: readonly DefaultMigration[] = [
   { filename: LEGACY_BASELINE_FILENAME, module: legacyBaseline },
@@ -215,4 +217,5 @@ export const DEFAULT_MIGRATIONS: readonly DefaultMigration[] = [
   { filename: MODEL_MONTHLY_USAGE_SUCCESS_ONLY_FILENAME, module: modelMonthlyUsageSuccessOnly },
   { filename: MIGRATION_CHECKSUMS_FILENAME, module: migrationChecksums },
   { filename: PROFILE_NAME_UNIQUENESS_FILENAME, module: profileNameUniqueness },
+  { filename: MODEL_MONTHLY_USAGE_SCOPE_FILENAME, module: modelMonthlyUsageScope },
 ];

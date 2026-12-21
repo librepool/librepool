@@ -14,6 +14,7 @@ import { initDb, getUnifiedApiKey } from '../../db/index.js';
 import { mintDashboardToken } from '../helpers/auth.js';
 import { clearReasoningMemory } from '../../routes/proxy.js';
 import { _clearStoreForTesting as clearHandoffStore } from '../../services/context-handoff.js';
+import { resolveRoutingChain } from '../../services/router.js';
 
 let dashToken = '';
 
@@ -309,6 +310,73 @@ describe('client profiles (#411)', () => {
         token: created.key, body: geminiBody,
       });
       expect(status).toBe(401);
+    });
+  });
+
+  // #246: sticky-session routing keys by the shared session identity, so it
+  // must be scoped by the authenticated caller just like #1890's memory.
+  describe('sticky-session routing is scoped to the calling key (#246)', () => {
+    const opening = { role: 'user', content: 'sticky hello' };
+    const followUp = [opening, { role: 'assistant', content: 'ok' }, { role: 'user', content: 'again' }];
+    const lastPreferred = () => mockRouteRequest.mock.calls.at(-1)?.[2] as number | undefined;
+
+    function withStickyModel(modelDbId: number) {
+      mockRouteRequest.mockImplementation(() => ({ ...fakeRoute(), modelDbId }));
+    }
+
+    it('does not let the unified caller steer a profile session sharing x-session-id', async () => {
+      const profile = await createProfile('sticky-unified-profile');
+      const stickyId = resolveRoutingChain('auto').chain[0]!.model_db_id;
+      withStickyModel(stickyId);
+      const headers = { 'x-session-id': 'sticky-shared-unified-profile' };
+
+      const first = await request(app, 'POST', '/v1/chat/completions', {
+        token: unifiedKey, headers, body: { messages: [opening] },
+      });
+      expect(first.status).toBe(200);
+
+      const second = await request(app, 'POST', '/v1/chat/completions', {
+        token: profile.key, headers, body: { messages: followUp },
+      });
+      expect(second.status).toBe(200);
+      expect(lastPreferred()).toBeUndefined();
+    });
+
+    it('does not share sticky state between two profiles with the same x-session-id', async () => {
+      const a = await createProfile('sticky-profile-a');
+      const b = await createProfile('sticky-profile-b');
+      const stickyId = resolveRoutingChain('auto').chain[0]!.model_db_id;
+      withStickyModel(stickyId);
+      const headers = { 'x-session-id': 'sticky-shared-two-profiles' };
+
+      const first = await request(app, 'POST', '/v1/chat/completions', {
+        token: a.key, headers, body: { messages: [opening] },
+      });
+      expect(first.status).toBe(200);
+
+      const second = await request(app, 'POST', '/v1/chat/completions', {
+        token: b.key, headers, body: { messages: followUp },
+      });
+      expect(second.status).toBe(200);
+      expect(lastPreferred()).toBeUndefined();
+    });
+
+    it('still shares sticky state across two requests from the same caller', async () => {
+      const profile = await createProfile('sticky-same-caller');
+      const stickyId = resolveRoutingChain('auto').chain[0]!.model_db_id;
+      withStickyModel(stickyId);
+      const headers = { 'x-session-id': 'sticky-same-caller-session' };
+
+      const first = await request(app, 'POST', '/v1/chat/completions', {
+        token: profile.key, headers, body: { messages: [opening] },
+      });
+      expect(first.status).toBe(200);
+
+      const second = await request(app, 'POST', '/v1/chat/completions', {
+        token: profile.key, headers, body: { messages: followUp },
+      });
+      expect(second.status).toBe(200);
+      expect(lastPreferred()).toBe(stickyId);
     });
   });
 
