@@ -742,6 +742,14 @@ export abstract class BaseProvider {
       return [];
     };
 
+    const failOversizedLine = async (): Promise<never> => {
+      // Cancel before throwing so the upstream stops as soon as the cap is
+      // crossed, and release the reader lock even if cancel rejects.
+      try { await reader.cancel(); } catch { /* upstream already gone */ }
+      try { reader.releaseLock(); } catch { /* already released */ }
+      throw oversizedSseLineError(this.name);
+    };
+
     try {
       while (true) {
         const { done, value } = await read();
@@ -750,9 +758,9 @@ export abstract class BaseProvider {
         buffer += decoder.decode(value, { stream: true });
         const lines = buffer.split(/\r\n|\r|\n/);
         buffer = lines.pop() ?? '';
-        if (Buffer.byteLength(buffer, 'utf8') > MAX_SSE_LINE_BYTES) throw oversizedSseLineError(this.name);
+        if (Buffer.byteLength(buffer, 'utf8') > MAX_SSE_LINE_BYTES) await failOversizedLine();
         for (const line of lines) {
-          if (Buffer.byteLength(line, 'utf8') > MAX_SSE_LINE_BYTES) throw oversizedSseLineError(this.name);
+          if (Buffer.byteLength(line, 'utf8') > MAX_SSE_LINE_BYTES) await failOversizedLine();
           for (const parsed of consumeLine(line)) {
             if (parsed === 'done') return;
             yield parsed;
@@ -775,7 +783,8 @@ export abstract class BaseProvider {
         yield parsed;
       }
     } finally {
-      reader.cancel().catch(() => { /* upstream already gone */ });
+      try { await reader.cancel(); } catch { /* upstream already gone */ }
+      try { reader.releaseLock(); } catch { /* already released */ }
     }
 
     if (!sawFinishReason) {

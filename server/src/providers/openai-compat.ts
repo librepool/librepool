@@ -679,19 +679,19 @@ export class OpenAICompatProvider extends BaseProvider {
 
     let data: ChatCompletionResponse;
     let parseErr: unknown;
+    const overflowErr = Object.assign(new Error(
+      `${this.name} returned 200 with a non-JSON body — the endpoint is not OpenAI-compatible. ` +
+      `The response body exceeded ${Math.round(MAX_CHAT_RESPONSE_BODY_BYTES / (1024 * 1024))} MB.`,
+    ), { status: 502, providerRejection: 'upstream' as const });
     try {
-      data = await this.readJsonCapped<ChatCompletionResponse>(res, MAX_CHAT_RESPONSE_BODY_BYTES, () =>
-        Object.assign(new Error(
-          `${this.name} returned 200 with a non-JSON body — the endpoint is not OpenAI-compatible. ` +
-          `The response body exceeded ${Math.round(MAX_CHAT_RESPONSE_BODY_BYTES / (1024 * 1024))} MB.`,
-        ), { status: 502, providerRejection: 'upstream' as const }));
+      data = await this.readJsonCapped<ChatCompletionResponse>(res, MAX_CHAT_RESPONSE_BODY_BYTES, () => overflowErr);
     } catch (err) {
       // An aborted body read (per-attempt deadline, client disconnect) is not
       // a malformed body — rethrow so it keeps its abort classification
       // instead of reading as a "non-OpenAI-compatible endpoint" below.
       if (isAbortLikeError(err)) throw err;
-      // Overflow is already classified as a retryable upstream 502.
-      if ((err as { status?: unknown })?.status === 502) throw err;
+      // Only the overflow error above bypasses the malformed-endpoint fallback.
+      if (err === overflowErr) throw err;
       parseErr = err;
       data = undefined as unknown as ChatCompletionResponse;
     }

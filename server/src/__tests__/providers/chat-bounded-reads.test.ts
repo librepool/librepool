@@ -161,6 +161,7 @@ describe('readSseFrames pending-line cap (#123)', () => {
     expect((err as Error).message).toMatch(/SSE|oversized|stream/i);
     expect(isRetryableError(err)).toBe(true);
     expect(cancelled).toBe(true);
+    expect(body.locked).toBe(false);
     expect(pulled).toBeLessThan(40);
   });
 
