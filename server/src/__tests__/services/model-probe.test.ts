@@ -157,6 +157,31 @@ describe('recording', () => {
     expect(row.last_error).toBeNull();
   });
 
+  it('a first-ever inconclusive probe writes an unknown row with error and timestamp (#156)', () => {
+    const db = getDb();
+    addModel(1, 'm1');
+    const at = new Date('2026-12-16T10:00:00Z');
+    recordProbeResult(db, candidate(), { status: 'error', error: 'fetch failed: ECONNREFUSED' }, at);
+    const row = db.prepare('SELECT * FROM model_probe_status').get() as any;
+    expect(row).toMatchObject({
+      platform: 'probe-test',
+      model_id: 'm1',
+      endpoint_scope: '',
+      key_id: 1,
+      status: 'unknown',
+      last_error: 'fetch failed: ECONNREFUSED',
+      last_probed_at: '2026-12-16T10:00:00.000Z',
+      health_samples: 0,
+    });
+    expect(row.health_score).toBeNull();
+    expect(row.health_updated_at).toBeNull();
+
+    // Fresh error evidence hides the candidate until the staleness window passes.
+    expect(selectProbeCandidates(db, 10, at.getTime() + 60_000)).toEqual([]);
+    expect(selectProbeCandidates(db, 10, at.getTime() + MODEL_PROBE_STALE_MS + 60_000).map(c => c.modelId))
+      .toEqual(['m1']);
+  });
+
   it('an inconclusive probe preserves the previous verdict', () => {
     const db = getDb();
     recordProbeResult(db, candidate(), { status: 'working', latencyMs: 10 });
@@ -205,6 +230,29 @@ describe('probe pass', () => {
     const later = Date.now() + 31 * 60_000;
     const pass4 = await runModelProbePass({ chat, jitter: noJitter, select: selectFrom(list), now: later });
     expect(pass4.probed).toHaveLength(1);
+  });
+
+  it('an inconclusive error probe backs off like unavailable instead of resetting pacing (#156)', async () => {
+    const list = seedCandidates(1);
+    const chat = chatFail('fetch failed: getaddrinfo ENOTFOUND api.example.com');
+    // Pass 1: first sighting only schedules.
+    await runModelProbePass({ chat, jitter: noJitter, select: selectFrom(list) });
+    // Pass 2: probes and classifies as error.
+    const pass2 = await runModelProbePass({ chat, jitter: noJitter, select: selectFrom(list) });
+    expect(pass2.probed).toHaveLength(1);
+    expect(pass2.outcomes[0].outcome.status).toBe('error');
+    // Pass 3 immediately after: inside the 30m backoff, nothing probed.
+    const pass3 = await runModelProbePass({ chat, jitter: noJitter, select: selectFrom(list) });
+    expect(pass3.probed).toEqual([]);
+    // A minute later is still inside the 30m backoff. Deleting the pacing
+    // state would make pass 3 re-schedule and probe here.
+    const soon = Date.now() + 60_000;
+    const pass4 = await runModelProbePass({ chat, jitter: noJitter, select: selectFrom(list), now: soon });
+    expect(pass4.probed).toEqual([]);
+    // Past the first backoff step (30m) it probes again.
+    const later = Date.now() + 31 * 60_000;
+    const pass5 = await runModelProbePass({ chat, jitter: noJitter, select: selectFrom(list), now: later });
+    expect(pass5.probed).toHaveLength(1);
   });
 
   it('records outcomes in the table', async () => {
