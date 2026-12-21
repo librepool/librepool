@@ -27,6 +27,7 @@ import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
 import { benchCloudflareAccountForDailyQuota } from './cloudflare-daily-quota.js';
 import { markKeyHealthyFromRequest } from './health.js';
 import { customEndpointKeyIds } from './custom-endpoint.js';
+import { endpointScopeOfKey } from '../lib/endpoint-scope.js';
 import type { Db } from '../db/types.js';
 import { SPEKA_BASE_URL } from '../providers/speka.js';
 import { ELECTRONHUB_BASE_URL } from '../providers/electronhub.js';
@@ -76,6 +77,10 @@ export interface EmbeddingModelRow {
   rpd_limit: number | null;
   tpm_limit: number | null;
   tpd_limit: number | null;
+  /** Normalized base_url of the custom endpoint this row belongs to; '' for
+   *  catalog rows and legacy rows without a bound key. Makes custom identity
+   *  (platform, model_id, endpoint_scope) so two relays can share a model id. */
+  endpoint_scope: string;
 }
 
 /** The `input_type` hint an asymmetric embedding endpoint needs.
@@ -499,13 +504,14 @@ export interface CustomEmbeddingRegistration {
  * the caller has to pick a new family name instead.
  */
 export function registerCustomEmbeddingModel(db: Db, reg: CustomEmbeddingRegistration): { modelDbId: number; created: boolean } {
+  const endpointScope = endpointScopeOfKey(db, reg.keyId);
   const sibling = db.prepare(`
     SELECT dimensions
       FROM embedding_models
      WHERE family = ?
-       AND NOT (platform = 'custom' AND model_id = ?)
+       AND NOT (platform = 'custom' AND model_id = ? AND endpoint_scope = ?)
      LIMIT 1
-  `).get(reg.family, reg.modelId) as { dimensions: number } | undefined;
+  `).get(reg.family, reg.modelId, endpointScope) as { dimensions: number } | undefined;
   if (sibling && sibling.dimensions !== reg.dimensions) {
     throw new EmbeddingsError(
       `Embedding family '${reg.family}' is ${sibling.dimensions} dimensions, but '${reg.modelId}' returned ${reg.dimensions}. Use a new family name.`,
@@ -519,9 +525,9 @@ export function registerCustomEmbeddingModel(db: Db, reg: CustomEmbeddingRegistr
   const existingModel = db.prepare(`
     SELECT id, priority, key_id, rpm_limit, rpd_limit, tpm_limit, tpd_limit
       FROM embedding_models
-     WHERE platform = 'custom' AND model_id = ?
+     WHERE platform = 'custom' AND model_id = ? AND endpoint_scope = ?
      LIMIT 1
-  `).get(reg.modelId) as {
+  `).get(reg.modelId, endpointScope) as {
     id: number; priority: number; key_id: number | null;
     rpm_limit: number | null; rpd_limit: number | null; tpm_limit: number | null; tpd_limit: number | null;
   } | undefined;
@@ -594,8 +600,8 @@ export function registerCustomEmbeddingModel(db: Db, reg: CustomEmbeddingRegistr
   const model = db.prepare(`
     INSERT INTO embedding_models
       (family, platform, model_id, display_name, dimensions, max_input_tokens, priority, enabled, quota_label, key_id,
-       input_type, rpm_limit, rpd_limit, tpm_limit, tpd_limit, source)
-    VALUES (?, 'custom', ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, 'user')
+       input_type, rpm_limit, rpd_limit, tpm_limit, tpd_limit, source, endpoint_scope)
+    VALUES (?, 'custom', ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, 'user', ?)
   `).run(
     reg.family,
     reg.modelId,
@@ -609,6 +615,7 @@ export function registerCustomEmbeddingModel(db: Db, reg: CustomEmbeddingRegistr
     // A fresh registration that mentions no window stores NULL: unlimited,
     // exactly like an embedding row created before the columns existed.
     reg.rpmLimit ?? null, reg.rpdLimit ?? null, reg.tpmLimit ?? null, reg.tpdLimit ?? null,
+    endpointScope,
   );
   return { modelDbId: Number(model.lastInsertRowid), created: true };
 }

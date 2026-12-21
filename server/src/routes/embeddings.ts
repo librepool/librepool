@@ -73,6 +73,9 @@ embeddingsRouter.get('/', (_req: Request, res: Response) => {
           ? customKeyCount(r.key_id, r.model_id)
           : keyCountFor(r.platform, r.model_id),
         isCustom: r.platform === 'custom',
+        // Only a custom endpoint carries an identity scope (#155); null for
+        // catalog rows, matching the chat models endpoint.
+        endpointScope: r.platform === 'custom' ? (r.endpoint_scope || null) : null,
         // Only a custom endpoint can carry one: it is the operator's choice,
         // made when the model was registered against an asymmetric provider.
         inputType: r.platform === 'custom' ? r.input_type : null,
@@ -180,9 +183,9 @@ embeddingsRouter.post('/custom', async (req: Request, res: Response) => {
   const storedInputType = asEmbeddingInputType((db.prepare(`
     SELECT input_type
       FROM embedding_models
-     WHERE platform = 'custom' AND model_id = ?
+     WHERE platform = 'custom' AND model_id = ? AND endpoint_scope = ?
      LIMIT 1
-  `).get(modelId) as { input_type: string | null } | undefined)?.input_type);
+  `).get(modelId, baseUrl) as { input_type: string | null } | undefined)?.input_type);
   // A named input_type is what the operator asked for; an explicit null means
   // "this endpoint is symmetric" and overrides what is on record; an absent
   // one means "no opinion" and keeps the stored value.
@@ -265,12 +268,13 @@ embeddingsRouter.post('/custom', async (req: Request, res: Response) => {
     throw err;
   }
   const stored = db.prepare(`
-    SELECT display_name, input_type, rpm_limit, rpd_limit, tpm_limit, tpd_limit
+    SELECT display_name, input_type, endpoint_scope, rpm_limit, rpd_limit, tpm_limit, tpd_limit
       FROM embedding_models
      WHERE id = ?
   `).get(result.modelDbId) as {
     display_name: string;
     input_type: string | null;
+    endpoint_scope: string;
     rpm_limit: number | null;
     rpd_limit: number | null;
     tpm_limit: number | null;
@@ -282,6 +286,7 @@ embeddingsRouter.post('/custom', async (req: Request, res: Response) => {
     modelDbId: result.modelDbId,
     platform: 'custom',
     baseUrl,
+    endpointScope: stored.endpoint_scope,
     model: modelId,
     displayName: stored.display_name,
     family,
@@ -379,16 +384,13 @@ embeddingsRouter.get('/usage', (_req: Request, res: Response) => {
      AND r.status = 'success'
      AND r.platform = em.platform
      AND r.model_id = em.model_id
-     -- #619: a custom row belongs to its bound key's endpoint (embedding_models
-     -- has no endpoint_scope column; the bound key's base_url is the scope).
-     -- Only count requests served through that endpoint's key pool, mirroring
-     -- the media usage join. Catalog rows keep the platform+model join.
-     AND (em.platform <> 'custom' OR COALESCE((
+     -- #619 + #155: a custom row belongs to its own endpoint. Each request is
+     -- matched against the serving key's base_url (the same scope token stored
+     -- on the row), so two endpoints sharing a model id never share counts.
+     -- Catalog rows keep the platform+model join.
+     AND (em.platform <> 'custom' OR em.endpoint_scope = COALESCE((
            SELECT RTRIM(TRIM(k.base_url), '/') FROM api_keys k
             WHERE k.id = r.key_id AND k.platform = 'custom'
-         ), '') = COALESCE((
-           SELECT RTRIM(TRIM(k2.base_url), '/') FROM api_keys k2
-            WHERE k2.id = em.key_id AND k2.platform = 'custom'
          ), ''))
      AND r.created_at >= datetime('now', 'start of month')
     GROUP BY em.family
