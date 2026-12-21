@@ -1319,7 +1319,19 @@
       "intro": "Haɗa kayan aikin rubuta kod zuwa gateway ɗaya na samfura kyauta tare da saitin da aka ƙirƙira, mai kiyaye madadin.",
       "all": "Wakilai",
       "find": "Search",
-      "cursor": "The AI-first editor; it calls through Cursor's cloud, so it needs a public URL."
+      "cursor": "The AI-first editor; it calls through Cursor's cloud, so it needs a public URL.",
+      "surfaces": {
+        "editor": "Edita",
+        "api": "API",
+        "editorCli": "Edita / CLI",
+        "cliDesktop": "CLI / Tebur",
+        "desktopCli": "Tebur / CLI",
+        "agent": "Wakili",
+        "desktop": "Tebur",
+        "terminal": "Tasha"
+      },
+      "cursorSteps": "Saitunan Cursor → Samfura → Maye URL tushen OpenAI",
+      "rooImport": "Saitunan Roo → Shigo da"
     },
     "descriptions": {
       "claude": "Anthropic's terminal agent: it plans, edits files, and runs commands in your repo.",

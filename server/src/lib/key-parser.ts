@@ -5,6 +5,10 @@ export interface ParsedModelEntry {
   id: string;
   supportsTools?: boolean;
   supportsVision?: boolean;
+  /** Explicit kind for a non-chat custom model carried by an export file
+   *  (#564). Absent for chat models; when absent the importer falls back to
+   *  its id-based classifier. */
+  kind?: 'embedding' | 'image' | 'audio' | 'transcription';
 }
 
 export interface ParsedKey {
@@ -24,6 +28,15 @@ export interface ParsedKey {
    *  falling back to the generated env-var-style name — without it a CSV
    *  round trip renamed every key. */
   label?: string;
+  /** Per-key proxy override carried by an export (#564). */
+  proxyUrl?: string;
+  /** Per-key model scope (#657) carried by an export (#564). */
+  modelScope?: string[];
+  /** Custom-endpoint group label (#1176) carried by an export (#564). */
+  groupLabel?: string;
+  /** Per-key monthly budget caps (#1158) carried by an export (#564). */
+  monthlyRequestCap?: number;
+  monthlyTokenCap?: number;
 }
 
 /** A key/value pair on its way to becoming a ParsedKey. `platform` and
@@ -36,6 +49,11 @@ interface KeyPair {
   baseUrl?: string;
   label?: string;
   models?: ParsedModelEntry[];
+  proxyUrl?: string;
+  modelScope?: string[];
+  groupLabel?: string;
+  monthlyRequestCap?: number;
+  monthlyTokenCap?: number;
 }
 
 export interface ParseResult {
@@ -581,10 +599,90 @@ export function parseJson(content: string): Array<{ key: string; value: string }
     .map(([key, value]) => ({ key, value }));
 }
 
+const MODEL_KINDS = new Set<ParsedModelEntry['kind']>(['embedding', 'image', 'audio', 'transcription']);
+
+function normalizeModelScope(ids: unknown): string[] | undefined {
+  if (!Array.isArray(ids)) return undefined;
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of ids) {
+    if (typeof raw !== 'string') continue;
+    const id = raw.trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+function parseModelScopeText(raw: string): string[] | undefined {
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.startsWith('[')) {
+    try {
+      return normalizeModelScope(JSON.parse(trimmed));
+    } catch { /* fall through to the comma-separated form */ }
+  }
+  return normalizeModelScope(trimmed.split(','));
+}
+
+function normalizeModelEntries(raw: unknown): ParsedModelEntry[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const entries: ParsedModelEntry[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    let id = '';
+    let supportsTools: boolean | undefined;
+    let supportsVision: boolean | undefined;
+    let kind: ParsedModelEntry['kind'];
+    if (typeof item === 'string') {
+      id = item.trim();
+    } else if (typeof item === 'object' && item !== null) {
+      const row = item as Record<string, unknown>;
+      const rawId = typeof row.id === 'string' ? row.id : typeof row.model === 'string' ? row.model : '';
+      id = rawId.trim();
+      if (typeof row.supportsTools === 'boolean') supportsTools = row.supportsTools;
+      if (typeof row.supportsVision === 'boolean') supportsVision = row.supportsVision;
+      if (typeof row.kind === 'string' && MODEL_KINDS.has(row.kind as ParsedModelEntry['kind'])) {
+        kind = row.kind as ParsedModelEntry['kind'];
+      }
+    }
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    entries.push({
+      id,
+      ...(supportsTools !== undefined ? { supportsTools } : {}),
+      ...(supportsVision !== undefined ? { supportsVision } : {}),
+      ...(kind !== undefined ? { kind } : {}),
+    });
+  }
+  return entries.length > 0 ? entries : undefined;
+}
+
+function parseModelEntriesText(raw: string): ParsedModelEntry[] | undefined {
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.startsWith('[')) {
+    try {
+      const parsed = normalizeModelEntries(JSON.parse(trimmed));
+      if (parsed) return parsed;
+    } catch { /* fall through to the comma-separated form */ }
+  }
+  return parseModelList(trimmed);
+}
+
+function parseCapText(raw: string): number | undefined {
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) return undefined;
+  const n = Number(trimmed);
+  return Number.isSafeInteger(n) ? n : undefined;
+}
+
 /**
  * Parse the LibrePool export JSON format:
- * { version: 1, exportedAt, source, keys: [{ platform, key, label, baseUrl? }] }
- * Returns key-value pairs compatible with toParsedKeys().
+ * { version: 1|2, exportedAt, source, keys: [{ platform, key, label, baseUrl?, ... }] }
+ * Older version-1 files lack the optional per-key fields (#564); they still
+ * parse exactly as before.
  */
 export function parseExportJson(content: string): ParseResult | null {
   let parsed: unknown;
@@ -623,7 +721,29 @@ export function parseExportJson(content: string): ParseResult | null {
         ? (Object.entries(PREFIX_MAP).find(([, v]) => v === platform)?.[0] ?? `${platform.toUpperCase()}_`)
         : '';
       const baseUrl = typeof row.baseUrl === 'string' ? row.baseUrl.trim() : '';
-      result.keys.push({ rawKey: `${label}=${keyValue}`, prefix, platform, label, ...(baseUrl ? { baseUrl } : {}) });
+      const proxyUrl = typeof row.proxyUrl === 'string' ? row.proxyUrl.trim() : '';
+      const groupLabel = typeof row.groupLabel === 'string' ? row.groupLabel.trim() : '';
+      const modelScope = normalizeModelScope(row.modelScope);
+      const models = normalizeModelEntries(row.models);
+      const monthlyRequestCap = typeof row.monthlyRequestCap === 'number'
+        && Number.isInteger(row.monthlyRequestCap) && row.monthlyRequestCap >= 0
+        ? row.monthlyRequestCap : undefined;
+      const monthlyTokenCap = typeof row.monthlyTokenCap === 'number'
+        && Number.isInteger(row.monthlyTokenCap) && row.monthlyTokenCap >= 0
+        ? row.monthlyTokenCap : undefined;
+      result.keys.push({
+        rawKey: `${label}=${keyValue}`,
+        prefix,
+        platform,
+        label,
+        ...(baseUrl ? { baseUrl } : {}),
+        ...(proxyUrl ? { proxyUrl } : {}),
+        ...(modelScope ? { modelScope } : {}),
+        ...(groupLabel ? { groupLabel } : {}),
+        ...(monthlyRequestCap !== undefined ? { monthlyRequestCap } : {}),
+        ...(monthlyTokenCap !== undefined ? { monthlyTokenCap } : {}),
+        ...(models ? { models } : {}),
+      });
     }
     return result;
   }
@@ -689,9 +809,12 @@ function splitCsvRecords(content: string): string[] {
 }
 
 /**
- * Parse CSV format: platform,key,label[,base_url] (with optional header row).
- * The trailing base_url column is what makes a 'custom' row importable — an
- * endpoint is identified by its URL, so a custom key without one is orphaned.
+ * Parse CSV format: platform,key,label[,base_url,...] (with optional header
+ * row). The trailing base_url column is what makes a 'custom' row importable —
+ * an endpoint is identified by its URL, so a custom key without one is
+ * orphaned. Newer exports (#564) append proxy_url, model_scope, group_label,
+ * monthly_request_cap, monthly_token_cap and models columns; older three- and
+ * four-column files still parse because columns after base_url are optional.
  */
 export function parseCsv(content: string): KeyPair[] {
   const records = splitCsvRecords(content);
@@ -699,18 +822,45 @@ export function parseCsv(content: string): KeyPair[] {
 
   const result: KeyPair[] = [];
 
-  // Skip header row if it looks like a CSV header
-  const startIdx = records[0]!.toLowerCase().startsWith('platform,') ? 1 : 0;
+  // Skip header row if it looks like a CSV header, and map columns by name so
+  // future column additions stay backwards-compatible.
+  const hasHeader = records[0]!.toLowerCase().startsWith('platform,');
+  const header = hasHeader
+    ? splitCsvLine(records[0]!).map(cell => cell.trim().toLowerCase())
+    : null;
+  const startIdx = hasHeader ? 1 : 0;
+  const col = (name: string, fallback: number): number => {
+    if (!header) return fallback;
+    const idx = header.indexOf(name);
+    return idx >= 0 ? idx : -1;
+  };
+  const iPlatform = col('platform', 0);
+  const iKey = col('key', 1);
+  const iLabel = col('label', 2);
+  const iBaseUrl = col('base_url', 3);
+  const iProxy = col('proxy_url', 4);
+  const iScope = col('model_scope', 5);
+  const iGroup = col('group_label', 6);
+  const iReqCap = col('monthly_request_cap', 7);
+  const iTokCap = col('monthly_token_cap', 8);
+  const iModels = col('models', 9);
+  const cell = (fields: string[], idx: number): string => (idx >= 0 ? (fields[idx] ?? '').trim() : '');
 
   for (let i = startIdx; i < records.length; i++) {
     const fields = splitCsvLine(records[i]!);
-    const platform = (fields[0] ?? '').trim();
-    const key = (fields[1] ?? '').trim();
+    const platform = cell(fields, iPlatform);
+    const key = cell(fields, iKey);
     // Undo the export's CSV formula guard (a leading ' before =, +, -, @, tab
-    // or CR) so a guarded label or base_url comes back as the user typed it.
+    // or CR) so a guarded free-text field comes back as the user typed it.
     const unguard = (v: string) => v.replace(/^'(?=[=+\-@\t\r])/, '');
-    const label = unguard((fields[2] ?? '').trim());
-    const baseUrl = unguard((fields[3] ?? '').trim());
+    const label = unguard(cell(fields, iLabel));
+    const baseUrl = unguard(cell(fields, iBaseUrl));
+    const proxyUrl = unguard(cell(fields, iProxy));
+    const modelScope = parseModelScopeText(unguard(cell(fields, iScope)));
+    const groupLabel = unguard(cell(fields, iGroup));
+    const monthlyRequestCap = parseCapText(cell(fields, iReqCap));
+    const monthlyTokenCap = parseCapText(cell(fields, iTokCap));
+    const models = parseModelEntriesText(unguard(cell(fields, iModels)));
 
     if (!key || !platform) continue;
 
@@ -719,7 +869,19 @@ export function parseCsv(content: string): KeyPair[] {
     // 'custom' has no PREFIX_MAP entry, so inference would drop the row.
     // The label (column 3) is carried so an export→import round trip keeps
     // display names: without it every groq key came back named GROQ_KEY.
-    result.push({ key: envKey, value: key, platform, ...(label ? { label } : {}), ...(baseUrl ? { baseUrl } : {}) });
+    result.push({
+      key: envKey,
+      value: key,
+      platform,
+      ...(label ? { label } : {}),
+      ...(baseUrl ? { baseUrl } : {}),
+      ...(proxyUrl ? { proxyUrl } : {}),
+      ...(modelScope ? { modelScope } : {}),
+      ...(groupLabel ? { groupLabel } : {}),
+      ...(monthlyRequestCap !== undefined ? { monthlyRequestCap } : {}),
+      ...(monthlyTokenCap !== undefined ? { monthlyTokenCap } : {}),
+      ...(models ? { models } : {}),
+    });
   }
 
   return result;
@@ -797,9 +959,20 @@ export function parseModelList(value: string): ParsedModelEntry[] {
     let id = raw.trim();
     let tools: boolean | undefined;
     let vision: boolean | undefined;
+    let kind: ParsedModelEntry['kind'];
     for (;;) {
-      if (id.endsWith('-TOOLS')) { tools = true; id = id.slice(0, -'-TOOLS'.length); }
+      // Explicit negatives come before their positive suffix because
+      // `-NO-TOOLS` ends with `-TOOLS`.
+      if (id.endsWith('-NO-TOOLS')) { tools = false; id = id.slice(0, -'-NO-TOOLS'.length); }
+      else if (id.endsWith('-NOTOOLS')) { tools = false; id = id.slice(0, -'-NOTOOLS'.length); }
+      else if (id.endsWith('-TOOLS')) { tools = true; id = id.slice(0, -'-TOOLS'.length); }
+      else if (id.endsWith('-NO-VISION')) { vision = false; id = id.slice(0, -'-NO-VISION'.length); }
+      else if (id.endsWith('-NOVISION')) { vision = false; id = id.slice(0, -'-NOVISION'.length); }
       else if (id.endsWith('-VISION')) { vision = true; id = id.slice(0, -'-VISION'.length); }
+      else if (id.endsWith('-EMBEDDING')) { kind = 'embedding'; id = id.slice(0, -'-EMBEDDING'.length); }
+      else if (id.endsWith('-TRANSCRIPTION')) { kind = 'transcription'; id = id.slice(0, -'-TRANSCRIPTION'.length); }
+      else if (id.endsWith('-IMAGE')) { kind = 'image'; id = id.slice(0, -'-IMAGE'.length); }
+      else if (id.endsWith('-AUDIO')) { kind = 'audio'; id = id.slice(0, -'-AUDIO'.length); }
       else break;
     }
     if (!id || seen.has(id)) continue;
@@ -808,6 +981,7 @@ export function parseModelList(value: string): ParsedModelEntry[] {
       id,
       ...(tools !== undefined ? { supportsTools: tools } : {}),
       ...(vision !== undefined ? { supportsVision: vision } : {}),
+      ...(kind !== undefined ? { kind } : {}),
     });
   }
   return entries;
@@ -833,11 +1007,89 @@ interface CustomEnvFold {
  * A models line that pairs with nothing is consumed and reported, never
  * imported as if its value were a key.
  */
+interface EnvKeyMetadata {
+  proxyUrl?: string;
+  modelScope?: string[];
+  groupLabel?: string;
+  monthlyRequestCap?: number;
+  monthlyTokenCap?: number;
+}
+
+const ENV_META_SUFFIXES: ReadonlyArray<readonly [string, keyof EnvKeyMetadata]> = [
+  ['_MONTHLY_REQUEST_CAP', 'monthlyRequestCap'],
+  ['_MONTHLY_TOKEN_CAP', 'monthlyTokenCap'],
+  ['_MODEL_SCOPE', 'modelScope'],
+  ['_PROXY_URL', 'proxyUrl'],
+  ['_GROUP_LABEL', 'groupLabel'],
+];
+
+function parseEnvMetadataValue(field: keyof EnvKeyMetadata, raw: string): EnvKeyMetadata[keyof EnvKeyMetadata] {
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  if (field === 'modelScope') return parseModelScopeText(trimmed);
+  if (field === 'monthlyRequestCap' || field === 'monthlyTokenCap') return parseCapText(trimmed);
+  return trimmed;
+}
+
+/**
+ * Pull the per-key metadata lines the export writes (#564) out of a dotenv
+ * paste. `GROQ_KEY_PROXY_URL` / `CUSTOM_1_MODEL_SCOPE` name the key line they
+ * belong to by stem, so they are consumed before the remaining lines are
+ * treated as credentials and attached to the matching pair.
+ */
+function extractEnvMetadata(pairs: Array<{ key: string; value: string }>): {
+  pairs: Array<{ key: string; value: string }>;
+  metaByStem: Map<string, EnvKeyMetadata>;
+} {
+  const metaByStem = new Map<string, EnvKeyMetadata>();
+  const cleaned: Array<{ key: string; value: string }> = [];
+  for (const pair of pairs) {
+    const upper = pair.key.toUpperCase();
+    let matched: { stem: string; field: keyof EnvKeyMetadata } | null = null;
+    for (const [suffix, field] of ENV_META_SUFFIXES) {
+      if (upper.endsWith(suffix) && upper.length > suffix.length) {
+        matched = { stem: upper.slice(0, -suffix.length), field };
+        break;
+      }
+    }
+    if (!matched) {
+      cleaned.push(pair);
+      continue;
+    }
+    // Always consume the line, even when its value is malformed, so it can
+    // never fall through and be imported as a credential.
+    const value = parseEnvMetadataValue(matched.field, pair.value);
+    if (value !== undefined) {
+      const current = metaByStem.get(matched.stem) ?? {};
+      (current as Record<string, unknown>)[matched.field] = value;
+      metaByStem.set(matched.stem, current);
+    }
+  }
+  return { pairs: cleaned, metaByStem };
+}
+
+function mergeEnvMetadata(...sources: Array<EnvKeyMetadata | undefined>): EnvKeyMetadata {
+  const merged: EnvKeyMetadata = {};
+  for (const source of sources) {
+    if (!source) continue;
+    if (source.proxyUrl !== undefined) merged.proxyUrl = source.proxyUrl;
+    if (source.modelScope !== undefined) merged.modelScope = source.modelScope;
+    if (source.groupLabel !== undefined) merged.groupLabel = source.groupLabel;
+    if (source.monthlyRequestCap !== undefined) merged.monthlyRequestCap = source.monthlyRequestCap;
+    if (source.monthlyTokenCap !== undefined) merged.monthlyTokenCap = source.monthlyTokenCap;
+  }
+  return merged;
+}
+
 function pairCustomEndpointEnv(pairs: Array<{ key: string; value: string }>): CustomEnvFold {
+  const { pairs: keyPairs, metaByStem } = extractEnvMetadata(pairs);
+  const metaFor = (stems: string[]): EnvKeyMetadata => mergeEnvMetadata(
+    ...stems.map(stem => metaByStem.get(stem.toUpperCase())),
+  );
   const baseUrls = new Map<string, string>();
   const modelLists = new Map<string, ParsedModelEntry[]>();
   const prefixModels = new Map<string, ParsedModelEntry[]>();
-  for (const { key, value } of pairs) {
+  for (const { key, value } of keyPairs) {
     const upper = key.toUpperCase();
     let m = upper.match(/^CUSTOM_(.+)_BASE_URL$/);
     if (m && value.trim()) { baseUrls.set(m[1]!, value.trim()); continue; }
@@ -847,18 +1099,18 @@ function pairCustomEndpointEnv(pairs: Array<{ key: string; value: string }>): Cu
     if (m) prefixModels.set(m[1]!, parseModelList(value));
   }
   const prefixUrls = new Map<string, string>();
-  for (const { key, value } of pairs) {
+  for (const { key, value } of keyPairs) {
     const m = key.toUpperCase().match(/^(.+)_BASE_URL$/);
     if (m && prefixModels.has(m[1]!) && value.trim()) prefixUrls.set(m[1]!, value.trim());
   }
-  if (baseUrls.size === 0 && modelLists.size === 0 && prefixModels.size === 0) {
-    return { pairs, skipped: [] };
+  if (baseUrls.size === 0 && modelLists.size === 0 && prefixModels.size === 0 && metaByStem.size === 0) {
+    return { pairs: keyPairs, skipped: [] };
   }
 
   const out: KeyPair[] = [];
   const attachedLists = new Set<string>();
   const attachedPrefixes = new Set<string>();
-  for (const pair of pairs) {
+  for (const pair of keyPairs) {
     const upper = pair.key.toUpperCase();
     if (/^CUSTOM_.+_BASE_URL$/.test(upper)) continue; // consumed above
     if (/^CUSTOM_.+_MODELS$/.test(upper) || /^.+_CUSTOM_MODELS$/.test(upper)) continue; // consumed above
@@ -870,7 +1122,14 @@ function pairCustomEndpointEnv(pairs: Array<{ key: string; value: string }>): Cu
     if (customMatch && customUrl) {
       const models = modelLists.get(customMatch[1]!);
       if (models !== undefined) attachedLists.add(customMatch[1]!);
-      out.push({ ...pair, platform: 'custom', baseUrl: customUrl, ...(models?.length ? { models } : {}) });
+      const meta = metaFor([`CUSTOM_${customMatch[1]}`, pair.key]);
+      out.push({
+        ...pair,
+        platform: 'custom',
+        baseUrl: customUrl,
+        ...(models?.length ? { models } : {}),
+        ...meta,
+      });
       continue;
     }
 
@@ -885,13 +1144,25 @@ function pairCustomEndpointEnv(pairs: Array<{ key: string; value: string }>): Cu
       // pool; the model list attaches once.
       const models = attachedPrefixes.has(candidate[1]!) ? undefined : prefixModels.get(candidate[1]!);
       attachedPrefixes.add(candidate[1]!);
-      out.push({ ...pair, platform: 'custom', baseUrl: prefixUrl, ...(models?.length ? { models } : {}) });
+      const meta = metaFor([candidate[1]!, pair.key]);
+      out.push({
+        ...pair,
+        platform: 'custom',
+        baseUrl: prefixUrl,
+        ...(models?.length ? { models } : {}),
+        ...meta,
+      });
       folded = true;
       break;
     }
     if (folded) continue;
 
-    out.push(pair);
+    const customStemMatch = upper.match(/^CUSTOM_(.+)_KEY$/);
+    const meta = metaFor([
+      ...(customStemMatch ? [`CUSTOM_${customStemMatch[1]}`] : []),
+      pair.key,
+    ]);
+    out.push({ ...pair, ...meta });
   }
 
   const skipped: string[] = [];
@@ -934,7 +1205,10 @@ function toParsedKeys(pairs: KeyPair[]): ParseResult {
 
   const project = pairs.find(pair => pair.key.toUpperCase() === 'JAMAI_PROJECT_ID')?.value.trim();
   const watsonxProject = pairs.find(pair => pair.key.toUpperCase() === 'WATSONX_PROJECT_ID')?.value.trim();
-  for (const { key, value: rawValue, platform: statedPlatform, baseUrl, label, models } of pairs) {
+  for (const {
+    key, value: rawValue, platform: statedPlatform, baseUrl, label, models,
+    proxyUrl, modelScope, groupLabel, monthlyRequestCap, monthlyTokenCap,
+  } of pairs) {
     // Project metadata is not itself a credential. Support the SDK's paired
     // environment fields as well as our encrypted/exported composite value.
     if (key.toUpperCase() === 'JAMAI_PROJECT_ID') continue;
@@ -962,12 +1236,25 @@ function toParsedKeys(pairs: KeyPair[]): ParseResult {
         ...(label ? { label } : {}),
         ...(baseUrl ? { baseUrl } : {}),
         ...(models?.length ? { models } : {}),
+        ...(proxyUrl ? { proxyUrl } : {}),
+        ...(modelScope?.length ? { modelScope } : {}),
+        ...(groupLabel ? { groupLabel } : {}),
+        ...(monthlyRequestCap !== undefined ? { monthlyRequestCap } : {}),
+        ...(monthlyTokenCap !== undefined ? { monthlyTokenCap } : {}),
       });
       continue;
     }
 
     if (looksLikeApiKey(value)) {
-      keys.push({ rawKey: `${name}=${value}`, prefix, platform: null, ...(label ? { label } : {}) });
+      keys.push({
+        rawKey: `${name}=${value}`, prefix, platform: null,
+        ...(label ? { label } : {}),
+        ...(proxyUrl ? { proxyUrl } : {}),
+        ...(modelScope?.length ? { modelScope } : {}),
+        ...(groupLabel ? { groupLabel } : {}),
+        ...(monthlyRequestCap !== undefined ? { monthlyRequestCap } : {}),
+        ...(monthlyTokenCap !== undefined ? { monthlyTokenCap } : {}),
+      });
     } else {
       skipped.push(`${key}: value does not look like an API key`);
     }

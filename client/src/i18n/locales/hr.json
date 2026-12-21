@@ -1319,7 +1319,19 @@
       "intro": "Povežite alate za kodiranje s jednim gatewayem besplatnih modela uz generiranu konfiguraciju sigurnu za backup.",
       "all": "Agenti",
       "find": "Search",
-      "cursor": "The AI-first editor; it calls through Cursor's cloud, so it needs a public URL."
+      "cursor": "The AI-first editor; it calls through Cursor's cloud, so it needs a public URL.",
+      "surfaces": {
+        "editor": "Uređivač",
+        "api": "API",
+        "editorCli": "Uređivač / CLI",
+        "cliDesktop": "CLI / Radna površina",
+        "desktopCli": "Radna površina / CLI",
+        "agent": "Agent",
+        "desktop": "Radna površina",
+        "terminal": "Terminal"
+      },
+      "cursorSteps": "Postavke Cursor → Modeli → Zamijeni osnovni URL OpenAI",
+      "rooImport": "Postavke Roo → Uvezi"
     },
     "descriptions": {
       "claude": "Anthropic's terminal agent: it plans, edits files, and runs commands in your repo.",

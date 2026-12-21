@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import {
   applyScrapeToSeed,
+  defaultScrapedModel,
   hashModelList,
   probeServing,
   runScraper,
@@ -520,11 +521,67 @@ test('applyScrapeToSeed: adds verified with today stamp + version bump; never de
   assert.equal(seed.version, '2026.11.08');
 });
 
+test('defaultScrapedModel leaves capability flags unset for documented-table lookup (#367)', () => {
+  const row = defaultScrapedModel('google', 'gemini-2.5-flash', '2026-11-09T00:00:00.000Z');
+  assert.equal(row.supportsVision, null);
+  assert.equal(row.supportsTools, null);
+});
+
+test('seed catalog leaves unchecked capabilities unset on documented rows (#367)', () => {
+  const seed = JSON.parse(fs.readFileSync(new URL('../data/seed-catalog.json', import.meta.url), 'utf8')) as SeedCatalog;
+  const row = (platform: string, modelId: string) =>
+    seed.models.find((m) => m.platform === platform && m.modelId === modelId);
+  const gemini = row('google', 'gemini-2.5-flash');
+  assert.equal(gemini?.supportsVision, null);
+  assert.equal(gemini?.supportsTools, true);
+  assert.equal(row('zhipu', 'glm-4.6v-flash')?.supportsVision, null);
+  assert.equal(row('xkiro', 'deepseek/deepseek-v4.1-flash-free')?.supportsTools, null);
+});
+
 test('applyScrapeToSeed: nothing added → version untouched', () => {
   const seed = testSeed();
   const result = applyScrapeToSeed(seed, [report('nous', [], [], [])], Date.parse('2026-11-09T00:00:00.000Z'));
   assert.deepEqual(result.added, []);
   assert.equal(result.seed.version, '2026.11.08');
+});
+
+test('applyScrapeToSeed: bumps a same-day seed version past today (#412)', () => {
+  const seed = { ...testSeed(), version: '2026.11.09' };
+  const nowMs = Date.parse('2026-11-09T12:00:00.000Z');
+  const result = applyScrapeToSeed(seed, [
+    report('nous', ['same-day-free'], [], [
+      { modelId: 'same-day-free', level: 'list-verified', checkedAt: '2026-11-09T12:00:00.000Z', detail: 'x' },
+    ]),
+  ], nowMs);
+  assert.deepEqual(result.added, [{ platform: 'nous', modelId: 'same-day-free' }]);
+  assert.ok(result.seed.version > '2026.11.09', `expected ${result.seed.version} > 2026.11.09`);
+});
+
+test('applyScrapeToSeed: never downgrades a same-day suffixed version (#412)', () => {
+  const seed = { ...testSeed(), version: '2026.11.09.235959' };
+  const nowMs = Date.parse('2026-11-09T12:00:00.000Z');
+  const result = applyScrapeToSeed(seed, [
+    report('nous', ['suffix-free'], [], [
+      { modelId: 'suffix-free', level: 'list-verified', checkedAt: '2026-11-09T12:00:00.000Z', detail: 'x' },
+    ]),
+  ], nowMs);
+  assert.ok(result.seed.version > '2026.11.09.235959', `expected ${result.seed.version} > 2026.11.09.235959`);
+});
+
+test('applyScrapeToSeed: two same-day additions produce strictly increasing versions (#412)', () => {
+  const nowMs = Date.parse('2026-11-09T12:00:00.000Z');
+  const first = applyScrapeToSeed(testSeed(), [
+    report('nous', ['first-add-free'], [], [
+      { modelId: 'first-add-free', level: 'list-verified', checkedAt: '2026-11-09T12:00:00.000Z', detail: 'x' },
+    ]),
+  ], nowMs);
+  const second = applyScrapeToSeed(first.seed, [
+    report('nous', ['second-add-free'], [], [
+      { modelId: 'second-add-free', level: 'list-verified', checkedAt: '2026-11-09T12:00:00.000Z', detail: 'x' },
+    ]),
+  ], nowMs);
+  assert.ok(first.seed.version > '2026.11.08');
+  assert.ok(second.seed.version > first.seed.version, `expected ${second.seed.version} > ${first.seed.version}`);
 });
 
 // ---------- serving probe ----------
@@ -621,4 +678,30 @@ test('registry: stub scrapers always report no change', async () => {
   assert.ok(groq instanceof StubScraper);
   assert.equal(await groq.poll(null, []), null);
   assert.equal(await groq.verify('llama-3.3-70b-versatile'), false);
+});
+
+test('ScraperStateStore cleans up its temp file and keeps the old state when a save fails (#256)', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scraper-state-atomic-'));
+  const file = path.join(dir, 'scraper-state.json');
+  const store = new ScraperStateStore(file);
+  const oldEntry = { lastHash: 'old', lastCheckedAt: '2026-11-08T00:00:00.000Z', lastModelIds: ['old:free'] };
+  store.set('nous', oldEntry);
+  store.save();
+  const before = fs.readFileSync(file, 'utf8');
+
+  store.set('nous', { lastHash: 'new', lastCheckedAt: '2026-11-09T00:00:00.000Z', lastModelIds: ['new:free'] });
+  const realWrite = fs.writeFileSync.bind(fs);
+  const mock = t.mock.method(fs, 'writeFileSync', ((target: fs.PathLike, data: string | Uint8Array, options?: fs.WriteFileOptions) => {
+    realWrite(target, typeof data === 'string' ? data.slice(0, 10) : data, options);
+    throw new Error('injected disk full');
+  }) as typeof fs.writeFileSync);
+  try {
+    assert.throws(() => store.save(), /injected disk full/);
+  } finally {
+    mock.mock.restore();
+  }
+  assert.equal(fs.readFileSync(file, 'utf8'), before);
+  assert.deepEqual(fs.readdirSync(dir), ['scraper-state.json']);
+  assert.deepEqual(new ScraperStateStore(file).get('nous'), oldEntry);
+  fs.rmSync(dir, { recursive: true, force: true });
 });

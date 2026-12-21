@@ -611,7 +611,7 @@
       "sizeLabel": "Large",
       "speedRank": 5,
       "supportsTools": true,
-      "supportsVision": false
+      "supportsVision": null
     },
     {
       "contextWindow": null,
@@ -631,7 +631,7 @@
       "sizeLabel": "Large",
       "speedRank": 5,
       "supportsTools": true,
-      "supportsVision": false
+      "supportsVision": null
     },
     {
       "contextWindow": null,
@@ -1356,7 +1356,7 @@
       "sizeLabel": "Small",
       "speedRank": 5,
       "supportsTools": true,
-      "supportsVision": false
+      "supportsVision": null
     },
     {
       "contextWindow": 1048576,
@@ -2494,7 +2494,7 @@
       "sizeLabel": "Medium",
       "speedRank": 5,
       "supportsTools": true,
-      "supportsVision": false
+      "supportsVision": null
     },
     {
       "contextWindow": null,
@@ -2514,7 +2514,7 @@
       "sizeLabel": "Medium",
       "speedRank": 5,
       "supportsTools": true,
-      "supportsVision": false
+      "supportsVision": null
     },
     {
       "contextWindow": null,
@@ -2844,7 +2844,7 @@
       "sizeLabel": "Medium",
       "speedRank": 5,
       "supportsTools": true,
-      "supportsVision": false,
+      "supportsVision": null,
       "benchmarks": {
         "aa": 5,
         "sourceDate": "2026-12-13T05:44:57.684Z"
@@ -2868,7 +2868,7 @@
       "sizeLabel": "Medium",
       "speedRank": 5,
       "supportsTools": true,
-      "supportsVision": false
+      "supportsVision": null
     },
     {
       "contextWindow": null,
@@ -2888,7 +2888,7 @@
       "sizeLabel": "Medium",
       "speedRank": 5,
       "supportsTools": true,
-      "supportsVision": false
+      "supportsVision": null
     },
     {
       "contextWindow": null,
@@ -2908,7 +2908,7 @@
       "sizeLabel": "Medium",
       "speedRank": 5,
       "supportsTools": true,
-      "supportsVision": false
+      "supportsVision": null
     },
     {
       "contextWindow": null,
@@ -3306,7 +3306,7 @@
       "sizeLabel": "Medium",
       "speedRank": 5,
       "supportsTools": true,
-      "supportsVision": false,
+      "supportsVision": null,
       "benchmarks": {
         "llmstats": 36.47,
         "sourceDate": "2026-12-13T05:45:01.142834Z",
@@ -3483,7 +3483,7 @@
       "sizeLabel": "Medium",
       "speedRank": 5,
       "supportsTools": true,
-      "supportsVision": false,
+      "supportsVision": null,
       "benchmarks": {
         "aa": 20,
         "sourceDate": "2026-12-13T05:44:58.376Z",
@@ -3508,7 +3508,7 @@
       "sizeLabel": "Medium",
       "speedRank": 5,
       "supportsTools": true,
-      "supportsVision": false
+      "supportsVision": null
     },
     {
       "contextWindow": null,
@@ -3928,7 +3928,7 @@
       "sizeLabel": "Medium",
       "speedRank": 5,
       "supportsTools": true,
-      "supportsVision": false,
+      "supportsVision": null,
       "benchmarks": {
         "aa": 20,
         "sourceDate": "2026-12-13T05:44:58.376Z",
@@ -3993,7 +3993,7 @@
       "sizeLabel": "Medium",
       "speedRank": 5,
       "supportsTools": true,
-      "supportsVision": false
+      "supportsVision": null
     },
     {
       "contextWindow": null,
@@ -4013,7 +4013,7 @@
       "sizeLabel": "Medium",
       "speedRank": 5,
       "supportsTools": true,
-      "supportsVision": false,
+      "supportsVision": null,
       "benchmarks": {
         "llmstats": 30.593333333333334,
         "sourceDate": "2026-12-13T05:45:01.825742Z",
@@ -4039,7 +4039,7 @@
       "sizeLabel": "Medium",
       "speedRank": 5,
       "supportsTools": true,
-      "supportsVision": false,
+      "supportsVision": null,
       "benchmarks": {
         "benchlm": 61.8,
         "sourceDate": "2026-12-13T05:44:58.376Z"
@@ -4063,7 +4063,7 @@
       "sizeLabel": "Medium",
       "speedRank": 5,
       "supportsTools": true,
-      "supportsVision": false,
+      "supportsVision": null,
       "benchmarks": {
         "aa": 12,
         "sourceDate": "2026-12-13T05:44:57.684Z"
@@ -4087,7 +4087,7 @@
       "sizeLabel": "Medium",
       "speedRank": 5,
       "supportsTools": true,
-      "supportsVision": false,
+      "supportsVision": null,
       "benchmarks": {
         "aa": 6,
         "sourceDate": "2026-12-13T05:44:57.684Z"
@@ -4111,7 +4111,7 @@
       "sizeLabel": "Medium",
       "speedRank": 5,
       "supportsTools": true,
-      "supportsVision": false,
+      "supportsVision": null,
       "benchmarks": {
         "llmstats": 37.2,
         "sourceDate": "2026-12-13T05:45:01.142834Z"
@@ -4135,7 +4135,7 @@
       "sizeLabel": "Medium",
       "speedRank": 5,
       "supportsTools": true,
-      "supportsVision": false
+      "supportsVision": null
     },
     {
       "contextWindow": null,
@@ -4155,7 +4155,7 @@
       "sizeLabel": "Medium",
       "speedRank": 5,
       "supportsTools": true,
-      "supportsVision": false
+      "supportsVision": null
     },
     {
       "contextWindow": null,
@@ -4270,7 +4270,7 @@
       "sizeLabel": "Medium",
       "speedRank": 5,
       "supportsTools": true,
-      "supportsVision": false,
+      "supportsVision": null,
       "benchmarks": {
         "aa": 20,
         "sourceDate": "2026-12-13T05:44:58.376Z",
@@ -4407,7 +4407,7 @@
       "sizeLabel": "Medium",
       "speedRank": 5,
       "supportsTools": true,
-      "supportsVision": false
+      "supportsVision": null
     },
     {
       "contextWindow": null,
@@ -4447,7 +4447,7 @@
       "sizeLabel": "Medium",
       "speedRank": 5,
       "supportsTools": true,
-      "supportsVision": false
+      "supportsVision": null
     },
     {
       "contextWindow": null,
@@ -4467,7 +4467,7 @@
       "sizeLabel": "Medium",
       "speedRank": 5,
       "supportsTools": true,
-      "supportsVision": false
+      "supportsVision": null
     },
     {
       "contextWindow": null,
@@ -4961,7 +4961,7 @@
       "sizeLabel": "Medium",
       "speedRank": 5,
       "supportsTools": true,
-      "supportsVision": false
+      "supportsVision": null
     },
     {
       "contextWindow": null,
@@ -6412,7 +6412,7 @@
       "sizeLabel": "Medium",
       "speedRank": 5,
       "supportsTools": true,
-      "supportsVision": false,
+      "supportsVision": null,
       "benchmarks": {
         "llmstats": 36.43,
         "sourceDate": "2026-12-13T05:45:01.142834Z"
@@ -6561,7 +6561,7 @@
       "sizeLabel": "Medium",
       "speedRank": 5,
       "supportsTools": true,
-      "supportsVision": false,
+      "supportsVision": null,
       "benchmarks": {
         "aa": 20,
         "sourceDate": "2026-12-13T05:44:58.376Z",
@@ -6905,7 +6905,7 @@
       "sizeLabel": "Medium",
       "speedRank": 5,
       "supportsTools": true,
-      "supportsVision": false
+      "supportsVision": null
     },
     {
       "contextWindow": null,
@@ -7093,7 +7093,7 @@
       "sizeLabel": "Medium",
       "speedRank": 5,
       "supportsTools": true,
-      "supportsVision": false
+      "supportsVision": null
     },
     {
       "contextWindow": null,
@@ -7153,7 +7153,7 @@
       "sizeLabel": "Medium",
       "speedRank": 5,
       "supportsTools": true,
-      "supportsVision": false
+      "supportsVision": null
     },
     {
       "contextWindow": null,
@@ -7815,7 +7815,7 @@
       "sizeLabel": "Medium",
       "speedRank": 5,
       "supportsTools": true,
-      "supportsVision": false
+      "supportsVision": null
     },
     {
       "contextWindow": null,
@@ -8531,7 +8531,7 @@
       "sizeLabel": "Medium",
       "speedRank": 5,
       "supportsTools": true,
-      "supportsVision": false,
+      "supportsVision": null,
       "benchmarks": {
         "llmstats": 36.02,
         "sourceDate": "2026-12-13T05:45:01.142834Z"
@@ -8555,7 +8555,7 @@
       "sizeLabel": "Medium",
       "speedRank": 5,
       "supportsTools": true,
-      "supportsVision": false,
+      "supportsVision": null,
       "benchmarks": {
         "llmstats": 35.04,
         "sourceDate": "2026-12-13T05:45:01.142834Z"
@@ -8579,7 +8579,7 @@
       "sizeLabel": "Medium",
       "speedRank": 5,
       "supportsTools": true,
-      "supportsVision": false
+      "supportsVision": null
     },
     {
       "contextWindow": null,
@@ -8599,7 +8599,7 @@
       "sizeLabel": "Medium",
       "speedRank": 5,
       "supportsTools": true,
-      "supportsVision": false,
+      "supportsVision": null,
       "benchmarks": {
         "llmstats": 36.43,
         "sourceDate": "2026-12-13T05:45:01.142834Z"
@@ -8623,7 +8623,7 @@
       "sizeLabel": "Medium",
       "speedRank": 5,
       "supportsTools": true,
-      "supportsVision": false,
+      "supportsVision": null,
       "benchmarks": {
         "aa": 20,
         "sourceDate": "2026-12-13T05:44:58.376Z",
@@ -9143,8 +9143,8 @@
       "premiumSince": "2026-11-27T00:00:00.000Z",
       "sizeLabel": "Medium",
       "speedRank": 5,
-      "supportsTools": false,
-      "supportsVision": false,
+      "supportsTools": null,
+      "supportsVision": null,
       "benchmarks": {
         "llmstats": 36.43,
         "sourceDate": "2026-12-13T05:45:01.142834Z"
@@ -9247,8 +9247,8 @@
       "premiumSince": "2026-11-27T00:00:00.000Z",
       "sizeLabel": "Medium",
       "speedRank": 5,
-      "supportsTools": false,
-      "supportsVision": false
+      "supportsTools": null,
+      "supportsVision": null
     },
     {
       "contextWindow": null,
@@ -9267,8 +9267,8 @@
       "premiumSince": "2026-11-27T00:00:00.000Z",
       "sizeLabel": "Medium",
       "speedRank": 5,
-      "supportsTools": false,
-      "supportsVision": false
+      "supportsTools": null,
+      "supportsVision": null
     },
     {
       "contextWindow": null,
@@ -9966,7 +9966,7 @@
       "premiumSince": "2026-12-12T00:00:00.000Z",
       "sizeLabel": "Medium",
       "speedRank": 5,
-      "supportsTools": false,
+      "supportsTools": null,
       "supportsVision": false,
       "benchmarks": {
         "llmstats": 41.332,
@@ -10109,8 +10109,8 @@
       "premiumSince": "2026-12-12T00:00:00.000Z",
       "sizeLabel": "Medium",
       "speedRank": 5,
-      "supportsTools": false,
-      "supportsVision": false
+      "supportsTools": null,
+      "supportsVision": null
     },
     {
       "contextWindow": null,
@@ -11170,8 +11170,8 @@
       "premiumSince": "2026-12-13T00:00:00.000Z",
       "sizeLabel": "Medium",
       "speedRank": 5,
-      "supportsTools": false,
-      "supportsVision": false
+      "supportsTools": null,
+      "supportsVision": null
     },
     {
       "contextWindow": null,
@@ -11190,8 +11190,8 @@
       "premiumSince": "2026-12-13T00:00:00.000Z",
       "sizeLabel": "Medium",
       "speedRank": 5,
-      "supportsTools": false,
-      "supportsVision": false
+      "supportsTools": null,
+      "supportsVision": null
     },
     {
       "contextWindow": null,
@@ -11869,7 +11869,7 @@
       "priority": 4
     }
   ],
-  "version": "2026.12.20.142500",
+  "version": "2026.12.21",
   "videoModels": [
     {
       "displayName": "Seedance 1 Pro",

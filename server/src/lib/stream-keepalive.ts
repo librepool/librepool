@@ -28,6 +28,8 @@
 // headers does the route close the stream with a protocol-valid in-stream error.
 export const RECOMMENDED_STREAM_KEEPALIVE_MS = 10_000;
 const MIN_KEEPALIVE_MS = 1000;
+/** Node clamps timer delays above this to 1 ms (TimeoutOverflowWarning). */
+const MAX_TIMER_MS = 2_147_483_647;
 
 /**
  * The keep-alive interval in ms, parsed from STREAM_KEEPALIVE_MS.
@@ -40,6 +42,10 @@ export function streamKeepaliveMs(env: NodeJS.ProcessEnv = process.env): number 
   if (raw === undefined || raw.trim() === '') return 0;
   const n = Number(raw);
   if (!Number.isFinite(n) || n <= 0) return 0;
+  if (n > MAX_TIMER_MS) {
+    console.warn(`[config] Ignoring STREAM_KEEPALIVE_MS="${raw}": expected at most ${MAX_TIMER_MS} milliseconds. Using the default 0ms.`);
+    return 0;
+  }
   return Math.max(MIN_KEEPALIVE_MS, Math.floor(n));
 }
 

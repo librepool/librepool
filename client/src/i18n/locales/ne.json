@@ -1319,7 +1319,19 @@
       "intro": "कोडिङ उपकरणहरूलाई स्वतः सिर्जना गरिएको, ब्याकअप-सुरक्षित कन्फिगरेसनसहित एउटै नि:शुल्क-मोडेल गेटवेमा जोड्नुहोस्।",
       "all": "एजेन्टहरू",
       "find": "Search",
-      "cursor": "The AI-first editor; it calls through Cursor's cloud, so it needs a public URL."
+      "cursor": "The AI-first editor; it calls through Cursor's cloud, so it needs a public URL.",
+      "surfaces": {
+        "editor": "सम्पादक",
+        "api": "API",
+        "editorCli": "सम्पादक / CLI",
+        "cliDesktop": "CLI / डेस्कटप",
+        "desktopCli": "डेस्कटप / CLI",
+        "agent": "एजेन्ट",
+        "desktop": "डेस्कटप",
+        "terminal": "टर्मिनल"
+      },
+      "cursorSteps": "Cursor सेटिङहरू → मोडेलहरू → OpenAI आधार URL ओभरराइड गर्नुहोस्",
+      "rooImport": "Roo सेटिङहरू → आयात गर्नुहोस्"
     },
     "descriptions": {
       "claude": "Anthropic's terminal agent: it plans, edits files, and runs commands in your repo.",

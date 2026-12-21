@@ -157,6 +157,29 @@ describe('IBM watsonx.ai provider', () => {
     await expect(new WatsonxProvider().chatCompletion(credential, [], model)).rejects.toMatchObject({ status: 502 });
   });
 
+  it('caps the non-streaming chat body and classifies overflow as malformed (#189)', async () => {
+    let pulls = 0;
+    let cancelled = false;
+    const chunk = new Uint8Array(1024 * 1024).fill(120);
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (pulls >= 40) { controller.close(); return; }
+        pulls += 1;
+        controller.enqueue(chunk);
+      },
+      cancel() { cancelled = true; },
+    });
+    vi.spyOn(global, 'fetch')
+      .mockResolvedValueOnce(iam())
+      .mockResolvedValueOnce(new Response(stream, { status: 200, headers: { 'content-type': 'application/json' } }));
+    await expect(new WatsonxProvider().chatCompletion(credential, [], model)).rejects.toMatchObject({
+      status: 502,
+      message: expect.stringMatching(/invalid or empty completion/),
+    });
+    expect(cancelled).toBe(true);
+    expect(pulls).toBeLessThan(40);
+  });
+
   it('streams via chat_stream, normalizing model_id and reasoning deltas', async () => {
     const fetch = vi.spyOn(global, 'fetch')
       .mockResolvedValueOnce(iam())

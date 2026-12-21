@@ -3,6 +3,7 @@ import type { Express } from 'express';
 import { createApp } from '../../app.js';
 import { initDb, getDb, getUnifiedApiKey, setSetting } from '../../db/index.js';
 import { encrypt } from '../../lib/crypto.js';
+import { seedSearchEngines } from '../helpers/search-engines.js';
 
 let app: Express;
 
@@ -320,6 +321,122 @@ describe('MCP server (/mcp, stateless Streamable HTTP)', () => {
     } finally {
       vi.restoreAllMocks();
       db.prepare('DELETE FROM api_keys WHERE id = ?').run(inserted.lastInsertRowid);
+    }
+  });
+
+  it('web_search aborts its upstream search when the MCP client disconnects (#389)', async () => {
+    const db = getDb();
+    const originalFetch = global.fetch;
+    seedSearchEngines();
+    const keyIds: number[] = [];
+    for (const platform of ['tavily', 'exa']) {
+      const encrypted = encrypt(`${platform}-key`);
+      const row = db.prepare(`
+        INSERT INTO api_keys (platform, label, encrypted_key, iv, auth_tag, status, enabled)
+        VALUES (?, 'mcp-search-abort-test', ?, ?, ?, 'healthy', 1)
+      `).run(platform, encrypted.encrypted, encrypted.iv, encrypted.authTag);
+      keyIds.push(Number(row.lastInsertRowid));
+    }
+
+    let firstSignal: AbortSignal | undefined;
+    let signalFirstStarted!: () => void;
+    const firstStarted = new Promise<void>(resolve => { signalFirstStarted = resolve; });
+    let secondEngineCalled = false;
+    const fetchSpy = vi.spyOn(global, 'fetch').mockImplementation((input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.startsWith('http://127.0.0.1:') || url.startsWith('http://localhost:')) {
+        return originalFetch(input as RequestInfo, init);
+      }
+      if (url.startsWith('https://api.tavily.com/')) {
+        firstSignal = init?.signal ?? undefined;
+        signalFirstStarted();
+        return new Promise<Response>((_resolve, reject) => {
+          const abort = () => reject(Object.assign(new Error('The operation was aborted'), { name: 'AbortError' }));
+          if (init?.signal?.aborted) abort();
+          else init?.signal?.addEventListener('abort', abort, { once: true });
+        });
+      }
+      if (url.startsWith('https://api.exa.ai/')) {
+        secondEngineCalled = true;
+        return Promise.resolve(new Response(JSON.stringify({ results: [] }), { status: 200 }));
+      }
+      throw new Error(`Unexpected upstream fetch: ${url}`);
+    });
+
+    const server = app.listen(0, '127.0.0.1');
+    if (!server.listening) await new Promise<void>(resolve => server.once('listening', () => resolve()));
+    const addr = server.address() as { port: number };
+    const controller = new AbortController();
+    const requestPromise = originalFetch(`http://127.0.0.1:${addr.port}/mcp`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${getUnifiedApiKey()}`,
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0', id: 80, method: 'tools/call',
+        params: { name: 'web_search', arguments: { query: 'abort this search' } },
+      }),
+      signal: controller.signal,
+    });
+
+    try {
+      await firstStarted;
+      controller.abort();
+      await expect(requestPromise).rejects.toThrow();
+      await vi.waitFor(() => expect(firstSignal?.aborted).toBe(true));
+      // Give the handler a chance to continue the chain if it were uncancelled.
+      await new Promise(resolve => setTimeout(resolve, 25));
+      expect(secondEngineCalled).toBe(false);
+    } finally {
+      server.close();
+      fetchSpy.mockRestore();
+      for (const id of keyIds) db.prepare('DELETE FROM api_keys WHERE id = ?').run(id);
+      db.prepare("DELETE FROM media_models WHERE modality = 'search' AND platform IN ('tavily','exa','firecrawl','linkup')").run();
+    }
+  });
+
+  it('web_search returns results normally when the client stays connected', async () => {
+    const db = getDb();
+    const originalFetch = global.fetch;
+    seedSearchEngines();
+    const encrypted = encrypt('tavily-key');
+    const keyRow = db.prepare(`
+      INSERT INTO api_keys (platform, label, encrypted_key, iv, auth_tag, status, enabled)
+      VALUES ('tavily', 'mcp-search-ok-test', ?, ?, ?, 'healthy', 1)
+    `).run(encrypted.encrypted, encrypted.iv, encrypted.authTag);
+
+    const fetchSpy = vi.spyOn(global, 'fetch').mockImplementation((input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.startsWith('http://127.0.0.1:') || url.startsWith('http://localhost:')) {
+        return originalFetch(input as RequestInfo, init);
+      }
+      if (url.startsWith('https://api.tavily.com/')) {
+        expect(init?.signal).toBeInstanceOf(AbortSignal);
+        return Promise.resolve(new Response(JSON.stringify({
+          results: [{ title: 'Result', url: 'https://example.com', content: 'Extract', score: 0.9 }],
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+      }
+      throw new Error(`Unexpected upstream fetch: ${url}`);
+    });
+
+    try {
+      const { body } = await rpc({
+        jsonrpc: '2.0', id: 81, method: 'tools/call',
+        params: { name: 'web_search', arguments: { query: 'normal search', max_results: 1 } },
+      });
+      expect(body.result.isError).toBeUndefined();
+      const data = toolResultJson(body);
+      expect(data).toMatchObject({
+        query: 'normal search',
+        provider: 'tavily',
+        engine: 'tavily-search',
+        results: [{ title: 'Result', url: 'https://example.com', content: 'Extract' }],
+      });
+    } finally {
+      fetchSpy.mockRestore();
+      db.prepare('DELETE FROM api_keys WHERE id = ?').run(keyRow.lastInsertRowid);
+      db.prepare("DELETE FROM media_models WHERE modality = 'search' AND platform IN ('tavily','exa','firecrawl','linkup')").run();
     }
   });
 

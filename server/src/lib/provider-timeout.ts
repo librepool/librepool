@@ -19,6 +19,8 @@
 // instantly, then prefills 100k-token prompts for minutes) at 90s.
 
 const warned = new Set<string>();
+// Node timers clamp delays above 2^31-1 ms to 1 ms (TimeoutOverflowWarning).
+const MAX_TIMER_MS = 2_147_483_647;
 
 function warnOnce(name: string, message: string): void {
   if (warned.has(name)) return;
@@ -30,7 +32,7 @@ function parseTimeoutEnv(name: string, defaultMs: number): number {
   const raw = process.env[name];
   if (raw === undefined || raw.trim() === '') return defaultMs;
   const parsed = Number(raw.trim());
-  if (!Number.isInteger(parsed) || parsed < 0) {
+  if (!Number.isInteger(parsed) || parsed < 0 || parsed > MAX_TIMER_MS) {
     warnOnce(name, `[config] Ignoring ${name}="${raw}": expected a non-negative integer of milliseconds (0 disables the timeout). Using the default ${defaultMs}ms.`);
     return defaultMs;
   }
