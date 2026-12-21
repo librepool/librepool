@@ -84,14 +84,22 @@ export function getRecentQuotaActivity(now: number): RecentQuotaActivity[] {
   const sqliteUtc = (ms: number) => new Date(ms).toISOString().slice(0, 19).replace('T', ' ');
   const since = sqliteUtc(now - RATE_OBSERVATION_WINDOW_MINUTES * 60_000);
   const rows = getDb().prepare(`
-    SELECT platform, key_id AS keyId, model_id AS modelId, COUNT(*) AS count
-      FROM requests
-     WHERE created_at >= ? AND datetime(created_at) >= ? AND datetime(created_at) <= ?
-       AND status = 'success'
-     GROUP BY platform, key_id, model_id
-  `).all(since, since, sqliteUtc(now)) as { platform: Platform; keyId: number | null; modelId: string; count: number }[];
+    SELECT r.platform AS platform, r.key_id AS keyId, r.model_id AS modelId,
+           COALESCE(
+             NULLIF(m.endpoint_scope, ''),
+             CASE WHEN r.platform = 'custom' THEN rtrim(trim(k.base_url), '/') ELSE '' END,
+             ''
+           ) AS endpointScope,
+           COUNT(*) AS count
+      FROM requests r
+      LEFT JOIN models m ON m.id = r.model_db_id
+      LEFT JOIN api_keys k ON k.id = r.key_id AND k.platform = 'custom'
+     WHERE r.created_at >= ? AND datetime(r.created_at) >= ? AND datetime(r.created_at) <= ?
+       AND r.status = 'success'
+     GROUP BY r.platform, r.key_id, r.model_id, endpointScope
+  `).all(since, since, sqliteUtc(now)) as { platform: Platform; keyId: number | null; modelId: string; endpointScope: string; count: number }[];
   return rows.map(row => ({ platform: row.platform, keyId: row.keyId,
-    pool: inferPoolForPlatform(row.platform, row.modelId), count: Number(row.count) }));
+    pool: inferPoolForPlatform(row.platform, row.modelId, row.endpointScope), count: Number(row.count) }));
 }
 
 export function estimateExhaustionAt(

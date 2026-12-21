@@ -213,8 +213,12 @@ freeTierRouter.get('/', (_req: Request, res: Response) => {
     if (q.platform === 'custom' && q.keyId != null) {
       const scope = customScopeByKeyId.get(q.keyId);
       if (scope) {
-        const modelId = q.modelId
-          ?? (q.quotaPoolKey?.startsWith('custom::') ? q.quotaPoolKey.slice('custom::'.length) : '');
+        let modelId = q.modelId ?? '';
+        if (!modelId && q.quotaPoolKey?.startsWith('custom::')) {
+          const raw = q.quotaPoolKey.slice('custom::'.length);
+          const at = raw.lastIndexOf('@');
+          modelId = at > 0 ? raw.slice(0, at) : raw;
+        }
         key = `custom:${scope}::${modelId}`;
       }
     }

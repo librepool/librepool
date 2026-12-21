@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import { getDb } from '../db/index.js';
+import { endpointScopeForBaseUrl } from '../lib/endpoint-scope.js';
 // Single shared Retry-After parser (was duplicated here and in providers/base.ts).
 import { parseRetryAfterMs } from '../providers/base.js';
 import type {
@@ -16,6 +17,7 @@ export interface QuotaObservationContext {
   keyId?: number;
   providerAccountId?: string | null;
   modelId?: string | null;
+  endpointScope?: string | null;
   quotaPoolKey?: string | null;
   endpoint?: string | null;
   origin?: 'health' | 'proxy' | 'responses' | 'manual' | 'probe';
@@ -26,6 +28,7 @@ export interface QuotaObservationInput {
   keyId?: number;
   providerAccountId?: string | null;
   modelId?: string | null;
+  endpointScope?: string | null;
   quotaPoolKey?: string | null;
   metric?: QuotaMetric;
   limit?: number | null;
@@ -101,7 +104,7 @@ function parseResetAtFromHeader(raw: string | null, now = Date.now()): string | 
   return Number.isFinite(date.getTime()) ? date.toISOString() : null;
 }
 
-export function inferPoolForPlatform(platform: Platform, modelId?: string | null): string {
+export function inferPoolForPlatform(platform: Platform, modelId?: string | null, endpointScope?: string | null): string {
   const normalizedModelId = modelId?.trim() ?? '';
   if (platform === 'openrouter') return normalizedModelId.endsWith(':free') ? 'openrouter::free' : 'openrouter::account';
   if (platform === 'google') return 'google::project';
@@ -217,6 +220,13 @@ export function inferPoolForPlatform(platform: Platform, modelId?: string | null
   // SiliconFlow's balance is account-wide CNY credit across every model, and
   // its quotaProbe reports that single balance (#460).
   if (platform === 'siliconflow') return 'siliconflow::account';
+  // Custom relays are separate accounts. Two endpoints serving the same model
+  // id must not share one pool (#608); the scope is the normalized base URL.
+  if (platform === 'custom') {
+    const scope = endpointScopeForBaseUrl(endpointScope);
+    const base = normalizedModelId ? `custom::${normalizedModelId}` : 'custom::account';
+    return scope ? `${base}@${scope}` : base;
+  }
   return normalizedModelId ? `${platform}::${normalizedModelId}` : `${platform}::account`;
 }
 
@@ -297,7 +307,7 @@ const HEADER_SPECS: Partial<Record<Platform, HeaderSpec[]>> = {
   ],
 };
 
-function extractContext(opts: Pick<QuotaObservationInput, 'platform' | 'modelId' | 'quotaPoolKey' | 'keyId' | 'providerAccountId' | 'endpoint'> = {}) {
+function extractContext(opts: Pick<QuotaObservationInput, 'platform' | 'modelId' | 'endpointScope' | 'quotaPoolKey' | 'keyId' | 'providerAccountId' | 'endpoint'> = {}) {
   const platform = opts.platform;
   if (!platform) return null;
   return {
@@ -305,7 +315,7 @@ function extractContext(opts: Pick<QuotaObservationInput, 'platform' | 'modelId'
     keyId: opts.keyId ?? 0,
     providerAccountId: opts.providerAccountId ?? null,
     modelId: opts.modelId ?? null,
-    quotaPoolKey: opts.quotaPoolKey ?? inferPoolForPlatform(platform, opts.modelId),
+    quotaPoolKey: opts.quotaPoolKey ?? inferPoolForPlatform(platform, opts.modelId, opts.endpointScope),
     endpoint: opts.endpoint ?? null,
   };
 }
@@ -335,13 +345,13 @@ function maybeAddObservation(
   });
 }
 
-export function inferQuotaPoolKey(platform: Platform, modelId?: string | null): string {
-  return inferPoolForPlatform(platform, modelId);
+export function inferQuotaPoolKey(platform: Platform, modelId?: string | null, endpointScope?: string | null): string {
+  return inferPoolForPlatform(platform, modelId, endpointScope);
 }
 
 export function parseQuotaObservationsFromResponse(
   response: Response,
-  opts: Pick<QuotaObservationInput, 'platform' | 'modelId' | 'quotaPoolKey' | 'keyId' | 'providerAccountId' | 'endpoint'> = {},
+  opts: Pick<QuotaObservationInput, 'platform' | 'modelId' | 'endpointScope' | 'quotaPoolKey' | 'keyId' | 'providerAccountId' | 'endpoint'> = {},
 ): QuotaObservationInput[] {
   const base = extractContext(opts);
   if (!base) return [];
@@ -410,7 +420,7 @@ export function recordQuotaObservation(input: QuotaObservationInput): ProviderQu
   if (!platform) return null;
 
   const keyId = input.keyId ?? 0;
-  const quotaPoolKey = input.quotaPoolKey ?? inferPoolForPlatform(platform, input.modelId);
+  const quotaPoolKey = input.quotaPoolKey ?? inferPoolForPlatform(platform, input.modelId, input.endpointScope);
   const metric = input.metric ?? 'requests';
   const source = input.source ?? 'probe';
   const resetStrategy = input.resetStrategy ?? 'unknown';
@@ -505,7 +515,7 @@ export function recordQuotaObservation(input: QuotaObservationInput): ProviderQu
 
 export function recordQuotaObservationsFromResponse(
   response: Response,
-  opts: Pick<QuotaObservationInput, 'platform' | 'modelId' | 'quotaPoolKey' | 'keyId' | 'providerAccountId' | 'endpoint'> = {},
+  opts: Pick<QuotaObservationInput, 'platform' | 'modelId' | 'endpointScope' | 'quotaPoolKey' | 'keyId' | 'providerAccountId' | 'endpoint'> = {},
 ): ProviderQuotaObservation[] {
   return parseQuotaObservationsFromResponse(response, opts)
     .map(recordQuotaObservation)
