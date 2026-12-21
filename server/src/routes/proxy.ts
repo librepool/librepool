@@ -947,8 +947,10 @@ proxyRouter.post('/embeddings', async (req: Request, res: Response) => {
     return;
   }
   const inputs = Array.isArray(parsed.data.input) ? parsed.data.input : [parsed.data.input];
+  const abort = new AbortController();
+  res.on('close', () => { if (!res.writableFinished) abort.abort(); });
   try {
-    const result = await runEmbeddings(parsed.data.model, inputs, parsed.data.dimensions, clientEmbeddingInputType(parsed.data.input_type));
+    const result = await runEmbeddings(parsed.data.model, inputs, parsed.data.dimensions, clientEmbeddingInputType(parsed.data.input_type), abort.signal);
     res.json({
       object: 'list',
       data: result.vectors.map((values, i) => ({ object: 'embedding', index: i, embedding: values })),
@@ -957,6 +959,7 @@ proxyRouter.post('/embeddings', async (req: Request, res: Response) => {
       usage: { prompt_tokens: result.inputTokens, total_tokens: result.inputTokens },
     });
   } catch (err: any) {
+    if (abort.signal.aborted || res.writableEnded) return;
     const status = err instanceof EmbeddingsError ? err.status : 502;
     const code = err instanceof EmbeddingsError ? inferenceBudgetCode(err, res) : {};
     const type = status === 400 ? 'invalid_request_error' : status === 429 ? 'rate_limit_error' : 'server_error';
@@ -981,8 +984,10 @@ proxyRouter.post('/rerank', async (req: Request, res: Response) => {
     res.status(400).json({ error: { message: 'Invalid request: `query` and `documents` are required', type: 'invalid_request_error' } });
     return;
   }
+  const abort = new AbortController();
+  res.on('close', () => { if (!res.writableFinished) abort.abort(); });
   try {
-    const result = await runRerank(parsed.data.model, parsed.data.query, parsed.data.documents, parsed.data.top_n);
+    const result = await runRerank(parsed.data.model, parsed.data.query, parsed.data.documents, parsed.data.top_n, abort.signal);
     res.json({
       results: result.results.map(r => ({
         index: r.index,
@@ -993,6 +998,7 @@ proxyRouter.post('/rerank', async (req: Request, res: Response) => {
       provider: result.platform,
     });
   } catch (err: any) {
+    if (abort.signal.aborted || res.writableEnded) return;
     const status = err instanceof RerankError ? err.status : 502;
     if (err instanceof RerankError) {
       const retryAfter = rerankRetryAfterSec(err);
@@ -1321,14 +1327,17 @@ proxyRouter.post('/audio/speech', async (req: Request, res: Response) => {
     res.status(400).json({ error: { message: 'Invalid request: `input` is required', type: 'invalid_request_error' } });
     return;
   }
+  const clientAbort = new AbortController();
+  res.once('close', () => { if (!res.writableEnded) clientAbort.abort(); });
   try {
     const result = await runSpeech(parsed.data.model, {
       input: parsed.data.input, voice: parsed.data.voice, format: parsed.data.response_format,
-    });
+    }, clientAbort.signal);
     res.setHeader('Content-Type', result.contentType);
     res.setHeader('X-Provider', safeHeaderValue(result.platform));
     res.send(result.audio);
   } catch (err: any) {
+    if (clientAbort.signal.aborted || res.writableEnded) return;
     const status = err instanceof MediaError ? err.status : 502;
     const code = err instanceof MediaError ? inferenceBudgetCode(err, res) : {};
     const httpStatus = status >= 400 && status < 600 ? status : 502;
@@ -1420,6 +1429,8 @@ proxyRouter.post('/audio/transcriptions', (req: Request, res: Response, next) =>
   const language = typeof req.body?.language === 'string' && req.body.language.trim() ? req.body.language.trim() : undefined;
   const prompt = typeof req.body?.prompt === 'string' && req.body.prompt ? req.body.prompt : undefined;
 
+  const clientAbort = new AbortController();
+  res.once('close', () => { if (!res.writableEnded) clientAbort.abort(); });
   try {
     const result = await runTranscription(model, {
       file: file.buffer,
@@ -1429,7 +1440,7 @@ proxyRouter.post('/audio/transcriptions', (req: Request, res: Response, next) =>
       prompt,
       temperature,
       responseFormat,
-    });
+    }, clientAbort.signal);
     res.setHeader('X-Provider', safeHeaderValue(result.platform));
     res.setHeader('X-Model', safeHeaderValue(result.modelId));
     if (responseFormat === 'text') {
@@ -1452,6 +1463,7 @@ proxyRouter.post('/audio/transcriptions', (req: Request, res: Response, next) =>
     }
     res.json({ text: result.text });
   } catch (err: any) {
+    if (clientAbort.signal.aborted || res.writableEnded) return;
     const status = err instanceof MediaError ? err.status : 502;
     const code = err instanceof MediaError ? inferenceBudgetCode(err, res) : {};
     const httpStatus = status >= 400 && status < 600 ? status : 502;
@@ -3163,7 +3175,11 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
             // A held content delta can also carry reasoning or a role. Keep
             // those fields, but emit calls, finish_reason and usage only at end.
             if (visible || (choice.delta && Object.keys(choice.delta).some(k => k !== 'content' && k !== 'tool_calls' && choice.delta[k] != null))) {
-              if (reasoning.length > 0 && !headerSent && !samplingParams.response_format && Date.now() - attemptStart >= REASONING_HOLD_MAX_MS) flushHeaders();
+              // #551: only pre-commit a reasoning hold when this chunk carried
+              // no content at all. A content chunk that InlineToolCallStream
+              // is holding for rescue (or as a partial marker tail) must not
+              // commit headers just because it also carried reasoning.
+              if (text.length === 0 && reasoning.length > 0 && !headerSent && !samplingParams.response_format && Date.now() - attemptStart >= REASONING_HOLD_MAX_MS) flushHeaders();
               const delta = { ...choice.delta, content: visible || undefined, tool_calls: undefined };
               const cleaned = { ...anyChunk, usage: undefined, choices: [{ ...choice, delta, finish_reason: null }] };
               if (headerSent) writeChunk(cleaned); else preamble.push(cleaned);

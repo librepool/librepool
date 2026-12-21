@@ -314,6 +314,25 @@ describe('native Gemini /v1beta surface', () => {
     expect(upstreamCalls).toBe(0);
   });
 
+  it('returns Gemini-shaped errors for malformed percent-encoded model paths instead of URIError (#185)', async () => {
+    const list = await request(app, 'GET', '/v1beta/models/%25E0%25A4%25A', undefined, {
+      'x-goog-api-key': getUnifiedApiKey(),
+    });
+    expect(list.status).toBe(404);
+    expect(list.body.error).toMatchObject({ code: 404, status: 'NOT_FOUND' });
+    expect(list.body.error.message).toContain('%E0%A4%A');
+
+    const generate = await request(
+      app,
+      'POST',
+      '/v1beta/models/%25E0%25A4%25A:generateContent',
+      { contents: [{ role: 'user', parts: [{ text: 'hi' }] }] },
+      { 'x-goog-api-key': getUnifiedApiKey() },
+    );
+    expect(generate.status).not.toBe(500);
+    expect(generate.body.error).toMatchObject({ code: expect.any(Number), status: expect.any(String) });
+  });
+
   it('heals JSON-wrapped generateContent output when responseMimeType is application/json (#219)', async () => {
     const originalFetch = global.fetch;
     vi.spyOn(global, 'fetch').mockImplementation(async (url, init) => {

@@ -154,13 +154,16 @@ function pruneLeases(now: number): void {
  *
  * `MAX_CONCURRENT_REQUESTS_PER_KEY_<PLATFORM>` sets it for one platform;
  * `MAX_CONCURRENT_REQUESTS_PER_KEY` sets a fallback for all of them.
+ * Values above the ceiling are ignored like any other invalid value (#260).
  */
+const MAX_KEY_CONCURRENCY_LIMIT = 10_000;
+
 export function getKeyConcurrencyLimit(platform: string): number | null {
   const raw = process.env[`MAX_CONCURRENT_REQUESTS_PER_KEY_${platform.toUpperCase()}`]
     ?? process.env.MAX_CONCURRENT_REQUESTS_PER_KEY;
   if (raw !== undefined && raw.trim() !== '') {
     const n = Number(raw);
-    if (Number.isInteger(n) && n > 0) return n;
+    if (Number.isInteger(n) && n > 0 && n <= MAX_KEY_CONCURRENCY_LIMIT) return n;
   }
   return null;
 }

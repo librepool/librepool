@@ -168,14 +168,22 @@ base_url = "http://localhost:3000/v1"
 wire_api = "responses"
 env_key = "LIBREPOOL_API_KEY"
 requires_openai_auth = false
-
-[profiles.work]
-model = "fast-coder"
-model_provider = "librepool"
 # librepool:end
 ",
       "format": "toml",
       "path": "/home/tester/.codex/config.toml",
+    },
+    {
+      "content": "# librepool:start
+model = "fast-coder"
+model_provider = "librepool"
+model_context_window = 131072
+model_auto_compact_token_limit = 117964
+tool_output_token_limit = 20000
+# librepool:end
+",
+      "format": "toml",
+      "path": "/home/tester/.codex/work.config.toml",
     },
     {
       "content": "LIBREPOOL_API_KEY=librepool-test-key

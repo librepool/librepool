@@ -130,3 +130,40 @@ export function deleteOrphanAttachments(db: Db): number {
   `).run();
   return info.changes;
 }
+
+/** Collect every stored attachment reference embedded in a serialised transcript. */
+function attachmentShasInJson(messagesJson: string): Set<string> {
+  const shas = new Set<string>();
+  const pattern = /attachment:([0-9a-f]{64})/g;
+  for (const match of messagesJson.matchAll(pattern)) shas.add(match[1]);
+  return shas;
+}
+
+/**
+ * Delete blobs that existed in a previous transcript, are gone from the new
+ * one, and are not referenced by any remaining conversation. Scoped to the
+ * removed candidates so a transcript update does not pay for the full-table
+ * orphan sweep. Call after the updated row is written, inside the same
+ * transaction.
+ */
+export function deleteRemovedAttachments(db: Db, previousMessagesJson: string, nextMessagesJson: string): number {
+  const previous = attachmentShasInJson(previousMessagesJson);
+  if (previous.size === 0) return 0;
+  const next = attachmentShasInJson(nextMessagesJson);
+  const candidates = [...previous].filter(sha => !next.has(sha));
+  if (candidates.length === 0) return 0;
+
+  const referenced = db.prepare(`
+    SELECT 1 FROM playground_conversations
+     WHERE instr(messages_json, ?) > 0
+     LIMIT 1
+  `);
+  const remove = db.prepare('DELETE FROM playground_attachments WHERE sha256 = ?');
+  let deleted = 0;
+  for (const sha of candidates) {
+    if (referenced.get(`${ATTACHMENT_REF_PREFIX}${sha}`) === undefined) {
+      deleted += remove.run(sha).changes;
+    }
+  }
+  return deleted;
+}

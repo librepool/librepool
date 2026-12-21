@@ -25,6 +25,8 @@ import { endpointScopeForBaseUrl } from '../lib/endpoint-scope.js';
 /** Default: once a day (#674 asks for daily; #663's 5-minute ask targets the
  *  bundled free catalog, which this pass deliberately never touches). */
 const DEFAULT_SYNC_INTERVAL_MS = 24 * 60 * 60 * 1000;
+// Node timers clamp delays above 2^31-1 ms to 1 ms (TimeoutOverflowWarning).
+const MAX_TIMER_MS = 2_147_483_647;
 
 /** Interval in ms from `CUSTOM_MODEL_SYNC_INTERVAL_MS`; 0 disables the pass,
  *  anything unset or malformed falls back to the daily default. */
@@ -32,7 +34,7 @@ export function customModelSyncIntervalMs(): number {
   const raw = process.env.CUSTOM_MODEL_SYNC_INTERVAL_MS;
   if (raw === undefined || raw.trim() === '') return DEFAULT_SYNC_INTERVAL_MS;
   const ms = Number(raw);
-  return Number.isFinite(ms) && ms >= 0 ? ms : DEFAULT_SYNC_INTERVAL_MS;
+  return Number.isFinite(ms) && ms >= 0 && ms <= MAX_TIMER_MS ? ms : DEFAULT_SYNC_INTERVAL_MS;
 }
 
 /** Comma-separated glob patterns of model ids that are known-free (#746).

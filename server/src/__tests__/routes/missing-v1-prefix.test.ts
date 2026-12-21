@@ -65,6 +65,7 @@ describe('missing /v1 prefix on OpenAI calls (#1913)', () => {
   let app: Express;
   let dist: string;
   let upstream: { url: string; close: () => Promise<void> };
+  let dashToken = '';
   const bearer = () => ({ Authorization: `Bearer ${getUnifiedApiKey()}` });
 
   beforeAll(async () => {
@@ -77,7 +78,8 @@ describe('missing /v1 prefix on OpenAI calls (#1913)', () => {
     upstream = await startUpstream();
     // Only the fake custom endpoint is routable.
     getDb().prepare('UPDATE api_keys SET enabled = 0').run();
-    const created = await request(app, 'POST', '/api/keys/custom', { Authorization: `Bearer ${mintDashboardToken()}` }, {
+    dashToken = mintDashboardToken();
+    const created = await request(app, 'POST', '/api/keys/custom', { Authorization: `Bearer ${dashToken}` }, {
       baseUrl: upstream.url, model: 'fake-model', apiKey: 'k', label: 'Fake',
     });
     expect(created.status).toBe(201);
@@ -120,5 +122,41 @@ describe('missing /v1 prefix on OpenAI calls (#1913)', () => {
     // A navigation never carries a key, but even one that did stays a page.
     const nav = await request(app, 'GET', '/models/decision', { ...bearer(), 'Sec-Fetch-Mode': 'navigate' });
     expect(nav.raw).toContain('dashboard');
+  });
+
+  it('rewrites every root POST path owned by the /v1 surface', async () => {
+    const paths = [
+      'chat/completions',
+      'completions',
+      'embeddings',
+      'responses',
+      'moderations',
+      'images/generations',
+      'videos/generations',
+      'audio/speech',
+      'audio/transcriptions',
+      'search',
+      'rerank',
+      'decisions',
+      'systemone',
+      'text/translate',
+      'text/summarize',
+      'messages',
+      'messages/count_tokens',
+    ];
+    for (const path of paths) {
+      const canonical = await request(app, 'POST', `/v1/${path}`, {}, {});
+      const root = await request(app, 'POST', `/${path}`, {}, {});
+      expect(canonical.status, path).toBe(401);
+      expect(root.status, path).toBe(canonical.status);
+      expect(root.type, path).toMatch(/application\/json/);
+      expect(JSON.parse(root.raw), path).toEqual(JSON.parse(canonical.raw));
+    }
+  });
+
+  it('does not rewrite root POST paths outside the /v1 surface', async () => {
+    const res = await request(app, 'POST', '/api/ping', { Authorization: `Bearer ${dashToken}` }, {});
+    expect(res.status).toBe(404);
+    expect(JSON.parse(res.raw).error.message).toContain('POST /api/ping');
   });
 });

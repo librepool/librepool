@@ -138,12 +138,12 @@ function audioResult(audio: Buffer): { audio: Buffer; contentType: string } {
   throw new VarosityMediaError('Varosity returned no recognized WAV or MP3 audio');
 }
 
-export async function varositySpeech(model: string, key: string | null, p: SpeechParams): Promise<{ audio: Buffer; contentType: string }> {
+export async function varositySpeech(model: string, key: string | null, p: SpeechParams, clientSignal?: AbortSignal): Promise<{ audio: Buffer; contentType: string }> {
   if (!Object.hasOwn(VOICES, model) && model !== 'lyria-2') throw new VarosityMediaError('Varosity audio model is not a tested route', 400);
   if (p.format && !['mp3', 'wav'].includes(p.format)) throw new VarosityMediaError('Varosity supports MP3/WAV audio through this adapter', 400);
   if (model === 'lyria-2' && p.voice) throw new VarosityMediaError('Varosity Lyria is instrumental music and does not accept a voice', 400);
   if (model !== 'lyria-2' && p.voice && !OPENAI_VOICES.has(p.voice)) throw new VarosityMediaError('Varosity supports standard speech voices or the native default through this adapter', 400);
-  const work = session(key, 'audio');
+  const work = session(key, 'audio', clientSignal);
   if (model !== 'lyria-2') {
     const body = await work.json('/v1/tts', {
       voiceModel: model, text: p.input, format: p.format ?? 'mp3',

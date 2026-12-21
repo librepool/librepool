@@ -3,7 +3,7 @@ import os from 'os';
 import path from 'path';
 import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { _renameRetry, _resetDbBackupStateForTesting, backupDbNow, parseHuggingFaceTarget, restoreDbBackupIfNeeded } from '../../lib/db-backup.js';
+import { _renameRetry, _resetDbBackupStateForTesting, backupDbNow, parseHuggingFaceTarget, restoreDbBackupIfNeeded, startDbBackupPump } from '../../lib/db-backup.js';
 import { aclEntries } from '../helpers/acl.js';
 import { applyProxyEnabled } from '../../lib/proxy.js';
 
@@ -13,6 +13,7 @@ const ORIGINAL_BACKUP_URL = process.env.LIBREPOOL_DB_BACKUP_URL;
 const ORIGINAL_BACKUP_KEY = process.env.LIBREPOOL_DB_BACKUP_KEY;
 const ORIGINAL_BACKUP_TOKEN = process.env.LIBREPOOL_DB_BACKUP_TOKEN;
 const ORIGINAL_ENCRYPTION_KEY = process.env.ENCRYPTION_KEY;
+const ORIGINAL_BACKUP_INTERVAL_MS = process.env.LIBREPOOL_DB_BACKUP_INTERVAL_MS;
 
 function restoreEnv() {
   if (ORIGINAL_BACKUP_PATH === undefined) delete process.env.LIBREPOOL_DB_BACKUP_PATH;
@@ -27,6 +28,8 @@ function restoreEnv() {
   else process.env.LIBREPOOL_DB_BACKUP_TOKEN = ORIGINAL_BACKUP_TOKEN;
   if (ORIGINAL_ENCRYPTION_KEY === undefined) delete process.env.ENCRYPTION_KEY;
   else process.env.ENCRYPTION_KEY = ORIGINAL_ENCRYPTION_KEY;
+  if (ORIGINAL_BACKUP_INTERVAL_MS === undefined) delete process.env.LIBREPOOL_DB_BACKUP_INTERVAL_MS;
+  else process.env.LIBREPOOL_DB_BACKUP_INTERVAL_MS = ORIGINAL_BACKUP_INTERVAL_MS;
 }
 
 describe('encrypted SQLite backup', () => {
@@ -55,6 +58,22 @@ describe('encrypted SQLite backup', () => {
     const restored = new Database(dbPath);
     expect((restored.prepare('SELECT name FROM items').get() as { name: string }).name).toBe('survived');
     restored.close();
+  });
+
+  it('caps LIBREPOOL_DB_BACKUP_INTERVAL_MS at the 32-bit timer ceiling and falls back to the default (#183)', () => {
+    process.env.LIBREPOOL_DB_BACKUP_PATH = path.join(os.tmpdir(), 'librepool-interval-cap.bin');
+    process.env.LIBREPOOL_DB_BACKUP_INTERVAL_MS = '3000000000';
+    const every = vi.fn(() => () => {});
+    const stop = startDbBackupPump({} as any, { every, after: vi.fn() } as any, ':memory:');
+    expect(stop).toBeTypeOf('function');
+    expect(every).toHaveBeenCalledWith(5 * 60 * 1000, expect.any(Function));
+    stop?.();
+
+    process.env.LIBREPOOL_DB_BACKUP_INTERVAL_MS = '2147483647';
+    const everyAtCeiling = vi.fn(() => () => {});
+    const stop2 = startDbBackupPump({} as any, { every: everyAtCeiling, after: vi.fn() } as any, ':memory:');
+    expect(everyAtCeiling).toHaveBeenCalledWith(2_147_483_647, expect.any(Function));
+    stop2?.();
   });
 
   it('captures committed WAL frames when another reader blocks a checkpoint (#310)', async () => {
@@ -92,6 +111,46 @@ describe('encrypted SQLite backup', () => {
     restored.close();
     expect(names).toEqual(['latest', 'old']);
     fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('skips re-uploading an unchanged database and uploads again after a change (#179)', async () => {
+    _resetDbBackupStateForTesting();
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'librepool-db-backup-unchanged-'));
+    const dbPath = path.join(dir, 'librepool.db');
+    const backupPath = path.join(dir, 'backup.bin');
+    process.env.ENCRYPTION_KEY = 'a'.repeat(64);
+    process.env.LIBREPOOL_DB_BACKUP_PATH = backupPath;
+    try {
+      const db = new Database(dbPath);
+      db.exec("CREATE TABLE items (name TEXT NOT NULL); INSERT INTO items (name) VALUES ('first')");
+
+      const first = await backupDbNow(db, dbPath);
+      expect(first.ok).toBe(true);
+      const firstBytes = fs.readFileSync(backupPath);
+
+      // Same database: encryption uses a fresh IV, so any real upload would
+      // change the target's bytes. The skip must leave them untouched.
+      const second = await backupDbNow(db, dbPath);
+      expect(second).toEqual({ ok: true, target: backupPath, skipped: 'unchanged' });
+      expect(fs.readFileSync(backupPath).equals(firstBytes)).toBe(true);
+
+      db.exec("INSERT INTO items (name) VALUES ('second')");
+      const third = await backupDbNow(db, dbPath);
+      db.close();
+      expect(third.ok).toBe(true);
+      expect(third.skipped).toBeUndefined();
+      expect(fs.readFileSync(backupPath).equals(firstBytes)).toBe(false);
+
+      fs.rmSync(dbPath);
+      expect((await restoreDbBackupIfNeeded(dbPath)).restored).toBe(true);
+      const restored = new Database(dbPath);
+      const names = (restored.prepare('SELECT name FROM items ORDER BY name').all() as { name: string }[]).map(r => r.name);
+      restored.close();
+      expect(names).toEqual(['first', 'second']);
+    } finally {
+      _resetDbBackupStateForTesting();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('never overwrites a backup that appears after a boot that found none', async () => {
@@ -238,6 +297,124 @@ describe('backup file permissions', () => {
   });
 });
 
+describe('atomic database restore (#587)', () => {
+  const isWindows = process.platform === 'win32';
+  const itPosix = it.skipIf(isWindows);
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    restoreEnv();
+  });
+
+  async function backupForRestore(dir: string): Promise<string> {
+    const dbPath = path.join(dir, 'librepool.db');
+    const backupPath = path.join(dir, 'backup.bin');
+    process.env.ENCRYPTION_KEY = 'a'.repeat(64);
+    process.env.LIBREPOOL_DB_BACKUP_PATH = backupPath;
+    const db = new Database(dbPath);
+    db.exec("CREATE TABLE items (name TEXT NOT NULL); INSERT INTO items (name) VALUES ('survived')");
+    expect((await backupDbNow(db, dbPath)).ok).toBe(true);
+    db.close();
+    fs.rmSync(dbPath);
+    return dbPath;
+  }
+
+  const leftovers = (dir: string) => fs.readdirSync(dir).filter(name => name.includes('.tmp') || name.endsWith('.restoring'));
+
+  itPosix('restores through a unique owner-only temp file that is fsynced before the rename (#587)', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'librepool-restore-atomic-'));
+    try {
+      const dbPath = await backupForRestore(dir);
+      const open = vi.spyOn(fs, 'openSync');
+      const fsync = vi.spyOn(fs, 'fsyncSync');
+      const realRename = fs.renameSync;
+      const rename = vi.spyOn(fs, 'renameSync');
+      let tmpModeBeforeRename = -1;
+
+      rename.mockImplementation(((from: fs.PathLike, to: fs.PathLike) => {
+        tmpModeBeforeRename = fs.statSync(from).mode;
+        realRename(from, to);
+      }) as typeof fs.renameSync);
+
+      expect((await restoreDbBackupIfNeeded(dbPath)).restored).toBe(true);
+
+      expect(rename).toHaveBeenCalledTimes(1);
+      const [from, to] = rename.mock.calls[0] as [string, string];
+      expect(to).toBe(dbPath);
+      expect(from).not.toBe(`${dbPath}.restoring`);
+      expect(path.dirname(from)).toBe(path.dirname(dbPath));
+      expect(tmpModeBeforeRename & 0o077).toBe(0);
+      const tempOpen = open.mock.calls.findIndex(call => call[0] === from);
+      expect(tempOpen).toBeGreaterThanOrEqual(0);
+      expect(open.mock.calls[tempOpen]?.[1]).toBe('wx');
+      expect(open.mock.calls[tempOpen]?.[2]).toBe(0o600);
+      expect(fsync.mock.invocationCallOrder[0]).toBeLessThan(rename.mock.invocationCallOrder[0]);
+      expect(fs.statSync(dbPath).mode & 0o077).toBe(0);
+      expect(leftovers(dir)).toEqual([]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  itPosix('fsyncs the parent directory after renaming the restored database (#587)', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'librepool-restore-dirfsync-'));
+    try {
+      const dbPath = await backupForRestore(dir);
+      const open = vi.spyOn(fs, 'openSync');
+      const fsync = vi.spyOn(fs, 'fsyncSync');
+      const rename = vi.spyOn(fs, 'renameSync');
+
+      expect((await restoreDbBackupIfNeeded(dbPath)).restored).toBe(true);
+
+      const dirOpenIndex = open.mock.calls.findIndex(call => call[0] === dir && call[1] === 'r');
+      expect(dirOpenIndex).toBeGreaterThanOrEqual(0);
+      const dirFd = open.mock.results[dirOpenIndex]?.value as number;
+      expect(fsync.mock.calls.some(call => call[0] === dirFd)).toBe(true);
+      const dirFsyncOrder = Math.max(...fsync.mock.invocationCallOrder.filter((_, i) => fsync.mock.calls[i]?.[0] === dirFd));
+      expect(dirFsyncOrder).toBeGreaterThan(rename.mock.invocationCallOrder[0]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('removes the temp file and leaves no database behind when the restore rename fails (#587)', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'librepool-restore-cleanup-'));
+    try {
+      const dbPath = await backupForRestore(dir);
+      vi.spyOn(fs, 'renameSync').mockImplementation((() => {
+        throw Object.assign(new Error('EXDEV: cross-device link not permitted'), { code: 'EXDEV' });
+      }) as typeof fs.renameSync);
+
+      await expect(restoreDbBackupIfNeeded(dbPath)).rejects.toThrow(/EXDEV/);
+      expect(fs.existsSync(dbPath)).toBe(false);
+      expect(leftovers(dir)).toEqual([]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  itPosix('does not reuse a stale .restoring file with wider permissions (#587)', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'librepool-restore-stale-'));
+    try {
+      const dbPath = await backupForRestore(dir);
+      const stale = `${dbPath}.restoring`;
+      fs.writeFileSync(stale, 'stale');
+      fs.chmodSync(stale, 0o644);
+
+      expect((await restoreDbBackupIfNeeded(dbPath)).restored).toBe(true);
+      expect(fs.statSync(dbPath).mode & 0o077).toBe(0);
+      // The stale fixed-name file is not written through or moved into place.
+      expect(fs.existsSync(stale)).toBe(true);
+      expect(fs.readFileSync(stale, 'utf8')).toBe('stale');
+      const restored = new Database(dbPath);
+      expect((restored.prepare('SELECT name FROM items').get() as { name: string }).name).toBe('survived');
+      restored.close();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('parseHuggingFaceTarget', () => {
   it('maps a dataset download URL onto the commit API', () => {
     expect(parseHuggingFaceTarget('https://huggingface.co/datasets/acme/state/resolve/main/backups/librepool.db.enc')).toEqual({
@@ -256,6 +433,11 @@ describe('parseHuggingFaceTarget', () => {
   it('maps a space download URL', () => {
     expect(parseHuggingFaceTarget('https://huggingface.co/spaces/acme/app/resolve/main/data/librepool.db.enc')?.commitUrl)
       .toBe('https://huggingface.co/api/spaces/acme/app/commit/main');
+  });
+
+  it('keeps malformed percent escapes in the path literal instead of throwing (#185)', () => {
+    expect(parseHuggingFaceTarget('https://huggingface.co/datasets/acme/state/resolve/main/100%.db')?.filePath).toBe('100%.db');
+    expect(parseHuggingFaceTarget('https://huggingface.co/datasets/acme/state/resolve/main/my%20backup.db')?.filePath).toBe('my backup.db');
   });
 
   it('leaves every other target alone', () => {
@@ -502,6 +684,7 @@ describe('atomic backup file write (#2239)', () => {
     try {
       expect((await backupDbNow(db, dbPath)).ok).toBe(true);
       const good = fs.readFileSync(backupPath);
+      db.exec("INSERT INTO items (name) VALUES ('second')");
       vi.spyOn(_renameRetry, 'delay').mockResolvedValue();
       const rename = vi.spyOn(fs, 'renameSync').mockImplementation((() => {
         throw Object.assign(new Error('EBUSY: resource busy or locked, rename'), { code: 'EBUSY' });

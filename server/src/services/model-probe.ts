@@ -73,12 +73,6 @@ export const MODEL_PROBE_INTERVAL_MS = 30 * 60 * 1000;
 // re-considered every pass.
 export const MODEL_PROBE_STALE_MS = 6 * 60 * 60 * 1000;
 
-// A model+key that served a real request within this window does not need a
-// probe: real success is stronger evidence, and the probe would only spend
-// free-tier quota to re-learn it. Mirrors the RECENT_CHECK_SKIP_MS idea from
-// the health pass.
-export const RECENT_SERVE_SKIP_MS = 60 * 60 * 1000;
-
 const DEFAULT_MAX_PROBES_PER_PASS = 3;
 
 // ── Phase B: kill switch + per-provider cap ────────────────────────────────
@@ -93,6 +87,9 @@ export function isLiveSignalProbeDisabled(): boolean {
 }
 
 const DEFAULT_MAX_PROBES_PER_PROVIDER = 2;
+// Ceiling on any probe budget so a typo cannot turn a pass into a quota-burning
+// storm against the free tiers the router rations (#260).
+const MAX_PROBE_BUDGET = 10_000;
 
 /** Per-provider probe budget per pass. Tunable; 0 or a bad value falls back
  *  to the default (mirrors getMaxProbesPerPass). Raise this together with
@@ -102,7 +99,7 @@ export function getMaxProbesPerProvider(): number {
   const raw = process.env.LIVE_SIGNAL_PROBE_MAX_PER_PROVIDER;
   if (raw !== undefined && raw.trim() !== '') {
     const n = Number(raw);
-    if (Number.isInteger(n) && n > 0) return n;
+    if (Number.isInteger(n) && n > 0 && n <= MAX_PROBE_BUDGET) return n;
   }
   return DEFAULT_MAX_PROBES_PER_PROVIDER;
 }
@@ -122,7 +119,7 @@ function getMaxProbesPerPass(): number {
   const raw = process.env.MODEL_PROBE_MAX_PER_PASS;
   if (raw !== undefined && raw.trim() !== '') {
     const n = Number(raw);
-    if (Number.isInteger(n) && n > 0) return n;
+    if (Number.isInteger(n) && n > 0 && n <= MAX_PROBE_BUDGET) return n;
   }
   return DEFAULT_MAX_PROBES_PER_PASS;
 }
@@ -505,7 +502,10 @@ export async function runModelProbePass(opts: ProbePassOptions = {}): Promise<Pr
 // Overlap guard, same shape as checkAllKeys / runCooldownProbePass.
 let passInFlight: Promise<ProbePassResult> | null = null;
 
-function runGuardedPass(): Promise<ProbePassResult> {
+/** Run a full pass, joining the in-flight pass when one is already running.
+ *  Used by both the scheduler and the manual POST /probe-models route so a
+ *  click during a scheduled pass never stacks a second concurrent probe. */
+export function runModelProbePassGuarded(): Promise<ProbePassResult> {
   if (passInFlight) return passInFlight;
   passInFlight = runModelProbePass().finally(() => {
     passInFlight = null;
@@ -529,7 +529,7 @@ export function startModelProbe(scheduler: Scheduler): void {
   cancelProbeJob = scheduler.every(
     MODEL_PROBE_INTERVAL_MS,
     async () => {
-      await runGuardedPass().catch(err => logger.error(`[ModelProbe] pass failed: ${formatLogArgs([err])}`, { event: 'model_probe_error' }));
+      await runModelProbePassGuarded().catch(err => logger.error(`[ModelProbe] pass failed: ${formatLogArgs([err])}`, { event: 'model_probe_error' }));
     },
     { name: 'model-probe' },
   );

@@ -139,38 +139,54 @@ function codex(ctx: GenerateContext): Generation {
     'env_key = "LIBREPOOL_API_KEY"',
     'requires_openai_auth = false',
   ];
-  // Codex reads exactly one file, ~/.codex/config.toml. Named profiles are
-  // `[profiles.NAME]` tables in that same file, selected with
-  // `codex --profile NAME`; separate per-profile files are never read.
-  const content = ctx.profile === 'default'
-    ? [
-      '# librepool:start',
-      `model = ${JSON.stringify(model.id)}`,
-      'model_provider = "librepool"',
-      `model_context_window = ${contextWindow(model)}`,
-      `model_auto_compact_token_limit = ${compact}`,
-      'tool_output_token_limit = 20000',
-      '',
-      ...providerTable,
-      '# librepool:end',
-      '',
-    ]
-    : [
-      '# librepool:start',
-      ...providerTable,
-      '',
-      `[profiles.${/^[A-Za-z0-9_-]+$/.test(ctx.profile) ? ctx.profile : JSON.stringify(ctx.profile)}]`,
-      `model = ${JSON.stringify(model.id)}`,
-      'model_provider = "librepool"',
-      '# librepool:end',
-      '',
-    ];
-  return {
-    files: [{
+  // Codex 0.134+ no longer reads `[profiles.NAME]` from config.toml. A named
+  // profile is `$CODEX_HOME/<profile>.config.toml`, overlaid on config.toml,
+  // with top-level keys selected by `codex --profile NAME`; config.toml keeps
+  // the shared provider table only so the profile does not hijack the default.
+  const modelKeys = [
+    `model = ${JSON.stringify(model.id)}`,
+    'model_provider = "librepool"',
+    `model_context_window = ${contextWindow(model)}`,
+    `model_auto_compact_token_limit = ${compact}`,
+    'tool_output_token_limit = 20000',
+  ];
+  const files: GeneratedFile[] = [];
+  if (ctx.profile === 'default') {
+    files.push({
       path: path.join(codexHome, 'config.toml'),
       format: 'toml',
-      content: content.join('\n'),
-    },
+      content: [
+        '# librepool:start',
+        ...modelKeys,
+        '',
+        ...providerTable,
+        '# librepool:end',
+        '',
+      ].join('\n'),
+    });
+  } else {
+    files.push({
+      path: path.join(codexHome, 'config.toml'),
+      format: 'toml',
+      content: [
+        '# librepool:start',
+        ...providerTable,
+        '# librepool:end',
+        '',
+      ].join('\n'),
+    }, {
+      path: path.join(codexHome, `${ctx.profile.replace(/[^A-Za-z0-9_-]/g, '-') || 'profile'}.config.toml`),
+      format: 'toml',
+      content: [
+        '# librepool:start',
+        ...modelKeys,
+        '# librepool:end',
+        '',
+      ].join('\n'),
+    });
+  }
+  return {
+    files: [...files,
     // `env_key` makes Codex fail with "Missing environment variable:
     // `LIBREPOOL_API_KEY`" whenever the variable is not exported — always the
     // case for the ChatGPT/Codex desktop app and IDE extensions, which never see
