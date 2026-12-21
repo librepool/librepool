@@ -187,6 +187,37 @@ describe('custom endpoint credential-pool availability and counts (#195)', () =>
     });
   });
 
+  it('answers decisionsAvailable for several custom rows sharing one platform from the batched pool', () => {
+    const poolUrl = 'https://batch-decide.example/v1';
+    const boundDisabled = insertKey('custom', { baseUrl: poolUrl, enabled: 0, status: 'healthy' });
+    const sidelined = insertKey('custom', { baseUrl: poolUrl, enabled: 0, status: 'healthy', scope: ['unrelated-model'] });
+    insertKey('custom', { baseUrl: poolUrl, status: 'healthy', scope: ['decision-b'] });
+    insertKey('custom', { baseUrl: 'https://batch-other.example/v1', status: 'healthy', scope: ['decision-a', 'decision-c'] });
+
+    insertMediaModel('custom', 'decision-a', 'decision', boundDisabled);
+    insertMediaModel('custom', 'decision-b', 'decision', sidelined);
+    insertMediaModel('custom', 'decision-c', 'decision', boundDisabled);
+    expect(decisionsAvailable()).toBe(true);
+
+    // Restrict the healthy sibling to an unrelated model: none of the three
+    // rows may borrow it, even though they share the platform.
+    getDb().prepare("UPDATE api_keys SET model_scope_json = ? WHERE platform = 'custom' AND base_url = ? AND enabled = 1")
+      .run(JSON.stringify(['unrelated-model']), poolUrl);
+    expect(decisionsAvailable()).toBe(false);
+  });
+
+  it('answers decisionsAvailable for a custom row bound to a key with no base_url', () => {
+    const bound = insertKey('custom', { status: 'healthy', scope: ['local-decider'] });
+    const rowId = insertMediaModel('custom', 'local-decider', 'decision', bound);
+    expect(decisionsAvailable()).toBe(true);
+
+    // Scoping the bound key away from the row makes it unavailable.
+    getDb().prepare('UPDATE api_keys SET model_scope_json = ? WHERE id = ?')
+      .run(JSON.stringify(['other-model']), bound);
+    expect(decisionsAvailable()).toBe(false);
+    expect(rowId).toBeGreaterThan(0);
+  });
+
   it('counts healthy sibling keys in /api/embeddings and /api/media for custom endpoint models', async () => {
     const embedUrl = 'https://embed-pool.example/v1';
     const embedBound = insertKey('custom', { baseUrl: embedUrl, enabled: 0, status: 'healthy' });
