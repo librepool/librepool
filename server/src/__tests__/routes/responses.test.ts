@@ -668,6 +668,7 @@ describe('POST /v1/responses (#96)', () => {
 // DECISION off its arguments: [2] is the preferred (pinned/sticky) model db id
 // and [6] is the strict chain an explicit model resolves to.
 describe('POST /v1/responses model routing priority (#579)', () => {
+  const unifiedAuth = { kind: 'unified' as const, systemPrompt: null };
   let app: Express;
   let key: string;
   let pinnedId = 0;
@@ -739,7 +740,7 @@ describe('POST /v1/responses model routing priority (#579)', () => {
   }
 
   it('an explicit model wins over a sticky session', async () => {
-    setStickyModel([], stickyId, 'sess-explicit-wins');
+    setStickyModel(unifiedAuth, [], stickyId, 'sess-explicit-wins');
     const { status } = await post(app, '/v1/responses', {
       model: 'pinned-responses-model',
       input: followUp,
@@ -752,7 +753,7 @@ describe('POST /v1/responses model routing priority (#579)', () => {
   });
 
   it('a sticky session wins over auto routing when no model is sent', async () => {
-    setStickyModel([], stickyId, 'sess-sticky-wins');
+    setStickyModel(unifiedAuth, [], stickyId, 'sess-sticky-wins');
     const { status } = await post(app, '/v1/responses', {
       input: followUp,
     }, key, { 'x-session-id': 'sess-sticky-wins' });

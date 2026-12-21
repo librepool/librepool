@@ -1,4 +1,6 @@
 import type { Db } from '../db/types.js';
+import { forgetKeyLocality } from '../services/ratelimit.js';
+import { forgetLastHealthyStamp } from '../services/health.js';
 
 function boundModelCount(db: Db, keyId: number): number {
   const chat = db.prepare("SELECT COUNT(*) AS n FROM models WHERE platform = 'custom' AND key_id = ?").get(keyId) as { n: number };
@@ -38,10 +40,18 @@ export function deleteUnusedCustomEndpointKey(db: Db, keyId: number | null | und
   if (!row?.base_url) {
     if (boundModelCount(db, keyId) > 0) return;
     db.prepare("DELETE FROM api_keys WHERE id = ? AND platform = 'custom'").run(keyId);
+    forgetKeyLocality(keyId);
+    forgetLastHealthyStamp(keyId);
     return;
   }
 
   if (endpointModelCount(db, row.base_url) > 0) return;
 
+  const doomed = db.prepare("SELECT id FROM api_keys WHERE platform = 'custom' AND base_url = ?")
+    .all(row.base_url) as { id: number }[];
   db.prepare("DELETE FROM api_keys WHERE platform = 'custom' AND base_url = ?").run(row.base_url);
+  for (const { id } of doomed) {
+    forgetKeyLocality(id);
+    forgetLastHealthyStamp(id);
+  }
 }
