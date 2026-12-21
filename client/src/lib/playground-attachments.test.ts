@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  attachmentObjectUrl,
   attachmentSha,
+  MAX_ATTACHMENT_CACHE_ENTRIES,
   rememberStoredImages,
   resetAttachmentCaches,
   resolveImageForRequest,
@@ -16,8 +18,10 @@ const DATA_URI = `data:image/png;base64,${Buffer.from(BYTES).toString('base64')}
 
 describe('playground attachments', () => {
   let fetchMock: ReturnType<typeof vi.fn>
+  let created = 0
 
   beforeEach(() => {
+    created = 0
     resetAttachmentCaches()
     // Node environment: no localStorage, so stand in the one key api.ts reads.
     vi.stubGlobal('localStorage', { getItem: (k: string) => (k === 'librepool_dashboard_token' ? 'tok' : null) })
@@ -26,6 +30,7 @@ describe('playground attachments', () => {
   })
 
   afterEach(() => {
+    vi.restoreAllMocks()
     vi.unstubAllGlobals()
   })
 
@@ -54,6 +59,83 @@ describe('playground attachments', () => {
     await expect(resolveImageForRequest(REF)).rejects.toThrow(/404/)
     expect(await resolveImageForRequest(REF)).toBe(DATA_URI)
     expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('bounds the caches and revokes evicted object URLs, while keeping newest entries hot', async () => {
+    const revoked: string[] = []
+    vi.spyOn(URL, 'createObjectURL').mockImplementation(() => `blob:test-${++created}`)
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation((url) => { revoked.push(String(url)) })
+
+    const shas = Array.from({ length: MAX_ATTACHMENT_CACHE_ENTRIES + 1 }, (_, i) => i.toString(16).padStart(64, '0'))
+    const urls: string[] = []
+    for (const sha of shas) urls.push(await attachmentObjectUrl(sha))
+    expect(fetchMock).toHaveBeenCalledTimes(MAX_ATTACHMENT_CACHE_ENTRIES + 1)
+    // The oldest object URL was evicted and revoked exactly once.
+    expect(revoked).toEqual([urls[0]])
+
+    // Newest entry is still served from cache without a fetch.
+    const callsAfterFill = fetchMock.mock.calls.length
+    expect(await attachmentObjectUrl(shas[shas.length - 1])).toBe(urls[urls.length - 1])
+    expect(fetchMock).toHaveBeenCalledTimes(callsAfterFill)
+
+    // Re-fetching the oldest creates a fresh object URL.
+    expect(await attachmentObjectUrl(shas[0])).not.toBe(urls[0])
+    expect(fetchMock).toHaveBeenCalledTimes(callsAfterFill + 1)
+  })
+
+  it('does not revoke a pending object URL before it settles, and revokes the stale one without touching a replacement', async () => {
+    const revoked: string[] = []
+    vi.spyOn(URL, 'createObjectURL').mockImplementation(() => `blob:test-${++created}`)
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation((url) => { revoked.push(String(url)) })
+
+    const oldestSha = '1'.repeat(64)
+    const response = () => new Response(new Blob([BYTES], { type: 'image/png' }), { status: 200 })
+    let releaseOldest!: () => void
+    fetchMock.mockImplementationOnce(() => new Promise<Response>(resolve => {
+      releaseOldest = () => resolve(response())
+    }))
+    // Start the first object URL but leave its fetch pending.
+    const stalePromise = attachmentObjectUrl(oldestSha)
+    await Promise.resolve()
+
+    // Fill past the cap so the pending entry is evicted before it settles.
+    const newerShas = Array.from({ length: MAX_ATTACHMENT_CACHE_ENTRIES }, (_, i) => (i + 2).toString(16).padStart(64, '0'))
+    for (const sha of newerShas) await attachmentObjectUrl(sha)
+    expect(revoked).toEqual([])
+
+    // Re-request the evicted sha: a fresh promise settles and becomes active.
+    // Inserting it evicts the oldest of the newer fills, but never the active
+    // fresh URL.
+    const revokedBeforeFresh = revoked.length
+    const freshUrl = await attachmentObjectUrl(oldestSha)
+    expect(revoked.slice(revokedBeforeFresh)).toHaveLength(1)
+    expect(revoked.slice(revokedBeforeFresh)).not.toContain(freshUrl)
+
+    // Now the stale fetch settles: its URL is revoked, the active one is kept.
+    releaseOldest()
+    const staleUrl = await stalePromise
+    expect(staleUrl).not.toBe(freshUrl)
+    expect(revoked).toContain(staleUrl)
+    expect(revoked).not.toContain(freshUrl)
+    const callsBeforeHit = fetchMock.mock.calls.length
+    expect(await attachmentObjectUrl(oldestSha)).toBe(freshUrl)
+    expect(fetchMock).toHaveBeenCalledTimes(callsBeforeHit)
+  })
+
+  it('bounds learned data-URI references alongside their sha entry', () => {
+    for (let i = 0; i <= MAX_ATTACHMENT_CACHE_ENTRIES; i++) {
+      const sha = (i + 1).toString(16).padStart(64, '0')
+      const dataUri = `data:image/png;base64,${i}`
+      const ref = `attachment:${sha}`
+      const sent: ChatMessage[] = [{ role: 'user', content: 'look', images: [dataUri] }]
+      const saved: ChatMessage[] = [{ role: 'user', content: 'look', images: [ref] }]
+      rememberStoredImages(sent, saved)
+      expect(toImageRefs([dataUri])).toEqual([ref])
+    }
+    const first = `data:image/png;base64,${0}`
+    const newest = `data:image/png;base64,${MAX_ATTACHMENT_CACHE_ENTRIES}`
+    expect(toImageRefs([first])).toEqual([first])
+    expect(toImageRefs([newest])).toEqual([`attachment:${(MAX_ATTACHMENT_CACHE_ENTRIES + 1).toString(16).padStart(64, '0')}`])
   })
 
   it('after a save, sends references for stored images and reuses the bytes in memory', async () => {
