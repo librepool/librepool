@@ -238,12 +238,15 @@ async function listenWithScan(
 }
 
 function tryListen(app: ReturnType<typeof createApp>, host: string, port: number): Promise<Server | null> {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const server = app.listen(port, host);
     server.once('listening', () => resolve(server));
     server.once('error', (err: NodeJS.ErrnoException) => {
+      // Only a busy port is worth retrying; permission, host and network
+      // errors will fail identically on every port in the scan window, so
+      // propagate the real cause instead of hiding it behind "No free port".
       if (err.code === 'EADDRINUSE') resolve(null);
-      else resolve(null);
+      else reject(err);
     });
   });
 }
