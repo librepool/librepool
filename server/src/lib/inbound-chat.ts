@@ -49,11 +49,30 @@ import { sanitizeProviderErrorMessage } from './error-redaction.js';
 import { newClientAbortError, isUpstreamClassificationOutput } from './error-classify.js';
 import { logRequest } from './request-log.js';
 import { startStreamKeepalive, streamKeepaliveMs } from './stream-keepalive.js';
+import { StreamCeiling, withStreamCeiling } from './stream-ceiling.js';
 import { getStickyModel, setStickyModel } from '../routes/proxy.js';
 import type { ResolvedAuth } from './system-prompt.js';
 import type { CompletionOptions } from '../providers/base.js';
 import { ToolCallAccumulator, type ToolCallAcc } from './tool-call-accumulator.js';
 import { enforceJsonContent } from './structured-output.js';
+
+/** #368: once a stream has committed, the retained text/reasoning copy kept
+ * for the final result is bounded to this prefix in characters. The client
+ * still receives every delta; only the in-memory result buffer stops growing. */
+export const INBOUND_STREAM_RETAIN_MAX_CHARS = 2 * 1024 * 1024;
+
+function retainCommittedPrefix(
+  current: string,
+  delta: string,
+  committed: boolean,
+): { value: string; truncated: boolean } {
+  if (!delta) return { value: current, truncated: false };
+  if (!committed) return { value: current + delta, truncated: false };
+  const room = INBOUND_STREAM_RETAIN_MAX_CHARS - current.length;
+  if (room <= 0) return { value: current, truncated: true };
+  if (delta.length <= room) return { value: current + delta, truncated: false };
+  return { value: current + delta.slice(0, room), truncated: true };
+}
 
 export interface InboundChatRequest {
   model?: string;
@@ -452,6 +471,7 @@ export async function runInboundChat(
       let committed = false;
       let text = '';
       let reasoning = '';
+      let textTruncated = false;
       let finishReason: string | null = null;
       let outputTokens = 0;
       let upstreamUsage: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number } | undefined;
@@ -468,6 +488,16 @@ export async function runInboundChat(
       // order (before the text/tool output) the moment the stream commits.
       let heldReasoning = '';
       const attemptStart = Date.now();
+      const trimCommittedRetained = () => {
+        if (!committed) return;
+        if (text.length > INBOUND_STREAM_RETAIN_MAX_CHARS) {
+          text = text.slice(0, INBOUND_STREAM_RETAIN_MAX_CHARS);
+          textTruncated = true;
+        }
+        if (reasoning.length > INBOUND_STREAM_RETAIN_MAX_CHARS) {
+          reasoning = reasoning.slice(0, INBOUND_STREAM_RETAIN_MAX_CHARS);
+        }
+      };
       const commit = () => {
         if (committed) return;
         contentCommitted = true;
@@ -481,20 +511,22 @@ export async function runInboundChat(
           bodyOpened = true;
         }
         committed = true;
+        trimCommittedRetained();
         if (heldReasoning) {
           wire.sendReasoningDelta?.(res, route, heldReasoning);
           heldReasoning = '';
         }
       };
+      const ceiling = new StreamCeiling();
 
       try {
         const stream = route.provider.streamChatCompletion(
           route.apiKey,
           input.messages,
           route.modelId,
-          { ...options, contextBudget: routeOutputBudget(route, estimatedInputTokens), openrouterAuto: route.openrouterAuto },
+          { ...options, signal: AbortSignal.any([clientAbort.signal, ceiling.signal]), contextBudget: routeOutputBudget(route, estimatedInputTokens), openrouterAuto: route.openrouterAuto },
         );
-        for await (const chunk of stream) {
+        for await (const chunk of withStreamCeiling(stream, ceiling)) {
           if (clientGone) break;
           const anyChunk = chunk as Record<string, any>;
           if (anyChunk.error && !anyChunk.choices) {
@@ -509,8 +541,10 @@ export async function runInboundChat(
           const deltaText = typeof choice.delta?.content === 'string' ? choice.delta.content : '';
           const deltaReasoning = choice.delta?.reasoning_content ?? choice.delta?.reasoning;
           if (deltaText) {
-            text += deltaText;
             outputTokens += Math.ceil(deltaText.length / 4);
+            const keptText = retainCommittedPrefix(text, deltaText, committed);
+            text = keptText.value;
+            if (keptText.truncated) textTruncated = true;
             const visible = inline.push(deltaText);
             if (visible && !jsonMode) {
               commit();
@@ -518,8 +552,9 @@ export async function runInboundChat(
             }
           }
           if (typeof deltaReasoning === 'string' && deltaReasoning) {
-            reasoning += deltaReasoning;
             outputTokens += Math.ceil(deltaReasoning.length / 4);
+            const keptReasoning = retainCommittedPrefix(reasoning, deltaReasoning, committed);
+            reasoning = keptReasoning.value;
             // #1642: long reasoning with nothing sent yet: commit, then stream it live.
             // In JSON mode no bytes may go out before the format is validated.
             if (!jsonMode && !committed && wire.sendReasoningDelta && Date.now() - attemptStart >= REASONING_HOLD_MAX_MS) commit();
@@ -546,7 +581,9 @@ export async function runInboundChat(
             throw new Error(`unparseable inline tool-call dialect from ${route.displayName}`);
           }
           if (rescue.detected && rescue.calls) {
-            text = text.slice(0, Math.max(0, text.length - heldText.length)) + rescue.cleanText;
+            if (!textTruncated) {
+              text = text.slice(0, Math.max(0, text.length - heldText.length)) + rescue.cleanText;
+            }
             if (rescue.cleanText && !jsonMode) {
               commit();
               wire.sendTextDelta(res, route, rescue.cleanText);
@@ -594,8 +631,9 @@ export async function runInboundChat(
         }
         // #809: bare "safe"/"unsafe" classification output from a relay is an
         // upstream filter, not the requested model — fail over like an empty
-        // completion.
-        if (isUpstreamClassificationOutput(text, route.platform) && toolCalls.length === 0) {
+        // completion. Skip when the retained text was truncated (#368): the
+        // classification verdict needs the whole reply, not a prefix.
+        if (!textTruncated && isUpstreamClassificationOutput(text, route.platform) && toolCalls.length === 0) {
           if (clientGone) return 'committed';
           throw Object.assign(
             new Error(`empty completion from ${route.displayName} (upstream classification output)`),
@@ -679,6 +717,8 @@ export async function runInboundChat(
           'http',
         );
         return 'committed';
+      } finally {
+        ceiling.dispose();
       }
     },
     logFailure: (route, error) => {
