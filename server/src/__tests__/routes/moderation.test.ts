@@ -30,8 +30,8 @@ async function postModeration(body: unknown, token?: string) {
   return { status: res.status, body: json as any };
 }
 
-function insertKey(platform: string, modelScopeJson?: string): number {
-  const { encrypted, iv, authTag } = encrypt('sk-test');
+function insertKey(platform: string, modelScopeJson?: string, secret = 'sk-test'): number {
+  const { encrypted, iv, authTag } = encrypt(secret);
   const result = getDb().prepare(`
     INSERT INTO api_keys (platform, label, encrypted_key, iv, auth_tag, status, enabled, model_scope_json)
     VALUES (?, 'test', ?, ?, ?, 'healthy', 1, ?)
@@ -85,15 +85,16 @@ describe('moderation service — model resolution', () => {
 
   afterEach(restoreFetch);
 
-  it('lists one entry per enabled platform, first key per platform', () => {
-    insertKey('openai');
-    insertKey('openai'); // second openai key must be ignored
+  it('lists every scope-allowed key per enabled platform in key order (#229)', () => {
+    const first = insertKey('openai');
+    const second = insertKey('openai');
     insertKey('nvidia');
     const models = listModerationModels();
-    expect(models.map(m => m.platform)).toEqual(['openai', 'nvidia']);
-    const openai = models.find(m => m.platform === 'openai')!;
-    expect(openai.modelId).toBe('omni-moderation-latest');
-    expect(openai.baseUrl).toBe('https://api.openai.com');
+    expect(models.map(m => m.platform)).toEqual(['openai', 'openai', 'nvidia']);
+    const openai = models.filter(m => m.platform === 'openai');
+    expect(openai.map(m => m.keyId)).toEqual([first, second]);
+    expect(openai[0].modelId).toBe('omni-moderation-latest');
+    expect(openai[0].baseUrl).toBe('https://api.openai.com');
   });
 
   it('ignores disabled or unhealthy keys', () => {
@@ -183,6 +184,41 @@ describe('POST /v1/moderations route', () => {
     expect(body.model).toBe('omni-moderation-latest');
     expect(body.results).toHaveLength(1);
     expect(body.results[0].flagged).toBe(false);
+  });
+
+  it('fails over to the second key on the same platform before the next platform (#229)', async () => {
+    insertKey('openai', undefined, 'sk-openai-first');
+    insertKey('openai', undefined, 'sk-openai-second');
+    insertKey('openrouter', undefined, 'sk-openrouter');
+    const origFetch = global.fetch;
+    const seen: string[] = [];
+    vi.spyOn(global, 'fetch').mockImplementation(async (url: any, init?: any) => {
+      const urlStr = typeof url === 'string' ? url : url.toString();
+      if (urlStr.startsWith('http://127.0.0.1')) return origFetch(url, init);
+      seen.push(`${urlStr} ${String((init?.headers as Record<string, string>)?.Authorization ?? init?.headers?.get?.('authorization') ?? '')}`);
+      const auth = String((init?.headers as Record<string, string>)?.Authorization ?? '');
+      if (urlStr === 'https://api.openai.com/v1/moderations' && auth === 'Bearer sk-openai-second') {
+        return new Response(JSON.stringify({
+          id: 'modr-test',
+          model: 'omni-moderation-latest',
+          results: [{ flagged: false }],
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      return new Response(JSON.stringify({ error: 'nope' }), {
+        status: urlStr === 'https://api.openai.com/v1/moderations' ? 500 : 418,
+        headers: { 'content-type': 'application/json' },
+      });
+    });
+    const { status, body } = await postModeration(
+      { input: 'flagged content' },
+      getUnifiedApiKey(),
+    );
+    expect(status).toBe(200);
+    expect(body._provider).toBe('openai');
+    expect(seen).toEqual([
+      'https://api.openai.com/v1/moderations Bearer sk-openai-first',
+      'https://api.openai.com/v1/moderations Bearer sk-openai-second',
+    ]);
   });
 
   it('fails over to the next platform when the first errors', async () => {

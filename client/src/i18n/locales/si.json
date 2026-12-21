@@ -1319,7 +1319,19 @@
       "intro": "ජනනය කළ, උපස්ථ-ආරක්ෂිත වින්‍යාසයක් සමඟ කේතන මෙවලම් එක් නොමිලේ-ආකෘති ද්වාරයකට සම්බන්ධ කරන්න.",
       "all": "නියෝජිතයන්",
       "find": "Search",
-      "cursor": "The AI-first editor; it calls through Cursor's cloud, so it needs a public URL."
+      "cursor": "The AI-first editor; it calls through Cursor's cloud, so it needs a public URL.",
+      "surfaces": {
+        "editor": "සංස්කාරක",
+        "api": "API",
+        "editorCli": "සංස්කාරක / CLI",
+        "cliDesktop": "CLI / ඩෙස්ක්ටොප්",
+        "desktopCli": "ඩෙස්ක්ටොප් / CLI",
+        "agent": "නියෝජිත",
+        "desktop": "ඩෙස්ක්ටොප්",
+        "terminal": "ටර්මිනලය"
+      },
+      "cursorSteps": "Cursor සැකසීම් → ආකෘති → OpenAI මූලික URL අභිබවා යන්න",
+      "rooImport": "Roo සැකසීම් → ආයාත කරන්න"
     },
     "descriptions": {
       "claude": "Anthropic's terminal agent: it plans, edits files, and runs commands in your repo.",

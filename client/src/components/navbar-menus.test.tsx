@@ -11,10 +11,12 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { I18nProvider } from '@/i18n'
 import { Navbar } from '@/App'
 
+let authStatusResponse: () => Promise<unknown> = async () => ({
+  needsSetup: false, authenticated: true, email: 'user@example.com', hasLocalPassword: true,
+})
+
 const apiFetchMock = vi.fn(async (url: string) => {
-  if (url === '/api/auth/status') {
-    return { needsSetup: false, authenticated: true, email: 'user@example.com', hasLocalPassword: true }
-  }
+  if (url === '/api/auth/status') return authStatusResponse()
   if (url === '/api/premium') return null
   return []
 })
@@ -49,6 +51,9 @@ beforeAll(() => {
 
 beforeEach(() => {
   apiFetchMock.mockClear()
+  authStatusResponse = async () => ({
+    needsSetup: false, authenticated: true, email: 'user@example.com', hasLocalPassword: true,
+  })
   container = document.createElement('div')
   document.body.appendChild(container)
   root = createRoot(container)
@@ -126,5 +131,49 @@ describe('lazy navbar menus first-open handshake (#87)', () => {
     expect(items).toContain('Models')
     expect(items).toContain('Analytics')
     expect(items).toContain('Settings')
+  })
+})
+
+describe('account menu credential items vs auth-status query (#364)', () => {
+  it('hides Change email/password while auth status is loading', async () => {
+    let resolveStatus: ((value: unknown) => void) | undefined
+    authStatusResponse = () => new Promise(resolve => { resolveStatus = resolve })
+    await mountNavbar()
+    await clickTrigger('Open navigation menu', 0)
+
+    let items = menuTexts()
+    expect(items).toContain('Settings')
+    expect(items.some(text => text.includes('Change email'))).toBe(false)
+    expect(items.some(text => text.includes('Change password'))).toBe(false)
+
+    resolveStatus?.({ needsSetup: false, authenticated: true, email: 'user@example.com', authSource: 'oidc', hasLocalPassword: false })
+    await flush()
+    items = menuTexts()
+    expect(items.some(text => text.includes('Change email'))).toBe(false)
+    expect(items.some(text => text.includes('Change password'))).toBe(false)
+  })
+
+  it('hides Change email/password when auth status fails and shows them when a local password is confirmed', async () => {
+    authStatusResponse = async () => { throw new Error('status read failed') }
+    await mountNavbar()
+    await clickTrigger('Open navigation menu', 0)
+
+    expect(menuTexts()).toContain('Sign out')
+    expect(menuTexts().some(text => text.includes('Change email'))).toBe(false)
+    expect(menuTexts().some(text => text.includes('Change password'))).toBe(false)
+
+    act(() => root.unmount())
+    container.remove()
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    root = createRoot(container)
+    authStatusResponse = async () => ({
+      needsSetup: false, authenticated: true, email: 'user@example.com', authSource: 'password', hasLocalPassword: true,
+    })
+    await mountNavbar()
+    await clickTrigger('Open navigation menu', 0)
+
+    expect(menuTexts().some(text => text.includes('Change email'))).toBe(true)
+    expect(menuTexts().some(text => text.includes('Change password'))).toBe(true)
   })
 })

@@ -158,6 +158,81 @@ describe('Response cache (proxy integration)', () => {
     expect(counter.calls).toBe(1);
   });
 
+  it('replays an idempotent chat retry whose nested JSON keys are reordered, and still 409s changed values (#231)', async () => {
+    getDb().prepare('DELETE FROM idempotency_claims').run();
+    const counter = mockGroq('{"a":"x"}');
+    const headers = { 'Idempotency-Key': 'nested-key-order', 'X-LibrePool-Cache': 'off' };
+    const firstBody = {
+      model: 'auto',
+      messages: [{
+        role: 'user',
+        content: [{ type: 'text', text: 'hi', metadata: { a: 1, b: 2 } }],
+      }],
+      tools: [{
+        type: 'function',
+        function: {
+          name: 'lookup',
+          description: 'find a value',
+          parameters: { type: 'object', properties: { q: { type: 'string' } }, required: ['q'] },
+        },
+      }],
+      tool_choice: { type: 'function', function: { name: 'lookup' } },
+      response_format: {
+        type: 'json_schema',
+        json_schema: {
+          name: 'answer',
+          schema: { type: 'object', properties: { a: { type: 'string' } } },
+        },
+      },
+    };
+    const reorderedBody = {
+      model: 'auto',
+      messages: [{
+        role: 'user',
+        content: [{ metadata: { b: 2, a: 1 }, text: 'hi', type: 'text' }],
+      }],
+      tools: [{
+        type: 'function',
+        function: {
+          name: 'lookup',
+          description: 'find a value',
+          parameters: { required: ['q'], properties: { q: { type: 'string' } }, type: 'object' },
+        },
+      }],
+      tool_choice: { function: { name: 'lookup' }, type: 'function' },
+      response_format: {
+        json_schema: {
+          schema: { properties: { a: { type: 'string' } }, type: 'object' },
+          name: 'answer',
+        },
+        type: 'json_schema',
+      },
+    };
+
+    const first = await chat(firstBody, headers);
+    expect(first.status).toBe(200);
+    const replay = await chat(reorderedBody, headers);
+    expect(replay.status).toBe(200);
+    expect(replay.headers.get('x-routed-via')).toBe('idempotency');
+    expect(replay.body.choices[0].message.content).toBe('{"a":"x"}');
+    expect(counter.calls).toBe(1);
+
+    const changed = await chat({
+      ...reorderedBody,
+      tools: [{
+        type: 'function',
+        function: {
+          name: 'lookup',
+          description: 'find a DIFFERENT value',
+          parameters: { required: ['q'], properties: { q: { type: 'string' } }, type: 'object' },
+        },
+      }],
+    }, headers);
+    expect(changed.status).toBe(409);
+    expect(changed.body.error.message).toBe('idempotency_key_conflict');
+    expect(counter.calls).toBe(1);
+  });
+
   it('serves an identical second request from cache without calling the provider', async () => {
     const counter = mockGroq('the answer is four');
 

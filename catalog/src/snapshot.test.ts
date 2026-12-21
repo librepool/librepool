@@ -4,7 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { CatalogStore, loadSeed } from './catalog-store.ts';
-import { buildMonthlySnapshot, FREE_LAG_MS, isFreeVisible } from './snapshot.ts';
+import { defaultScrapedModel } from './scraper.ts';
+import { buildLiveDocument, buildMonthlySnapshot, FREE_LAG_MS, isFreeVisible } from './snapshot.ts';
 import type { Catalog } from './types.ts';
 
 const NOW = Date.parse('2026-11-07T00:00:00.000Z');
@@ -71,6 +72,20 @@ test('monthly snapshot keeps only entries 15+ days old, in every section', () =>
   assert.deepEqual((monthly.videoModels ?? []).map((m) => m.modelId), ['old-video']);
   assert.deepEqual((monthly.searchEngines ?? []).map((m) => m.engineId), ['old-search']);
   assert.deepEqual((monthly.decisionModels ?? []).map((m) => m.modelId), ['old-decision']);
+});
+
+test('live and monthly documents preserve unset capability flags (#367)', () => {
+  const row = defaultScrapedModel('google', 'gemini-2.5-flash', '2026-09-01T00:00:00.000Z');
+  const live = buildLiveDocument(
+    { version: '2026.11.06', generatedAt: '2026-11-06T00:00:00.000Z', tier: 'live', models: [row], quirks: [] },
+    [row],
+    NOW,
+  );
+  assert.equal(live.models[0].supportsVision, null);
+  assert.equal(live.models[0].supportsTools, null);
+  const monthly = buildMonthlySnapshot(live, NOW);
+  assert.equal(monthly.models[0].supportsVision, null);
+  assert.equal(monthly.models[0].supportsTools, null);
 });
 
 test('monthly snapshot coerces a null monthlyTokenBudget to empty string', () => {

@@ -1319,7 +1319,19 @@
       "intro": "Kodlaşdırma alətlərini generasiya olunmuş, ehtiyat nüsxə üçün təhlükəsiz konfiqurasiya ilə vahid pulsuz model şlüzünə qoşun.",
       "all": "Agentlər",
       "find": "Search",
-      "cursor": "The AI-first editor; it calls through Cursor's cloud, so it needs a public URL."
+      "cursor": "The AI-first editor; it calls through Cursor's cloud, so it needs a public URL.",
+      "surfaces": {
+        "editor": "Redaktor",
+        "api": "API",
+        "editorCli": "Redaktor / CLI",
+        "cliDesktop": "CLI / Masaüstü",
+        "desktopCli": "Masaüstü / CLI",
+        "agent": "Agent",
+        "desktop": "Masaüstü",
+        "terminal": "Terminal"
+      },
+      "cursorSteps": "Cursor parametrləri → Modellər → OpenAI əsas URL-ni əvəz et",
+      "rooImport": "Roo parametrləri → İdxal"
     },
     "descriptions": {
       "claude": "Anthropic's terminal agent: it plans, edits files, and runs commands in your repo.",

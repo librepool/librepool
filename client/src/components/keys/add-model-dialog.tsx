@@ -10,6 +10,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { FieldError } from '@/components/ui/field-error'
+import { QueryError } from '@/components/query-error'
 import { useI18n } from '@/i18n'
 import { toast } from '@/lib/toast'
 import type { ApiKey } from '@librepool/shared/types'
@@ -54,7 +55,17 @@ function AddModelForm({ open, onOpenChange, initialPlatform, initialKeyId }: Add
 
   const [platform, setPlatform] = useState<string>(initialPlatform ?? 'groq')
   const [keyId, setKeyId] = useState(initialKeyId != null ? String(initialKeyId) : '')
-  const { data: keys = [] } = useQuery<ApiKey[]>({ queryKey: ['keys'], queryFn: () => apiFetch('/api/keys'), enabled: open && platform === 'custom' })
+  const {
+    data: keysData,
+    isLoading: keysLoading,
+    isError: keysError,
+    error: keysErrorDetail,
+    refetch: refetchKeys,
+    isFetching: keysFetching,
+  } = useQuery<ApiKey[]>({ queryKey: ['keys'], queryFn: () => apiFetch('/api/keys'), enabled: open && platform === 'custom' })
+  const keys = keysData ?? []
+  const keysUnavailable = keysError && keysData === undefined
+  const keysPending = keysLoading && keysData === undefined
   const endpointKeys = keys.filter(key => key.platform === 'custom' && key.baseUrl)
   const selectedKey = endpointKeys.find(key => String(key.id) === keyId)
   const [modelId, setModelId] = useState('')
@@ -173,18 +184,31 @@ function AddModelForm({ open, onOpenChange, initialPlatform, initialKeyId }: Add
           {platform === 'custom' && (
             <div className="space-y-1.5">
               <Label htmlFor="provider-endpoint-key">{t('keys.paneCustomEndpoint')}</Label>
-              <select
-                id="provider-endpoint-key"
-                value={keyId}
-                onChange={e => setKeyId(e.target.value)}
-                aria-invalid={submitted && !selectedKey}
-                className="flex h-9 w-full rounded-xl border border-input bg-background px-3 py-1.5 text-sm"
-              >
-                <option value="">{t('keys.selectKey')}</option>
-                {endpointKeys.map(key => <option key={key.id} value={String(key.id)}>{key.label || key.baseUrl} ({key.baseUrl})</option>)}
-              </select>
-              {endpointKeys.length === 0 && <Link to="/keys" className="text-sm text-primary underline">{t('keys.addCustom')}</Link>}
-              {submitted && !selectedKey && <FieldError error={t('keys.selectKey')} />}
+              {keysUnavailable ? (
+                <QueryError
+                  compact
+                  error={keysErrorDetail}
+                  onRetry={() => refetchKeys()}
+                  retrying={keysFetching}
+                />
+              ) : keysPending ? (
+                <p className="text-sm text-muted-foreground">{t('common.loading')}</p>
+              ) : (
+                <>
+                  <select
+                    id="provider-endpoint-key"
+                    value={keyId}
+                    onChange={e => setKeyId(e.target.value)}
+                    aria-invalid={submitted && !selectedKey}
+                    className="flex h-9 w-full rounded-xl border border-input bg-background px-3 py-1.5 text-sm"
+                  >
+                    <option value="">{t('keys.selectKey')}</option>
+                    {endpointKeys.map(key => <option key={key.id} value={String(key.id)}>{key.label || key.baseUrl} ({key.baseUrl})</option>)}
+                  </select>
+                  {endpointKeys.length === 0 && <Link to="/keys" className="text-sm text-primary underline">{t('keys.addCustom')}</Link>}
+                  {submitted && !selectedKey && <FieldError error={t('keys.selectKey')} />}
+                </>
+              )}
             </div>
           )}
 

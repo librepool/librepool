@@ -1319,7 +1319,19 @@
       "intro": "コーディングツールを 1 つの無料モデルゲートウェイに接続します。設定は自動生成され、バックアップも安全です。",
       "all": "エージェント",
       "find": "Search",
-      "cursor": "AI 前提のエディター。Cursor のクラウド経由なので公開 URL が必要です。"
+      "cursor": "AI 前提のエディター。Cursor のクラウド経由なので公開 URL が必要です。",
+      "surfaces": {
+        "editor": "エディター",
+        "api": "API",
+        "editorCli": "エディター / CLI",
+        "cliDesktop": "CLI / デスクトップ",
+        "desktopCli": "デスクトップ / CLI",
+        "agent": "エージェント",
+        "desktop": "デスクトップ",
+        "terminal": "ターミナル"
+      },
+      "cursorSteps": "Cursor 設定 → モデル → OpenAI ベース URL を上書き",
+      "rooImport": "Roo 設定 → インポート"
     },
     "descriptions": {
       "claude": "Anthropic のターミナルエージェント。計画を立て、ファイルを編集し、リポジトリでコマンドを実行します。",

@@ -1319,7 +1319,19 @@
       "intro": "Koble kodeverktøy til én gateway for gratis modeller med generert, sikkerhetskopivennlig konfigurasjon.",
       "all": "Agenter",
       "find": "Search",
-      "cursor": "The AI-first editor; it calls through Cursor's cloud, so it needs a public URL."
+      "cursor": "The AI-first editor; it calls through Cursor's cloud, so it needs a public URL.",
+      "surfaces": {
+        "editor": "Redigerer",
+        "api": "API",
+        "editorCli": "Redigerer / CLI",
+        "cliDesktop": "CLI / Skrivebord",
+        "desktopCli": "Skrivebord / CLI",
+        "agent": "Agent",
+        "desktop": "Skrivebord",
+        "terminal": "Terminal"
+      },
+      "cursorSteps": "Cursor-innstillinger → Modeller → Overstyr OpenAI-basis-URL",
+      "rooImport": "Roo-innstillinger → Importer"
     },
     "descriptions": {
       "claude": "Anthropic's terminal agent: it plans, edits files, and runs commands in your repo.",

@@ -18,6 +18,7 @@ import {
 import { isCloudflareNeuronsExhausted } from '../../services/cloudflare-daily-quota.js';
 import { reserveProviderCredential } from '../../services/provider-credential.js';
 import { clearAllCooldowns, isOnCooldown } from '../../services/ratelimit.js';
+import { applyProxyEnabled } from '../../lib/proxy.js';
 
 // Workers AI's 10K free neurons/day are per account. On Workers Paid Cloudflare
 // never 429s once they are gone, it bills, so LibrePool meters neurons itself
@@ -356,6 +357,24 @@ describe('Cloudflare\'s own count (analytics)', () => {
     expect((init.headers as Record<string, string>).Authorization).toBe('Bearer token-one');
     expect(cloudflareNeuronsUsedToday('account-a', T0)).toBe(9_500);
     expect(cloudflareNeuronsAvailable(KEY_A1, T0)).toBe(false);
+  });
+
+  it('routes analytics calls through proxyFetch and never opens a direct socket when cloudflare requires a proxy (#253)', async () => {
+    process.env.CLOUDFLARE_NEURON_ANALYTICS = '1';
+    const fetchMock = vi.spyOn(global, 'fetch').mockResolvedValue(new Response(JSON.stringify({
+      data: { viewer: { accounts: [{ aiInferenceAdaptiveGroups: [{ sum: { totalNeurons: 9_500 } }] }] } },
+      errors: null,
+    }), { status: 200 }));
+    applyProxyEnabled(false);
+    process.env.PROXY_REQUIRED_PLATFORMS = 'cloudflare';
+    try {
+      expect(await refreshRemoteNeurons(KEY_A1, T0)).toBeNull();
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(cloudflareNeuronsUsedToday('account-a', T0)).toBe(0);
+    } finally {
+      delete process.env.PROXY_REQUIRED_PLATFORMS;
+      applyProxyEnabled(true);
+    }
   });
 
   it('a token without analytics access changes nothing', async () => {

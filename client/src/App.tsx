@@ -203,7 +203,7 @@ export function Navbar() {
     queryFn: () => apiFetch('/api/auth/status'),
     staleTime: 30_000,
   })
-  const showLocalCredentials = authStatus?.hasLocalPassword !== false
+  const showLocalCredentials = authStatus !== undefined && authStatus.hasLocalPassword !== false
   const { data: premium, licensed, isLoading: premiumLoading, isError: premiumError } = usePremium()
   const showUpgrade = Boolean(premium) && !licensed && !premiumLoading && !premiumError
   const account: AccountMenuContentProps = {

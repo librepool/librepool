@@ -1319,7 +1319,19 @@
       "intro": "Підключіть інструменти кодування до єдиного шлюзу безкоштовних моделей зі згенерованою конфігурацією, безпечною для резервного копіювання.",
       "all": "Агенти",
       "find": "Search",
-      "cursor": "The AI-first editor; it calls through Cursor's cloud, so it needs a public URL."
+      "cursor": "The AI-first editor; it calls through Cursor's cloud, so it needs a public URL.",
+      "surfaces": {
+        "editor": "Редактор",
+        "api": "API",
+        "editorCli": "Редактор / CLI",
+        "cliDesktop": "CLI / Робочий стіл",
+        "desktopCli": "Робочий стіл / CLI",
+        "agent": "Агент",
+        "desktop": "Робочий стіл",
+        "terminal": "Термінал"
+      },
+      "cursorSteps": "Налаштування Cursor → Моделі → Перевизначити базову URL-адресу OpenAI",
+      "rooImport": "Налаштування Roo → Імпорт"
     },
     "descriptions": {
       "claude": "Anthropic's terminal agent: it plans, edits files, and runs commands in your repo.",

@@ -371,6 +371,31 @@ function sqliteDump(db: Db, tables: string[], createdAt: string): string {
 /* Backup creation                                                    */
 /* ------------------------------------------------------------------ */
 
+/** Write a dump beside its final path and rename it into place, so a crash or
+ *  full disk mid-write never leaves a partial .sql dump at a restorable path. */
+function writeBackupDumpAtomic(filepath: string, contents: string): void {
+  const dir = path.dirname(filepath);
+  const tmpPath = path.join(
+    dir,
+    `.${path.basename(filepath)}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}`,
+  );
+  try {
+    fs.writeFileSync(tmpPath, contents, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+    restrictToOwner(tmpPath);
+    const fd = fs.openSync(tmpPath, 'r+');
+    try {
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+    fs.renameSync(tmpPath, filepath);
+    restrictToOwner(filepath);
+  } catch (err) {
+    try { fs.rmSync(tmpPath, { force: true }); } catch { /* best effort */ }
+    throw err;
+  }
+}
+
 export function createBackup(
   db: Db,
   opts: { tables?: string[]; source?: BackupSource; backupPath?: string } = {},
@@ -400,13 +425,22 @@ export function createBackup(
   const dir = resolveBackupDir(db, opts.backupPath ?? readBackupSchedule().backupPath);
   const filepath = path.join(dir, filename);
 
-  fs.writeFileSync(filepath, sqliteDump(db, tables, createdAt), { encoding: 'utf8', mode: 0o600 });
-  restrictToOwner(filepath);
+  writeBackupDumpAtomic(filepath, sqliteDump(db, tables, createdAt));
 
-  const filesize = fs.statSync(filepath).size;
-  const result = db.prepare(
-    'INSERT INTO backups (filename, filepath, filesize, is_full, source, created_at, tables_json) VALUES (?, ?, ?, ?, ?, ?, ?)',
-  ).run(filename, filepath, filesize, isFull ? 1 : 0, source, createdAt, JSON.stringify(tables));
+  let filesize = 0;
+  let backupId = 0;
+  try {
+    filesize = fs.statSync(filepath).size;
+    const result = db.prepare(
+      'INSERT INTO backups (filename, filepath, filesize, is_full, source, created_at, tables_json) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    ).run(filename, filepath, filesize, isFull ? 1 : 0, source, createdAt, JSON.stringify(tables));
+    backupId = Number(result.lastInsertRowid);
+  } catch (err) {
+    // Every visible .sql dump is row-backed: if recording the row fails,
+    // remove the just-renamed dump instead of leaving an orphan forever.
+    try { fs.rmSync(filepath, { force: true }); } catch { /* best effort */ }
+    throw err;
+  }
 
   // #1675: writing a dump is the one moment we know the auto-dump pile needs
   // re-checking. Runs after the insert so the fresh row counts toward the
@@ -417,7 +451,7 @@ export function createBackup(
     console.error('[backups] auto-dump retention sweep failed:', err);
   }
 
-  return { id: Number(result.lastInsertRowid), filename, filesize, isFull, source, createdAt, tables };
+  return { id: backupId, filename, filesize, isFull, source, createdAt, tables };
 }
 
 /**
@@ -738,31 +772,39 @@ function localDayKey(now: Date): string {
 }
 
 export function startBackupScheduler(scheduler: Scheduler): () => void {
-  let lastRunDay: string | null = getSetting(LAST_RUN_SETTING) ?? null;
+  let lastRunDay: string | null = null;
+  try {
+    lastRunDay = getSetting(LAST_RUN_SETTING) ?? null;
+  } catch (err) {
+    console.error('[backups] scheduled backup tick failed:', err);
+  }
 
   const tick = (): void => {
-    const schedule = readBackupSchedule();
-    if (!schedule.enabled) return;
-
-    const now = new Date();
-    const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-    if (hhmm < schedule.time) return;
-
-    const today = localDayKey(now);
-    if (lastRunDay === today) return;
-
-    const intervalDays = Math.max(1, schedule.intervalDays);
-    if (lastRunDay) {
-      const daysSince = Math.floor((Date.parse(today) - Date.parse(lastRunDay)) / 86_400_000);
-      if (daysSince < intervalDays) return;
-    }
-
-    lastRunDay = today;
-    setSetting(LAST_RUN_SETTING, today);
     try {
+      const schedule = readBackupSchedule();
+      if (!schedule.enabled) return;
+
+      const now = new Date();
+      const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+      if (hhmm < schedule.time) return;
+
+      const today = localDayKey(now);
+      if (lastRunDay === today) return;
+
+      const intervalDays = Math.max(1, schedule.intervalDays);
+      if (lastRunDay) {
+        const daysSince = Math.floor((Date.parse(today) - Date.parse(lastRunDay)) / 86_400_000);
+        if (daysSince < intervalDays) return;
+      }
+
       createBackup(getDb(), { tables: [], source: 'scheduled', backupPath: schedule.backupPath });
+      // Only record the day after the backup has actually been written, so a
+      // transient failure retries on the next tick instead of costing a full
+      // intervalDays cycle.
+      lastRunDay = today;
+      setSetting(LAST_RUN_SETTING, today);
     } catch (err) {
-      console.error('[backups] scheduled backup failed:', err);
+      console.error('[backups] scheduled backup tick failed:', err);
     }
   };
 

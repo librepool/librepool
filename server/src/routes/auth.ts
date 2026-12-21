@@ -33,6 +33,7 @@ import { setupCodeMatches, clearSetupCode } from '../lib/setup-code.js';
 import { isLoopbackRequest } from '../lib/loopback.js';
 import { isLocalDockerSetupRequest } from '../lib/docker-local.js';
 import { generateResetCode, resetCodeMatches, clearResetCode } from '../lib/reset-code.js';
+import { safeDecodeURIComponent } from '../lib/safe-decode.js';
 
 export const authRouter = Router();
 
@@ -208,7 +209,7 @@ function parseCookie(cookieHeader: string | undefined, name: string): string | u
     const idx = part.indexOf('=');
     if (idx === -1) continue;
     const key = part.slice(0, idx).trim();
-    if (key === name) return decodeURIComponent(part.slice(idx + 1).trim());
+    if (key === name) return safeDecodeURIComponent(part.slice(idx + 1).trim());
   }
   return undefined;
 }

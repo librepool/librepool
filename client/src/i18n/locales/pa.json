@@ -1319,7 +1319,19 @@
       "intro": "ਕੋਡਿੰਗ ਟੂਲਾਂ ਨੂੰ ਤਿਆਰ ਕੀਤੀ, ਬੈਕਅੱਪ-ਸੁਰੱਖਿਅਤ ਸੰਰਚਨਾ ਨਾਲ ਇੱਕੋ ਮੁਫ਼ਤ-ਮਾਡਲ ਗੇਟਵੇ ਨਾਲ ਜੋੜੋ।",
       "all": "ਏਜੰਟ",
       "find": "Search",
-      "cursor": "The AI-first editor; it calls through Cursor's cloud, so it needs a public URL."
+      "cursor": "The AI-first editor; it calls through Cursor's cloud, so it needs a public URL.",
+      "surfaces": {
+        "editor": "ਸੰਪਾਦਕ",
+        "api": "API",
+        "editorCli": "ਸੰਪਾਦਕ / CLI",
+        "cliDesktop": "CLI / ਡੈਸਕਟਾਪ",
+        "desktopCli": "ਡੈਸਕਟਾਪ / CLI",
+        "agent": "ਏਜੰਟ",
+        "desktop": "ਡੈਸਕਟਾਪ",
+        "terminal": "ਟਰਮੀਨਲ"
+      },
+      "cursorSteps": "Cursor ਸੈਟਿੰਗਾਂ → ਮਾਡਲ → OpenAI ਬੇਸ URL ਨੂੰ ਓਵਰਰਾਈਡ ਕਰੋ",
+      "rooImport": "Roo ਸੈਟਿੰਗਾਂ → ਆਯਾਤ ਕਰੋ"
     },
     "descriptions": {
       "claude": "Anthropic's terminal agent: it plans, edits files, and runs commands in your repo.",
