@@ -1,14 +1,6 @@
-import type { ChatCompletionChunk, ChatCompletionResponse, ChatMessage } from '@librepool/shared/types.js';
-import type { CompletionOptions } from './base.js';
-import { OpenAICompatProvider } from './openai-compat.js';
-import type { QuotaObservationContext } from '../services/provider-quota.js';
+import { IdentityCheckedProvider } from './identity-checked.js';
 
 export const SENSENOVA_BASE_URL = 'https://token.sensenova.ai/v1';
-
-const upstreamError = (message: string) => Object.assign(new Error(`SenseNova ${message}`), { status: 502 });
-function checkModel(requested: string, returned: unknown): void {
-  if (returned !== requested) throw upstreamError('returned a different or missing model identity');
-}
 
 /** https://www.sensenova.ai/models and platform.sensenova.ai docs —
  * OpenAI-compatible Token Plan API (SenseTime). Free tier is $0 during the
@@ -38,25 +30,8 @@ function checkModel(requested: string, returned: unknown): void {
  * (401 without one, verified live 2026-11-08 on both .ai and .cn), so the
  * base class's default key validation applies. Catalog-only: no bundled rows
  * or automatic discovery that bypasses tiers. */
-export class SenseNovaProvider extends OpenAICompatProvider {
+export class SenseNovaProvider extends IdentityCheckedProvider {
   constructor() {
-    super({ platform: 'sensenova', name: 'SenseNova', baseUrl: SENSENOVA_BASE_URL });
-  }
-
-  override async chatCompletion(apiKey: string, messages: ChatMessage[], modelId: string,
-    options?: CompletionOptions, quotaContext?: QuotaObservationContext): Promise<ChatCompletionResponse> {
-    const response = await super.chatCompletion(apiKey, messages, modelId, options, quotaContext);
-    checkModel(modelId, response.model);
-    return response;
-  }
-
-  override async *streamChatCompletion(apiKey: string, messages: ChatMessage[], modelId: string,
-    options?: CompletionOptions, quotaContext?: QuotaObservationContext): AsyncGenerator<ChatCompletionChunk> {
-    for await (const chunk of super.streamChatCompletion(apiKey, messages, modelId, options, quotaContext)) {
-      // Usage-only chunks (the final chunk carries usage) may omit `model`;
-      // check identity only when the upstream names one.
-      if (typeof chunk.model === 'string' && chunk.model.length > 0) checkModel(modelId, chunk.model);
-      yield chunk;
-    }
+    super({ platform: 'sensenova', name: 'SenseNova', baseUrl: SENSENOVA_BASE_URL }, 'skip-unnamed');
   }
 }

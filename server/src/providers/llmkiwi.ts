@@ -1,6 +1,5 @@
-import type { ChatCompletionChunk, ChatCompletionResponse, ChatMessage } from '@librepool/shared/types.js';
-import { providerHttpError, type CompletionOptions, type KeyValidationResult } from './base.js';
-import { OpenAICompatProvider } from './openai-compat.js';
+import { providerHttpError, type KeyValidationResult } from './base.js';
+import { IdentityCheckedProvider } from './identity-checked.js';
 import { providerTimeoutMs } from '../lib/provider-timeout.js';
 import { recordQuotaObservationsFromResponse, type QuotaObservationContext } from '../services/provider-quota.js';
 
@@ -15,13 +14,6 @@ export const LLMKIWI_BASE_URL = 'https://api.llm.kiwi/v1';
 export const LLMKIWI_FREE_MODELS = ['auto', 'hrllm'] as const;
 const FREE_MODELS = new Set<string>(LLMKIWI_FREE_MODELS);
 
-const upstreamError = (message: string) => Object.assign(new Error(`LLM.kiwi ${message}`), { status: 502 });
-function checkModel(requested: string, returned: unknown): void {
-  // `auto` routes to whichever model the gateway picks per request; a
-  // different returned id is the product working, not a substitution.
-  if (requested === 'auto') return;
-  if (returned !== requested) throw upstreamError('returned a different or missing model identity');
-}
 function requireFree(modelId: string): void {
   if (!FREE_MODELS.has(modelId)) {
     throw Object.assign(new Error('LLM.kiwi free tier serves only `auto` and `hrllm`'), { status: 400 });
@@ -37,9 +29,9 @@ function requireFree(modelId: string): void {
  * call (model `auto`, max_tokens 1), the only validation path the provider
  * offers. Tool calling is not documented — do not assume it. Catalog-only: no
  * bundled rows or automatic discovery that bypasses tiers. */
-export class LlmkiwiProvider extends OpenAICompatProvider {
+export class LlmkiwiProvider extends IdentityCheckedProvider {
   constructor() {
-    super({ platform: 'llmkiwi', name: 'LLM.kiwi', baseUrl: LLMKIWI_BASE_URL });
+    super({ platform: 'llmkiwi', name: 'LLM.kiwi', baseUrl: LLMKIWI_BASE_URL }, 'skip-unnamed');
   }
 
   override async validateKey(apiKey: string, quotaContext?: QuotaObservationContext): Promise<KeyValidationResult> {
@@ -57,22 +49,13 @@ export class LlmkiwiProvider extends OpenAICompatProvider {
     throw providerHttpError(res, 'LLM.kiwi key validation is temporarily inconclusive');
   }
 
-  override async chatCompletion(apiKey: string, messages: ChatMessage[], modelId: string,
-    options?: CompletionOptions, quotaContext?: QuotaObservationContext): Promise<ChatCompletionResponse> {
+  protected override assertServable(modelId: string): void {
     requireFree(modelId);
-    const response = await super.chatCompletion(apiKey, messages, modelId, options, quotaContext);
-    checkModel(modelId, response.model);
-    return response;
   }
 
-  override async *streamChatCompletion(apiKey: string, messages: ChatMessage[], modelId: string,
-    options?: CompletionOptions, quotaContext?: QuotaObservationContext): AsyncGenerator<ChatCompletionChunk> {
-    requireFree(modelId);
-    for await (const chunk of super.streamChatCompletion(apiKey, messages, modelId, options, quotaContext)) {
-      // Usage-only chunks (the final chunk carries usage) may omit `model`;
-      // check identity only when the upstream names one.
-      if (typeof chunk.model === 'string' && chunk.model.length > 0) checkModel(modelId, chunk.model);
-      yield chunk;
-    }
+  protected override accepts(requested: string, returned: string | undefined): boolean {
+    // `auto` routes to whichever model the gateway picks per request; a
+    // different returned id is the product working, not a substitution.
+    return requested === 'auto' || returned === requested;
   }
 }

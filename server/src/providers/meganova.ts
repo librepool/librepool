@@ -1,6 +1,5 @@
-import type { ChatCompletionChunk, ChatCompletionResponse, ChatMessage } from '@librepool/shared/types.js';
-import { providerHttpError, type CompletionOptions, type KeyValidationResult } from './base.js';
-import { OpenAICompatProvider } from './openai-compat.js';
+import { providerHttpError, type KeyValidationResult } from './base.js';
+import { IdentityCheckedProvider } from './identity-checked.js';
 import { providerTimeoutMs } from '../lib/provider-timeout.js';
 import { recordQuotaObservationsFromResponse, type QuotaObservationContext } from '../services/provider-quota.js';
 
@@ -23,10 +22,6 @@ export const MEGANOVA_FREE_MODELS = [
 ] as const;
 const FREE_MODELS = new Set<string>(MEGANOVA_FREE_MODELS);
 
-const upstreamError = (message: string) => Object.assign(new Error(`MegaNova AI ${message}`), { status: 502 });
-function checkModel(requested: string, returned: unknown): void {
-  if (returned !== requested) throw upstreamError('returned a different or missing model identity');
-}
 function requireFree(modelId: string): void {
   if (!FREE_MODELS.has(modelId)) {
     throw Object.assign(new Error('MegaNova AI free tier (Tier 1, no card) serves only its 8 Tier 1 models; Manta Pro and GLM-4.7-Flash need the $1 Tier 2 deposit'), { status: 400 });
@@ -43,9 +38,9 @@ function requireFree(modelId: string): void {
  * high-throughput/production use may lead to suspension; flag before routing
  * production traffic here. Catalog-only: no bundled rows or automatic
  * discovery that bypasses tiers. */
-export class MeganovaProvider extends OpenAICompatProvider {
+export class MeganovaProvider extends IdentityCheckedProvider {
   constructor() {
-    super({ platform: 'meganova', name: 'MegaNova AI', baseUrl: MEGANOVA_BASE_URL });
+    super({ platform: 'meganova', name: 'MegaNova AI', baseUrl: MEGANOVA_BASE_URL }, 'skip-unnamed');
   }
 
   override async validateKey(apiKey: string, quotaContext?: QuotaObservationContext): Promise<KeyValidationResult> {
@@ -64,22 +59,7 @@ export class MeganovaProvider extends OpenAICompatProvider {
     throw providerHttpError(res, 'MegaNova AI key validation is temporarily inconclusive');
   }
 
-  override async chatCompletion(apiKey: string, messages: ChatMessage[], modelId: string,
-    options?: CompletionOptions, quotaContext?: QuotaObservationContext): Promise<ChatCompletionResponse> {
+  protected override assertServable(modelId: string): void {
     requireFree(modelId);
-    const response = await super.chatCompletion(apiKey, messages, modelId, options, quotaContext);
-    checkModel(modelId, response.model);
-    return response;
-  }
-
-  override async *streamChatCompletion(apiKey: string, messages: ChatMessage[], modelId: string,
-    options?: CompletionOptions, quotaContext?: QuotaObservationContext): AsyncGenerator<ChatCompletionChunk> {
-    requireFree(modelId);
-    for await (const chunk of super.streamChatCompletion(apiKey, messages, modelId, options, quotaContext)) {
-      // Usage-only chunks (the final chunk carries usage) may omit `model`;
-      // check identity only when the upstream names one.
-      if (typeof chunk.model === 'string' && chunk.model.length > 0) checkModel(modelId, chunk.model);
-      yield chunk;
-    }
   }
 }

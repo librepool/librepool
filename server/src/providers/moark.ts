@@ -1,7 +1,5 @@
-import type { ChatCompletionChunk, ChatCompletionResponse, ChatMessage } from '@librepool/shared/types.js';
-import type { CompletionOptions, KeyValidationResult } from './base.js';
-import { OpenAICompatProvider } from './openai-compat.js';
-import type { QuotaObservationContext } from '../services/provider-quota.js';
+import type { KeyValidationResult } from './base.js';
+import { IdentityCheckedProvider } from './identity-checked.js';
 
 export const MOARK_BASE_URL = 'https://api.moark.com/v1';
 
@@ -20,10 +18,6 @@ export const MOARK_FREE_MODELS = [
 ] as const;
 const FREE_MODELS = new Set<string>(MOARK_FREE_MODELS);
 
-const upstreamError = (message: string) => Object.assign(new Error(`Moark ${message}`), { status: 502 });
-function checkModel(requested: string, returned: unknown): void {
-  if (returned !== requested) throw upstreamError('returned a different or missing model identity');
-}
 function requireFree(modelId: string): void {
   if (!FREE_MODELS.has(modelId)) {
     throw Object.assign(new Error('Moark free tier (free experience token, 100 calls/day) serves only its confirmed featured models; models marked "free" in the square need a purchased resource package'), { status: 400 });
@@ -44,9 +38,9 @@ function requireFree(modelId: string): void {
  * against live traffic (no key was available); confirm the upstream echoes
  * the requested id before routing production traffic. Catalog-only: no
  * bundled rows or automatic discovery that bypasses tiers. */
-export class MoarkProvider extends OpenAICompatProvider {
+export class MoarkProvider extends IdentityCheckedProvider {
   constructor() {
-    super({ platform: 'moark', name: 'Moark', baseUrl: MOARK_BASE_URL });
+    super({ platform: 'moark', name: 'Moark', baseUrl: MOARK_BASE_URL }, 'skip-unnamed');
   }
 
   override get supportsKeyValidation(): boolean { return false; }
@@ -57,22 +51,7 @@ export class MoarkProvider extends OpenAICompatProvider {
     throw new Error('Moark has no documented free credential-validation endpoint; key validity is unknown (no quota spent)');
   }
 
-  override async chatCompletion(apiKey: string, messages: ChatMessage[], modelId: string,
-    options?: CompletionOptions, quotaContext?: QuotaObservationContext): Promise<ChatCompletionResponse> {
+  protected override assertServable(modelId: string): void {
     requireFree(modelId);
-    const response = await super.chatCompletion(apiKey, messages, modelId, options, quotaContext);
-    checkModel(modelId, response.model);
-    return response;
-  }
-
-  override async *streamChatCompletion(apiKey: string, messages: ChatMessage[], modelId: string,
-    options?: CompletionOptions, quotaContext?: QuotaObservationContext): AsyncGenerator<ChatCompletionChunk> {
-    requireFree(modelId);
-    for await (const chunk of super.streamChatCompletion(apiKey, messages, modelId, options, quotaContext)) {
-      // Usage-only chunks (the final chunk carries usage) may omit `model`;
-      // check identity only when the upstream names one.
-      if (typeof chunk.model === 'string' && chunk.model.length > 0) checkModel(modelId, chunk.model);
-      yield chunk;
-    }
   }
 }

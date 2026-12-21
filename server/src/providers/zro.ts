@@ -1,7 +1,4 @@
-import type { ChatCompletionChunk, ChatCompletionResponse, ChatMessage } from '@librepool/shared/types.js';
-import type { CompletionOptions } from './base.js';
-import { OpenAICompatProvider } from './openai-compat.js';
-import type { QuotaObservationContext } from '../services/provider-quota.js';
+import { IdentityCheckedProvider } from './identity-checked.js';
 
 export const ZRO_BASE_URL = 'https://zro.moonmath.ai/v1';
 
@@ -29,15 +26,6 @@ function requireFree(modelId: string): void {
   }
 }
 
-const upstreamError = (message: string) => Object.assign(new Error(`Zro ${message}`), { status: 502 });
-function checkModel(requested: string, returned: unknown): void {
-  // The upstream names the canonical id even when the request used the
-  // `zro/` alias, so accept either spelling of the same model.
-  if (returned !== requested && returned !== canonicalZroModelId(requested)) {
-    throw upstreamError('returned a different or missing model identity');
-  }
-}
-
 /** https://zro.moonmath.ai/docs — OpenAI-compatible inference API.
  * Free plan is $0: daily usage on GLM-5.3 Flash and DeepSeek V4.1 Flash,
  * resetting every calendar day; the allowance amount, pooling scope, reset
@@ -58,27 +46,18 @@ function checkModel(requested: string, returned: unknown): void {
  * reasoning level (DeepSeek can turn it off, GLM cannot); the base class
  * already folds `reasoning_content` when content is empty. Catalog-only:
  * no bundled rows or automatic discovery that bypasses tiers. */
-export class ZroProvider extends OpenAICompatProvider {
+export class ZroProvider extends IdentityCheckedProvider {
   constructor() {
-    super({ platform: 'zro', name: 'Zro', baseUrl: ZRO_BASE_URL });
+    super({ platform: 'zro', name: 'Zro', baseUrl: ZRO_BASE_URL }, 'skip-unnamed');
   }
 
-  override async chatCompletion(apiKey: string, messages: ChatMessage[], modelId: string,
-    options?: CompletionOptions, quotaContext?: QuotaObservationContext): Promise<ChatCompletionResponse> {
+  protected override assertServable(modelId: string): void {
     requireFree(modelId);
-    const response = await super.chatCompletion(apiKey, messages, modelId, options, quotaContext);
-    checkModel(modelId, response.model);
-    return response;
   }
 
-  override async *streamChatCompletion(apiKey: string, messages: ChatMessage[], modelId: string,
-    options?: CompletionOptions, quotaContext?: QuotaObservationContext): AsyncGenerator<ChatCompletionChunk> {
-    requireFree(modelId);
-    for await (const chunk of super.streamChatCompletion(apiKey, messages, modelId, options, quotaContext)) {
-      // Usage-only chunks (the final chunk carries usage) may omit `model`;
-      // check identity only when the upstream names one.
-      if (typeof chunk.model === 'string' && chunk.model.length > 0) checkModel(modelId, chunk.model);
-      yield chunk;
-    }
+  protected override accepts(requested: string, returned: string | undefined): boolean {
+    // The upstream names the canonical id even when the request used the
+    // `zro/` alias, so accept either spelling of the same model.
+    return returned === requested || returned === canonicalZroModelId(requested);
   }
 }

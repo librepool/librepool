@@ -1,7 +1,4 @@
-import type { ChatCompletionChunk, ChatCompletionResponse, ChatMessage } from '@librepool/shared/types.js';
-import type { CompletionOptions } from './base.js';
-import { OpenAICompatProvider } from './openai-compat.js';
-import type { QuotaObservationContext } from '../services/provider-quota.js';
+import { IdentityCheckedProvider } from './identity-checked.js';
 
 export const MIXLAYER_BASE_URL = 'https://mixlayer.ai/v1';
 
@@ -9,11 +6,6 @@ export const MIXLAYER_BASE_URL = 'https://mixlayer.ai/v1';
  * read 2026-11-08): Qwen3.5 4B at 131K context, callable without prepaid
  * credit. */
 export const MIXLAYER_FREE_MODEL = 'qwen/qwen3.5-4b-free';
-
-const upstreamError = (message: string) => Object.assign(new Error(`Mixlayer ${message}`), { status: 502 });
-function checkModel(requested: string, returned: unknown): void {
-  if (returned !== requested) throw upstreamError('returned a different or missing model identity');
-}
 
 /**
  * Free routes carry the `-free` suffix — the vendor's own marker (the
@@ -45,27 +37,12 @@ function requireFree(modelId: string): void {
  * check is unverified against live traffic (no key was available); confirm
  * the upstream echoes the requested id before routing production traffic.
  * Catalog-only: no bundled rows or automatic discovery that bypasses tiers. */
-export class MixlayerProvider extends OpenAICompatProvider {
+export class MixlayerProvider extends IdentityCheckedProvider {
   constructor() {
-    super({ platform: 'mixlayer', name: 'Mixlayer', baseUrl: MIXLAYER_BASE_URL });
+    super({ platform: 'mixlayer', name: 'Mixlayer', baseUrl: MIXLAYER_BASE_URL }, 'skip-unnamed');
   }
 
-  override async chatCompletion(apiKey: string, messages: ChatMessage[], modelId: string,
-    options?: CompletionOptions, quotaContext?: QuotaObservationContext): Promise<ChatCompletionResponse> {
+  protected override assertServable(modelId: string): void {
     requireFree(modelId);
-    const response = await super.chatCompletion(apiKey, messages, modelId, options, quotaContext);
-    checkModel(modelId, response.model);
-    return response;
-  }
-
-  override async *streamChatCompletion(apiKey: string, messages: ChatMessage[], modelId: string,
-    options?: CompletionOptions, quotaContext?: QuotaObservationContext): AsyncGenerator<ChatCompletionChunk> {
-    requireFree(modelId);
-    for await (const chunk of super.streamChatCompletion(apiKey, messages, modelId, options, quotaContext)) {
-      // Usage-only chunks (the final chunk carries usage) may omit `model`;
-      // check identity only when the upstream names one.
-      if (typeof chunk.model === 'string' && chunk.model.length > 0) checkModel(modelId, chunk.model);
-      yield chunk;
-    }
   }
 }
