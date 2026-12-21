@@ -11,7 +11,6 @@ import { endpoints, embeddingWidths } from '../providers/daily-gateways.js';
 import { randomUUID } from 'node:crypto';
 import { getDb, getSetting, setSetting } from '../db/index.js';
 import { secondsUntilNextMonth } from './key-budget.js';
-import { noteBudgetAlerts } from './budget-alerts.js';
 import { parseRetryAfterMs } from '../providers/base.js';
 import { QUOTA_LABEL_MAX, sanitizeLabel, sanitizeNullableLabel } from '../lib/label.js';
 import { RetryHintTracker, retryAfterSeconds } from '../lib/retry-hint.js';

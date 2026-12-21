@@ -21,7 +21,6 @@ import { parseModelScope, scopeAllows } from '../lib/model-scope.js';
 import { proxyFetch, withKeyProxy } from '../lib/proxy.js';
 import { decryptProxyUrl } from '../lib/key-proxy.js';
 import { reserveMonthlyBudget, secondsUntilNextMonth } from './key-budget.js';
-import { noteBudgetAlerts } from './budget-alerts.js';
 import { markKeyHealthyFromRequest } from './health.js';
 
 /* ------------------------------------------------------------------ */
