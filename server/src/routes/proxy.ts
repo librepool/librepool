@@ -3163,7 +3163,11 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
             // A held content delta can also carry reasoning or a role. Keep
             // those fields, but emit calls, finish_reason and usage only at end.
             if (visible || (choice.delta && Object.keys(choice.delta).some(k => k !== 'content' && k !== 'tool_calls' && choice.delta[k] != null))) {
-              if (reasoning.length > 0 && !headerSent && !samplingParams.response_format && Date.now() - attemptStart >= REASONING_HOLD_MAX_MS) flushHeaders();
+              // #551: only pre-commit a reasoning hold when this chunk carried
+              // no content at all. A content chunk that InlineToolCallStream
+              // is holding for rescue (or as a partial marker tail) must not
+              // commit headers just because it also carried reasoning.
+              if (text.length === 0 && reasoning.length > 0 && !headerSent && !samplingParams.response_format && Date.now() - attemptStart >= REASONING_HOLD_MAX_MS) flushHeaders();
               const delta = { ...choice.delta, content: visible || undefined, tool_calls: undefined };
               const cleaned = { ...anyChunk, usage: undefined, choices: [{ ...choice, delta, finish_reason: null }] };
               if (headerSent) writeChunk(cleaned); else preamble.push(cleaned);
