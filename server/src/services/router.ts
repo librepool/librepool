@@ -51,6 +51,8 @@ import { modelStatsKey, endpointScopeForBaseUrl } from '../lib/endpoint-scope.js
 import { isToolBenched } from '../lib/tool-capability.js';
 import { parseModelScope, scopeAllows } from '../lib/model-scope.js';
 import { getKeyQuotaHeadroom, inferQuotaPoolKey } from './provider-quota.js';
+import { getRoundRobinCursor, setRoundRobinCursor } from './round-robin-state.js';
+export { MAX_ROUND_ROBIN_ENTRIES, forgetRoundRobinState, roundRobinStateSizeForTests, hasRoundRobinStateForTests } from './round-robin-state.js';
 import type { BaseProvider } from '../providers/base.js';
 import type { Platform } from '@librepool/shared/types.js';
 import type { Db } from '../db/types.js';
@@ -349,9 +351,6 @@ export function routingReserveTokens(requestedMaxTokens: number | null | undefin
   const requested = requestedMaxTokens != null && requestedMaxTokens > 0 ? requestedMaxTokens : 1000;
   return Math.min(requested, OUTPUT_RESERVE_CAP);
 }
-
-// Round-robin index per platform
-const roundRobinIndex = new Map<string, number>();
 
 // ── Dynamic priority: track 429s per model and demote accordingly ──
 // Key: model_db_id → { count, lastHit, penalty }
@@ -1974,7 +1973,8 @@ function selectKeyForModel(entry: ChainRow, estimatedTokens: number, skipKeys?: 
   // Scoped so two relays offering the same model id don't share one rotation
   // cursor over the platform's key list (#651).
   const rrKey = modelStatsKey(entry.platform, entry.model_id, entry.endpoint_scope);
-  let idx = roundRobinIndex.get(rrKey) ?? 0;
+  const rrModelId = entry.model_db_id;
+  let idx = getRoundRobinCursor(rrKey);
   const keySelection = getKeySelectionStrategy();
   let ranked: KeyRow[] | null = null;
   if (keySelection === 'round-robin') {
@@ -2055,7 +2055,7 @@ function selectKeyForModel(entry: ChainRow, estimatedTokens: number, skipKeys?: 
       : provider;
     if (!resolvedProvider) { note('no-resolved-provider'); continue; }
 
-    roundRobinIndex.set(rrKey, idx);
+    setRoundRobinCursor(rrModelId, rrKey, idx);
     // Taken only once the key has cleared every gate and is definitely being
     // returned, so a rejected candidate never consumes concurrency budget.
     const proxyUrl = decryptProxyUrl(key);
@@ -2087,7 +2087,7 @@ function selectKeyForModel(entry: ChainRow, estimatedTokens: number, skipKeys?: 
 
   // No usable key for this model. Advance the round-robin index anyway so we
   // don't get stuck re-trying the same exhausted key first next time.
-  roundRobinIndex.set(rrKey, idx);
+  setRoundRobinCursor(rrModelId, rrKey, idx);
   const summary = Object.entries(skipTally).map(([r, n]) => `${r}:${n}`).join(', ') || 'no usable key';
   diag?.push(`${label}: ${keys.length} key(s) — ${summary}`);
   return null;

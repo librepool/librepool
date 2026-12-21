@@ -30,6 +30,15 @@ function pruneTimestamps(timestamps: number[], windowMs: number, now: number): n
   return timestamps.filter(ts => ts > cutoff);
 }
 
+/** Drop a degraded-mode window once pruning leaves no data in it (#126). */
+function pruneMemoryWindow(key: string, w: Window, windowMs: number, now: number): void {
+  w.timestamps = pruneTimestamps(w.timestamps, windowMs, now);
+  w.tokenTimestamps = w.tokenTimestamps.filter(t => t.ts > now - windowMs);
+  if (w.timestamps.length === 0 && w.tokenTimestamps.length === 0 && w.tokenCount === 0) {
+    windows.delete(key);
+  }
+}
+
 const MINUTE = 60 * 1000;
 const DAY = 24 * 60 * MINUTE;
 
@@ -336,13 +345,13 @@ function sumPersistedTokens(
 
 function memoryRequestCount(key: string, windowMs: number, now: number): number {
   const w = getWindow(key);
-  w.timestamps = pruneTimestamps(w.timestamps, windowMs, now);
+  pruneMemoryWindow(key, w, windowMs, now);
   return w.timestamps.length;
 }
 
 function memoryTokenCount(key: string, windowMs: number, now: number): number {
   const w = getWindow(key);
-  w.tokenTimestamps = w.tokenTimestamps.filter(t => t.ts > now - windowMs);
+  pruneMemoryWindow(key, w, windowMs, now);
   return w.tokenTimestamps.reduce((sum, t) => sum + t.tokens, 0);
 }
 
@@ -1109,6 +1118,8 @@ export function createRateGateSnapshot(platformsInput: readonly string[], now = 
 // same windows whenever the DB is the one that could not record them.
 function pushMemoryRequest(key: string, windowMs: number, now: number) {
   const w = getWindow(key);
+  // The push below keeps the window non-empty, so this only needs to clear
+  // stale timestamps before appending.
   w.timestamps = pruneTimestamps(w.timestamps, windowMs, now);
   w.timestamps.push(now);
 }
@@ -1117,6 +1128,11 @@ function pushMemoryTokens(key: string, windowMs: number, now: number, tokens: nu
   const w = getWindow(key);
   w.tokenTimestamps = w.tokenTimestamps.filter(t => t.ts > now - windowMs);
   w.tokenTimestamps.push({ ts: now, tokens });
+}
+
+/** Test seam for the degraded-mode windows map (#126). */
+export function __memoryWindowKeysForTests(): string[] {
+  return [...windows.keys()];
 }
 
 export function recordRequest(platform: string, modelId: string, keyId: number) {
@@ -1384,6 +1400,22 @@ export function isLocalEndpointKey(keyId: number): boolean {
 /** Drop one key's cached locality verdict (key delete/update paths). */
 export function forgetKeyLocality(keyId: number): void {
   keyLocality.delete(keyId);
+}
+
+/** Drop every process-local rate-limit entry for a deleted key id: its cached
+ *  locality verdict and any degraded-mode memory windows (#126). */
+export function forgetKeyRateLimitState(keyId: number): void {
+  keyLocality.delete(keyId);
+  for (const key of windows.keys()) {
+    if (
+      key.endsWith(`:${keyId}:rpm`)
+      || key.endsWith(`:${keyId}:rpd`)
+      || key.endsWith(`:${keyId}:tpm`)
+      || key.endsWith(`:${keyId}:tpd`)
+    ) {
+      windows.delete(key);
+    }
+  }
 }
 
 /** Test hook: drop all locality verdicts; tests that rewrite api_keys rows

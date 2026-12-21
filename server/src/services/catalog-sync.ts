@@ -25,6 +25,7 @@ import { pruneUnavailableSavedFusionConfig } from './fusion.js';
 import { proxyFetch } from '../lib/proxy.js';
 import { forgetLearnedOutputCap } from '../lib/output-cap.js';
 import { forgetToolCapability, toolCapabilityKey } from '../lib/tool-capability.js';
+import { forgetRoundRobinState } from './round-robin-state.js';
 
 // Generative-media modalities are routed into the separate media_models table
 // (see services/media.ts), never into the chat `models` table.
@@ -1055,6 +1056,7 @@ function applyCatalogInner(db: Db, catalog: Catalog): NonNullable<SyncResult['co
       if (!inCatalog.has(`${c.platform}:${c.model_id}`)) {
         deleteFb.run(c.id);
         deleteModel.run(c.id);
+        forgetRoundRobinState([c.id]);
         forgetLearnedOutputCap(c.platform, c.model_id, c.endpoint_scope);
         forgetToolCapability(toolCapabilityKey(c.platform, c.model_id, c.endpoint_scope));
         counts.removed++;
@@ -1076,6 +1078,7 @@ function applyCatalogInner(db: Db, catalog: Catalog): NonNullable<SyncResult['co
       if (!managed.has(d.platform)) continue;
       deleteFb.run(d.id);
       deleteModel.run(d.id);
+      forgetRoundRobinState([d.id]);
       forgetLearnedOutputCap(d.platform, d.model_id, d.endpoint_scope);
       forgetToolCapability(toolCapabilityKey(d.platform, d.model_id, d.endpoint_scope));
       counts.removed++;
@@ -1091,6 +1094,7 @@ function applyCatalogInner(db: Db, catalog: Catalog): NonNullable<SyncResult['co
     for (const o of orphanChat) {
       deleteFb.run(o.id);
       deleteModel.run(o.id);
+      forgetRoundRobinState([o.id]);
       forgetLearnedOutputCap(o.platform, o.model_id, o.endpoint_scope);
       forgetToolCapability(toolCapabilityKey(o.platform, o.model_id, o.endpoint_scope));
       counts.removed++;

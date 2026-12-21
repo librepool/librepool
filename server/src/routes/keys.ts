@@ -22,7 +22,7 @@ import {
   isSessionRecentlyReauthenticated,
   type SessionUser,
 } from '../services/auth.js';
-import { getActiveCooldownsForKeys, clearCooldownsForKey, clearApinexCheckinCooldownsForKey, recordRequest, recordTokens, forgetKeyLocality } from '../services/ratelimit.js';
+import { getActiveCooldownsForKeys, clearCooldownsForKey, clearApinexCheckinCooldownsForKey, recordRequest, recordTokens, forgetKeyLocality, forgetKeyRateLimitState } from '../services/ratelimit.js';
 import { logRequest } from '../lib/request-log.js';
 import { markKeyHealthyFromRequest } from '../services/health.js';
 import { nextMonthResetAt } from '../services/key-budget.js';
@@ -64,6 +64,7 @@ import { forgetKeyRevalidation } from '../lib/fallback-loop.js';
 import { forgetToolCapability, toolCapabilityKey } from '../lib/tool-capability.js';
 import { forgetVerifiedDecisionConfigsForKey } from '../services/decision.js';
 import { forgetDecryptedKey } from '../services/decrypt-cache.js';
+import { forgetRoundRobinState } from '../services/router.js';
 
 export const keysRouter = Router();
 
@@ -2355,9 +2356,9 @@ keysRouter.delete('/:id', (req: Request, res: Response) => {
   // over to it instead of being cascaded away with this key (#619).
   const sibling = row.platform === 'custom' ? siblingEndpointKeyId(db, id, row.base_url) : null;
   const doomedCaps = sibling == null
-    ? db.prepare('SELECT platform, model_id, endpoint_scope FROM models WHERE key_id = ?').all(id) as Array<{ platform: string; model_id: string; endpoint_scope: string }>
+    ? db.prepare('SELECT id, platform, model_id, endpoint_scope FROM models WHERE key_id = ?').all(id) as Array<{ id: number; platform: string; model_id: string; endpoint_scope: string }>
     : [];
-  let legacyDoomedModels: Array<{ platform: string; model_id: string; endpoint_scope: string }> = [];
+  let legacyDoomedModels: Array<{ id: number; platform: string; model_id: string; endpoint_scope: string }> = [];
 
   const remove = db.transaction(() => {
     if (sibling != null) {
@@ -2387,7 +2388,7 @@ keysRouter.delete('/:id', (req: Request, res: Response) => {
       db.prepare("DELETE FROM media_models WHERE platform = 'custom' AND key_id = ?").run(id);
       const remaining = db.prepare("SELECT COUNT(*) AS n FROM api_keys WHERE platform = 'custom'").get() as { n: number };
       if (remaining.n === 0) {
-        legacyDoomedModels = db.prepare("SELECT platform, model_id, endpoint_scope FROM models WHERE platform = 'custom'").all() as Array<{ platform: string; model_id: string; endpoint_scope: string }>;
+        legacyDoomedModels = db.prepare("SELECT id, platform, model_id, endpoint_scope FROM models WHERE platform = 'custom'").all() as Array<{ id: number; platform: string; model_id: string; endpoint_scope: string }>;
         db.prepare("DELETE FROM fallback_config WHERE model_db_id IN (SELECT id FROM models WHERE platform = 'custom')").run();
         db.prepare("DELETE FROM models WHERE platform = 'custom'").run();
         db.prepare("DELETE FROM embedding_models WHERE platform = 'custom'").run();
@@ -2415,10 +2416,11 @@ keysRouter.delete('/:id', (req: Request, res: Response) => {
     forgetLearnedOutputCap(m.platform, m.model_id, m.endpoint_scope);
     forgetToolCapability(toolCapabilityKey(m.platform, m.model_id, m.endpoint_scope));
   }
+  forgetRoundRobinState([...doomedCaps.map(m => m.id), ...legacyDoomedModels.map(m => m.id)]);
   // Registry pruning (#193): per-key caches keyed by id must not survive a
   // delete (a reused id would inherit the old verdict/stamp/timer), and
   // specialist usage rows keyed by an account hash must not outlive their key.
-  forgetKeyLocality(id);
+  forgetKeyRateLimitState(id);
   forgetLastHealthyStamp(id);
   // #134: process-lifetime registries keyed by key id / checked decision
   // configs must not outlive the deleted key either.

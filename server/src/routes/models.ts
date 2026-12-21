@@ -20,7 +20,7 @@ import { getActiveProfileId, ensureModelInProfiles } from '../services/profile-m
 import { endpointScopeForBaseUrl, endpointScopeOfKey, qualifiedModelMemberId } from '../lib/endpoint-scope.js';
 import { clearCustomModelTombstone, recordCustomModelTombstone } from '../services/custom-model-tombstone.js';
 import { customModelSeed } from '../services/custom-model-seed.js';
-import { routePinnedModel, diagnosePinnedModelUnavailable, failureAttributionFor } from '../services/router.js';
+import { routePinnedModel, diagnosePinnedModelUnavailable, failureAttributionFor, forgetRoundRobinState } from '../services/router.js';
 import { logRequest } from '../lib/request-log.js';
 import { proxyFetch, withKeyProxy, withModelEgress } from '../lib/proxy.js';
 import { resolveModelEgressInput, setModelEgress } from '../services/model-egress.js';
@@ -299,6 +299,7 @@ modelsRouter.delete('/custom/:id', (req: Request, res: Response) => {
   });
   remove();
   forgetModelTestCooldown(id);
+  forgetRoundRobinState([id]);
   forgetLearnedOutputCap('custom', row.model_id, scope);
   forgetToolCapability(toolCapabilityKey('custom', row.model_id, scope));
   res.json({ success: true });
@@ -449,6 +450,7 @@ modelsRouter.delete('/:id', (req: Request, res: Response) => {
   });
   remove();
   forgetModelTestCooldown(id);
+  forgetRoundRobinState([id]);
   forgetLearnedOutputCap(row.platform, row.model_id, scope);
   forgetToolCapability(toolCapabilityKey(row.platform, row.model_id, scope));
 

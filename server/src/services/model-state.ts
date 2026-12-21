@@ -3,6 +3,7 @@ import type { applyCatalog } from './catalog-sync.js';
 import { resolveCatalogCapabilities } from '../lib/model-capabilities.js';
 import { forgetLearnedOutputCap } from '../lib/output-cap.js';
 import { forgetToolCapability, toolCapabilityKey } from '../lib/tool-capability.js';
+import { forgetRoundRobinState } from './round-robin-state.js';
 
 export type CatalogModelKind = 'chat' | 'media';
 
@@ -293,6 +294,7 @@ export function retireCatalogModelUpstream(
     // #134: a retired model is never read by the router again, so its tool
     // deferral/bench entries must not outlive the retirement.
     const scope = db.prepare('SELECT endpoint_scope FROM models WHERE id = ?').get(modelDbId) as { endpoint_scope: string | null } | undefined;
+    forgetRoundRobinState([modelDbId]);
     forgetToolCapability(toolCapabilityKey(platform, modelId, scope?.endpoint_scope));
   }
   return retired;
@@ -491,6 +493,7 @@ export function deleteTombstonedCatalogModels(db: Db): number {
     deleteChatFallback.run(row.id);
     deleteChat.run(row.id);
     // #134: prune the process-lifetime maps keyed by the deleted model.
+    forgetRoundRobinState([row.id]);
     forgetLearnedOutputCap(row.platform, row.model_id, '');
     forgetToolCapability(toolCapabilityKey(row.platform, row.model_id, ''));
   }
