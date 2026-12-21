@@ -1,6 +1,5 @@
-import type { ChatCompletionChunk, ChatCompletionResponse, ChatMessage } from '@librepool/shared/types.js';
-import { providerHttpError, type CompletionOptions, type KeyValidationResult } from './base.js';
-import { OpenAICompatProvider } from './openai-compat.js';
+import { providerHttpError, type KeyValidationResult } from './base.js';
+import { IdentityCheckedProvider } from './identity-checked.js';
 import { providerTimeoutMs } from '../lib/provider-timeout.js';
 import { readCappedText } from '../lib/capped-body.js';
 import { recordQuotaObservationsFromResponse, type QuotaObservationContext } from '../services/provider-quota.js';
@@ -50,12 +49,6 @@ export interface LlmtrProviderOptions {
   sleep?: (ms: number) => Promise<void>;
 }
 
-function checkModel(requested: string, returned: string): void {
-  if (returned !== requested) {
-    throw Object.assign(new Error('LLMTR returned a different or missing model identity'), { status: 502 });
-  }
-}
-
 type ValidationErrorBody = { error?: { type?: string; message?: string }; message?: string; detail?: unknown };
 
 /** Read a validation-path response body once, capped, and parse it. Returns
@@ -85,7 +78,7 @@ function blocksAutomatedValidation(body: ValidationErrorBody | null): boolean {
 /** Selected zero-priced routes have renewable daily/rolling quotas, not a
  * monthly cash grant. Only the signed catalog supplies model rows: the public
  * roster also contains paid models, expiring promotions and BYOK-only rows. */
-export class LlmtrProvider extends OpenAICompatProvider {
+export class LlmtrProvider extends IdentityCheckedProvider {
   private readonly validationMinGapMs: number;
   private readonly now: () => number;
   private readonly sleep: (ms: number) => Promise<void>;
@@ -110,7 +103,7 @@ export class LlmtrProvider extends OpenAICompatProvider {
   override get keyCheckUnavailableReason(): 'forbidden' { return 'forbidden'; }
 
   constructor(opts: LlmtrProviderOptions = {}) {
-    super({ platform: 'llmtr', name: 'LLMTR', baseUrl: LLMTR_BASE_URL });
+    super({ platform: 'llmtr', name: 'LLMTR', baseUrl: LLMTR_BASE_URL }, 'every-chunk');
     this.validationMinGapMs = opts.validationMinGapMs ?? validationMinGapMs();
     this.now = opts.now ?? Date.now;
     this.sleep = opts.sleep ?? ((ms: number) => new Promise(resolve => setTimeout(resolve, ms)));
@@ -204,18 +197,4 @@ export class LlmtrProvider extends OpenAICompatProvider {
     throw providerHttpError(res, 'LLMTR key validation is temporarily inconclusive');
   }
 
-  override async chatCompletion(apiKey: string, messages: ChatMessage[], modelId: string,
-    options?: CompletionOptions, quotaContext?: QuotaObservationContext): Promise<ChatCompletionResponse> {
-    const response = await super.chatCompletion(apiKey, messages, modelId, options, quotaContext);
-    checkModel(modelId, response.model);
-    return response;
-  }
-
-  override async *streamChatCompletion(apiKey: string, messages: ChatMessage[], modelId: string,
-    options?: CompletionOptions, quotaContext?: QuotaObservationContext): AsyncGenerator<ChatCompletionChunk> {
-    for await (const chunk of super.streamChatCompletion(apiKey, messages, modelId, options, quotaContext)) {
-      checkModel(modelId, chunk.model);
-      yield chunk;
-    }
-  }
 }
