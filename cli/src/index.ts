@@ -73,6 +73,9 @@ function parseTimeout(value: string): number {
   if (!Number.isFinite(ms) || ms <= 0) {
     throw new Error(`--timeout must be a positive number of milliseconds, got '${value}'`);
   }
+  if (ms > 2_147_483_647) {
+    throw new Error('--timeout must be a positive integer of at most 2147483647 milliseconds');
+  }
   return ms;
 }
 

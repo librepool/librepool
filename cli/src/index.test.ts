@@ -60,6 +60,9 @@ describe('CLI arguments and launchers', () => {
     // exactly the quiet no-op this command exists to catch.
     expect(() => parseArgs(['doctor', '--timeout', '5s'])).toThrow('positive number of milliseconds');
     expect(() => parseArgs(['doctor', '--timeout', '0'])).toThrow('positive number of milliseconds');
+    expect(parseArgs(['doctor', '--timeout', '2147483647']).options.timeoutMs).toBe(2147483647);
+    expect(() => parseArgs(['doctor', '--timeout', '3000000000']))
+      .toThrow('--timeout must be a positive integer of at most 2147483647 milliseconds');
   });
 
   it('still rejects a stray positional for commands that take none', async () => {
