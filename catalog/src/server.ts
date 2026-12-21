@@ -2,9 +2,10 @@
  * HTTP service for the LibrePool catalog feed.
  *
  * Endpoints (the router's contract — see server/src/services/catalog-sync.ts):
- *   GET  /v1/latest[?since=<version>]  — signed catalog JSON; Bearer
+ *   GET  /v1/latest[?since=<version>:<tier>] — signed catalog JSON; Bearer
  *        premium_license_key → tier 'live', otherwise tier 'monthly' (the
- *        15-day-old snapshot). ?since=<applied version> → 304 when unchanged.
+ *        15-day-old snapshot). ?since=<applied version:tier> → 304 when the
+ *        served document matches; a legacy bare version always gets 200.
  *        Response carries x-catalog-signature (base64 Ed25519 over the exact
  *        response bytes).
  *   POST /v1/license/activate {key}    — {valid, plan, status, expiresAt, reason?}
@@ -135,16 +136,20 @@ export function createFeedHandler(deps: FeedServiceDeps): (req: http.IncomingMes
       }
 
       if (req.method === 'GET' && url.pathname === '/v1/latest') {
-        // Answer revalidation cheaply against the store version before
-        // building or serializing either tier document (#693).
+        const key = bearerKey(req);
+        const live = key !== null && licenseStore.activate(key).valid;
+        const tier = live ? 'live' : 'monthly';
+        // Answer revalidation cheaply against the document that would be
+        // served, before building or serializing it (#693). The token carries
+        // the tier because both documents share the catalog version, so a
+        // version-only token would hide license expiry/renewal (#147). A
+        // legacy bare version never matches and gets a full 200.
         const since = url.searchParams.get('since');
-        if (since && since === catalogStore.version) {
+        if (since && since === `${catalogStore.version}:${tier}`) {
           res.writeHead(304, NO_SHARED_CACHE);
           res.end();
           return;
         }
-        const key = bearerKey(req);
-        const live = key !== null && licenseStore.activate(key).valid;
         const payload = live
           ? catalogStore.signedLivePayload(privateKey)
           : catalogStore.signedMonthlyPayload(privateKey);

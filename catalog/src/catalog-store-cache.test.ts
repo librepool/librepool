@@ -120,7 +120,7 @@ test('GET /v1/latest serves cached bytes/signature and 304s without building a d
   assert.equal(secondSig, firstSig);
   assert.equal(builds, 1, 'second serve did not rebuild the document');
 
-  const notModified = await fetch(`${base}/v1/latest?since=2026.11.06`);
+  const notModified = await fetch(`${base}/v1/latest?since=2026.11.06:monthly`);
   assert.equal(notModified.status, 304);
   assert.equal(builds, 1, '?since= answered without building a document');
 
@@ -164,11 +164,11 @@ test('?since fast path observes a seed-file reload and answers 200 with the new 
     server.close(() => { licenseStore.close(); resolve(); });
   }));
 
-  const unchanged = await fetch(`${base}/v1/latest?since=2026.11.06`);
+  const unchanged = await fetch(`${base}/v1/latest?since=2026.11.06:monthly`);
   assert.equal(unchanged.status, 304);
 
   write(seedOf('2026.11.07', 'new-model'));
-  const reloaded = await fetch(`${base}/v1/latest?since=2026.11.06`);
+  const reloaded = await fetch(`${base}/v1/latest?since=2026.11.06:monthly`);
   assert.equal(reloaded.status, 200, 'seed reload must be observed by the ?since fast path');
   const doc = JSON.parse(Buffer.from(await reloaded.arrayBuffer()).toString('utf8')) as {
     version: string;
@@ -177,7 +177,7 @@ test('?since fast path observes a seed-file reload and answers 200 with the new 
   assert.equal(doc.version, '2026.11.07');
   assert.deepEqual(doc.models.map(m => m.modelId), ['new-model']);
 
-  const nowCurrent = await fetch(`${base}/v1/latest?since=2026.11.07`);
+  const nowCurrent = await fetch(`${base}/v1/latest?since=2026.11.07:monthly`);
   assert.equal(nowCurrent.status, 304);
 });
 

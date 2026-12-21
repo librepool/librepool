@@ -115,13 +115,39 @@ test('GET /v1/latest with an invalid Bearer key falls back to monthly', async (t
   assert.equal(doc.tier, 'monthly');
 });
 
-test('GET /v1/latest?since=<current version> returns 304', async (t) => {
+test('GET /v1/latest?since=<current version>:<tier> returns 304 for the served tier', async (t) => {
   const s = await startServer();
   t.after(s.close);
-  const res = await fetch(`${s.base}/v1/latest?since=2026.11.06`);
+  const res = await fetch(`${s.base}/v1/latest?since=2026.11.06:monthly`);
   assert.equal(res.status, 304);
-  const other = await fetch(`${s.base}/v1/latest?since=2026.11.05`);
+  const other = await fetch(`${s.base}/v1/latest?since=2026.11.05:monthly`);
   assert.equal(other.status, 200);
+});
+
+test('GET /v1/latest?since is tier-aware, so a tier change refetches (#147)', async (t) => {
+  const s = await startServer();
+  t.after(s.close);
+  const version = '2026.11.06';
+
+  // Monthly entitlement: matching monthly token 304s; a live token, wrong
+  // version, or legacy bare version gets the full monthly document.
+  const monthly304 = await fetch(`${s.base}/v1/latest?since=${version}:monthly`);
+  assert.equal(monthly304.status, 304);
+  const monthlyFromLive = await fetch(`${s.base}/v1/latest?since=${version}:live`);
+  assert.equal(monthlyFromLive.status, 200);
+  assert.equal((await monthlyFromLive.json() as { tier: string }).tier, 'monthly');
+  const monthlyBare = await fetch(`${s.base}/v1/latest?since=${version}`);
+  assert.equal(monthlyBare.status, 200);
+  assert.equal((await monthlyBare.json() as { tier: string }).tier, 'monthly');
+
+  // Live entitlement: matching live token 304s; a monthly token gets the full
+  // live document so a renewed/upgraded license stops serving the lagged tier.
+  const headers = { Authorization: `Bearer ${s.key}` };
+  const live304 = await fetch(`${s.base}/v1/latest?since=${version}:live`, { headers });
+  assert.equal(live304.status, 304);
+  const liveFromMonthly = await fetch(`${s.base}/v1/latest?since=${version}:monthly`, { headers });
+  assert.equal(liveFromMonthly.status, 200);
+  assert.equal((await liveFromMonthly.json() as { tier: string }).tier, 'live');
 });
 
 test('GET /v1/latest keeps shared caches out: private, no-store and Vary: Authorization on 200 and 304, with or without a key', async (t) => {
@@ -130,8 +156,8 @@ test('GET /v1/latest keeps shared caches out: private, no-store and Vary: Author
   const callers: Array<Record<string, string>> = [{}, { Authorization: `Bearer ${s.key}` }];
   for (const headers of callers) {
     const ok = await fetch(`${s.base}/v1/latest`, { headers });
-    const { version } = await ok.json() as { version: string };
-    const notModified = await fetch(`${s.base}/v1/latest?since=${version}`, { headers });
+    const { version, tier } = await ok.json() as { version: string; tier: string };
+    const notModified = await fetch(`${s.base}/v1/latest?since=${version}:${tier}`, { headers });
     assert.equal(ok.status, 200);
     assert.equal(notModified.status, 304);
     for (const res of [ok, notModified]) {

@@ -1286,10 +1286,13 @@ async function runSyncPass(force: boolean): Promise<SyncResult> {
     const db = getDb();
     const key = getSetting(SETTING_LICENSE_KEY);
     const applied = getSetting(SETTING_APPLIED_VERSION);
+    const appliedTier = getSetting(SETTING_APPLIED_TIER);
     const headers: Record<string, string> = {};
     if (key) headers.Authorization = `Bearer ${key}`;
     const url = new URL(`${catalogBaseUrl()}/v1/latest`);
-    if (applied && !force) url.searchParams.set('since', applied);
+    // The feed's 304 token is version:tier: both tier documents share a
+    // version, so version alone would miss license expiry/renewal (#147).
+    if (applied && appliedTier && !force) url.searchParams.set('since', `${applied}:${appliedTier}`);
 
     const res = await catalogFetch(url, { headers, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
 
