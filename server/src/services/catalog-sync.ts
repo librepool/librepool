@@ -437,7 +437,27 @@ export function catalogShapeProblems(value: unknown): string[] {
       if (!str(m?.displayName)) return 'displayName is not a string';
       if (!bool(m?.enabled)) return 'enabled is not a boolean';
       if (!nulStr(m?.requestStyle)) return 'requestStyle is not a string';
-      if (!m?.limits || typeof m.limits !== 'object') return 'limits is missing';
+      // #199: validate every field applyCatalog binds into NOT NULL/numeric
+      // columns, so a malformed payload fails here with a path-labelled reason
+      // instead of a raw SQLite constraint or bind error.
+      const isFiniteNum = (v: unknown) => typeof v === 'number' && Number.isFinite(v);
+      const isWholeNum = (v: unknown) => isFiniteNum(v) && Number.isInteger(v);
+      if (!isWholeNum(m?.intelligenceRank)) return 'intelligenceRank is not a finite integer';
+      if (!isWholeNum(m?.speedRank)) return 'speedRank is not a finite integer';
+      if (!str(m?.sizeLabel)) return 'sizeLabel is not a string';
+      if (m?.contextWindow !== null && !isFiniteNum(m?.contextWindow)) return 'contextWindow is not a number or null';
+      if (m?.monthlyTokenBudget !== null && !str(m?.monthlyTokenBudget)) return 'monthlyTokenBudget is not a string or null';
+      // #2260: absent/null capability flags mean "unknown" and are filled from
+      // the documented table; any other non-boolean is still malformed.
+      if (m?.supportsVision !== undefined && m?.supportsVision !== null && !bool(m.supportsVision)) return 'supportsVision is not a boolean';
+      if (m?.supportsTools !== undefined && m?.supportsTools !== null && !bool(m.supportsTools)) return 'supportsTools is not a boolean';
+      if (!m?.limits || typeof m.limits !== 'object' || Array.isArray(m.limits)) return 'limits is missing';
+      for (const key of ['rpm', 'rpd', 'tpm', 'tpd'] as const) {
+        const value = m.limits[key];
+        if (value === undefined) return `limits.${key} is missing`;
+        if (value === null) continue;
+        if (!isWholeNum(value) || value < 0) return `limits.${key} is not a non-negative integer or null`;
+      }
       return null;
     });
   }
