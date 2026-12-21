@@ -7,7 +7,7 @@ import { apiFetch } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { QueryError } from '@/components/query-error'
 import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover'
-import { PLATFORMS } from '@/components/keys/shared'
+import { PLATFORMS } from '@/components/keys/shared-data'
 import type { DecisionModel } from '@/lib/decision'
 import type { DecisionRoutingStatus } from '@/lib/routing'
 

@@ -23,7 +23,7 @@ import {
 import { apiFetch } from '@/lib/api'
 import { copyText } from '@/lib/clipboard'
 import { toast } from '@/lib/toast'
-import { apiBaseUrl } from '@/components/api-usage'
+import { apiBaseUrl } from '@/components/api-usage-url'
 import { COMMAND_PALETTE_EVENT } from '@/components/command-palette-state'
 import { QueryError } from '@/components/query-error'
 import { useI18n } from '@/i18n'
@@ -109,9 +109,8 @@ export function CommandPalette() {
     queryFn: () => apiFetch('/api/settings/api-key'),
     enabled: open,
   })
-  const entries = entriesData ?? []
-
   const commands = useMemo<Command[]>(() => {
+    const entries = entriesData ?? []
     const go = (to: string) => () => navigate(to)
     const pages: Command[] = [
       { id: 'p-chat', group: 'pages', label: t('models.chatModelsTab'), keywords: 'models chat routing fallback', icon: MessageSquare, run: go('/models/chat') },
@@ -188,7 +187,7 @@ export function CommandPalette() {
       })
     }
     return [...pages, ...actions, ...models]
-  }, [entries, keyData, keyError, keyErrorDetail, navigate, resolvedDark, setTheme, t])
+  }, [entriesData, keyData, keyError, keyErrorDetail, navigate, resolvedDark, setTheme, t])
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()

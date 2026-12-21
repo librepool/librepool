@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useI18n } from '@/i18n'
 import { apiFetch } from '@/lib/api'
@@ -30,9 +30,11 @@ export function ReliabilityFloorControl() {
   // The person is typing: a poll or another tab must not overwrite the draft.
   const [editing, setEditing] = useState(false)
   // Re-sync when the server value changes under us (poll, or another tab).
-  useEffect(() => {
+  const [sync, setSync] = useState({ floor, editing })
+  if (floor !== sync.floor || editing !== sync.editing) {
+    setSync({ floor, editing })
     if (!editing) setText(floor == null ? '' : String(floor))
-  }, [floor, editing])
+  }
 
   const mutation = useMutation({
     mutationFn: (value: number | null) =>

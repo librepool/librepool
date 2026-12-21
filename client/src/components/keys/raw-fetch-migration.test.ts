@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { downloadExport } from './export-keys-dialog'
-import { downloadBackupFile } from './backups-section'
+import { downloadExport } from './export-download'
+import { downloadBackupFile } from './backup-files'
 import { toast } from '@/lib/toast'
 import { setToken, getToken } from '@/lib/api'
 

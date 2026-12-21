@@ -89,6 +89,34 @@ import {
 } from '@/lib/playground-conversations'
 import { useI18n } from '@/i18n'
 
+interface FusionStreamEvent {
+  event?: string
+  platform: string
+  model: string
+  status?: 'ok' | 'failed'
+  content?: string
+  error?: string
+}
+
+interface StreamFrame {
+  _fusion?: FusionStreamEvent
+  error?: { message?: unknown }
+  choices?: { delta?: { content?: string } }[]
+}
+
+function isAbortError(err: unknown): boolean {
+  return typeof err === 'object' && err !== null && 'name' in err
+    && (err as { name?: unknown }).name === 'AbortError'
+}
+
+function errorMessage(err: unknown): string {
+  if (typeof err === 'object' && err !== null && 'message' in err) {
+    const message = (err as { message?: unknown }).message
+    if (typeof message === 'string') return message
+  }
+  return String(err)
+}
+
 interface FallbackEntry {
   modelDbId: number
   priority: number
@@ -903,7 +931,7 @@ export default function PlaygroundPage() {
           if (!tl.startsWith('data:')) continue
           const d = tl.slice(5).trim()
           if (d === '[DONE]') continue
-          let obj: any
+          let obj: StreamFrame
           try { obj = JSON.parse(d) } catch { continue }
           if (obj._fusion) {
             if (obj._fusion.event === 'panel') {
@@ -923,12 +951,12 @@ export default function PlaygroundPage() {
           }
         }
       }
-    } catch (err: any) {
+    } catch (err) {
       // A deliberate clear/navigation abort is not a failure to keep (#220).
-      if (err?.name === 'AbortError' || signal.aborted) throw err
+      if (isAbortError(err) || signal.aborted) throw err
       // A dropped connection mid-stream still leaves the panel entries and
       // answer already received; keep them alongside the error (#220).
-      if (failure === null) failure = err?.message ?? String(err)
+      if (failure === null) failure = errorMessage(err)
     }
     // The exchange is complete: one save, here, never per delta.
     await save(flush(false))
@@ -988,12 +1016,12 @@ export default function PlaygroundPage() {
         onReasoning: text => { reasoning += text; flush(true) },
         onError: message => { failure = message; flush(true) },
       })
-    } catch (err: any) {
+    } catch (err) {
       // A deliberate clear/navigation abort is not a failure to keep (#220).
-      if (err?.name === 'AbortError' || signal.aborted) throw err
+      if (isAbortError(err) || signal.aborted) throw err
       // A dropped connection mid-stream still leaves the partial reply and
       // reasoning already received; keep them alongside the error (#220).
-      if (failure === null) failure = err?.message ?? String(err)
+      if (failure === null) failure = errorMessage(err)
     }
     // The exchange is complete: one save, here, never per delta.
     await save(flush(false))
@@ -1175,7 +1203,7 @@ export default function PlaygroundPage() {
         content: toMessageContent(m.content, await resolveImagesForRequest(m.images)),
       })))
       if (controller.signal.aborted) return
-      const body: any = {
+      const body: Record<string, unknown> = {
         messages: [
           ...(sysPrompt ? [{ role: 'system', content: sysPrompt }] : []),
           ...(searchContext ? [{ role: 'system', content: searchContext }] : []),
@@ -1276,15 +1304,15 @@ export default function PlaygroundPage() {
       }]
       setMessages(answered)
       await save(answered)
-    } catch (err: any) {
+    } catch (err) {
       // Clearing the chat (or leaving the page) aborts the stream on purpose —
       // that is not a failure to report, and the transcript it belonged to is
       // already gone.
-      if (err?.name === 'AbortError' || controller.signal.aborted) return
+      if (isAbortError(err) || controller.signal.aborted) return
       const failed: ChatMessage[] = [...newMessages, {
         role: 'assistant',
         isError: true,
-        content: err.message,
+        content: errorMessage(err),
       }]
       setMessages(failed)
       await save(failed)

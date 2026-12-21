@@ -86,7 +86,7 @@ Na raiz do repositório:
 npm run dev    # inicia os servidores de desenvolvimento
 npm test       # executa os testes
 npm run build  # gera as versões de produção
-npm run lint   # verifica servidor e CLI
+npm run lint   # verifica servidor, CLI e cliente
 ```
 
 ## Documentação e contribuição

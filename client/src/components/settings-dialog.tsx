@@ -305,9 +305,14 @@ function useCompressionSettings(open: boolean) {
   // locale switches, which recreated `t` and re-ran this effect, overwriting
   // unsaved compression edits. Keep the latest `t` in a ref for error text.
   const tRef = useRef(t)
-  tRef.current = t
+  useEffect(() => { tRef.current = t }, [t])
   // Track unsaved edits so a refetch never clobbers them.
   const dirtyRef = useRef(false)
+  const [prevOpen, setPrevOpen] = useState(open)
+  if (open !== prevOpen) {
+    setPrevOpen(open)
+    if (open) setBusy('load')
+  }
 
   useEffect(() => {
     if (!open) {
@@ -315,7 +320,6 @@ function useCompressionSettings(open: boolean) {
       return
     }
     let cancelled = false
-    setBusy('load')
     Promise.all([
       apiFetch<CompressionConfig>('/api/settings/compression'),
       apiFetch<CompressionStats>('/api/compression/stats'),

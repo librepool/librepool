@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatBytes } from './backups-section'
+import { formatBytes } from './backup-files'
 
 describe('backups formatBytes', () => {
   it('promotes to MB when the rounded KB reaches 1024.0 (#461)', () => {

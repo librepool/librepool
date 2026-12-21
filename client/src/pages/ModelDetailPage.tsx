@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link, useParams } from 'react-router-dom'
 import { ChevronDown, ChevronLeft, Merge, Save, Split, Trash2 } from 'lucide-react'
@@ -538,11 +538,17 @@ function ProviderSettingsRow({
   const [clearRouteProxy, setClearRouteProxy] = useState(false)
   // Collapsed by default: most providers never need their own route.
   const [routeOpen, setRouteOpen] = useState(false)
-  useEffect(() => {
+  const [routeSync, setRouteSync] = useState({ modelDbId: model.modelDbId, savedMode, savedProxyUrl })
+  if (
+    model.modelDbId !== routeSync.modelDbId
+    || savedMode !== routeSync.savedMode
+    || savedProxyUrl !== routeSync.savedProxyUrl
+  ) {
+    setRouteSync({ modelDbId: model.modelDbId, savedMode, savedProxyUrl })
     setRouteMode(savedMode)
     setRouteProxyUrl(initialProxyDraft)
     setClearRouteProxy(false)
-  }, [model.modelDbId, savedMode, savedProxyUrl, initialProxyDraft])
+  }
   const routeProxyDraft = routeProxyUrl.trim()
   const routeDirty = routeMode !== savedMode || (
     routeMode === 'proxy' && (
@@ -576,7 +582,11 @@ function ProviderSettingsRow({
     tpmLimit, tpdLimit, supportsVision, supportsTools, enabled])
 
   const [form, setForm] = useState(() => modelSettingsForm(source))
-  useEffect(() => setForm(modelSettingsForm(source)), [modelDbId, source])
+  const [formSync, setFormSync] = useState({ modelDbId, source })
+  if (modelDbId !== formSync.modelDbId || source !== formSync.source) {
+    setFormSync({ modelDbId, source })
+    setForm(modelSettingsForm(source))
+  }
   const setField = <K extends keyof typeof form>(key: K, value: typeof form[K]) =>
     setForm(current => ({ ...current, [key]: value }))
 

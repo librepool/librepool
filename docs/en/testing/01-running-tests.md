@@ -54,7 +54,7 @@ npm run check:i18n -w client      # scripts/check-i18n.mjs
 2. `npm ci`
 3. **Check migration round trip**: `npm run test:migrations` (before the main suite, so schema drift fails fast)
 4. `npm test` (the root chain above)
-5. `npm run lint` (server and cli)
+5. `npm run lint` (server, cli and client)
 6. `npm run build`
 
 `fail-fast: false` keeps one Node version's failure from hiding the other's results.

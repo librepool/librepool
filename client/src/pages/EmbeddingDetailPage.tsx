@@ -7,7 +7,8 @@ import { CopyButton } from '@/components/copy-button'
 import { PageHeader } from '@/components/page-header'
 import { QueryError } from '@/components/query-error'
 import { ModelsTabs } from '@/components/models-tabs'
-import { apiBaseUrl, ApiUsageBlock } from '@/components/api-usage'
+import { apiBaseUrl } from '@/components/api-usage-url'
+import { ApiUsageBlock } from '@/components/api-usage'
 
 interface ProviderEntry {
   id: number

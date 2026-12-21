@@ -24,10 +24,6 @@ const surfaces: Record<string, string> = {
   dyad: 'agents.connect.surfaces.desktop',
 }
 
-export function desktopAgentBridge() {
-  return (window as Window & { __LIBREPOOL_AGENT_SETUP__?: AgentSetupBridge }).__LIBREPOOL_AGENT_SETUP__
-}
-
 function GatewayKey({ command }: { command?: string }) {
   const { t } = useI18n()
   const [show, setShow] = useState(false)

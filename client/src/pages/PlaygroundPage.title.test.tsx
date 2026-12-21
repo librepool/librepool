@@ -55,8 +55,10 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+type ConversationPut = { title?: string; messages?: Array<{ content?: string }> }
+
 async function mountWithRenamedConversation(
-  puts: Array<Record<string, any>>,
+  puts: Array<ConversationPut>,
   extraFetch?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>,
   rejectTitle?: string | readonly string[],
   holdRejectedRename?: Promise<void>,
@@ -95,7 +97,7 @@ async function mountWithRenamedConversation(
 }
 
 it('keeps a renamed title when leaving the conversation via New chat', async () => {
-  const puts: Array<Record<string, any>> = []
+  const puts: Array<ConversationPut> = []
   const newChat = await mountWithRenamedConversation(puts)
   await act(async () => newChat.click())
 
@@ -104,7 +106,7 @@ it('keeps a renamed title when leaving the conversation via New chat', async () 
 })
 
 it('keeps a renamed title when a streamed reply lands after New chat', async () => {
-  const puts: Array<Record<string, any>> = []
+  const puts: Array<ConversationPut> = []
   let releaseReply!: () => void
   const replyGate = new Promise<void>(resolve => { releaseReply = resolve })
   const newChat = await mountWithRenamedConversation(puts, async (input) => {
@@ -139,7 +141,7 @@ it('keeps a renamed title when a streamed reply lands after New chat', async () 
 })
 
 it('does not persist a failed rename on a later save', async () => {
-  const puts: Array<Record<string, any>> = []
+  const puts: Array<ConversationPut> = []
   const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
   const newChat = await mountWithRenamedConversation(puts, undefined, 'Rejected title')
 
@@ -175,7 +177,7 @@ it('does not persist a failed rename on a later save', async () => {
 })
 
 it('does not send an optimistic rename on a save that starts while rename is in flight', async () => {
-  const puts: Array<Record<string, any>> = []
+  const puts: Array<ConversationPut> = []
   const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
   let releaseRename!: () => void
   const renameGate = new Promise<void>(resolve => { releaseRename = resolve })
@@ -211,7 +213,7 @@ it('does not send an optimistic rename on a save that starts while rename is in 
 })
 
 it('ignores a superseded rename failure after a newer rename succeeds', async () => {
-  const puts: Array<Record<string, any>> = []
+  const puts: Array<ConversationPut> = []
   const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
   let releaseFirst!: () => void
   const firstGate = new Promise<void>(resolve => { releaseFirst = resolve })
@@ -255,7 +257,7 @@ it('ignores a superseded rename failure after a newer rename succeeds', async ()
 })
 
 it('rolls overlapping failed renames back to the last server-confirmed title', async () => {
-  const puts: Array<Record<string, any>> = []
+  const puts: Array<ConversationPut> = []
   vi.spyOn(console, 'error').mockImplementation(() => {})
   let releaseFirst!: () => void
   const firstGate = new Promise<void>(resolve => { releaseFirst = resolve })
@@ -299,7 +301,7 @@ it('rolls overlapping failed renames back to the last server-confirmed title', a
 })
 
 it('records a superseded rename success so a later failed rename rolls back to it', async () => {
-  const puts: Array<Record<string, any>> = []
+  const puts: Array<ConversationPut> = []
   vi.spyOn(console, 'error').mockImplementation(() => {})
   let releaseSuccess!: () => void
   let releaseFailure!: () => void

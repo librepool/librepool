@@ -52,8 +52,8 @@ jobs:
           COVERAGE: ${{ matrix.node-version == '22' && '1' || '' }}
         run: npm test
 
-      # server + cli only; the client has its own backlog of ESLint violations
-      # and is brought in under a separate change.
+      # server, cli and client workspaces. catalog and desktop have no ESLint
+      # config; adding one is a separate decision.
       - name: Lint
         run: npm run lint
 

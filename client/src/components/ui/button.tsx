@@ -1,3 +1,5 @@
+// shadcn-style UI primitive: the variant helper is exported alongside Button on purpose.
+/* eslint-disable react-refresh/only-export-components */
 import { Button as ButtonPrimitive } from "@base-ui/react/button"
 import { cva, type VariantProps } from "class-variance-authority"
 

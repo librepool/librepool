@@ -15,10 +15,21 @@ vi.mock('@/lib/api', () => ({
   apiFetch: (...args: unknown[]) => apiFetchMock(...args),
 }))
 
+interface ProxySettingsResponse {
+  proxyUrl: string
+  storedProxyUrl: string
+  proxySource: string
+  proxyMode: string
+  fetchRelayTokenConfigured: boolean
+  enabled: boolean
+  bypassPlatforms: string[]
+  active: boolean
+}
+
 let root: Root
 let container: HTMLDivElement
 let puts: Array<Record<string, unknown>>
-let current: any
+let current: ProxySettingsResponse
 
 const baseSettings = {
   proxyUrl: 'http://old-proxy.local:3128',

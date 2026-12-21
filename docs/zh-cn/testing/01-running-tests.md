@@ -56,7 +56,7 @@ npm run check:i18n -w client      # scripts/check-i18n.mjs
 2. `npm ci`
 3. **检查迁移往返**：`npm run test:migrations`（在主套件之前，让 schema 漂移尽早失败）
 4. `npm test`（上面的根链）
-5. `npm run lint`（server 和 cli）
+5. `npm run lint`（server、cli 和 client）
 6. `npm run build`
 
 `fail-fast: false` 保证一个 Node 版本的失败不会掩盖另一个的结果。
