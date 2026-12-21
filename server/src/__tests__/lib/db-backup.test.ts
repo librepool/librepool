@@ -5,6 +5,7 @@ import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { _renameRetry, _resetDbBackupStateForTesting, backupDbNow, parseHuggingFaceTarget, restoreDbBackupIfNeeded } from '../../lib/db-backup.js';
 import { aclEntries } from '../helpers/acl.js';
+import { applyProxyEnabled } from '../../lib/proxy.js';
 
 const ORIGINAL_BACKUP_PATH = process.env.LIBREPOOL_DB_BACKUP_PATH;
 const ORIGINAL_BACKUP_TARGET = process.env.LIBREPOOL_DB_BACKUP_TARGET;
@@ -122,6 +123,41 @@ describe('encrypted SQLite backup', () => {
       expect(fs.readFileSync(backupPath).equals(realBlob)).toBe(true);
     } finally {
       _resetDbBackupStateForTesting();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('backup HTTP transport proxy routing (#253)', () => {
+  afterEach(() => restoreEnv());
+
+  it('uploads and restores through proxyFetch instead of a direct socket when backup requires a proxy', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'librepool-db-backup-proxy-'));
+    const dbPath = path.join(dir, 'librepool.db');
+    process.env.ENCRYPTION_KEY = 'a'.repeat(64);
+    process.env.LIBREPOOL_DB_BACKUP_TARGET = 'https://backup.test/backup.bin';
+    const fetchMock = vi.fn(async () => new Response('not found', { status: 404 }));
+    vi.stubGlobal('fetch', fetchMock);
+    applyProxyEnabled(false);
+    process.env.PROXY_REQUIRED_PLATFORMS = 'backup';
+    const db = new Database(dbPath);
+    db.exec('CREATE TABLE items (name TEXT NOT NULL)');
+    try {
+      await expect(backupDbNow(db, dbPath)).rejects.toMatchObject({
+        code: 'PROXY_REQUIRED_UNAVAILABLE',
+        message: expect.stringContaining('Outbound proxy required for backup'),
+      });
+      const missingDb = path.join(dir, 'restore.db');
+      await expect(restoreDbBackupIfNeeded(missingDb)).rejects.toMatchObject({
+        code: 'PROXY_REQUIRED_UNAVAILABLE',
+        message: expect.stringContaining('Outbound proxy required for backup'),
+      });
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      db.close();
+      delete process.env.PROXY_REQUIRED_PLATFORMS;
+      applyProxyEnabled(true);
+      vi.unstubAllGlobals();
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });

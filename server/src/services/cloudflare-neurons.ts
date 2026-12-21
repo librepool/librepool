@@ -1,5 +1,6 @@
 import { getDb } from '../db/index.js';
 import { cloudflareAccountId, benchCloudflareAccountId, msUntilUtcMidnight } from './cloudflare-daily-quota.js';
+import { proxyFetch } from '../lib/proxy.js';
 
 // Cloudflare Workers AI: keep the free neurons free.
 //
@@ -454,7 +455,7 @@ export async function refreshRemoteNeurons(apiKey: string, now = Date.now()): Pr
   if (!account || !token) return null;
   const day = utcDay(now);
   try {
-    const res = await fetch('https://api.cloudflare.com/client/v4/graphql', {
+    const res = await proxyFetch('https://api.cloudflare.com/client/v4/graphql', {
       method: 'POST',
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -462,7 +463,7 @@ export async function refreshRemoteNeurons(apiKey: string, now = Date.now()): Pr
         variables: { a: account, d: day },
       }),
       signal: AbortSignal.timeout(10_000),
-    });
+    }, 'cloudflare', 'unknown', 10_000);
     const json = await res.json().catch(() => null) as {
       data?: { viewer?: { accounts?: { aiInferenceAdaptiveGroups?: { sum?: { totalNeurons?: number } }[] }[] } };
       errors?: unknown[] | null;

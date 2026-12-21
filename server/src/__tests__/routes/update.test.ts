@@ -3,6 +3,7 @@ import express from 'express';
 import type { Express } from 'express';
 import http from 'node:http';
 import { createUpdateRouter } from '../../routes/update.js';
+import { applyProxyEnabled } from '../../lib/proxy.js';
 
 const LOCAL_SHA = '0123456789abcdef0123456789abcdef01234567';
 const REMOTE_SHA = '89abcdef0123456789abcdef0123456789abcdef';
@@ -131,6 +132,32 @@ describe('Update API', () => {
         `https://api.github.com/repos/librepool/librepool/compare/${LOCAL_SHA}...main`,
         expect.any(Object),
       );
+    });
+
+    it('defaults GitHub calls to proxyFetch and refuses a direct socket when github requires a proxy (#253)', async () => {
+      const fetchMock = vi.fn(async () => response(compareBody('identical')));
+      vi.stubGlobal('fetch', fetchMock);
+      const app = express();
+      app.use('/api/update', createUpdateRouter({
+        env: { LIBREPOOL_INSTALL_METHOD: 'source' },
+        cwd: '/worktree/server',
+        now: () => NOW,
+        version: () => VERSION,
+        fetch: undefined,
+        execFile: vi.fn(async () => ({ stdout: `${LOCAL_SHA}\n` })),
+        logger: { error: vi.fn(), log: vi.fn() },
+      }));
+      applyProxyEnabled(false);
+      process.env.PROXY_REQUIRED_PLATFORMS = 'github';
+      try {
+        const result = await httpGet(app, '/api/update/check');
+        expect(result.status).toBe(502);
+        expect(fetchMock).not.toHaveBeenCalled();
+      } finally {
+        delete process.env.PROXY_REQUIRED_PLATFORMS;
+        applyProxyEnabled(true);
+        vi.unstubAllGlobals();
+      }
     });
 
     it('prefers a validated packaged-build identity and truncates commit messages', async () => {
