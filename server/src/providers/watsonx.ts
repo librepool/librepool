@@ -6,7 +6,6 @@ import { providerTimeoutMs } from '../lib/provider-timeout.js';
 import { resolveMaxTokens } from '../lib/sampling-params.js';
 import { readCappedText } from '../lib/capped-body.js';
 import { recordQuotaObservationsFromResponse, type QuotaObservationContext } from '../services/provider-quota.js';
-import { readCappedText } from '../lib/capped-body.js';
 
 /** IBM Cloud IAM token endpoint: an IBM Cloud API key is exchanged for a
  * bearer token here, then the token (not the API key) calls watsonx.ai. */
