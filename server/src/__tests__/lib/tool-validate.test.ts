@@ -1,6 +1,8 @@
 import { describe, it, expect, beforeAll, afterEach } from 'vitest';
 import {
+  MAX_COMPILED_TOOL_SCHEMAS,
   TOOL_ARGUMENT_VALIDATION_SETTING,
+  compiledToolSchemaCountForTests,
   invalidToolArgumentsError,
   invalidToolCallReasons,
   isToolArgumentValidationEnabled,
@@ -171,5 +173,67 @@ describe('isToolArgumentValidationEnabled', () => {
     setSetting(TOOL_ARGUMENT_VALIDATION_SETTING, '0');
     process.env.VALIDATE_TOOL_ARGUMENTS = '1';
     expect(isToolArgumentValidationEnabled()).toBe(false);
+  });
+});
+
+describe('compiled tool-schema cache bound (#130)', () => {
+  const schema = (i: number, extra: Record<string, unknown> = {}) => ({
+    type: 'object',
+    properties: {
+      city: { type: 'string', description: `schema ${i}` },
+      days: { type: 'integer' },
+    },
+    required: ['city'],
+    ...extra,
+  });
+
+  it('caps the compiled cache at the documented budget', () => {
+    expect(MAX_COMPILED_TOOL_SCHEMAS).toBeGreaterThan(0);
+    expect(MAX_COMPILED_TOOL_SCHEMAS).toBeLessThanOrEqual(1024);
+  });
+
+  it('evicts old validators once the budget is exceeded, keeping verdicts correct', () => {
+    // Fill from a clean slate so earlier tests' schemas do not distort counts.
+    const cap = MAX_COMPILED_TOOL_SCHEMAS;
+    const first = schema(0, { title: 'first' });
+    expect(validateToolArguments('first', '{"city":"Berlin"}', first)).toEqual({ ok: true });
+    for (let i = 1; i <= cap + 5; i++) {
+      const next = schema(i, { title: `s${i}` });
+      expect(validateToolArguments(`tool_${i}`, '{"city":"Paris"}', next)).toEqual({ ok: true });
+    }
+    expect(compiledToolSchemaCountForTests()).toBeLessThanOrEqual(cap);
+
+    // A recently used schema stays resident; an evicted one recompiles to the
+    // same verdict.
+    const recent = schema(cap + 5, { title: `s${cap + 5}` });
+    expect(validateToolArguments('recent', '{}', recent).ok).toBe(false);
+    expect(validateToolArguments('first', '{"city":42}', first).ok).toBe(false);
+    expect(compiledToolSchemaCountForTests()).toBeLessThanOrEqual(cap);
+  });
+
+  it('counts uncompilable schemas against the same budget and still fails open', () => {
+    const cap = MAX_COMPILED_TOOL_SCHEMAS;
+    const bad = { type: 'object', properties: { x: { type: 'not-a-type' } }, title: 'bad' };
+    expect(validateToolArguments('bad', '{"x":1}', bad)).toEqual({ ok: true });
+    for (let i = 0; i < cap + 3; i++) {
+      const un = { type: 123, title: `uncompilable-${i}` };
+      expect(validateToolArguments(`un_${i}`, '{"a":1}', un)).toEqual({ ok: true });
+    }
+    expect(compiledToolSchemaCountForTests()).toBeLessThanOrEqual(cap);
+  });
+
+  it('treats a cache hit as recent so the active tool set is not evicted', () => {
+    const cap = MAX_COMPILED_TOOL_SCHEMAS;
+    const keep = schema(0, { title: 'keep' });
+    expect(validateToolArguments('keep', '{"city":"Berlin"}', keep)).toEqual({ ok: true });
+    for (let i = 1; i < cap; i++) {
+      validateToolArguments(`fill_${i}`, '{"city":"Berlin"}', schema(i, { title: `fill-${i}` }));
+    }
+    // Touch `keep` so it becomes most-recently used, then overflow by one.
+    validateToolArguments('keep', '{"city":"Rome"}', keep);
+    validateToolArguments('new', '{"city":"Rome"}', schema(cap, { title: 'new' }));
+    expect(compiledToolSchemaCountForTests()).toBeLessThanOrEqual(cap);
+    // Still correct after the touch; it should not have been evicted.
+    expect(validateToolArguments('keep', '{}', keep).ok).toBe(false);
   });
 });

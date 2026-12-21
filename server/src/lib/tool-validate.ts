@@ -81,8 +81,17 @@ export function stableStringify(value: unknown, depth = 0): string | null {
 }
 
 /** Compiled validators, keyed by the schema's stable form. `null` is cached
- *  too: a schema Ajv refuses to compile must not be recompiled per request. */
+ *  too: a schema Ajv refuses to compile must not be recompiled per request.
+ *  Client-supplied schemas can be arbitrarily numerous, so the map is a bounded
+ *  LRU (#130): a compile is expensive, but retaining every schema forever is a
+ *  process-lifetime leak. A miss just recompiles. */
+export const MAX_COMPILED_TOOL_SCHEMAS = 256;
 const compiled = new Map<string, ValidateFunction | null>();
+
+/** Test seam: current number of cached compiled validators (and null verdicts). */
+export function compiledToolSchemaCountForTests(): number {
+  return compiled.size;
+}
 /** The stable string is the expensive half, and tool schemas are the same
  *  object for every call in a request, so memoise per object identity. */
 const stableKeys = new WeakMap<object, string | null>();
@@ -99,7 +108,13 @@ function compiledFor(schema: object): ValidateFunction | null {
   const key = keyFor(schema);
   if (key === null) return null; // Too deep to key safely — fail open.
   const hit = compiled.get(key);
-  if (hit !== undefined) return hit;
+  if (hit !== undefined) {
+    // Refresh recency: Map iteration order is insertion order, so delete+set
+    // moves this entry to the young end for LRU eviction.
+    compiled.delete(key);
+    compiled.set(key, hit);
+    return hit;
+  }
 
   let fn: ValidateFunction | null = null;
   try {
@@ -110,6 +125,11 @@ function compiledFor(schema: object): ValidateFunction | null {
     fn = ajv.compile(rest);
   } catch {
     fn = null; // Unusable schema — see validateToolArguments, which fails OPEN.
+  }
+  while (compiled.size >= MAX_COMPILED_TOOL_SCHEMAS) {
+    const oldest = compiled.keys().next().value;
+    if (oldest === undefined) break;
+    compiled.delete(oldest);
   }
   compiled.set(key, fn);
   return fn;
