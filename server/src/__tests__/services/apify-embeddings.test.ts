@@ -6,9 +6,11 @@ vi.mock('../../lib/proxy.js', () => ({ proxyFetch: vi.fn() }));
 const fetcher = vi.mocked(proxyFetch), actor = '6uloxyKHk56CFpj3O';
 const model = 'nomic-embed-text-v1.5', one = Array(768).fill(1), two = Array(768).fill(2);
 const invoke = (query = false) => apifyEmbed(model, 'test', ['one','two'], 768, query);
-function mock(opts: { paying?: boolean; usage?: number; pricing?: string; permission?: string; output?: unknown; runActor?: string } = {}) {
+function mock(opts: { paying?: boolean; usage?: number; pricing?: string; permission?: string; output?: unknown; runActor?: string; raw?: (pathname: string) => Response | undefined } = {}) {
   fetcher.mockImplementation(async (url, init) => {
     const u = new URL(String(url));
+    const raw = opts.raw?.(u.pathname);
+    if (raw) return raw;
     expect(u.origin).toBe('https://api.apify.com');
     expect(init?.redirect).toBe('error');
     expect(new Headers(init?.headers).get('authorization')).toBe('Bearer test');
@@ -46,5 +48,22 @@ describe('Apify Free embeddings', () => {
   it('rejects unverified models and dimensions without issuing requests', async () => {
     for (const [id,dim] of [['other',768],[model,512]] as const) await expect(apifyEmbed(id,'test',['a'],dim)).rejects.toThrow();
     expect(fetcher).not.toHaveBeenCalled();
+  });
+});
+
+describe('Apify malformed 200 bodies', () => {
+  beforeEach(() => { fetcher.mockReset(); });
+  it.each([
+    ['/v2/users/me', '<html>gateway page</html>'],
+    ['/v2/users/me', '{"data":'],
+    ['/v2/key-value-stores/store1/records/embeddings', 'not json at all'],
+  ])('classifies a non-JSON 200 from %s as a typed 502 naming Apify', async (pathname, body) => {
+    mock({ raw: path => path === pathname ? new Response(body, { status: 200 }) : undefined });
+    const err = await invoke().catch(e => e);
+    expect(err).toBeInstanceOf(Error);
+    expect(err.status).toBe(502);
+    expect(err.message).toMatch(/Apify/i);
+    expect(err.message).not.toContain('gateway');
+    expect(err.message).not.toContain('not json');
   });
 });
