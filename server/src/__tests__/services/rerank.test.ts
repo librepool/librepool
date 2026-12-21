@@ -118,3 +118,32 @@ describe('runRerank custom URL guard (#1879)', () => {
     expect((fetch.mock.calls[0][1] as RequestInit).redirect).toBe('manual');
   });
 });
+
+// #187: generic rerank success bodies are byte-capped so a hostile custom
+// endpoint cannot stream an unbounded JSON document into memory.
+describe('runRerank success body cap (#187)', () => {
+  beforeEach(() => { vi.restoreAllMocks(); stubPublicDns('93.184.216.34'); });
+  afterEach(() => { mockRows = [
+    { id: 1, platform: 'cohere', base_url: null, encrypted_key: 'e', iv: 'i', auth_tag: 'a' },
+    { id: 2, platform: 'custom', base_url: 'https://relay.example/v1', encrypted_key: 'e', iv: 'i', auth_tag: 'a' },
+    { id: 3, platform: 'custom', base_url: null, encrypted_key: 'e', iv: 'i', auth_tag: 'a' },
+  ]; });
+
+  it('stops reading an oversized success body and fails the attempt at the cap', async () => {
+    let pulls = 0, cancelled = false;
+    const chunk = new Uint8Array(512 * 1024).fill(120);
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (pulls >= 20) { controller.close(); return; }
+        pulls += 1; controller.enqueue(chunk);
+      },
+      cancel() { cancelled = true; },
+    });
+    mockRows = [{ id: 21, platform: 'custom', base_url: 'https://relay.example/v1', encrypted_key: 'e', iv: 'i', auth_tag: 'a' }];
+    vi.spyOn(global, 'fetch').mockResolvedValue(new Response(stream, { status: 200, headers: { 'content-type': 'application/json' } }));
+
+    await expect(runRerank(undefined, 'q', ['a'])).rejects.toMatchObject({ status: 502 });
+    expect(cancelled).toBe(true);
+    expect(pulls).toBeLessThan(10);
+  });
+});

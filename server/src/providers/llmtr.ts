@@ -2,10 +2,13 @@ import type { ChatCompletionChunk, ChatCompletionResponse, ChatMessage } from '@
 import { providerHttpError, type CompletionOptions, type KeyValidationResult } from './base.js';
 import { OpenAICompatProvider } from './openai-compat.js';
 import { providerTimeoutMs } from '../lib/provider-timeout.js';
+import { readCappedText } from '../lib/capped-body.js';
 import { recordQuotaObservationsFromResponse, type QuotaObservationContext } from '../services/provider-quota.js';
 
 export const LLMTR_BASE_URL = 'https://llmtr.com/v1';
 const VALIDATION_MODEL = '__librepool_key_validation__';
+/** Validation error bodies only need enough bytes to classify the verdict. */
+const MAX_VALIDATION_RESPONSE_BYTES = 16 * 1024;
 
 /**
  * Floor between the START of two key-validation probes (#1369).
@@ -50,11 +53,28 @@ function checkModel(requested: string, returned: string): void {
   }
 }
 
+type ValidationErrorBody = { error?: { type?: string; message?: string }; message?: string; detail?: unknown };
+
+/** Read a validation-path response body once, capped, and parse it. Returns
+ * null on overflow or malformed/empty JSON so callers keep their status-based
+ * classification instead of buffering a hostile document. */
+async function readValidationErrorBody(res: Response): Promise<{ text: string | null; body: ValidationErrorBody | null }> {
+  let text: string | null = null;
+  try {
+    text = await readCappedText(res, MAX_VALIDATION_RESPONSE_BYTES, () => new Error('LLMTR validation response body too large'));
+  } catch {
+    text = null;
+  }
+  let body: ValidationErrorBody | null = null;
+  if (text !== null) {
+    try { body = JSON.parse(text) as ValidationErrorBody; } catch { body = null; }
+  }
+  return { text, body };
+}
+
 /** True when a 403 body says LLMTR refuses automated key-validation probes
- * (#1390) rather than rejecting the key. Reads a clone so the caller's
- * validationResult can still consume the body. */
-async function blocksAutomatedValidation(res: Response): Promise<boolean> {
-  const body = await res.clone().json().catch(() => null) as { error?: { message?: string }; message?: string } | null;
+ * (#1390) rather than rejecting the key. */
+function blocksAutomatedValidation(body: ValidationErrorBody | null): boolean {
   const text = [body?.error?.message, body?.message].filter((v): v is string => typeof v === 'string').join(' ').toLowerCase();
   return text.includes('automated api key validation') || (text.includes('automated') && text.includes('validation'));
 }
@@ -161,13 +181,21 @@ export class LlmtrProvider extends OpenAICompatProvider {
       // key purely because it was probed. Same shape as the Cloudflare
       // challenge guard in base.validationResult (#1298): inconclusive, never
       // a disable.
-      if (res.status === 403 && await blocksAutomatedValidation(res)) {
-        throw providerHttpError(res, 'LLMTR rejected the key-validation probe itself (automated validation not supported); the key was not checked');
+      if (res.status === 403) {
+        const { text, body } = await readValidationErrorBody(res);
+        if (blocksAutomatedValidation(body)) {
+          throw providerHttpError(res, 'LLMTR rejected the key-validation probe itself (automated validation not supported); the key was not checked');
+        }
+        // Feed the already-capped body to validationResult so the base helper
+        // cannot re-read an unbounded response stream.
+        return this.validationResult(new Response(text ?? '', {
+          status: res.status, statusText: res.statusText, headers: res.headers,
+        }));
       }
       return this.validationResult(res);
     }
     if (res.status === 404) {
-      const body = await res.clone().json().catch(() => null) as { error?: { type?: string } } | null;
+      const { body } = await readValidationErrorBody(res);
       if (body?.error?.type === 'model_not_found') return true;
     }
     throw providerHttpError(res, 'LLMTR key validation is temporarily inconclusive');

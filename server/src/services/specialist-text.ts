@@ -2,6 +2,7 @@ import { getDb } from '../db/index.js';
 import { reserveProviderCredential } from './provider-credential.js';
 import { meterCloudflare, roughTokens } from './cloudflare-neurons.js';
 import { proxyFetch } from '../lib/proxy.js';
+import { readCappedText } from '../lib/capped-body.js';
 import { getClientContext } from '../lib/client-context.js';
 import { noteBudgetAlerts } from './budget-alerts.js';
 import { markKeyHealthyFromRequest } from './health.js';
@@ -12,6 +13,9 @@ import { z } from 'zod';
 import type { Request, Response } from 'express';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+
+/** Translation/summarization answers are text-sized; cap hostile bodies. */
+const MAX_SPECIALIST_RESPONSE_BYTES = 2 * 1024 * 1024;
 
 const targets: Record<string,Record<string,string>>={
   cohere:cohereTranslationModels,
@@ -76,7 +80,8 @@ export async function serveSpecialist(task:'translation'|'summarization',req:Req
             body:JSON.stringify({model,stream:false,messages:[{role:'user',content:'Translate from '+source+' to '+target+'. Return only the translation:\n'+input}]}),
             signal:AbortSignal.any([controller.signal,AbortSignal.timeout(90000)])},'cohere','chat',90000);
           if(!r.ok){await r.body?.cancel();log('error','Cohere returned HTTP '+r.status);res.status(r.status===429?429:502).json({error:{message:'Cohere translation unavailable.'}});return;}
-          const j=await r.json() as {model?:string;message?:{content?:{type?:string;text?:string}[]}};
+          const cohereText=await readCappedText(r,MAX_SPECIALIST_RESPONSE_BYTES,()=>Error('Cohere translation response body too large'));
+          const j=JSON.parse(cohereText) as {model?:string;message?:{content?:{type?:string;text?:string}[]}};
           const output=j.message?.content?.filter(x=>x.type==='text').map(x=>x.text).join('').trim();
           if(!output || (j.model!=null && j.model!==model))throw Error('Invalid Cohere translation');
           done(output);return;
@@ -89,7 +94,8 @@ export async function serveSpecialist(task:'translation'|'summarization',req:Req
         const request=async()=>{
           const r=await proxyFetch(url,{method:'POST',redirect:'error',headers:{Authorization:'Bearer '+(cf?credential.key.slice(split+1):credential.key),'Content-Type':'application/json'},body:JSON.stringify(payload),signal:AbortSignal.any([controller.signal,AbortSignal.timeout(90000)])},row.platform,'chat',90000);
           if(!r.ok){await r.body?.cancel();throw Error('Translation unavailable: HTTP '+r.status);}
-          return r.json() as Promise<{success?:boolean;result?:{translations?:string[];translated_text?:string};model?:string;choices?:{message?:{content?:string}}[]}>;
+          const bodyText=await readCappedText(r,MAX_SPECIALIST_RESPONSE_BYTES,()=>Error('Translation response body too large'));
+          return JSON.parse(bodyText) as {success?:boolean;result?:{translations?:string[];translated_text?:string};model?:string;choices?:{message?:{content?:string}}[]};
         };
         const j=cf?await meterCloudflare(credential.key,model,{inputTokens:roughTokens(input)},request,()=>({inputTokens:roughTokens(input)}),e=>e):await request();
         const output=cf?(j?.success&&(indic?j.result?.translations?.[0]:j.result?.translated_text)):(j?.model===model&&j.choices?.[0]?.message?.content);
@@ -108,7 +114,8 @@ export async function serveSpecialist(task:'translation'|'summarization',req:Req
       res.type('text/event-stream').set('Cache-Control','no-cache');
       await pipeline(Readable.from(upstream.body as unknown as AsyncIterable<Uint8Array>),res);log('success',null);return;
     }
-    const data=await upstream.json() as {model?:string;choices?:{message?:{content?:string}}[]};
+    const completionText=await readCappedText(upstream,MAX_SPECIALIST_RESPONSE_BYTES,()=>Error('Invalid completion'));
+    const data=JSON.parse(completionText) as {model?:string;choices?:{message?:{content?:string}}[]};
     if(data.model!==model||typeof data.choices?.[0]?.message?.content!=='string'||!data.choices[0].message.content.trim())throw new Error('Invalid completion');
     done(data.choices[0].message.content);
   } catch(e) { log('error',String((e as Error)?.message??e).slice(0,500)); if(!res.headersSent&&!res.destroyed)res.status(502).json({error:{message:'Specialist request failed.'}});else if(!res.destroyed)res.destroy();}
