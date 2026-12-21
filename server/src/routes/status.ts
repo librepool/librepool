@@ -65,8 +65,43 @@ statusRouter.get('/livez', (_req: Request, res: Response) => {
   res.json({ status: 'ok', version, uptime_s, stored_keys_decryptable: storedKeysDecryptable });
 });
 
-// GET /readyz — readiness. 200 when at least one upstream is serviceable right
-// now (an enabled key whose status is healthy or not-yet-probed). 503 with a
+interface ServiceabilityCandidate {
+  id: number;
+  platform: string;
+  endpoint_scope: string;
+}
+
+/**
+ * Enabled models with at least one enabled healthy/unprobed key that could
+ * route to them (including custom-endpoint scope). Models with no active
+ * cooldown row come first, so a platform that can serve is usually settled by
+ * its first model; the full scan only runs for a platform that really is
+ * blocked.
+ */
+function serviceabilityCandidates(db: ReturnType<typeof getDb>, now: number): ServiceabilityCandidate[] {
+  return db.prepare(`
+    SELECT m.id, m.platform, m.endpoint_scope
+    FROM models m
+    WHERE m.enabled = 1
+      AND EXISTS (
+        SELECT 1 FROM api_keys k
+        WHERE k.platform = m.platform AND k.enabled = 1 AND k.status IN ('healthy', 'unknown')
+          AND (m.platform <> 'custom' OR COALESCE(rtrim(trim(k.base_url), '/'), '') = COALESCE(m.endpoint_scope, ''))
+      )
+    ORDER BY m.platform,
+             CASE WHEN m.platform = 'custom' THEN m.endpoint_scope ELSE '' END,
+             EXISTS (
+               SELECT 1 FROM rate_limit_cooldowns c
+               JOIN api_keys ck ON ck.id = c.key_id
+               WHERE c.platform = m.platform AND c.model_id = m.model_id AND c.expires_at_ms > ?
+                 AND (m.platform <> 'custom' OR COALESCE(rtrim(trim(ck.base_url), '/'), '') = COALESCE(m.endpoint_scope, ''))
+             ), m.id
+  `).all(now) as ServiceabilityCandidate[];
+}
+
+// GET /readyz — readiness. 200 when at least one enabled platform has an
+// enabled model the router can serve right now (hasUsableKeyForModel, so
+// cooldowns, rate windows and monthly caps all count). 503 with a
 // machine-readable reason otherwise, so a meta-gateway can skip this instance
 // instead of eating a failover on every call.
 statusRouter.get('/readyz', (_req: Request, res: Response) => {
@@ -76,26 +111,35 @@ statusRouter.get('/readyz', (_req: Request, res: Response) => {
   }
 
   const db = getDb();
-  const agg = db.prepare(`
-    SELECT
-      COUNT(*) AS enabled_keys,
-      COUNT(DISTINCT CASE WHEN status IN ('healthy', 'unknown') THEN platform END) AS ready_upstreams
-    FROM api_keys
-    WHERE enabled = 1
-  `).get() as { enabled_keys: number; ready_upstreams: number };
+  const now = Date.now();
+  const enabledKeys = (db.prepare(
+    'SELECT COUNT(*) AS n FROM api_keys WHERE enabled = 1',
+  ).get() as { n: number }).n ?? 0;
 
-  const readyUpstreams = agg.ready_upstreams ?? 0;
-  if (readyUpstreams > 0) {
-    res.json({ status: 'ok', ready_upstreams: readyUpstreams });
+  const readyPlatforms = new Set<string>();
+  let blockedByRateLimit = false;
+  for (const m of serviceabilityCandidates(db, now)) {
+    if (readyPlatforms.has(m.platform)) continue;
+    if (hasUsableKeyForModel(m.id)) {
+      readyPlatforms.add(m.platform);
+    } else if (!blockedByRateLimit && routableKeyIdsForModel(m.id).length > 0) {
+      // A routable key exists, so only the router's transient gates
+      // (cooldown, rate/token window, monthly cap) are blocking this model.
+      blockedByRateLimit = true;
+    }
+  }
+
+  if (readyPlatforms.size > 0) {
+    res.json({ status: 'ok', ready_upstreams: readyPlatforms.size });
     return;
   }
 
   // Distinguish "nothing configured" from "everything cooling down" from
   // "everything unhealthy" so the caller can act on the specific reason.
   let reason: string;
-  if ((agg.enabled_keys ?? 0) === 0) {
+  if (enabledKeys === 0) {
     reason = 'no_upstreams_configured';
-  } else if (getSoonestCooldownExpiry() != null) {
+  } else if (blockedByRateLimit || getSoonestCooldownExpiry() != null) {
     reason = 'all_upstreams_rate_limited';
   } else {
     reason = 'all_upstreams_unhealthy';
@@ -121,24 +165,7 @@ function endpointIdentity(platform: string, baseUrl: string | null | undefined):
  * platform that really is blocked.
  */
 function platformsThatCannotServe(db: ReturnType<typeof getDb>, now: number): Set<string> {
-  const candidates = db.prepare(`
-    SELECT m.id, m.platform, m.endpoint_scope
-    FROM models m
-    WHERE m.enabled = 1
-      AND EXISTS (
-        SELECT 1 FROM api_keys k
-        WHERE k.platform = m.platform AND k.enabled = 1 AND k.status IN ('healthy', 'unknown')
-          AND (m.platform <> 'custom' OR COALESCE(rtrim(trim(k.base_url), '/'), '') = COALESCE(m.endpoint_scope, ''))
-      )
-    ORDER BY m.platform,
-             CASE WHEN m.platform = 'custom' THEN m.endpoint_scope ELSE '' END,
-             EXISTS (
-               SELECT 1 FROM rate_limit_cooldowns c
-               JOIN api_keys ck ON ck.id = c.key_id
-               WHERE c.platform = m.platform AND c.model_id = m.model_id AND c.expires_at_ms > ?
-                 AND (m.platform <> 'custom' OR COALESCE(rtrim(trim(ck.base_url), '/'), '') = COALESCE(m.endpoint_scope, ''))
-             ), m.id
-  `).all(now) as Array<{ id: number; platform: string; endpoint_scope: string }>;
+  const candidates = serviceabilityCandidates(db, now);
 
   const servable = new Set<string>();
   const blocked = new Map<string, number[]>();
