@@ -65,7 +65,8 @@ function firstParam(value: unknown): string | undefined {
 // cutoff" result searchAnalytics('all') reaches by dropping its WHERE
 // (services/search.ts). The /summary headline totals for `all` come from the
 // unpruned lifetime counters in `settings` instead (see readLifetimeTotals),
-// so they stay exact even past the raw/hourly prune horizon.
+// so they stay exact even past the raw/hourly prune horizon, including the
+// all-time success rate (total_successes/total_errors).
 const ALL_TIME_SINCE = '0000-01-01 00:00:00';
 
 // Return the rolling cutoff timestamp for the selected analytics range.
@@ -130,18 +131,20 @@ function readLifetimeSettings() {
 
 // Lifetime counters written by lib/request-log.ts on every logged request and
 // never pruned (unlike `requests` and `request_hourly`). They are the only
-// source that stays exact for `range=all`, so the summary headline reads them
-// there. Absent on an install that has not logged since the aggregate migration
-// landed — treat a missing key as 0.
+// source that stays exact for `range=all`, so the summary headline (including
+// its success rate) reads them there. Absent on an install that has not logged
+// since the aggregate migration landed — treat a missing key as 0.
 function readLifetimeTotals() {
   const db = getDb();
   const rows = db.prepare(`
     SELECT key, value FROM settings
-    WHERE key IN ('total_requests', 'total_input_tokens', 'total_output_tokens')
+    WHERE key IN ('total_requests', 'total_successes', 'total_errors', 'total_input_tokens', 'total_output_tokens')
   `).all() as Array<{ key: string; value: string }>;
   const totals = new Map(rows.map(r => [r.key, Number(r.value) || 0]));
   return {
     requests: totals.get('total_requests') ?? 0,
+    successes: totals.get('total_successes') ?? 0,
+    errors: totals.get('total_errors') ?? 0,
     inputTokens: totals.get('total_input_tokens') ?? 0,
     outputTokens: totals.get('total_output_tokens') ?? 0,
   };
@@ -163,9 +166,10 @@ analyticsRouter.get('/summary', (req: Request, res: Response) => {
   const since = getSinceTimestamp(range);
   const db = getDb();
 
-  // Totals (request count, token sums, success rate, lifetime first_request_at)
-  // come from the durable `request_hourly` aggregate so they stay accurate even
-  // after the raw `requests` table is pruned. Per-model pin-honor rate and
+  // For bounded ranges totals (request count, token sums, success rate) come
+  // from the durable `request_hourly` aggregate so they stay accurate even
+  // after the raw `requests` table is pruned; `range=all` reads the never-pruned
+  // lifetime counters in `settings`. Per-model pin-honor rate and
   // estimated savings still need the raw table because they're broken down by
   // (platform, model_id); for those we fall back to the raw rows but they're
   // only reported for ranges where recent activity still exists. The aggregate
@@ -184,9 +188,14 @@ analyticsRouter.get('/summary', (req: Request, res: Response) => {
   const totalOutputTokens = isAllTime ? lifetime.outputTokens : (aggregate.total_output_tokens ?? 0);
   // Success rate over success+error only: a 'canceled' request (#752 — client
   // hung up) still counts in the totals but is neither a success nor a
-  // failure, so it must not dilute the rate.
-  const decidedRequests = (aggregate.success_count ?? 0) + (aggregate.error_count ?? 0);
-  const successRate = decidedRequests > 0 ? (aggregate.success_count / decidedRequests) * 100 : 0;
+  // failure, so it must not dilute the rate. `range=all` uses the unpruned
+  // lifetime counters so the rate covers the same window as the totals beside
+  // it, not just the retained tail of request_hourly.
+  const successCount = isAllTime ? lifetime.successes : (aggregate.success_count ?? 0);
+  const decidedRequests = isAllTime
+    ? lifetime.successes + lifetime.errors
+    : (aggregate.success_count ?? 0) + (aggregate.error_count ?? 0);
+  const successRate = decidedRequests > 0 ? (successCount / decidedRequests) * 100 : 0;
 
   // Every raw-row aggregate for /summary in one conditional-aggregation pass:
   // avg latency, estimated savings (priced via the endpoint-scoped model join),

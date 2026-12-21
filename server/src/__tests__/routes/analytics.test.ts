@@ -3,6 +3,7 @@ import type { Express } from 'express';
 import { createApp } from '../../app.js';
 import { getDb, initDb } from '../../db/index.js';
 import { logRequest } from '../../lib/request-log.js';
+import { pruneRequestAnalytics } from '../../services/request-retention.js';
 import { mintDashboardToken, isGatedApiPath } from '../helpers/auth.js';
 
 let dashToken = '';
@@ -79,6 +80,8 @@ function upsertAggregate(
     ON CONFLICT(key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + ? AS TEXT)
   `);
   incr.run('total_requests', '1', 1);
+  incr.run('total_successes', String(isSuccess), isSuccess);
+  incr.run('total_errors', String(isError), isError);
   incr.run('total_input_tokens', String(inputTokens), inputTokens);
   incr.run('total_output_tokens', String(outputTokens), outputTokens);
   db.prepare(`INSERT INTO settings (key, value) VALUES ('first_request_at', ?)
@@ -98,7 +101,7 @@ describe('Analytics API', () => {
   beforeEach(() => {
     getDb().prepare('DELETE FROM requests').run();
     getDb().prepare('DELETE FROM request_hourly').run();
-    getDb().prepare(`DELETE FROM settings WHERE key IN ('total_requests','total_input_tokens','total_output_tokens','first_request_at')`).run();
+    getDb().prepare(`DELETE FROM settings WHERE key IN ('total_requests','total_successes','total_errors','total_input_tokens','total_output_tokens','first_request_at')`).run();
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-05-29T12:00:00.000Z'));
   });
@@ -150,6 +153,57 @@ describe('Analytics API', () => {
     expect(body.totalOutputTokens).toBe(6);
     expect(body.lifetimeTotalRequests).toBe(3);
     expect(body.firstRequestAt).toBe('2026-01-01 00:00:00');
+  });
+
+  it('persists lifetime success/error counters in the same settings store as total_requests', () => {
+    vi.useRealTimers();
+    logRequest('groq', 'llama-3.3-70b-versatile', 0, 'success', 100, 50, 12, null);
+    logRequest('groq', 'llama-3.3-70b-versatile', 0, 'error', 30, 0, 9, 'boom');
+    logRequest('groq', 'llama-3.3-70b-versatile', 0, 'canceled', 0, 0, 800, 'client disconnected');
+
+    const rows = getDb().prepare(
+      "SELECT key, value FROM settings WHERE key IN ('total_requests','total_successes','total_errors')",
+    ).all() as Array<{ key: string; value: string }>;
+    const values = Object.fromEntries(rows.map(r => [r.key, Number(r.value)]));
+    expect(values).toEqual({ total_requests: 3, total_successes: 1, total_errors: 1 });
+  });
+
+  it('range=all success rate survives pruning while bounded ranges read the retained aggregate', async () => {
+    vi.useRealTimers();
+    const originalDays = process.env.REQUEST_ANALYTICS_RETENTION_DAYS;
+    const originalMax = process.env.REQUEST_ANALYTICS_MAX_ROWS;
+    process.env.REQUEST_ANALYTICS_RETENTION_DAYS = '30';
+    process.env.REQUEST_ANALYTICS_MAX_ROWS = '0';
+    try {
+      logRequest('groq', 'llama-3.3-70b-versatile', 0, 'success', 100, 50, 12, null);
+      logRequest('groq', 'llama-3.3-70b-versatile', 0, 'error', 30, 0, 9, 'boom');
+      logRequest('groq', 'llama-3.3-70b-versatile', 0, 'canceled', 0, 0, 800, 'client disconnected');
+
+      const db = getDb();
+      db.prepare("UPDATE requests SET created_at = '2020-01-01 00:00:00'").run();
+      db.prepare("UPDATE request_hourly SET hour = '2020-01-01 00:00:00'").run();
+
+      pruneRequestAnalytics({ db, force: true, now: new Date(Date.now() + 2 * 24 * 60 * 60 * 1000) });
+      expect((db.prepare('SELECT COUNT(*) AS n FROM requests').get() as { n: number }).n).toBe(0);
+      expect((db.prepare('SELECT COUNT(*) AS n FROM request_hourly').get() as { n: number }).n).toBe(0);
+
+      const all = await request(app, '/api/analytics/summary?range=all');
+      expect(all.status).toBe(200);
+      expect(all.body.totalRequests).toBe(3);
+      expect(all.body.lifetimeTotalRequests).toBe(3);
+      // 1 success + 1 error; the canceled request is in totals but not decided.
+      expect(all.body.successRate).toBe(50);
+
+      const bounded = await request(app, '/api/analytics/summary?range=7d');
+      expect(bounded.status).toBe(200);
+      expect(bounded.body.totalRequests).toBe(0);
+      expect(bounded.body.successRate).toBe(0);
+    } finally {
+      if (originalDays === undefined) delete process.env.REQUEST_ANALYTICS_RETENTION_DAYS;
+      else process.env.REQUEST_ANALYTICS_RETENTION_DAYS = originalDays;
+      if (originalMax === undefined) delete process.env.REQUEST_ANALYTICS_MAX_ROWS;
+      else process.env.REQUEST_ANALYTICS_MAX_ROWS = originalMax;
+    }
   });
 
   // Regression guard for the hour-key FORMAT written by the real production

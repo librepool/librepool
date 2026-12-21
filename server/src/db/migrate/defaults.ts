@@ -71,6 +71,7 @@ import * as modelMonthlyUsageScope from '../migrations/20261220_000003_model_mon
 import * as customEmbeddingEndpointIdentity from '../migrations/20261221_000001_custom_embedding_endpoint_identity.js';
 import * as sessionsExpiresAtIndex from '../migrations/20261221_000002_sessions_expires_at_index.js';
 import * as ttfbEndpointIndexes from '../migrations/20261221_000003_ttfb_endpoint_indexes.js';
+import * as lifetimeSuccessErrorCounters from '../migrations/20261221_000004_lifetime_success_error_counters.js';
 
 export interface MigrationModule {
   up(db: Db): void;
@@ -153,6 +154,7 @@ export const MODEL_MONTHLY_USAGE_SCOPE_FILENAME = '20261220_000003_model_monthly
 export const CUSTOM_EMBEDDING_ENDPOINT_IDENTITY_FILENAME = '20261221_000001_custom_embedding_endpoint_identity.ts';
 export const SESSIONS_EXPIRES_AT_INDEX_FILENAME = '20261221_000002_sessions_expires_at_index.ts';
 export const TTFB_ENDPOINT_INDEXES_FILENAME = '20261221_000003_ttfb_endpoint_indexes.ts';
+export const LIFETIME_SUCCESS_ERROR_COUNTERS_FILENAME = '20261221_000004_lifetime_success_error_counters.ts';
 
 export const DEFAULT_MIGRATIONS: readonly DefaultMigration[] = [
   { filename: LEGACY_BASELINE_FILENAME, module: legacyBaseline },
@@ -227,4 +229,5 @@ export const DEFAULT_MIGRATIONS: readonly DefaultMigration[] = [
   { filename: CUSTOM_EMBEDDING_ENDPOINT_IDENTITY_FILENAME, module: customEmbeddingEndpointIdentity },
   { filename: SESSIONS_EXPIRES_AT_INDEX_FILENAME, module: sessionsExpiresAtIndex },
   { filename: TTFB_ENDPOINT_INDEXES_FILENAME, module: ttfbEndpointIndexes },
+  { filename: LIFETIME_SUCCESS_ERROR_COUNTERS_FILENAME, module: lifetimeSuccessErrorCounters },
 ];
