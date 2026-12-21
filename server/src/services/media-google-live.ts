@@ -2,8 +2,9 @@ import { openProviderWebSocket } from '../lib/proxy.js';
 import { rimePcm, RimeMediaError as AudioError } from './media-rime.js';
 import type { TranscriptionParams } from './media.js';
 
-export async function googleLiveTranscription(key:string|null,p:TranscriptionParams){
+export async function googleLiveTranscription(key:string|null,p:TranscriptionParams,clientSignal?:AbortSignal){
   if(!key)throw new AudioError('Google key required',401);
+  if(clientSignal?.aborted)throw new AudioError('client closed the request',499);
   if(!['json','text','verbose_json'].includes(p.responseFormat)||p.prompt||p.temperature)throw new AudioError('Google Live supports plain WAV transcription only',400);
   const lang=p.language??'en-US';
   if(!/^[a-z]{2,3}(?:-[A-Za-z]{2,4})?$/.test(lang))throw new AudioError('Invalid transcription language',400);
@@ -15,9 +16,11 @@ export async function googleLiveTranscription(key:string|null,p:TranscriptionPar
   socket.binaryType='arraybuffer';
   return new Promise<{text:string;language:string;duration:number}>((resolve,reject)=>{
     let complete=false,ready=false,ended=false,interimPending=false,offset=0,text='',pump:ReturnType<typeof setTimeout>|undefined,quiet:ReturnType<typeof setTimeout>|undefined;
-    const finish=(ok=false)=>{if(complete)return;complete=true;clearTimeout(timeout);clearTimeout(pump);clearTimeout(quiet);socket.close();
-      if(ok&&ended&&!interimPending&&text.trim())resolve({text:text.trim(),language:lang,duration});else reject(new AudioError('Incomplete Google transcription',502));};
+    const onAbort=()=>finish();
+    const finish=(ok=false)=>{if(complete)return;complete=true;clearTimeout(timeout);clearTimeout(pump);clearTimeout(quiet);clientSignal?.removeEventListener('abort',onAbort);socket.close();
+      if(ok&&ended&&!interimPending&&text.trim())resolve({text:text.trim(),language:lang,duration});else reject(new AudioError(clientSignal?.aborted?'client closed the request':'Incomplete Google transcription',clientSignal?.aborted?499:502));};
     const timeout=setTimeout(()=>finish(),duration*1000+35000);
+    clientSignal?.addEventListener('abort',onAbort,{once:true});
     const settle=()=>{clearTimeout(quiet);if(ended&&!interimPending&&text.trim())quiet=setTimeout(()=>finish(true),4000);};
     const send=()=>{if(complete)return;try{
       if(offset>=pcm.length){ended=true;socket.send(JSON.stringify({realtimeInput:{activityEnd:{}}}));settle();return;}
