@@ -307,16 +307,14 @@ export async function restoreDbBackupIfNeeded(dbPath = getDefaultDbPath()): Prom
     throw new Error(`could not restore SQLite backup from ${target}: ${detail}`);
   }
 
-  fs.mkdirSync(path.dirname(path.resolve(dbPath)), { recursive: true });
   // This is the decrypted database — provider keys and the dashboard password
   // hash in the clear. connectDb hardens it too, but that is a later call and
   // sometimes a later process; the file must not be readable in between.
-  // Written beside it and renamed into place: a crash mid-write must not leave
-  // a partial file, which the size check above would then take for a real
-  // database and never restore over again.
-  const tmpPath = `${dbPath}.restoring`;
-  fs.writeFileSync(tmpPath, restored, { mode: 0o600 });
-  fs.renameSync(tmpPath, dbPath);
+  // Written through a unique owner-only temp file beside it, fsynced, and
+  // renamed into place: a crash mid-write must not leave a partial file, which
+  // the size check above would then take for a real database and never restore
+  // over again (#587).
+  await writeFileAtomic(dbPath, restored);
   if (!restrictToOwner(dbPath)) {
     console.warn(`[db-backup] could not restrict permissions on the restored database at ${dbPath}`);
   }
