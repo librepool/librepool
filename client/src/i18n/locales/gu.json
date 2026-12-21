@@ -1319,7 +1319,19 @@
       "intro": "જનરેટ કરેલી, બેકઅપ-સુરક્ષિત ગોઠવણી સાથે કોડિંગ ટૂલ્સને એક ફ્રી-મોડેલ ગેટવે સાથે જોડો.",
       "all": "એજન્ટ્સ",
       "find": "Search",
-      "cursor": "The AI-first editor; it calls through Cursor's cloud, so it needs a public URL."
+      "cursor": "The AI-first editor; it calls through Cursor's cloud, so it needs a public URL.",
+      "surfaces": {
+        "editor": "એડિટર",
+        "api": "API",
+        "editorCli": "એડિટર / CLI",
+        "cliDesktop": "CLI / ડેસ્કટોપ",
+        "desktopCli": "ડેસ્કટોપ / CLI",
+        "agent": "એજન્ટ",
+        "desktop": "ડેસ્કટોપ",
+        "terminal": "ટર્મિનલ"
+      },
+      "cursorSteps": "Cursor સેટિંગ્સ → મોડલ્સ → OpenAI બેઝ URL ઓવરરાઇડ કરો",
+      "rooImport": "Roo સેટિંગ્સ → આયાત કરો"
     },
     "descriptions": {
       "claude": "Anthropic's terminal agent: it plans, edits files, and runs commands in your repo.",

@@ -9,12 +9,18 @@ import { isLoopbackRequest } from '../lib/loopback.js';
 import { getSetting, getUnifiedApiKey } from '../db/index.js';
 import { buildModelListing } from '../services/model-listing.js';
 import { extractApiToken, timingSafeStringEqual } from './proxy.js';
+import type { ResolvedAuth } from '../lib/system-prompt.js';
 import { maybeInjectSystemDate } from '../lib/system-date.js';
 import { runInboundChat, type InboundChatResult, type InboundChatWire } from '../lib/inbound-chat.js';
 import { runEmbeddings, embeddingsRetryAfterSec, EmbeddingsError } from '../services/embeddings.js';
 import { validateSession } from '../services/auth.js';
 
 export const ollamaRouter = Router();
+
+// Ollama emulation only admits the unified inference key (or loopback/url
+// token on the local-only paths), so every inbound request maps to the unified
+// caller for sticky-session scoping (#246).
+const OLLAMA_CALLER_AUTH: ResolvedAuth = { kind: 'unified', systemPrompt: null };
 
 export type OllamaEmulationMode = 'off' | 'open-loopback' | 'key-required';
 
@@ -466,6 +472,7 @@ ollamaRouter.post('/api/chat', (req, res) => {
         : { type: 'json_schema', json_schema: { name: 'ollama_response', schema: body.format } })
       : undefined,
     sessionId,
+    auth: OLLAMA_CALLER_AUTH,
     endpoint: 'ollama/chat',
   }, ollamaWire(model));
 });
@@ -589,6 +596,7 @@ ollamaRouter.post('/api/generate', (req, res) => {
         ? { type: 'json_object' }
         : { type: 'json_schema', json_schema: { name: 'ollama_response', schema: body.format } })
       : undefined,
+    auth: OLLAMA_CALLER_AUTH,
     endpoint: 'ollama/generate',
   }, generateWire(model));
 });

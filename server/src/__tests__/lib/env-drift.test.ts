@@ -134,3 +134,33 @@ describe('env drift warnings', () => {
     expect(logger.warn).not.toHaveBeenCalled();
   });
 });
+
+describe('env documentation completeness (#203)', () => {
+  it('documents or allowlists every uppercase process.env read in server/src', () => {
+    // Platform/tool ambient variables are not operator configuration.
+    const IGNORED_AMBIENT = new Set(['CI', 'KUBERNETES_SERVICE_HOST', 'SystemRoot']);
+    const src = new URL('../../', import.meta.url);
+    const names = new Set<string>();
+    const walk = (dir: URL) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const url = new URL(entry.name + (entry.isDirectory() ? '/' : ''), dir);
+        if (entry.isDirectory()) {
+          if (entry.name !== '__tests__' && entry.name !== 'node_modules') walk(url);
+          continue;
+        }
+        if (!/\.(?:ts|tsx|js|mjs)$/.test(entry.name)) continue;
+        if (/\.(?:test|spec)\./.test(entry.name)) continue;
+        const text = fs.readFileSync(url, 'utf8');
+        for (const m of text.matchAll(/process\.env(?:\.([A-Za-z_][A-Za-z0-9_]*)|\[\s*['"]([A-Za-z_][A-Za-z0-9_]*)['"]\s*\])/g)) {
+          const name = m[1] ?? m[2];
+          if (/^[A-Z][A-Z0-9_]*$/.test(name) && !IGNORED_AMBIENT.has(name)) names.add(name);
+        }
+      }
+    };
+    walk(src);
+
+    const exampleText = fs.readFileSync(new URL('../../.env.example', src), 'utf8');
+    const report = compareEnvText([...names].sort().map(n => `${n}=1`).join('\n'), exampleText);
+    expect(report.unknownKeys).toEqual([]);
+  });
+});

@@ -6,7 +6,7 @@ import type { Express } from 'express';
 import { createApp } from '../../app.js';
 import { initDb, getDb, getUnifiedApiKey } from '../../db/index.js';
 import { mintDashboardToken } from '../helpers/auth.js';
-import { clearIdempotencyResult, hashIdempotencyKey } from '../../services/idempotency.js';
+import { clearIdempotencyResult, hashScopedIdempotencyKey } from '../../services/idempotency.js';
 
 let app: Express;
 let dashToken = '';
@@ -133,7 +133,7 @@ describe('fusion Idempotency-Key (#669)', () => {
     expect(calls.length).toBe(firstCalls);
 
     // No key: the panel runs again as before.
-    await clearIdempotencyResult(hashIdempotencyKey('fusion-idem-1'));
+    await clearIdempotencyResult(hashScopedIdempotencyKey('chat-completions', 'unified', 'fusion-idem-1'));
     const noKey = await request('POST', '/v1/chat/completions', body, authHeaders());
     expect(noKey.status).toBe(200);
     expect(calls.length).toBeGreaterThan(firstCalls);

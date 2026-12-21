@@ -58,6 +58,85 @@ function resolveModelDbId(
   return row?.id ?? null;
 }
 
+// Update the durable aggregates for one newly inserted `requests` row. Shared
+// by the chat logger and every non-chat request logger (#240) so all traffic
+// contributes to request_hourly and the lifetime settings counters.
+function recordRequestAggregates(
+  db: LogTx,
+  createdAt: string | undefined,
+  status: string,
+  inputTokens: number,
+  outputTokens: number,
+): void {
+  const hour = hourKey(createdAt ?? new Date().toISOString().slice(0, 19).replace('T', ' '));
+  const isSuccess = status === 'success' ? 1 : 0;
+  const isError = status === 'error' ? 1 : 0;
+  // Token aggregates count only success rows (#652): failed failover hops
+  // carry the gateway's own estimatedInputTokens, so summing every status
+  // multiplies one prompt by the number of attempts. Matches the key
+  // ledger and estimatedCostSavings, which are success-only.
+  const aggInputTokens = isSuccess ? inputTokens : 0;
+  const aggOutputTokens = isSuccess ? outputTokens : 0;
+
+  db.prepare(`
+    INSERT INTO request_hourly (hour, total_requests, success_count, error_count, input_tokens, output_tokens)
+    VALUES (?, 1, ?, ?, ?, ?)
+    ON CONFLICT(hour) DO UPDATE SET
+      total_requests = total_requests + 1,
+      success_count  = success_count + ?,
+      error_count    = error_count + ?,
+      input_tokens   = input_tokens + ?,
+      output_tokens  = output_tokens + ?
+  `).run(hour, isSuccess, isError, aggInputTokens, aggOutputTokens, isSuccess, isError, aggInputTokens, aggOutputTokens);
+
+  incrementSetting(db, 'total_requests', 1);
+  incrementSetting(db, 'total_input_tokens', aggInputTokens);
+  incrementSetting(db, 'total_output_tokens', aggOutputTokens);
+  if (createdAt) {
+    setSettingIfMissing(db, 'first_request_at', createdAt);
+  }
+}
+
+export interface AuxRequestLog {
+  platform: string;
+  modelId: string;
+  keyId: number | null;
+  status: string;
+  inputTokens: number;
+  outputTokens: number;
+  latencyMs: number;
+  error: string | null;
+  requestType: string;
+  /** Fallback client agent for surfaces that pass their own attribution. */
+  clientAgent?: string | null;
+  mediaModelDbId?: number | null;
+}
+
+// Append a non-chat request row (embedding, search, media, rerank, moderation,
+// specialist text) and update the same durable aggregates as logRequest() in
+// one transaction. Callers keep their own extras (health stamps, budget
+// alerts, ledger tables) and wrap this in their existing try/catch.
+export function logAuxRequest(input: AuxRequestLog): void {
+  const db = getDb();
+  const client = getClientContext();
+  const tx = db.transaction(() => {
+    const insert = db.prepare(`
+      INSERT INTO requests (platform, model_id, key_id, status, input_tokens, output_tokens, latency_ms, error, request_type, client_ip, client_user_agent, client_agent, media_model_db_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      input.platform, input.modelId, input.keyId, input.status,
+      input.inputTokens, input.outputTokens, input.latencyMs, input.error,
+      input.requestType, client.ip, client.userAgent, client.agent ?? input.clientAgent ?? null,
+      input.mediaModelDbId ?? null,
+    );
+    const createdAt = db.prepare('SELECT created_at FROM requests WHERE id = ?')
+      .get(insert.lastInsertRowid) as { created_at: string } | undefined;
+    recordRequestAggregates(db, createdAt?.created_at, input.status, input.inputTokens, input.outputTokens);
+  });
+  tx();
+  pruneRequestAnalytics({ db });
+}
+
 // Append a row to the request analytics table. Shared by the chat proxy, the
 // responses path, and the fusion panel so every served (or failed) sub-request
 // is logged identically. Lives in a neutral lib module to avoid an import cycle
@@ -133,33 +212,7 @@ export function logRequest(
       if (insert.lastInsertRowid != null) noteRequestRowId(insert.lastInsertRowid);
 
       const createdAt = db.prepare(`SELECT created_at FROM requests WHERE id = ?`).get(insert.lastInsertRowid) as { created_at: string } | undefined;
-      const hour = hourKey(createdAt?.created_at ?? new Date().toISOString().slice(0, 19).replace('T', ' '));
-      const isSuccess = status === 'success' ? 1 : 0;
-      const isError = status === 'error' ? 1 : 0;
-      // Token aggregates count only success rows (#652): failed failover hops
-      // carry the gateway's own estimatedInputTokens, so summing every status
-      // multiplies one prompt by the number of attempts. Matches the key
-      // ledger and estimatedCostSavings, which are success-only.
-      const aggInputTokens = isSuccess ? inputTokens : 0;
-      const aggOutputTokens = isSuccess ? outputTokens : 0;
-
-      db.prepare(`
-        INSERT INTO request_hourly (hour, total_requests, success_count, error_count, input_tokens, output_tokens)
-        VALUES (?, 1, ?, ?, ?, ?)
-        ON CONFLICT(hour) DO UPDATE SET
-          total_requests = total_requests + 1,
-          success_count  = success_count + ?,
-          error_count    = error_count + ?,
-          input_tokens   = input_tokens + ?,
-          output_tokens  = output_tokens + ?
-      `).run(hour, isSuccess, isError, aggInputTokens, aggOutputTokens, isSuccess, isError, aggInputTokens, aggOutputTokens);
-
-      incrementSetting(db, 'total_requests', 1);
-      incrementSetting(db, 'total_input_tokens', aggInputTokens);
-      incrementSetting(db, 'total_output_tokens', aggOutputTokens);
-      if (createdAt?.created_at) {
-        setSettingIfMissing(db, 'first_request_at', createdAt.created_at);
-      }
+      recordRequestAggregates(db, createdAt?.created_at, status, inputTokens, outputTokens);
     });
     tx();
 

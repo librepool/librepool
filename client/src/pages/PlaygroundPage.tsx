@@ -81,6 +81,7 @@ import {
   updateConversation,
   writeActiveConversationId,
   type ChatMessage,
+  type Conversation,
   type WebSearchMeta,
   type ConversationSummary,
   type FusionPanelEntry,
@@ -319,6 +320,10 @@ export default function PlaygroundPage() {
   // Cancels the in-flight completion when the user clears the chat, sends
   // again, or navigates away mid-stream.
   const abortRef = useRef<AbortController | null>(null)
+  // Generation token for conversation opens: a slow GET /api/conversations/:id
+  // from an earlier selection (or before New chat / delete) must not overwrite
+  // the conversation the person actually chose (#379).
+  const openRequestRef = useRef(0)
 
   // ---- Saved conversations -------------------------------------------------
   // The transcript lives on the server now. `conversationId` is the row this
@@ -358,11 +363,20 @@ export default function PlaygroundPage() {
   // Speech-to-text for the composer's mic: which transcription models can
   // route right now, and which one the user asked for (Auto by default,
   // remembered in localStorage like the chat model).
-  const { data: mediaData } = useQuery<{ models: TranscriptionModelRow[] }>({
+  const {
+    data: mediaData,
+    isLoading: mediaLoading,
+    isError: mediaError,
+    error: mediaErrorDetail,
+    refetch: refetchMedia,
+    isFetching: mediaFetching,
+  } = useQuery<{ models: TranscriptionModelRow[] }>({
     queryKey: ['media'],
     queryFn: () => apiFetch('/api/media'),
   })
   const mediaModels = mediaData?.models ?? []
+  const mediaPending = mediaLoading && mediaData === undefined
+  const mediaFailed = mediaError && mediaData === undefined
 
   const searchReadiness = useSearchReadiness()
   const usableEngines = searchReadiness.readyEngines
@@ -371,7 +385,11 @@ export default function PlaygroundPage() {
   const webSearchOn = webSearch && webSearchAvailable
   const transcriptionAvailable = hasTranscription(mediaModels)
   const shortcutHintKey = systemDictationHintKey(mediaData?.models)
-  const dictationUnavailableHint = transcriptionAvailable ? undefined : t(shortcutHintKey ?? 'playground.dictationUnavailable')
+  // A loading or failed /api/media read says nothing about available models;
+  // do not render "add audio providers" (or an empty picker) instead of the error.
+  const dictationUnavailableHint = mediaPending || mediaFailed || transcriptionAvailable
+    ? undefined
+    : t(shortcutHintKey ?? 'playground.dictationUnavailable')
   const [dictationChoice, setDictationChoice] = useState<string>(
     () => localStorage.getItem(DICTATION_MODEL_STORAGE_KEY) ?? DICTATION_AUTO,
   )
@@ -442,20 +460,38 @@ export default function PlaygroundPage() {
     return () => clearTimeout(timer)
   }, [loading, messages])
 
-  const { data: fallbackEntries = [] } = useQuery<FallbackEntry[]>({
+  const {
+    data: fallbackData,
+    isLoading: fallbackLoading,
+    isError: fallbackError,
+    error: fallbackErrorDetail,
+    refetch: refetchFallback,
+    isFetching: fallbackFetching,
+  } = useQuery<FallbackEntry[]>({
     queryKey: ['fallback'],
     queryFn: () => apiFetch('/api/fallback'),
   })
+  const fallbackEntries = fallbackData ?? []
+  const fallbackPending = fallbackLoading && fallbackData === undefined
+  const fallbackFailed = fallbackError && fallbackData === undefined
 
   // Named fallback chains (#1021). Every custom chain is served as an
   // `auto:<name>` model — /v1/models lists them and the send path already
   // routes them — but the picker only ever offered 'auto', so the one place
   // you could try a chain you had just built was a curl command. The id is
   // derived exactly as the server derives it (routes/proxy.ts).
-  const { data: chains = [] } = useQuery<Chain[]>({
+  const {
+    data: chainsData,
+    isError: chainsError,
+    error: chainsErrorDetail,
+    refetch: refetchChains,
+    isFetching: chainsFetching,
+  } = useQuery<Chain[]>({
     queryKey: ['profiles'],
     queryFn: () => apiFetch('/api/profiles'),
   })
+  const chains = chainsData ?? []
+  const chainsFailed = chainsError && chainsData === undefined
   const chainOptions = chains
     .filter(c => c.type === 'custom')
     .map(c => ({
@@ -498,6 +534,7 @@ export default function PlaygroundPage() {
   // chooses a vision-capable member for an image request, so the hint would be
   // guesswork about a model that has not been picked yet.
   const modelBlindToImages = pendingImages.length > 0
+    && !fallbackPending && !fallbackFailed
     && selectedModel !== 'auto' && selectedModel !== 'fusion'
     && !selectedModel.startsWith('auto:')
     && !visionValues.has(selectedModel)
@@ -636,6 +673,7 @@ export default function PlaygroundPage() {
   // Drop everything tied to the current conversation. Shared by "new
   // conversation", "clear", and a stored id that no longer exists.
   const resetConversationState = () => {
+    openRequestRef.current += 1
     abortRef.current?.abort()
     abortRef.current = null
     conversationIdRef.current = null
@@ -660,11 +698,23 @@ export default function PlaygroundPage() {
 
   // Switch to a saved conversation: transcript, model and system prompt all
   // come back, so you land exactly where you left it.
-  const openConversation = async (id: number) => {
+  const openConversation = async (id: number, onError?: (err: unknown) => void) => {
+    const requestId = ++openRequestRef.current
     abortRef.current?.abort()
     abortRef.current = null
-    const conversation = await getConversation(id)
+    // Clear any pending create before the read starts so a create landing
+    // later cannot adopt over the conversation being opened (#379).
     createRef.current = null
+    let conversation: Conversation
+    try {
+      conversation = await getConversation(id)
+    } catch (err) {
+      // Only the current open reports failure; a stale read rejected after a
+      // newer selection, New chat, or delete stays silent (#379).
+      if (openRequestRef.current === requestId) onError?.(err)
+      return
+    }
+    if (openRequestRef.current !== requestId) return
     setMessages(conversation.messages)
     clearStagedAttachments()
     pickModel(conversation.model ?? 'auto')
@@ -677,7 +727,7 @@ export default function PlaygroundPage() {
   const handleSelectConversation = (id: number) => {
     if (id === conversationIdRef.current) return
     flushCurrentConversation()
-    openConversation(id).catch(err => {
+    void openConversation(id, err => {
       console.error('[playground] could not open the conversation', err)
       toast.error(t('playgroundSessions.loadFailed'))
       refreshConversations()
@@ -736,6 +786,9 @@ export default function PlaygroundPage() {
   }
 
   const handleDeleteConversation = (id: number) => {
+    // A read of the conversation being deleted may already be in flight; make
+    // sure it cannot adopt the row back after the delete (#379).
+    openRequestRef.current += 1
     deleteConversation(id)
       .then(() => {
         // Deleting the open one leaves the Playground on a blank slate, the
@@ -770,8 +823,7 @@ export default function PlaygroundPage() {
     if (stored === null) return
     // The state it sets lands after the fetch resolves, not during this body —
     // restoring the session IS synchronising React with an external system.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    openConversation(stored).catch(() => writeActiveConversationId(null))
+    void openConversation(stored, () => writeActiveConversationId(null))
     // Mount only: this restores the session, it does not track later changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -784,6 +836,7 @@ export default function PlaygroundPage() {
     baseMessages: ChatMessage[],
     start: number,
     save: (msgs: ChatMessage[]) => Promise<void>,
+    signal: AbortSignal,
     webSearchMeta?: WebSearchMeta,
   ) => {
     const reader = stream.getReader()
@@ -813,36 +866,44 @@ export default function PlaygroundPage() {
     }
     flush(true)
 
-    for (;;) {
-      const { done, value } = await reader.read()
-      if (done) break
-      buf += dec.decode(value, { stream: true })
-      const lines = buf.split('\n')
-      buf = lines.pop() ?? ''
-      for (const line of lines) {
-        const tl = line.trim()
-        if (!tl.startsWith('data:')) continue
-        const d = tl.slice(5).trim()
-        if (d === '[DONE]') continue
-        let obj: any
-        try { obj = JSON.parse(d) } catch { continue }
-        if (obj._fusion) {
-          if (obj._fusion.event === 'panel') {
-            panel.push({ platform: obj._fusion.platform, model: obj._fusion.model, status: obj._fusion.status, content: obj._fusion.content, error: obj._fusion.error })
-          } else if (obj._fusion.event === 'judge') {
-            judge = { platform: obj._fusion.platform, model: obj._fusion.model }
+    try {
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        buf += dec.decode(value, { stream: true })
+        const lines = buf.split('\n')
+        buf = lines.pop() ?? ''
+        for (const line of lines) {
+          const tl = line.trim()
+          if (!tl.startsWith('data:')) continue
+          const d = tl.slice(5).trim()
+          if (d === '[DONE]') continue
+          let obj: any
+          try { obj = JSON.parse(d) } catch { continue }
+          if (obj._fusion) {
+            if (obj._fusion.event === 'panel') {
+              panel.push({ platform: obj._fusion.platform, model: obj._fusion.model, status: obj._fusion.status, content: obj._fusion.content, error: obj._fusion.error })
+            } else if (obj._fusion.event === 'judge') {
+              judge = { platform: obj._fusion.platform, model: obj._fusion.model }
+            }
+            flush(true)
+          } else if (obj.error) {
+            // An error bubble, not a reply: it is shown and saved as one, and
+            // never replayed to the model on the next turn.
+            failure = String(obj.error.message ?? t('common.unknownError'))
+            flush(true)
+          } else if (obj.choices) {
+            const delta = obj.choices[0]?.delta?.content
+            if (delta) { finalContent += delta; flush(true) }
           }
-          flush(true)
-        } else if (obj.error) {
-          // An error bubble, not a reply: it is shown and saved as one, and
-          // never replayed to the model on the next turn.
-          failure = String(obj.error.message ?? t('common.unknownError'))
-          flush(true)
-        } else if (obj.choices) {
-          const delta = obj.choices[0]?.delta?.content
-          if (delta) { finalContent += delta; flush(true) }
         }
       }
+    } catch (err: any) {
+      // A deliberate clear/navigation abort is not a failure to keep (#220).
+      if (err?.name === 'AbortError' || signal.aborted) throw err
+      // A dropped connection mid-stream still leaves the panel entries and
+      // answer already received; keep them alongside the error (#220).
+      if (failure === null) failure = err?.message ?? String(err)
     }
     // The exchange is complete: one save, here, never per delta.
     await save(flush(false))
@@ -860,6 +921,7 @@ export default function PlaygroundPage() {
     routedVia: string | null,
     fallbackAttempts: string | null,
     save: (msgs: ChatMessage[]) => Promise<void>,
+    signal: AbortSignal,
     webSearchMeta?: WebSearchMeta,
   ) => {
     const via = routedVia
@@ -895,11 +957,19 @@ export default function PlaygroundPage() {
       return next
     }
 
-    await readChatStream(stream, {
-      onDelta: text => { content += text; flush(true) },
-      onReasoning: text => { reasoning += text; flush(true) },
-      onError: message => { failure = message; flush(true) },
-    })
+    try {
+      await readChatStream(stream, {
+        onDelta: text => { content += text; flush(true) },
+        onReasoning: text => { reasoning += text; flush(true) },
+        onError: message => { failure = message; flush(true) },
+      })
+    } catch (err: any) {
+      // A deliberate clear/navigation abort is not a failure to keep (#220).
+      if (err?.name === 'AbortError' || signal.aborted) throw err
+      // A dropped connection mid-stream still leaves the partial reply and
+      // reasoning already received; keep them alongside the error (#220).
+      if (failure === null) failure = err?.message ?? String(err)
+    }
     // The exchange is complete: one save, here, never per delta.
     await save(flush(false))
   }
@@ -912,17 +982,25 @@ export default function PlaygroundPage() {
   // Staging is serialized (#449): two overlapping calls each spent the full
   // count/byte budget and could mint colliding ids.
   const stageQueueRef = useRef<Promise<void>>(Promise.resolve())
+  // Bumped whenever the list is cleared or a chip is removed/sent (#500): an
+  // in-flight batch that started before the mutation must discard its accepted
+  // files instead of writing a stale snapshot back.
+  const stagingGenerationRef = useRef(0)
 
   const setStagedAttachments = (next: Attachment[]) => {
     attachmentsRef.current = next
     setAttachments(next)
   }
-  const clearStagedAttachments = () => setStagedAttachments([])
+  const clearStagedAttachments = () => {
+    stagingGenerationRef.current += 1
+    setStagedAttachments([])
+  }
 
   // Stage dropped/pasted/picked files. Every rejection is reported by name so a
   // silently missing attachment is impossible; accepted files are added in one
   // batch after the async reads settle.
-  const stageFiles = async (files: File[]) => {
+  const stageFiles = async (files: File[], generation: number) => {
+    if (stagingGenerationRef.current !== generation) return
     const accepted: Attachment[] = []
     const staged = attachmentsRef.current
     let imageBytes = staged.filter(a => a.kind === 'image').reduce((sum, a) => sum + dataUrlBytes(a.dataUrl ?? ''), 0)
@@ -943,6 +1021,7 @@ export default function PlaygroundPage() {
       try {
         if (kind === 'image') {
           const dataUrl = await readImageAttachment(file)
+          if (stagingGenerationRef.current !== generation) return
           if (imageBytes + dataUrlBytes(dataUrl) > MAX_TOTAL_IMAGE_BYTES) {
             toast.error(t('playground.attachTooLarge', { name: file.name, max: formatBytes(MAX_TOTAL_IMAGE_BYTES) }))
             continue
@@ -952,11 +1031,13 @@ export default function PlaygroundPage() {
           accepted.push({ id: `a-${++attachmentIdSeq.current}-${file.name}`, kind, name: file.name, dataUrl })
         } else {
           const text = await readTextAttachment(file, textBytes)
+          if (stagingGenerationRef.current !== generation) return
           textBytes += file.size
           count += 1
           accepted.push({ id: `a-${++attachmentIdSeq.current}-${file.name}`, kind, name: file.name, text })
         }
       } catch (err) {
+        if (stagingGenerationRef.current !== generation) return
         const reason = err instanceof AttachmentError ? err.reason : 'unreadable'
         toast.error(reason !== 'too-large'
           ? t('playground.attachFailed', { name: file.name })
@@ -969,15 +1050,20 @@ export default function PlaygroundPage() {
             : t('playground.attachTooLarge', { name: file.name, max: formatBytes(MAX_IMAGE_BYTES) }))
       }
     }
-    if (accepted.length > 0) setStagedAttachments([...staged, ...accepted])
+    if (accepted.length > 0 && stagingGenerationRef.current === generation) {
+      // Always append to the live list, never the pre-await snapshot (#500).
+      setStagedAttachments([...attachmentsRef.current, ...accepted])
+    }
   }
 
   const addFiles = (files: File[]) => {
     if (files.length === 0) return
-    stageQueueRef.current = stageQueueRef.current.then(() => stageFiles(files))
+    const generation = stagingGenerationRef.current
+    stageQueueRef.current = stageQueueRef.current.then(() => stageFiles(files, generation))
   }
 
   const removeAttachment = (id: string) => {
+    stagingGenerationRef.current += 1
     setStagedAttachments(attachmentsRef.current.filter(a => a.id !== id))
   }
 
@@ -1122,7 +1208,7 @@ export default function PlaygroundPage() {
       }
 
       if (isFusion && res.body) {
-        await streamFusion(res.body, newMessages, start, save, webSearchMeta)
+        await streamFusion(res.body, newMessages, start, save, controller.signal, webSearchMeta)
         return
       }
 
@@ -1131,7 +1217,7 @@ export default function PlaygroundPage() {
       // fall back to the buffered path rather than trusting that: a proxy in
       // front of us, or a future non-streaming route, can still hand back JSON.
       if (!isFusion && res.body && (res.headers.get('Content-Type') ?? '').includes('text/event-stream')) {
-        await streamChat(res.body, newMessages, start, routedVia, fallbackAttempts, save, webSearchMeta)
+        await streamChat(res.body, newMessages, start, routedVia, fallbackAttempts, save, controller.signal, webSearchMeta)
         return
       }
 
@@ -1540,10 +1626,24 @@ export default function PlaygroundPage() {
         modelOptions={pickerOptions}
         onSelectModel={pickModel}
         noModels={availableModels.length === 0}
+        modelsLoading={fallbackPending}
+        modelsFailed={fallbackFailed}
+        modelsError={fallbackErrorDetail}
+        onRetryModels={() => refetchFallback()}
+        modelsRetrying={fallbackFetching}
+        chainsFailed={chainsFailed}
+        chainsError={chainsErrorDetail}
+        onRetryChains={() => refetchChains()}
+        chainsRetrying={chainsFetching}
         dictationValue={dictationModel}
         dictationOptions={dictationOptions}
         onSelectDictation={pickDictationModel}
         dictationUnavailableHint={dictationUnavailableHint}
+        dictationLoading={mediaPending}
+        dictationFailed={mediaFailed}
+        dictationError={mediaErrorDetail}
+        onRetryDictation={() => refetchMedia()}
+        dictationRetrying={mediaFetching}
         systemPrompt={systemPrompt}
         onSystemPromptChange={updateSystemPrompt}
         sampling={sampling}

@@ -29,16 +29,19 @@ import type { ChatMessage } from '@librepool/shared/types.js';
 
 // ── Config (read per call so tests can flip it live) ──
 
-function envNum(name: string, fallback: number): number {
+// Keep a fat-fingered TTL from stretching replay and claim retention for years (#260).
+const MAX_IDEMPOTENCY_TTL_MS = 365 * 24 * 60 * 60 * 1000;
+
+function envNum(name: string, fallback: number, max = Infinity): number {
   const raw = process.env[name];
   if (raw === undefined || raw.trim() === '') return fallback;
   const n = Number(raw);
-  return Number.isFinite(n) && n >= 0 ? n : fallback;
+  return Number.isFinite(n) && n >= 0 && n <= max ? n : fallback;
 }
 
 /** Replay window for completed idempotent responses (default 24h). */
 export function idempotencyTtlMs(): number {
-  return envNum('IDEMPOTENCY_TTL_MS', 24 * 60 * 60 * 1000);
+  return envNum('IDEMPOTENCY_TTL_MS', 24 * 60 * 60 * 1000, MAX_IDEMPOTENCY_TTL_MS);
 }
 
 // ── Key / fingerprint helpers ──
@@ -96,20 +99,15 @@ function fingerprintPayload(input: IdempotencyFingerprintInput): Record<string, 
   };
 }
 
-/** Canonical fingerprint of the request content that produced a response. */
+/** Canonical fingerprint of the request content that produced a response (#231). */
 export function computeIdempotencyFingerprint(input: IdempotencyFingerprintInput): string {
-  const stable = JSON.stringify(fingerprintPayload(input));
+  const stable = stableStringify(fingerprintPayload(input));
   return crypto.createHash('sha256').update(stable).digest('hex');
 }
 
-/**
- * Canonical fingerprint that ignores object property order (#231) for the
- * routes added in #299. Existing chat-completions fingerprints stay on the
- * legacy serializer until #231 migrates that surface too.
- */
+/** Alias kept for routes added in #299; same order-independent fingerprint. */
 export function computeCanonicalIdempotencyFingerprint(input: IdempotencyFingerprintInput): string {
-  const stable = stableStringify(fingerprintPayload(input));
-  return crypto.createHash('sha256').update(stable).digest('hex');
+  return computeIdempotencyFingerprint(input);
 }
 
 // ── Claim / replay ──

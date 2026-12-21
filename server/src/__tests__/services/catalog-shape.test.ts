@@ -98,7 +98,13 @@ function oldIsCatalog(value: unknown): boolean {
   );
 }
 
-const model = { platform: 'groq', modelId: 'm', displayName: 'M', enabled: true, limits: {} };
+const model = {
+  platform: 'groq', modelId: 'm', displayName: 'M', enabled: true,
+  intelligenceRank: 100, speedRank: 5, sizeLabel: 'Medium',
+  limits: { rpm: 20, rpd: 100, tpm: 10000, tpd: null },
+  monthlyTokenBudget: null, contextWindow: null,
+  supportsVision: false, supportsTools: true,
+};
 const quirk = { slug: 'q', targets: [] };
 function base(extra: Record<string, unknown> = {}) {
   return { version: '2099.01.01', generatedAt: 'x', tier: 'live', models: [model], quirks: [quirk], ...extra };

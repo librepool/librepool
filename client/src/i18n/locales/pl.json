@@ -1319,7 +1319,19 @@
       "intro": "Połącz narzędzia programistyczne z jedną bramą darmowych modeli dzięki generowanej konfiguracji bezpiecznej dla kopii zapasowych.",
       "all": "Agenci",
       "find": "Search",
-      "cursor": "Edytor pisany pod AI; działa przez chmurę Cursora, więc potrzebuje publicznego adresu URL."
+      "cursor": "Edytor pisany pod AI; działa przez chmurę Cursora, więc potrzebuje publicznego adresu URL.",
+      "surfaces": {
+        "editor": "Edytor",
+        "api": "API",
+        "editorCli": "Edytor / CLI",
+        "cliDesktop": "CLI / Pulpit",
+        "desktopCli": "Pulpit / CLI",
+        "agent": "Agent",
+        "desktop": "Pulpit",
+        "terminal": "Terminal"
+      },
+      "cursorSteps": "Ustawienia Cursor → Modele → Zastąp podstawowy URL OpenAI",
+      "rooImport": "Ustawienia Roo → Importuj"
     },
     "descriptions": {
       "claude": "Agent terminalowy Anthropic: planuje, edytuje pliki i uruchamia polecenia w twoim repozytorium.",
