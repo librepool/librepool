@@ -923,20 +923,39 @@ export function createRateGateSnapshot(platformsInput: readonly string[], now = 
       persistedCooldowns.set(modelKey(row.platform, row.model_id, row.key_id), row.expires_at_ms);
     }
 
-    // One scan of rate_limit_usage for all candidate platforms, wide enough to
-    // cover the per-model windows (sliding day / Google's Pacific day), the
-    // provider UTC-day windows and the minute windows.
+    // One grouped scan of rate_limit_usage for all candidate platforms, wide
+    // enough to cover the per-model windows (sliding day / Google's Pacific
+    // day), the provider UTC-day windows and the minute windows. Aggregating
+    // in SQL keeps materialization O(platform x model x key groups) rather
+    // than O(usage rows in the last day) on this hard-polled endpoint (#190).
     const midnightUtc = new Date(now).setUTCHours(0, 0, 0, 0);
     const pacMid = pacificMidnight(now);
     const lowest = Math.min(now - DAY, now - MINUTE, midnightUtc, pacMid);
+    const minuteThreshold = now - MINUTE;
+    const day = dailyWindowSql(now);
     const usageRows = db.prepare(`
-      SELECT platform, model_id, key_id, kind, tokens, created_at_ms
+      SELECT platform, model_id, key_id,
+             SUM(CASE WHEN kind = 'request' AND created_at_ms > ? THEN 1 ELSE 0 END) AS model_req_minute,
+             SUM(CASE WHEN kind = 'request' AND ${day.sql} THEN 1 ELSE 0 END) AS model_req_day,
+             SUM(CASE WHEN kind = 'tokens' AND created_at_ms > ? THEN tokens ELSE 0 END) AS model_tok_minute,
+             SUM(CASE WHEN kind = 'tokens' AND ${day.sql} THEN tokens ELSE 0 END) AS model_tok_day,
+             SUM(CASE WHEN kind = 'request' AND created_at_ms > ? THEN 1 ELSE 0 END) AS provider_req_day,
+             SUM(CASE WHEN kind = 'tokens' AND created_at_ms > ? THEN tokens ELSE 0 END) AS provider_tok_day
         FROM rate_limit_usage
        WHERE created_at_ms > ?
          AND platform IN (${placeholders})
-    `).all(lowest, ...platforms) as Array<{
+       GROUP BY platform, model_id, key_id
+    `).all(
+      minuteThreshold, ...day.params,
+      minuteThreshold, ...day.params,
+      midnightUtc,
+      midnightUtc,
+      lowest, ...platforms,
+    ) as Array<{
       platform: string; model_id: string; key_id: number;
-      kind: 'request' | 'tokens'; tokens: number; created_at_ms: number;
+      model_req_minute: number; model_req_day: number;
+      model_tok_minute: number; model_tok_day: number;
+      provider_req_day: number; provider_tok_day: number;
     }>;
 
     const modelReqMinute = new Map<string, number>();
@@ -946,34 +965,33 @@ export function createRateGateSnapshot(platformsInput: readonly string[], now = 
     const providerReqMinute = new Map<string, number>();
     const providerReqDay = new Map<string, number>();
     const providerTokRaw = new Map<string, { platform: string; keyId: number; modelId: string; tokens: number }>();
-    const minuteThreshold = now - MINUTE;
 
     for (const row of usageRows) {
       const mk = modelKey(row.platform, row.model_id, row.key_id);
       const pk = providerKey(row.platform, row.key_id);
-      const inMinute = row.created_at_ms > minuteThreshold;
-      const dayStart = row.platform === 'google' ? pacMid : now - DAY;
-      const inDay = row.created_at_ms > dayStart;
-      const inProviderDay = row.created_at_ms > midnightUtc;
-      if (row.kind === 'request') {
-        if (inMinute) {
-          modelReqMinute.set(mk, (modelReqMinute.get(mk) ?? 0) + 1);
-          providerReqMinute.set(pk, (providerReqMinute.get(pk) ?? 0) + 1);
-        }
-        if (inDay) modelReqDay.set(mk, (modelReqDay.get(mk) ?? 0) + 1);
-        if (inProviderDay) providerReqDay.set(pk, (providerReqDay.get(pk) ?? 0) + 1);
-      } else if (row.kind === 'tokens') {
-        const tokens = Number(row.tokens);
-        if (inMinute) {
-          modelTokMinute.set(mk, (modelTokMinute.get(mk) ?? 0) + tokens);
-        }
-        if (inDay) modelTokDay.set(mk, (modelTokDay.get(mk) ?? 0) + tokens);
-        if (inProviderDay) {
-          const tk = `${pk}\u0000${row.model_id}`;
-          const entry = providerTokRaw.get(tk);
-          if (entry) entry.tokens += tokens;
-          else providerTokRaw.set(tk, { platform: row.platform, keyId: row.key_id, modelId: row.model_id, tokens });
-        }
+      const reqMinute = Number(row.model_req_minute);
+      const reqDay = Number(row.model_req_day);
+      const tokMinute = Number(row.model_tok_minute);
+      const tokDay = Number(row.model_tok_day);
+      const providerReqToday = Number(row.provider_req_day);
+      const providerTokToday = Number(row.provider_tok_day);
+      if (reqMinute) {
+        modelReqMinute.set(mk, reqMinute);
+        providerReqMinute.set(pk, (providerReqMinute.get(pk) ?? 0) + reqMinute);
+      }
+      if (reqDay) modelReqDay.set(mk, reqDay);
+      if (tokMinute) modelTokMinute.set(mk, tokMinute);
+      if (tokDay) modelTokDay.set(mk, tokDay);
+      if (providerReqToday) {
+        providerReqDay.set(pk, (providerReqDay.get(pk) ?? 0) + providerReqToday);
+      }
+      if (providerTokToday) {
+        const tk = `${pk}\u0000${row.model_id}`;
+        const entry = providerTokRaw.get(tk);
+        if (entry) entry.tokens += providerTokToday;
+        else providerTokRaw.set(tk, {
+          platform: row.platform, keyId: row.key_id, modelId: row.model_id, tokens: providerTokToday,
+        });
       }
     }
 
