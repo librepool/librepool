@@ -38,6 +38,7 @@
 import crypto from 'crypto';
 import { getSetting, getDb } from '../db/index.js';
 import type { ChatMessage } from '@librepool/shared/types.js';
+import { MAX_JSON_WALK_DEPTH } from '../lib/deep-json.js';
 
 // ── Config (read on each call so tests and the dashboard can toggle live) ──
 
@@ -149,14 +150,28 @@ export function cacheActive(directive: CacheDirective): boolean {
 // two requests that differ only in key order or omitted-vs-undefined fields
 // hash identically. (JSON.stringify alone preserves insertion order, which
 // varies between clients and would scatter otherwise-identical requests.)
-function stableStringify(value: unknown): string {
+// Returns null once nesting exceeds MAX_JSON_WALK_DEPTH: the caller treats the
+// request as uncacheable rather than overflowing the stack (#366).
+function stableStringify(value: unknown, depth = 0): string | null {
+  if (depth > MAX_JSON_WALK_DEPTH) return null;
   if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'null';
-  if (Array.isArray(value)) return `[${value.map(stableStringify).join(',')}]`;
+  if (Array.isArray(value)) {
+    const items: string[] = [];
+    for (const item of value) {
+      const serialized = stableStringify(item, depth + 1);
+      if (serialized === null) return null;
+      items.push(serialized);
+    }
+    return `[${items.join(',')}]`;
+  }
   const obj = value as Record<string, unknown>;
-  const parts = Object.keys(obj)
-    .sort()
-    .filter(k => obj[k] !== undefined)
-    .map(k => `${JSON.stringify(k)}:${stableStringify(obj[k])}`);
+  const parts: string[] = [];
+  for (const key of Object.keys(obj).sort()) {
+    if (obj[key] === undefined) continue;
+    const serialized = stableStringify(obj[key], depth + 1);
+    if (serialized === null) return null;
+    parts.push(`${JSON.stringify(key)}:${serialized}`);
+  }
   return `{${parts.join(',')}}`;
 }
 
@@ -210,7 +225,7 @@ function normModel(model: string | undefined): string {
   return !model || model === 'auto' ? 'auto' : model;
 }
 
-export function computeCacheKey(input: CacheKeyInput): string {
+export function computeCacheKey(input: CacheKeyInput): string | null {
   const canonical = stableStringify({
     v: 6, // v6: stream_options folded in (#667) so persisted v5 entries keyed
           // without it are not served across the fix
@@ -253,6 +268,8 @@ export function computeCacheKey(input: CacheKeyInput): string {
       : undefined,
     compression: input.compression,
   });
+  // Too-deep client JSON cannot be canonicalized safely: skip caching.
+  if (canonical === null) return null;
   return crypto.createHash('sha256').update(canonical).digest('hex');
 }
 

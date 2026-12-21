@@ -21,6 +21,7 @@ import { resolveTaskType } from '../lib/task-type.js';
 import { normalizeMessageImages } from '../lib/image-normalize.js';
 import { repairToolArguments, toolSchemaMap } from '../lib/tool-args.js';
 import { invalidToolArgumentsError, invalidToolCallReasons, isToolArgumentValidationEnabled } from '../lib/tool-validate.js';
+import { stringifyJsonSafe as safeJsonStringify } from '../lib/deep-json.js';
 import { InlineToolCallStream, rescueInlineToolCalls } from '../lib/tool-call-rescue.js';
 import { newRescuedToolCallId } from '../lib/rescue-tool-call-ids.js';
 import {
@@ -460,7 +461,7 @@ export function toChatMessages(req: ResponsesRequest): ChatMessage[] {
         ? item.output
         : Array.isArray(item.output)
           ? partsToString(item.output as any)
-          : JSON.stringify(item.output);
+          : safeJsonStringify(item.output);
       messages.push({ role: 'tool', tool_call_id: item.call_id, content: output });
       continue;
     }

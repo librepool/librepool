@@ -7,6 +7,7 @@ import type {
 } from '@librepool/shared/types.js';
 import type { ReasoningEffort, ResponseFormat } from './sampling-params.js';
 import type { InboundChatResult } from './inbound-chat.js';
+import { MAX_JSON_WALK_DEPTH, stringifyJsonSafe } from './deep-json.js';
 
 export interface GeminiPart {
   text?: string;
@@ -61,7 +62,14 @@ export interface GeminiInboundRequest {
 const GEMINI_TYPE_ENUM = new Set(['object', 'string', 'number', 'integer', 'boolean', 'array', 'null']);
 
 export function normalizeGeminiSchema(schema: unknown): unknown {
-  if (Array.isArray(schema)) return schema.map(normalizeGeminiSchema);
+  return normalizeGeminiSchemaAt(schema, 0);
+}
+
+function normalizeGeminiSchemaAt(schema: unknown, depth: number): unknown {
+  // A schema deeper than any real tool/response schema is dropped to `{}` as a
+  // permissive node instead of recursing until the stack overflows (#366).
+  if (depth > MAX_JSON_WALK_DEPTH) return {};
+  if (Array.isArray(schema)) return schema.map(value => normalizeGeminiSchemaAt(value, depth + 1));
   if (!schema || typeof schema !== 'object') return schema;
   const out: Record<string, unknown> = {};
   let nullable = false;
@@ -76,11 +84,14 @@ export function normalizeGeminiSchema(schema: unknown): unknown {
     }
     if (key === 'properties' && value && typeof value === 'object' && !Array.isArray(value)) {
       out.properties = Object.fromEntries(
-        Object.entries(value as Record<string, unknown>).map(([name, child]) => [name, normalizeGeminiSchema(child)]),
+        Object.entries(value as Record<string, unknown>).map(([name, child]) => [
+          name,
+          normalizeGeminiSchemaAt(child, depth + 1),
+        ]),
       );
       continue;
     }
-    out[key] = normalizeGeminiSchema(value);
+    out[key] = normalizeGeminiSchemaAt(value, depth + 1);
   }
   if (nullable && typeof out.type === 'string') out.type = [out.type, 'null'];
   return out;
@@ -153,11 +164,19 @@ interface SanitizeContext {
 }
 
 export function sanitizeForGemini(schema: unknown): unknown {
-  return sanitizeSchema(schema, false, { root: schema, expanding: new Set() });
+  return sanitizeSchema(schema, false, { root: schema, expanding: new Set() }, 0);
 }
 
-function sanitizeSchema(schema: unknown, insidePropertiesMap: boolean, ctx: SanitizeContext): unknown {
-  if (Array.isArray(schema)) return schema.map(value => sanitizeSchema(value, false, ctx));
+function sanitizeSchema(
+  schema: unknown,
+  insidePropertiesMap: boolean,
+  ctx: SanitizeContext,
+  depth: number,
+): unknown {
+  // Deeply nested client schemas degrade to the same permissive `{}` other
+  // unsupported constructs use, instead of overflowing the call stack (#366).
+  if (depth > MAX_JSON_WALK_DEPTH) return {};
+  if (Array.isArray(schema)) return schema.map(value => sanitizeSchema(value, false, ctx, depth + 1));
   if (!schema || typeof schema !== 'object') return schema;
   const out: Record<string, unknown> = {};
   let nullable = false;
@@ -166,7 +185,7 @@ function sanitizeSchema(schema: unknown, insidePropertiesMap: boolean, ctx: Sani
   const hasItems = 'items' in schema || 'prefixItems' in schema;
   for (const [key, value] of Object.entries(schema as Record<string, unknown>)) {
     if (insidePropertiesMap) {
-      out[key] = sanitizeSchema(value, false, ctx);
+      out[key] = sanitizeSchema(value, false, ctx, depth + 1);
       continue;
     }
     if (key === '$ref' && typeof value === 'string' && !ctx.expanding.has(value)) {
@@ -175,7 +194,7 @@ function sanitizeSchema(schema: unknown, insidePropertiesMap: boolean, ctx: Sani
         inlined = sanitizeSchema(target, false, {
           root: ctx.root,
           expanding: new Set([...ctx.expanding, value]),
-        }) as Record<string, unknown>;
+        }, depth + 1) as Record<string, unknown>;
       }
       continue;
     }
@@ -185,7 +204,7 @@ function sanitizeSchema(schema: unknown, insidePropertiesMap: boolean, ctx: Sani
     // applies at once, so its branches merge into this schema below.
     if (key === 'oneOf' || key === 'allOf') {
       const branches = Array.isArray(value)
-        ? value.filter(isSchemaObject).map(branch => sanitizeSchema(branch, false, ctx) as Record<string, unknown>)
+        ? value.filter(isSchemaObject).map(branch => sanitizeSchema(branch, false, ctx, depth + 1) as Record<string, unknown>)
         : [];
       if (key === 'oneOf') {
         const kept = branches.filter(branch => Object.keys(branch).length > 0);
@@ -202,7 +221,7 @@ function sanitizeSchema(schema: unknown, insidePropertiesMap: boolean, ctx: Sani
       continue;
     }
     if (!UNSUPPORTED_SCHEMA_KEYS.has(key) && !VENDOR_EXTENSION_SCHEMA_KEY.test(key)) {
-      out[key] = sanitizeSchema(value, key === 'properties', ctx);
+      out[key] = sanitizeSchema(value, key === 'properties', ctx, depth + 1);
     }
   }
   if (nullable) out.nullable = true;
@@ -213,7 +232,7 @@ function sanitizeSchema(schema: unknown, insidePropertiesMap: boolean, ctx: Sani
   // A `properties` map is keyed by parameter names, not keywords; a tool
   // param literally named `items` or `type` must not be read as a schema.
   if (insidePropertiesMap) return merged;
-  return normalizeArrayItems(merged, schema as Record<string, unknown>, ctx);
+  return normalizeArrayItems(merged, schema as Record<string, unknown>, ctx, depth);
 }
 
 // Gemini's Schema proto models `items` as a single Schema message and requires
@@ -227,10 +246,11 @@ function normalizeArrayItems(
   merged: Record<string, unknown>,
   source: Record<string, unknown>,
   ctx: SanitizeContext,
+  depth: number,
 ): Record<string, unknown> {
   const members: unknown[] = [];
   if (Array.isArray(source.prefixItems)) {
-    members.push(...(sanitizeSchema(source.prefixItems, false, ctx) as unknown[]));
+    members.push(...(sanitizeSchema(source.prefixItems, false, ctx, depth + 1) as unknown[]));
   }
   let single: Record<string, unknown> | undefined;
   if (Array.isArray(merged.items)) members.push(...merged.items);
@@ -292,11 +312,7 @@ function isArrayType(type: unknown): boolean {
 
 function serializeResponse(value: unknown): string {
   if (typeof value === 'string') return value;
-  try {
-    return JSON.stringify(value ?? {});
-  } catch {
-    return String(value);
-  }
+  return stringifyJsonSafe(value ?? {}, String(value));
 }
 
 function systemText(system?: GeminiInboundRequest['systemInstruction']): string {
@@ -558,10 +574,10 @@ export function estimateGeminiTokens(
       if (inline?.mimeType && inline.data && isImageInlineMimeType(inline.mimeType)) {
         tokens += GEMINI_IMAGE_TOKENS;
       }
-      if (part.functionCall) tokens += Math.ceil(JSON.stringify(part.functionCall).length / 4);
-      if (part.functionResponse) tokens += Math.ceil(JSON.stringify(part.functionResponse).length / 4);
+      if (part.functionCall) tokens += Math.ceil(stringifyJsonSafe(part.functionCall).length / 4);
+      if (part.functionResponse) tokens += Math.ceil(stringifyJsonSafe(part.functionResponse).length / 4);
     }
   }
-  if (body.tools?.length) tokens += Math.ceil(JSON.stringify(body.tools).length / 4);
+  if (body.tools?.length) tokens += Math.ceil(stringifyJsonSafe(body.tools).length / 4);
   return tokens;
 }

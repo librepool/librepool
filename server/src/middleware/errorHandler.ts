@@ -53,6 +53,19 @@ export function errorHandler(err: Error, req: Request, res: Response, next: Next
     return;
   }
 
+  // Parser verify hook rejecting a pathologically deep client JSON body (#366)
+  // before any recursive walker or JSON.stringify can overflow the stack.
+  if ((err as any).type === 'entity.depth.exceeded') {
+    res.status(400).json({
+      error: {
+        message: 'Request body is nested too deeply',
+        type: 'invalid_request_error',
+        code: 'request_too_deep',
+      },
+    });
+    return;
+  }
+
   const message = isProduction && status >= 500
     ? 'Internal server error'
     : err.message;

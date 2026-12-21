@@ -53,6 +53,7 @@ import { addMissingV1Prefix } from './middleware/missing-v1.js';
 import { clientContextMiddleware } from './lib/client-context.js';
 import type { Config } from './lib/config.js';
 import { loadConfig } from './lib/config.js';
+import { verifyJsonBodyDepth } from './lib/deep-json.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -272,7 +273,7 @@ export function createApp(config?: Config) {
 
   app.use(
     ['/v1', '/v1beta', '/mcp', '/api/chat', '/api/generate', '/api/show', '/api/embed', '/api/embeddings'],
-    express.json({ limit: cfg.requestBodyLimitBytes }),
+    express.json({ limit: cfg.requestBodyLimitBytes, verify: verifyJsonBodyDepth }),
   );
   // Caller identity (IP + User-Agent) for request analytics, carried in
   // AsyncLocalStorage so logRequest() can read it from any depth.
@@ -312,13 +313,13 @@ export function createApp(config?: Config) {
 
   // Admin JSON is parsed per-router after requireAuth, so an unauthenticated
   // caller can never make the server buffer a 10 MB body before the 401.
-  const adminJson = express.json({ limit: '10mb' });
+  const adminJson = express.json({ limit: '10mb', verify: verifyJsonBodyDepth });
 
   // Dashboard auth (#35): /api/auth/{status,setup,login} bootstrap without a
   // session; everything else under /api/* requires a logged-in dashboard user.
   // The /v1 proxy keeps its own unified-API-key auth and is NOT gated here.
   // Auth bodies are tiny, so their parser has a small limit of its own.
-  app.use('/api/auth', express.json({ limit: '64kb' }), authRouter);
+  app.use('/api/auth', express.json({ limit: '64kb', verify: verifyJsonBodyDepth }), authRouter);
 
   // Key export re-verifies the dashboard password, which makes it the one admin
   // endpoint a guesser can attack. The broad limiter above is sized for normal
@@ -341,7 +342,7 @@ export function createApp(config?: Config) {
   app.use('/api/client-profiles', requireAuth, adminJson, clientProfilesRouter);
   // Saved Playground transcripts (the chat sidebar). Dashboard-session gated
   // like every other admin route; the unified /v1 key does not open it.
-  app.use('/api/conversations', requireAuth, express.json({ limit: CONVERSATION_BODY_LIMIT }), conversationsRouter);
+  app.use('/api/conversations', requireAuth, express.json({ limit: CONVERSATION_BODY_LIMIT, verify: verifyJsonBodyDepth }), conversationsRouter);
   // Server logs for the dashboard viewer. Dashboard-session gated like the rest
   // of /api — these lines name providers, models and key ids, so the unified
   // /v1 key must not open them.

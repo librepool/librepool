@@ -20,6 +20,7 @@ import { routeOutputBudget } from '../lib/output-cap.js';
 import { resolveTaskType } from '../lib/task-type.js';
 import { repairToolArguments, toolSchemaMap } from '../lib/tool-args.js';
 import { invalidToolArgumentsError, invalidToolCallReasons, isToolArgumentValidationEnabled } from '../lib/tool-validate.js';
+import { stringifyJsonSafe as safeJsonStringify } from '../lib/deep-json.js';
 import { InlineToolCallStream, rescueInlineToolCalls } from '../lib/tool-call-rescue.js';
 import { ToolCallAccumulator, type ToolCallAcc } from '../lib/tool-call-accumulator.js';
 import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
@@ -345,7 +346,7 @@ function flattenSystem(system: AnthropicRequest['system']): string {
 function flattenToolResult(content: unknown): string {
   if (content == null) return '';
   if (typeof content === 'string') return content;
-  if (!Array.isArray(content)) return JSON.stringify(content);
+  if (!Array.isArray(content)) return safeJsonStringify(content);
   return content
     .map(block => {
       if (typeof block === 'string') return block;
@@ -455,7 +456,7 @@ function convertRequest(input: AnthropicRequest): ConvertedRequest {
         toolCalls.push({
           id: String((block as any).id ?? ''),
           type: 'function',
-          function: { name: String((block as any).name ?? ''), arguments: JSON.stringify((block as any).input ?? {}) },
+          function: { name: String((block as any).name ?? ''), arguments: safeJsonStringify((block as any).input ?? {}, '{}') },
           ...(typeof thoughtSignature === 'string' && thoughtSignature.length > 0 ? { thought_signature: thoughtSignature } : {}),
         });
       } else if (type === 'tool_result') {
