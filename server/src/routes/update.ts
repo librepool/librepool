@@ -304,6 +304,20 @@ async function readCapped(
   return text + decoder.decode();
 }
 
+async function readGitHubJson(
+  response: FetchResponse,
+  limit: number,
+  tooLarge: string,
+  notJson: string,
+): Promise<unknown> {
+  const text = await readCapped(response, limit, tooLarge);
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error(notJson);
+  }
+}
+
 function parseAtomFallback(
   xml: string,
   localSha: string,
@@ -485,8 +499,11 @@ export function createUpdateRouter(options: UpdateRouterOptions = {}): Router {
       throw new Error(`GitHub compare request returned HTTP ${response.status}`);
     }
 
-    const body: unknown = JSON.parse(
-      await readCapped(response, MAX_GITHUB_JSON_BYTES, 'GitHub compare response is too large'),
+    const body = await readGitHubJson(
+      response,
+      MAX_GITHUB_JSON_BYTES,
+      'GitHub compare response is too large',
+      'GitHub compare response is not JSON',
     );
     if (!isRecord(body)) throw new Error('GitHub compare response is not an object');
     const upstreamStatus = compareStatus(body.status);
@@ -541,8 +558,11 @@ export function createUpdateRouter(options: UpdateRouterOptions = {}): Router {
       throw new Error(`GitHub latest-release request returned HTTP ${response.status}`);
     }
 
-    const body: unknown = JSON.parse(
-      await readCapped(response, MAX_GITHUB_JSON_BYTES, 'GitHub latest-release response is too large'),
+    const body = await readGitHubJson(
+      response,
+      MAX_GITHUB_JSON_BYTES,
+      'GitHub latest-release response is too large',
+      'GitHub latest-release response is not JSON',
     );
     if (!isRecord(body)) throw new Error('GitHub latest-release response is not an object');
     if (typeof body.tag_name !== 'string' || body.tag_name.trim().length === 0) {

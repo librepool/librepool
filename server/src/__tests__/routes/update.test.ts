@@ -936,6 +936,55 @@ describe('Update API', () => {
     });
   });
 
+  describe('GitHub JSON parse errors (#116)', () => {
+    const malformed = [
+      ['HTML', '<!DOCTYPE html><html><body>unexpected</body></html>', 'text/html'],
+      ['truncated JSON', '{"status":"ahead","commits":[', 'application/json'],
+    ] as const;
+
+    it.each(malformed)('classifies a malformed compare body (%s) as not JSON', async (_label, body, contentType) => {
+      const fetchMock = vi.fn(async () => new Response(body, {
+        status: 200,
+        headers: { 'Content-Type': contentType },
+      }));
+      const logger = { error: vi.fn() };
+      const { app } = createTestApp({ fetch: fetchMock, logger });
+
+      const result = await httpGet(app, '/api/update/check');
+
+      expect(result.status).toBe(502);
+      expect(result.body).toEqual({
+        error: { message: 'Unable to check for updates', type: 'upstream_error' },
+      });
+      expect(logger.error).toHaveBeenCalledOnce();
+      expect(logger.error).toHaveBeenCalledWith(
+        '[update] GitHub compare check failed',
+        expect.objectContaining({ message: 'GitHub compare response is not JSON' }),
+      );
+    });
+
+    it.each(malformed)('classifies a malformed latest-release body (%s) as not JSON', async (_label, body, contentType) => {
+      const fetchMock = vi.fn(async () => new Response(body, {
+        status: 200,
+        headers: { 'Content-Type': contentType },
+      }));
+      const logger = { error: vi.fn() };
+      const { app } = createTestApp({ fetch: fetchMock, logger, autoCheckEnabled: () => true });
+
+      const result = await httpGet(app, '/api/update/release');
+
+      expect(result.status).toBe(502);
+      expect(result.body).toEqual({
+        error: { message: 'Unable to check for the latest release', type: 'upstream_error' },
+      });
+      expect(logger.error).toHaveBeenCalledOnce();
+      expect(logger.error).toHaveBeenCalledWith(
+        '[update] GitHub latest-release check failed',
+        expect.objectContaining({ message: 'GitHub latest-release response is not JSON' }),
+      );
+    });
+  });
+
   describe('POST /api/update/apply (Docker self-update)', () => {
     const sidecar = {
       LIBREPOOL_INSTALL_METHOD: 'docker',
