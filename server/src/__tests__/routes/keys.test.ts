@@ -562,6 +562,57 @@ describe('Keys API', () => {
     expect(getDb().prepare("SELECT COUNT(*) AS n FROM api_keys WHERE platform = 'ovh'").get()).toEqual({ n: 1 });
   });
 
+  describe('POST /api/keys keyless re-enable (#245)', () => {
+    const selectRow = (id: number) => getDb()
+      .prepare('SELECT label, status, enabled, last_checked_at, last_health_error, proxy_encrypted FROM api_keys WHERE id = ?')
+      .get(id) as any;
+
+    it('echoes the stored label and clears health metadata when no label is sent', async () => {
+      const { body: created } = await request(app, 'POST', '/api/keys', { platform: 'kilo', label: 'kilo-anon' });
+      expect(created.label).toBe('kilo-anon');
+      getDb().prepare(
+        "UPDATE api_keys SET enabled = 0, status = 'healthy', last_checked_at = '2026-01-01T00:00:00Z', last_health_error = 'upstream down' WHERE id = ?",
+      ).run(created.id);
+
+      const { status, body } = await request(app, 'POST', '/api/keys', { platform: 'kilo' });
+      expect(status).toBe(200);
+      expect(body.id).toBe(created.id);
+      expect(body.label).toBe('kilo-anon');
+      expect(selectRow(created.id)).toMatchObject({
+        label: 'kilo-anon',
+        status: 'unknown',
+        enabled: 1,
+        last_checked_at: null,
+        last_health_error: null,
+      });
+    });
+
+    it('persists and echoes a new label and masked proxyUrl on re-enable', async () => {
+      const { body: created } = await request(app, 'POST', '/api/keys', { platform: 'kilo', label: 'old label' });
+      const proxyUrl = 'socks5h://alice:hunter2@proxy.internal:1080';
+
+      const { status, body } = await request(app, 'POST', '/api/keys', {
+        platform: 'kilo',
+        label: 'new label',
+        proxyUrl,
+      });
+      expect(status).toBe(200);
+      expect(body.id).toBe(created.id);
+      expect(body.label).toBe('new label');
+      expect(body.maskedProxyUrl).toBe('socks5h://alice:***@proxy.internal:1080');
+      expect(JSON.stringify(body)).not.toContain('hunter2');
+
+      const row = selectRow(created.id);
+      expect(row.label).toBe('new label');
+      expect(row.proxy_encrypted).toBeTruthy();
+      const { body: keys } = await request(app, 'GET', '/api/keys');
+      expect(keys.find((key: any) => key.id === created.id)).toMatchObject({
+        label: 'new label',
+        maskedProxyUrl: 'socks5h://alice:***@proxy.internal:1080',
+      });
+    });
+  });
+
   it('POST /api/keys adds a second real key alongside an existing one on a key-optional provider', async () => {
     const { body: a } = await request(app, 'POST', '/api/keys', { platform: 'aihorde', key: 'horde-a' });
     const { status, body: b } = await request(app, 'POST', '/api/keys', { platform: 'aihorde', key: 'horde-b' });
