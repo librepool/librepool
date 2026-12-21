@@ -2,6 +2,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { app, BrowserWindow } from 'electron';
 import { platformChrome } from './window-chrome.js';
+import { dashboardWebPreferences } from './web-preferences.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -29,15 +30,11 @@ export function openDashboard(port: number, token: string): void {
     minHeight: 480,
     title: 'LibrePool',
     ...platformChrome(process.platform),
-    webPreferences: {
-      preload: path.join(__dirname, 'preload.cjs'),
-      contextIsolation: true,
-      sandbox: false,
-      nodeIntegration: false,
-      // The dashboard has no other way to know which build is running: the
-      // server's own package version is not the released app version (#703).
-      additionalArguments: [`--librepool-token=${token}`, `--librepool-version=${app.getVersion()}`],
-    },
+    webPreferences: dashboardWebPreferences(
+      path.join(__dirname, 'preload.cjs'),
+      token,
+      app.getVersion(),
+    ),
   });
 
   // loadURL rejects on ERR_CONNECTION_REFUSED (server still starting/crashed)
