@@ -85,6 +85,33 @@ import { withKeyProxy, withModelEgress } from './proxy.js';
 import { runWithUpstreamWatch, type UpstreamStreamWatch } from './upstream-watch.js';
 import { getEndpointTimeBudgetMs } from './ttfb-budget.js';
 import { learnOutputCapFromError, learnedOutputCap } from './output-cap.js';
+import {
+  recordModelFailureTimestamp,
+  deleteModelFailureWindow,
+  getTruncationStreak,
+  setTruncationStreak,
+  deleteTruncationStreak,
+  getEmptyCompletionStreak,
+  setEmptyCompletionStreak,
+  deleteEmptyCompletionStreak,
+} from './fallback-loop-registries.js';
+export {
+  MODEL_FAILURE_WINDOW_MS,
+  MAX_MODEL_FAILURE_WINDOWS,
+  MAX_FALLBACK_STREAK_ENTRIES,
+  resetModelFailureWindows,
+  clearModelFailureWindows,
+  resetTruncationStreaks,
+  resetEmptyCompletionStreaks,
+  forgetFallbackLoopStateForKey,
+  forgetFallbackLoopStateForModel,
+  modelFailureWindowCountForTests,
+  hasModelFailureWindowForTests,
+  truncationStreakCountForTests,
+  hasTruncationStreakForTests,
+  emptyCompletionStreakCountForTests,
+  hasEmptyCompletionStreakForTests,
+} from './fallback-loop-registries.js';
 
 // Every surface caps failover hops at the same number.
 export const FALLBACK_MAX_RETRIES = 20;
@@ -106,20 +133,15 @@ export const FALLBACK_MAX_RETRIES = 20;
 // key simply re-trips the streak). Client-cancels never reach
 // recordRetryableFailure (the loop returns on isClientAbortError before this
 // bookkeeping), so they don't count.
-export const MODEL_FAILURE_WINDOW_MS = 15 * 60 * 1000;   // sliding window: 15 min
 export const MODEL_FAILURE_THRESHOLD = 3;         // failures within window
 export const MODEL_FAILURE_COOLDOWN_MS = 10 * 60 * 1000; // bench duration: 10 min
-const modelFailureTimestamps = new Map<number, number[]>(); // model_db_id → times
 
 /** Record one retryable upstream failure for a model. Once the sliding window
  *  holds ≥ MODEL_FAILURE_THRESHOLD failures, bench the model on EVERY key that
  *  can route to it so the model sinks out of routing until upstream heals, then
  *  reset the counter (one bench per streak). */
 function noteModelFailure(route: RouteResult, now: number): void {
-  const window = (modelFailureTimestamps.get(route.modelDbId) ?? [])
-    .filter(t => now - t < MODEL_FAILURE_WINDOW_MS);
-  window.push(now);
-  modelFailureTimestamps.set(route.modelDbId, window);
+  const window = recordModelFailureTimestamp(route.modelDbId, now);
   if (window.length < MODEL_FAILURE_THRESHOLD) return;
   // Fall back to the failing key alone when the model's key set can't be read
   // (model row gone, DB unavailable) — a narrower bench beats none.
@@ -136,13 +158,13 @@ function noteModelFailure(route: RouteResult, now: number): void {
     if (current && current.expiresAtMs >= benchUntil) continue;
     setCooldown(route.platform, route.modelId, keyId, MODEL_FAILURE_COOLDOWN_MS, 'heuristic');
   }
-  modelFailureTimestamps.delete(route.modelDbId);
+  deleteModelFailureWindow(route.modelDbId);
 }
 
 /** A served request is the strongest counter-evidence: clear the failure
  *  window so a recovered model is not benched for a stale streak. */
 function clearModelFailure(route: RouteResult): void {
-  modelFailureTimestamps.delete(route.modelDbId);
+  deleteModelFailureWindow(route.modelDbId);
 }
 
 /** Bench one key on every enabled model of its platform it can route to (the
@@ -482,11 +504,6 @@ export const TRUNCATION_STREAK_LIMIT = 3;
 // over the default or it changes nothing — the escalation ladder already gives
 // a single truncation 90s.
 export const TRUNCATION_BENCH_MS = 5 * 60 * 1000;
-const truncationStreaks = new Map<string, number>(); // "platform:modelId:keyId"
-
-export function resetTruncationStreaks(): void {
-  truncationStreaks.clear();
-}
 
 // ── Empty-completion streak (issue #751) ─────────────────────────────────────
 // The skipBench exemption below assumes an empty 'length' completion is
@@ -498,28 +515,6 @@ export function resetTruncationStreaks(): void {
 // toward the breaker). Format violations (skipModelForRequest) never accrue:
 // they are model behavior for THIS request's response_format, not key health.
 export const EMPTY_COMPLETION_STREAK_LIMIT = 3;
-const emptyCompletionStreaks = new Map<string, number>(); // "platform:modelId:keyId"
-
-export function resetEmptyCompletionStreaks(): void {
-  emptyCompletionStreaks.clear();
-}
-
-/** Drop every model's sliding failure window. Module state outlives a test
- *  case, so without this a case inherits the previous one's failure counts and
- *  trips the threshold early — clearing `rate_limit_cooldowns` alone does not
- *  reach it. */
-export function resetModelFailureWindows(): void {
-  modelFailureTimestamps.clear();
-}
-
-/** Operator clear (#952): drop every model's failure window and report how many
- *  models were mid-streak. The benches those streaks produced are ordinary
- *  cooldown rows and go with clearAllCooldowns. */
-export function clearModelFailureWindows(): number {
-  const count = modelFailureTimestamps.size;
-  modelFailureTimestamps.clear();
-  return count;
-}
 
 // Advance (or break) the streak for this failure and report whether the
 // skipBench exemption still holds. Called exactly once per retryable failure,
@@ -539,20 +534,19 @@ export function emptyCompletionSkipBench(route: RouteResult, finishReason: strin
 
 /** Reset the empty-completion streak after a successful call on this route. */
 export function resetEmptyCompletionStreak(route: RouteResult): void {
-  emptyCompletionStreaks.delete(`${route.platform}:${route.modelId}:${route.keyId}`);
+  deleteEmptyCompletionStreak(route.platform, route.modelId, route.keyId);
 }
 
 function consumeSkipBenchExemption(route: RouteResult, err: any): boolean {
-  const key = `${route.platform}:${route.modelId}:${route.keyId}`;
   if (err?.skipBench !== true) {
     // A normally-penalized failure breaks the streak: the cooldown ladder is
     // already handling whatever is wrong with this model+key.
-    emptyCompletionStreaks.delete(key);
+    deleteEmptyCompletionStreak(route.platform, route.modelId, route.keyId);
     return false;
   }
   if (err?.skipModelForRequest === true) return true;
-  const streak = (emptyCompletionStreaks.get(key) ?? 0) + 1;
-  emptyCompletionStreaks.set(key, streak);
+  const streak = getEmptyCompletionStreak(route.platform, route.modelId, route.keyId) + 1;
+  setEmptyCompletionStreak(route.platform, route.modelId, route.keyId, streak);
   return streak < EMPTY_COMPLETION_STREAK_LIMIT;
 }
 
@@ -741,19 +735,18 @@ export function recordRetryableFailure(route: RouteResult, err: any, state: Fall
   // a row on this platform+model+key bench the route for one cooldown window;
   // a success resets the streak (recordUpstreamSuccess).
   if (isStreamTruncatedError(err)) {
-    const tk = `${route.platform}:${route.modelId}:${route.keyId}`;
-    const streak = (truncationStreaks.get(tk) ?? 0) + 1;
+    const streak = getTruncationStreak(route.platform, route.modelId, route.keyId) + 1;
     if (streak >= TRUNCATION_STREAK_LIMIT) {
-      truncationStreaks.delete(tk);
+      deleteTruncationStreak(route.platform, route.modelId, route.keyId);
       setCooldown(route.platform, route.modelId, route.keyId, TRUNCATION_BENCH_MS, 'heuristic');
       console.warn(`[FallbackLoop] ${route.platform} ${route.modelId} key ${route.keyId}: ${streak} consecutive truncated streams — benching the route for ${Math.round(TRUNCATION_BENCH_MS / 1000)}s`);
     } else {
-      truncationStreaks.set(tk, streak);
+      setTruncationStreak(route.platform, route.modelId, route.keyId, streak);
     }
   } else {
     // Any other failure class on this route breaks the truncation streak: the
     // cooldown ladder is already handling whatever that is.
-    truncationStreaks.delete(`${route.platform}:${route.modelId}:${route.keyId}`);
+    deleteTruncationStreak(route.platform, route.modelId, route.keyId);
   }
   // A 400 "bad request" answer to a request that carries `tools` is how a
   // model that does not really support tool calling shows up (#1230). The 90s
@@ -905,10 +898,10 @@ export function recordUpstreamSuccess(route: RouteResult, rateLimitTokens: numbe
   recordSuccess(route.modelDbId);
   // A served request proves the model+key can complete: the empty-completion
   // streak (#751) starts over.
-  emptyCompletionStreaks.delete(`${route.platform}:${route.modelId}:${route.keyId}`);
+  deleteEmptyCompletionStreak(route.platform, route.modelId, route.keyId);
   // A served request is the strongest evidence the route's edge is alive:
   // the truncated-stream streak (#1218) starts over too.
-  truncationStreaks.delete(`${route.platform}:${route.modelId}:${route.keyId}`);
+  deleteTruncationStreak(route.platform, route.modelId, route.keyId);
   // A served request is the strongest possible evidence the model works, so
   // clear any model-level failure streak that could bench it later.
   clearModelFailure(route);

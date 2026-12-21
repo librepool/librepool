@@ -28,6 +28,7 @@ import { forgetToolCapability, toolCapabilityKey } from '../lib/tool-capability.
 import { forgetRoundRobinState } from './round-robin-state.js';
 import { forgetModelProbeStateForModel } from './model-probe-state.js';
 import { forgetModelRetirementObservations } from './model-retirement-state.js';
+import { forgetFallbackLoopStateForModel } from '../lib/fallback-loop-registries.js';
 
 // Generative-media modalities are routed into the separate media_models table
 // (see services/media.ts), never into the chat `models` table.
@@ -1061,6 +1062,7 @@ function applyCatalogInner(db: Db, catalog: Catalog): NonNullable<SyncResult['co
         forgetRoundRobinState([c.id]);
         forgetModelProbeStateForModel(c.platform, c.model_id, c.endpoint_scope);
         forgetModelRetirementObservations(c.platform, c.model_id, c.endpoint_scope);
+        forgetFallbackLoopStateForModel(c.id, c.platform, c.model_id);
         forgetLearnedOutputCap(c.platform, c.model_id, c.endpoint_scope);
         forgetToolCapability(toolCapabilityKey(c.platform, c.model_id, c.endpoint_scope));
         counts.removed++;
@@ -1085,6 +1087,7 @@ function applyCatalogInner(db: Db, catalog: Catalog): NonNullable<SyncResult['co
       forgetRoundRobinState([d.id]);
       forgetModelProbeStateForModel(d.platform, d.model_id, d.endpoint_scope);
       forgetModelRetirementObservations(d.platform, d.model_id, d.endpoint_scope);
+      forgetFallbackLoopStateForModel(d.id, d.platform, d.model_id);
       forgetLearnedOutputCap(d.platform, d.model_id, d.endpoint_scope);
       forgetToolCapability(toolCapabilityKey(d.platform, d.model_id, d.endpoint_scope));
       counts.removed++;
@@ -1103,6 +1106,7 @@ function applyCatalogInner(db: Db, catalog: Catalog): NonNullable<SyncResult['co
       forgetRoundRobinState([o.id]);
       forgetModelProbeStateForModel(o.platform, o.model_id, o.endpoint_scope);
       forgetModelRetirementObservations(o.platform, o.model_id, o.endpoint_scope);
+      forgetFallbackLoopStateForModel(o.id, o.platform, o.model_id);
       forgetLearnedOutputCap(o.platform, o.model_id, o.endpoint_scope);
       forgetToolCapability(toolCapabilityKey(o.platform, o.model_id, o.endpoint_scope));
       counts.removed++;

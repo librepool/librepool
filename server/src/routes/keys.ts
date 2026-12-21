@@ -67,6 +67,7 @@ import { forgetDecryptedKey } from '../services/decrypt-cache.js';
 import { forgetRoundRobinState } from '../services/router.js';
 import { forgetModelProbeStateForKey, forgetModelProbeStateForModel } from '../services/model-probe-state.js';
 import { forgetModelRetirementObservations } from '../services/model-retirement-state.js';
+import { forgetFallbackLoopStateForKey, forgetFallbackLoopStateForModel } from '../lib/fallback-loop-registries.js';
 
 export const keysRouter = Router();
 
@@ -2413,12 +2414,14 @@ keysRouter.delete('/:id', (req: Request, res: Response) => {
   for (const m of doomedCaps) {
     forgetModelProbeStateForModel(m.platform, m.model_id, m.endpoint_scope);
     forgetModelRetirementObservations(m.platform, m.model_id, m.endpoint_scope);
+    forgetFallbackLoopStateForModel(m.id, m.platform, m.model_id);
     forgetLearnedOutputCap(m.platform, m.model_id, m.endpoint_scope);
     forgetToolCapability(toolCapabilityKey(m.platform, m.model_id, m.endpoint_scope));
   }
   for (const m of legacyDoomedModels) {
     forgetModelProbeStateForModel(m.platform, m.model_id, m.endpoint_scope);
     forgetModelRetirementObservations(m.platform, m.model_id, m.endpoint_scope);
+    forgetFallbackLoopStateForModel(m.id, m.platform, m.model_id);
     forgetLearnedOutputCap(m.platform, m.model_id, m.endpoint_scope);
     forgetToolCapability(toolCapabilityKey(m.platform, m.model_id, m.endpoint_scope));
   }
@@ -2429,6 +2432,7 @@ keysRouter.delete('/:id', (req: Request, res: Response) => {
   forgetKeyRateLimitState(id);
   forgetKeyHealthState(id);
   forgetModelProbeStateForKey(id);
+  forgetFallbackLoopStateForKey(id);
   // #134: process-lifetime registries keyed by key id / checked decision
   // configs must not outlive the deleted key either.
   forgetKeyRevalidation(id);
