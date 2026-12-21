@@ -118,6 +118,17 @@ describe('embeddings service', () => {
     expect(calls.filter(u => u.includes('embeddings-b.example'))).toHaveLength(2);
   });
 
+  it('surfaces Tanod non-JSON 200 responses as a typed 502 naming Tanod', async () => {
+    addKey('tanod', 'no-key');
+    getDb().prepare(`INSERT INTO embedding_models (family, platform, model_id, display_name, dimensions, priority, enabled, quota_label)
+      VALUES ('tanod-test', 'tanod', 'multilingual', 'Tanod', 384, 1, 1, '')`).run();
+    mockFetch(async () => new Response('<html>gateway error page</html>', { status: 200 }));
+    const err = await runEmbeddings('tanod-test', ['hello']).catch(e => e);
+    expect(err).toMatchObject({ status: 502 });
+    expect(err.message).toContain('Tanod returned a non-JSON response');
+    expect(err.message).not.toMatch(/Unexpected token/);
+  });
+
   it('routes JamAI embeddings with project-scoped auth, native payload and fixed vectors', async () => {
     addKey('jamai', 'proj_example:jamai_pat_testsecret');
     getDb().prepare(`INSERT INTO embedding_models (family, platform, model_id, display_name, dimensions, priority, enabled, quota_label)

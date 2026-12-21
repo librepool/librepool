@@ -99,6 +99,16 @@ describe('decision service', () => {
     }
   });
 
+  it('surfaces Tanod non-JSON 200 responses as a typed 502 naming Tanod', async () => {
+    seed('tanod', 'nli-deberta-v3-xsmall'); addKey('tanod', 'no-key');
+    mockFetch(() => new Response('<html>gateway error page</html>', { status: 200 }));
+    const err = await runDecision(REQUEST, { model: 'nli-deberta-v3-xsmall' }).catch(e => e);
+    expect(err).toBeInstanceOf(DecisionError);
+    expect(err).toMatchObject({ status: 502 });
+    expect(err.message).toContain('Tanod returned a non-JSON response');
+    expect(err.message).not.toMatch(/Unexpected token/);
+  });
+
   it('maps HAL-X questions and never transmits a saved credential', async () => {
     seed('halx', 'THX-01'); addKey('halx', 'no-key');
     const fn = mockFetch(() => json({ model: 'THX-01', answers: ANSWERS, usage: { input_tokens: 35, output_tokens: 0 } }));
