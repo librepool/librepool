@@ -397,7 +397,6 @@ analyticsRouter.get('/by-platform', (req: Request, res: Response) => {
       r.platform,
       ${ENDPOINT_ID_SQL} as base_url,
       COUNT(*) as requests,
-      COUNT(r.latency_ms) as latency_count,
       SUM(CASE WHEN r.status = 'success' THEN 1 ELSE 0 END) * 100.0 / NULLIF(SUM(CASE WHEN r.status <> 'canceled' THEN 1 ELSE 0 END), 0) as success_rate,
       AVG(r.latency_ms) as avg_latency_ms,
       AVG(r.ttfb_ms) as avg_ttfb_ms,
@@ -426,26 +425,26 @@ analyticsRouter.get('/by-platform', (req: Request, res: Response) => {
   `).all(since) as Array<{ platform: string; base_url: string; latency_ms: number }>;
 
   const platformKey = (platform: string, baseUrl: string) => JSON.stringify([platform, baseUrl ?? '']);
-  const p95Stats = new Map<string, { count: number; seen: number; p95: number | null }>();
-  for (const r of rows) {
-    const latencyCount = r.latency_count ?? 0;
-    if (latencyCount > 0) {
-      p95Stats.set(platformKey(r.platform, r.base_url), { count: latencyCount, seen: 0, p95: null });
-    }
-  }
+  // Group the ordered non-null latency values by (platform, endpoint) so each
+  // group's nearest-rank p95 is picked directly from its own value list. NULL
+  // latencies never enter the list, so they cannot inflate the count or be
+  // selected as the p95 value.
+  const latencyByGroup = new Map<string, number[]>();
   for (const row of latencyRows) {
-    const state = p95Stats.get(platformKey(row.platform, row.base_url));
-    if (!state || state.seen > Math.floor((state.count - 1) * 0.95)) continue;
-    if (state.seen === Math.floor((state.count - 1) * 0.95)) state.p95 = Math.round(row.latency_ms);
-    state.seen++;
+    const key = platformKey(row.platform, row.base_url);
+    const values = latencyByGroup.get(key);
+    if (values) values.push(row.latency_ms);
+    else latencyByGroup.set(key, [row.latency_ms]);
+  }
+  const p95Latency = new Map<string, number>();
+  for (const [key, values] of latencyByGroup) {
+    if (values.length === 0) continue;
+    p95Latency.set(key, Math.round(values[Math.floor((values.length - 1) * 0.95)]!));
   }
 
   res.json(rows.map(r => {
-    // Offset math and the ordered selection both range over the non-null
-    // latency rows (latency_count), so a NULL can neither be counted into the
-    // denominator nor selected as the p95 value.
     const baseUrl: string | null = r.base_url || null;
-    const p95LatencyMs = p95Stats.get(platformKey(r.platform, r.base_url))?.p95 ?? null;
+    const p95LatencyMs = p95Latency.get(platformKey(r.platform, r.base_url)) ?? null;
     return {
       platform: r.platform,
       // Stable, unique id for this row: the platform slug for catalog providers,
