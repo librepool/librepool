@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { getSetting } from '../db/index.js';
 import { decrypt, encrypt } from './crypto.js';
+import { logger } from './logger.js';
 import { assertProviderUrlAllowed, isLoopbackOrPrivateHostname, normalizeHostname } from './url-guard.js';
 import type { ProxyMode } from '@librepool/shared/types.js';
 
@@ -387,15 +388,15 @@ export function applyProxyUrl(dbValue: string): void {
   _proxyLocalDestinations = /^(1|true|yes)$/i.test(readEnv('LIBREPOOL_PROXY_LOCAL_DESTINATIONS'));
   cached = null;
   if (_proxyUrl) {
-    console.log(`[proxy] Configured → ${redactProxyUrl(_proxyUrl)} (source: ${source})`);
+    logger.info(`[proxy] Configured → ${redactProxyUrl(_proxyUrl)} (source: ${source})`);
     if (_noProxyRules.length > 0) {
-      console.log(`[proxy] NO_PROXY direct for: ${_noProxyRules.join(', ')}`);
+      logger.info(`[proxy] NO_PROXY direct for: ${_noProxyRules.join(', ')}`);
     }
     if (_proxyLocalDestinations) {
-      console.log('[proxy] LIBREPOOL_PROXY_LOCAL_DESTINATIONS is set — localhost/LAN destinations go through the proxy too.');
+      logger.info('[proxy] LIBREPOOL_PROXY_LOCAL_DESTINATIONS is set — localhost/LAN destinations go through the proxy too.');
     }
   } else {
-    console.log('[proxy] Not configured — outbound requests go direct.');
+    logger.info('[proxy] Not configured — outbound requests go direct.');
   }
   enforceRelayUrlPolicy();
   _initialized = true;
@@ -414,12 +415,12 @@ function enforceRelayUrlPolicy(): void {
   let protocol = '';
   try { protocol = new URL(_proxyUrl).protocol; } catch { /* handled below */ }
   if (protocol !== 'http:' && protocol !== 'https:') {
-    console.warn(`[proxy] fetch-relay mode needs an http(s) relay URL; ${redactProxyUrl(_proxyUrl)} is not one. Falling back to a forward proxy.`);
+    logger.warn(`[proxy] fetch-relay mode needs an http(s) relay URL; ${redactProxyUrl(_proxyUrl)} is not one. Falling back to a forward proxy.`);
     _proxyMode = 'forward';
     return;
   }
   const error = fetchRelayUrlError(_proxyUrl);
-  if (error) console.warn(`[proxy] ${error}`);
+  if (error) logger.warn(`[proxy] ${error}`);
 }
 
 /**
@@ -494,7 +495,7 @@ function decodeFetchRelayToken(value: string): string {
     if (!parsed.encrypted || !parsed.iv || !parsed.authTag) return '';
     return decrypt(parsed.encrypted, parsed.iv, parsed.authTag);
   } catch {
-    console.warn('[proxy] Saved Fetch Relay token could not be decrypted; configure it again.');
+    logger.warn('[proxy] Saved Fetch Relay token could not be decrypted; configure it again.');
     return '';
   }
 }
@@ -502,7 +503,7 @@ function decodeFetchRelayToken(value: string): string {
 /** Toggle the proxy on/off without losing the URL. */
 export function applyProxyEnabled(enabled: boolean): void {
   _proxyEnabled = enabled;
-  if (!enabled) console.log('[proxy] Disabled — requests go direct.');
+  if (!enabled) logger.info('[proxy] Disabled — requests go direct.');
 }
 
 export function isProxyEnabled(): boolean {
@@ -518,7 +519,7 @@ export function applyProxyBypass(platformsCsv: string): void {
       .filter(Boolean),
   );
   if (_bypassPlatforms.size > 0) {
-    console.log(`[proxy] Bypass for: ${[..._bypassPlatforms].join(', ')}`);
+    logger.info(`[proxy] Bypass for: ${[..._bypassPlatforms].join(', ')}`);
   }
 }
 
@@ -616,7 +617,7 @@ async function resolveDispatcher(): Promise<{ dispatcher: unknown; isSocks: bool
     cached = { dispatcher, proxyUrl: _proxyUrl, isSocks: false, ts: now };
     return { dispatcher, isSocks: false };
   } catch (err: any) {
-    console.error(`[proxy] Failed to create dispatcher for "${redactProxyUrl(_proxyUrl)}": ${err.message}`);
+    logger.error(`[proxy] Failed to create dispatcher for "${redactProxyUrl(_proxyUrl)}": ${err.message}`, { event: 'proxy_dispatcher_error' });
     cached = { dispatcher: undefined, proxyUrl: _proxyUrl, isSocks: false, ts: now };
     return undefined;
   }
@@ -755,7 +756,65 @@ export function socksHostnameLookup(
   callback(null, hostname, 4);
 }
 
-function socksFetch(
+function socksUnsupportedBodyError(): Error & { code: string } {
+  return Object.assign(
+    new TypeError('SOCKS proxy requests do not support streaming request bodies; pass a buffered BodyInit'),
+    { code: 'SOCKS_UNSUPPORTED_BODY' },
+  );
+}
+
+/**
+ * Normalize a fetch `BodyInit` into bytes plus any Content-Type that fetch
+ * would have generated (FormData boundary, URLSearchParams form encoding,
+ * Blob type, string text/plain). Streaming bodies are rejected with a typed
+ * error rather than passed to ClientRequest.write().
+ */
+async function normalizeSocksRequestBody(
+  body: RequestInit['body'],
+): Promise<{ buffer: Buffer | undefined; generatedContentType: string | null; forceContentType: boolean }> {
+  if (body === undefined || body === null) {
+    return { buffer: undefined, generatedContentType: null, forceContentType: false };
+  }
+  if (typeof body === 'string') {
+    const serialized = new Response(body);
+    return {
+      buffer: Buffer.from(await serialized.arrayBuffer()),
+      generatedContentType: serialized.headers.get('content-type'),
+      forceContentType: false,
+    };
+  }
+  if (body instanceof FormData) {
+    // A caller-provided Content-Type cannot know the generated boundary, so
+    // always use the serialized response's multipart Content-Type.
+    const serialized = new Response(body);
+    return {
+      buffer: Buffer.from(await serialized.arrayBuffer()),
+      generatedContentType: serialized.headers.get('content-type'),
+      forceContentType: true,
+    };
+  }
+  if (body instanceof URLSearchParams || body instanceof Blob) {
+    const serialized = new Response(body);
+    return {
+      buffer: Buffer.from(await serialized.arrayBuffer()),
+      generatedContentType: serialized.headers.get('content-type'),
+      forceContentType: false,
+    };
+  }
+  if (body instanceof ArrayBuffer) {
+    return { buffer: Buffer.from(body), generatedContentType: null, forceContentType: false };
+  }
+  if (ArrayBuffer.isView(body)) {
+    return {
+      buffer: Buffer.from(body.buffer, body.byteOffset, body.byteLength),
+      generatedContentType: null,
+      forceContentType: false,
+    };
+  }
+  throw socksUnsupportedBodyError();
+}
+
+async function socksFetch(
   urlStr: string,
   init: RequestInit | undefined,
   agent: http.Agent | undefined,
@@ -769,10 +828,12 @@ function socksFetch(
   const port = url.port || (isTls ? 443 : 80);
   const method = init?.method ?? 'GET';
   const headers: Record<string, string> = {};
-  if (init?.headers) {
-    for (const [k, v] of Object.entries(init.headers as Record<string, string>)) {
-      headers[k.toLowerCase()] = v;
-    }
+  for (const [k, v] of new Headers(init?.headers)) {
+    headers[k.toLowerCase()] = v;
+  }
+  const normalizedBody = await normalizeSocksRequestBody(init?.body);
+  if (normalizedBody.generatedContentType && (normalizedBody.forceContentType || !headers['content-type'])) {
+    headers['content-type'] = normalizedBody.generatedContentType;
   }
 
   const signal = init?.signal;
@@ -816,7 +877,9 @@ function socksFetch(
       port,
       path: url.pathname + url.search,
       method,
-      headers: { ...headers, host: url.hostname },
+      // URL.host keeps a non-default port (and omits default 80/443), matching
+      // normal fetch Host semantics; hostname still drives the socket/SNI.
+      headers: { ...headers, host: url.host },
       agent,
       servername: isTls ? url.hostname : undefined,
       rejectUnauthorized: true,
@@ -873,8 +936,8 @@ function socksFetch(
       }, { once: true });
     }
 
-    if (init?.body) {
-      req.write(init.body as string);
+    if (normalizedBody.buffer) {
+      req.write(normalizedBody.buffer);
     }
     req.end();
   });
@@ -1203,7 +1266,7 @@ async function resolvePerKeyDispatcher(proxyUrl: string): Promise<{ dispatcher: 
     rememberPerKeyDispatcher(proxyUrl, { dispatcher, isSocks: false, ts: now });
     return { dispatcher, isSocks: false };
   } catch (err: any) {
-    console.error(`[proxy] Failed to create per-key dispatcher for "${redactProxyUrl(proxyUrl)}": ${err.message}`);
+    logger.error(`[proxy] Failed to create per-key dispatcher for "${redactProxyUrl(proxyUrl)}": ${err.message}`, { event: 'proxy_dispatcher_error' });
     rememberPerKeyDispatcher(proxyUrl, { dispatcher: undefined, isSocks: false, ts: now });
     return undefined;
   }
@@ -1227,6 +1290,11 @@ export function isProxyActive(): boolean {
 export function flushProxyCache(): void {
   // Outbound-proxy dispatcher (only in play when a proxy URL is configured).
   cached = null;
+  // Per-key and model-egress proxy dispatchers share this cache; successful
+  // entries never expire, so they must be dropped on wake alongside `cached`.
+  perKeyCached.clear();
+  // The *.localhost loopback Agent keeps its own pooled sockets.
+  _localhostDispatcher = null;
   // The default no-proxy path is bare fetch() on Node's GLOBAL undici
   // dispatcher — exactly the pool the headline laptop-lid scenario rides — so
   // nulling the proxy cache alone left the flush a no-op for most
@@ -1245,7 +1313,7 @@ export function flushProxyCache(): void {
       (globalThis as Record<symbol, unknown>)[sym] = new current.constructor();
     }
   } catch (err: any) {
-    console.warn(`[proxy] could not replace the global fetch dispatcher on wake: ${err?.message ?? err}`);
+    logger.warn(`[proxy] could not replace the global fetch dispatcher on wake: ${err?.message ?? err}`, { event: 'proxy_wake_error' });
   }
 }
 

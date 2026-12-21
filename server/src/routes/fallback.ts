@@ -15,12 +15,14 @@ import { getModelGroups } from '../services/model-groups.js';
 import { getPenaltyInspector, clearRouterPressure } from '../services/penalty-inspector.js';
 import { getCooldownCeilingMs, setCooldownCeilingMs, MIN_COOLDOWN_CEILING_MS, MAX_COOLDOWN_CEILING_MS, dailyWindowSql } from '../services/ratelimit.js';
 import { getActiveProfileId } from '../services/profile-models.js';
+import { listUsableKeys, usableKeyCountsByPlatform } from '../services/key-counts.js';
 import { endpointScopeForBaseUrl, qualifiedModelMemberId } from '../lib/endpoint-scope.js';
 import { overriddenFieldNames } from '../services/model-state.js';
 import { parseModelScope, scopeAllows } from '../lib/model-scope.js';
 import { getQuotaOutlook } from '../services/quota-outlook.js';
 import { getDecisionRoutingStatus, setDecisionRoutingSettings, validateDecisionRoutingSettings } from '../services/routing-decision.js';
 import { reasoningControlFor } from '../lib/reasoning-control.js';
+import { parseRouteId } from '../lib/route-params.js';
 
 export const fallbackRouter = Router();
 
@@ -272,8 +274,8 @@ fallbackRouter.get('/', (req: Request, res: Response) => {
   let activeProfileId = getActiveProfileId(db);
   const requestedRaw = req.query.profile;
   if (requestedRaw !== undefined) {
-    const requested = Number.parseInt(String(requestedRaw), 10);
-    if (!Number.isInteger(requested) || requested <= 0
+    const requested = parseRouteId(requestedRaw);
+    if (requested === null || requested <= 0
       || !db.prepare('SELECT 1 FROM profiles WHERE id = ?').get(requested)) {
       res.status(404).json({ error: { message: `no such profile: ${String(requestedRaw)}` } });
       return;
@@ -291,23 +293,14 @@ fallbackRouter.get('/', (req: Request, res: Response) => {
   // Count usable keys per platform — enabled AND healthy/unknown status. Unified
   // with /token-usage and the routing scorer (#456) so budget pooling is computed
   // from the same key set everywhere (a disabled or invalid key adds no capacity).
-  const keyCounts = db.prepare(`
-    SELECT platform, COUNT(*) as count
-    FROM api_keys WHERE enabled = 1 AND status IN ('healthy', 'unknown')
-    GROUP BY platform
-  `).all() as { platform: string; count: number }[];
-  const keyCountMap = new Map(keyCounts.map(k => [k.platform, k.count]));
+  const keyCountMap = usableKeyCountsByPlatform(db);
 
   // Custom endpoints pool keys per base_url, not across all custom providers.
   const customScopeKeyCount = new Map<string, number>();
-  for (const row of db.prepare(`
-    SELECT base_url, COUNT(*) as count
-    FROM api_keys
-    WHERE platform = 'custom' AND enabled = 1 AND status IN ('healthy', 'unknown') AND base_url IS NOT NULL
-    GROUP BY base_url
-  `).all() as { base_url: string; count: number }[]) {
+  for (const row of listUsableKeys(db)) {
+    if (row.platform !== 'custom' || !row.base_url) continue;
     const scope = endpointScopeForBaseUrl(row.base_url);
-    if (scope) customScopeKeyCount.set(scope, (customScopeKeyCount.get(scope) ?? 0) + row.count);
+    if (scope) customScopeKeyCount.set(scope, (customScopeKeyCount.get(scope) ?? 0) + 1);
   }
 
   // Get current dynamic penalties
@@ -429,8 +422,8 @@ fallbackRouter.put('/', (req: Request, res: Response) => {
   // the click was made on, not "whichever is active by now".
   const requestedRaw = req.query.profile;
   if (requestedRaw !== undefined) {
-    const requested = Number.parseInt(String(requestedRaw), 10);
-    if (!Number.isInteger(requested) || requested <= 0
+    const requested = parseRouteId(requestedRaw);
+    if (requested === null || requested <= 0
       || !db.prepare('SELECT 1 FROM profiles WHERE id = ?').get(requested)) {
       res.status(404).json({ error: { message: `no such profile: ${String(requestedRaw)}` } });
       return;
@@ -488,48 +481,66 @@ const SORT_PRESETS: Record<string, string> = {
 fallbackRouter.post('/sort/:preset', (req: Request, res: Response) => {
   const preset = String(req.params.preset);
   const db = getDb();
-  let models: { id: number }[] = [];
   const activeProfileId = getActiveProfileId(db);
 
+  // `Object.hasOwn`, not a bare index: a plain read answers for inherited
+  // members too, so `POST /sort/constructor` used to slip past this guard
+  // (the function object is truthy) and crash `prepare()` with a 500.
+  if (preset !== 'budget' && !(Object.hasOwn(SORT_PRESETS, preset))) {
+    res.status(400).json({ error: { message: `Unknown preset: ${preset}. Use: intelligence, speed, budget` } });
+    return;
+  }
+  const orderBy = preset === 'budget' ? '' : SORT_PRESETS[preset];
+
+  if (activeProfileId != null) {
+    // A preset reorders only the models the chain already holds, updating each
+    // row's priority in place (#217, mirroring POST /api/profiles/:id/sort —
+    // #2240). It never inserts catalog rows into the chain and never changes a
+    // row's enabled flag, so a curated chain keeps its size and an empty chain
+    // stays empty.
+    let chainModels: { id: number }[] = [];
+    if (preset === 'budget') {
+      const rows = db.prepare(`
+        SELECT m.id, m.monthly_token_budget, m.tpd_limit
+        FROM profile_models pm
+        JOIN models m ON m.id = pm.model_db_id
+        WHERE pm.profile_id = ?
+        ORDER BY pm.priority ASC
+      `).all(activeProfileId) as any[];
+      // Array#sort is stable, so equal budgets keep the chain's current order.
+      rows.sort((a, b) => monthlyBudgetScore(b) - monthlyBudgetScore(a));
+      chainModels = rows.map(m => ({ id: m.id }));
+    } else {
+      chainModels = db.prepare(`
+        SELECT m.id
+        FROM profile_models pm
+        JOIN models m ON m.id = pm.model_db_id
+        WHERE pm.profile_id = ?
+        ORDER BY ${orderBy}, pm.priority ASC
+      `).all(activeProfileId) as { id: number }[];
+    }
+    const update = db.prepare('UPDATE profile_models SET priority = ? WHERE profile_id = ? AND model_db_id = ?');
+    db.transaction(() => {
+      for (let i = 0; i < chainModels.length; i++) update.run(i + 1, activeProfileId, chainModels[i].id);
+    })();
+    res.json({ success: true, preset });
+    return;
+  }
+
+  // No profiles: the global fallback_config chain is the whole catalog, so
+  // sorting rewrites its priorities in place (no profile rows to maintain).
+  let models: { id: number }[] = [];
   if (preset === 'budget') {
     const allModels = db.prepare(`SELECT id, monthly_token_budget, tpd_limit FROM models`).all() as any[];
     allModels.sort((a, b) => monthlyBudgetScore(b) - monthlyBudgetScore(a));
     models = allModels.map(m => ({ id: m.id }));
   } else {
-    // `Object.hasOwn`, not a bare index: a plain read answers for inherited
-    // members too, so `POST /sort/constructor` used to slip past this guard
-    // (the function object is truthy) and crash `prepare()` with a 500.
-    const orderBy = Object.hasOwn(SORT_PRESETS, preset) ? SORT_PRESETS[preset] : undefined;
-    if (!orderBy) {
-      res.status(400).json({ error: { message: `Unknown preset: ${preset}. Use: intelligence, speed, budget` } });
-      return;
-    }
     models = db.prepare(`SELECT m.id FROM models m ORDER BY ${orderBy}`).all() as { id: number }[];
   }
-
-  // Same upsert story as the PUT above: a preset sorts the list the dashboard
-  // shows, which is the whole catalog seen through the chain, so a model the
-  // chain has not named yet gets its row written here too — switched OFF, the
-  // state it was displayed in. Sorting must never enable anything; a row
-  // already in the chain keeps whatever flag it had.
-  const reorder = activeProfileId != null
-    ? (() => {
-        const upsert = db.prepare(`
-          INSERT INTO profile_models (profile_id, model_db_id, priority, enabled)
-          VALUES (?, ?, ?, 0)
-          ON CONFLICT(profile_id, model_db_id) DO UPDATE SET priority = excluded.priority
-        `);
-        return db.transaction(() => {
-          for (let i = 0; i < models.length; i++) upsert.run(activeProfileId, models[i].id, i + 1);
-        });
-      })()
-    : (() => {
-        const update = db.prepare('UPDATE fallback_config SET priority = ? WHERE model_db_id = ?');
-        return db.transaction(() => {
-          for (let i = 0; i < models.length; i++) update.run(i + 1, models[i].id);
-        });
-      })();
-  reorder();
+  const update = db.prepare('UPDATE fallback_config SET priority = ? WHERE model_db_id = ?');
+  db.transaction(() => {
+    for (let i = 0; i < models.length; i++) update.run(i + 1, models[i].id);
+  })();
 
   res.json({ success: true, preset });
 });
@@ -587,34 +598,41 @@ fallbackRouter.get('/token-usage', (_req: Request, res: Response) => {
 
   // Build per-model breakdown (only platforms with keys), preserving enabled state
   const usageRows = db.prepare(`
-    SELECT platform, model_id, tokens AS used
+    SELECT model_db_id, platform, model_id, tokens AS used
     FROM model_monthly_usage
     WHERE month = strftime('%Y-%m', 'now')
-  `).all() as { platform: string; model_id: string; used: number }[];
-  const usageByModel = new Map(usageRows.map(r => [`${r.platform}:${r.model_id}`, r.used]));
+  `).all() as { model_db_id: number; platform: string; model_id: string; used: number }[];
+  const usageByModelDbId = new Map<number, number>();
+  const legacyUsageByModel = new Map<string, number>();
+  for (const row of usageRows) {
+    if (row.model_db_id > 0) {
+      usageByModelDbId.set(row.model_db_id, row.used);
+    } else {
+      legacyUsageByModel.set(`${row.platform}:${row.model_id}`, row.used);
+    }
+  }
 
-  const keyCountMap = new Map(
-    (db.prepare("SELECT platform, COUNT(*) as count FROM api_keys WHERE enabled = 1 AND status IN ('healthy', 'unknown') GROUP BY platform").all() as { platform: string; count: number }[])
-      .map(k => [k.platform, k.count])
-  );
+  const keyCountMap = usableKeyCountsByPlatform(db);
 
   // Custom endpoints pool keys and monthly token caps per normalized base_url.
   const enabledCustomScopes = new Set<string>();
   const customScopeKeyCount = new Map<string, number>();
   const customScopeTokenCap = new Map<string, number>();
   for (const row of db.prepare(`
-    SELECT base_url, status, COALESCE(monthly_token_cap, 0) AS monthly_token_cap
+    SELECT base_url
     FROM api_keys
     WHERE platform = 'custom' AND enabled = 1 AND base_url IS NOT NULL
-  `).all() as { base_url: string; status: string; monthly_token_cap: number }[]) {
+  `).all() as { base_url: string }[]) {
+    const scope = endpointScopeForBaseUrl(row.base_url);
+    if (scope) enabledCustomScopes.add(scope);
+  }
+  for (const row of listUsableKeys(db)) {
+    if (row.platform !== 'custom' || !row.base_url) continue;
     const scope = endpointScopeForBaseUrl(row.base_url);
     if (!scope) continue;
-    enabledCustomScopes.add(scope);
-    if (row.status === 'healthy' || row.status === 'unknown') {
-      customScopeKeyCount.set(scope, (customScopeKeyCount.get(scope) ?? 0) + 1);
-      if (row.monthly_token_cap > 0) {
-        customScopeTokenCap.set(scope, (customScopeTokenCap.get(scope) ?? 0) + row.monthly_token_cap);
-      }
+    customScopeKeyCount.set(scope, (customScopeKeyCount.get(scope) ?? 0) + 1);
+    if (row.monthly_token_cap > 0) {
+      customScopeTokenCap.set(scope, (customScopeTokenCap.get(scope) ?? 0) + row.monthly_token_cap);
     }
   }
 
@@ -666,7 +684,9 @@ fallbackRouter.get('/token-usage', (_req: Request, res: Response) => {
       modelId: m.model_id,
       intelligenceRank: m.intelligence_rank,
       budget: resolvedBudget,
-      used: usageByModel.get(`${m.platform}:${m.model_id}`) ?? 0,
+      used: usageByModelDbId.get(m.model_db_id)
+        ?? legacyUsageByModel.get(`${m.platform}:${m.model_id}`)
+        ?? 0,
       enabled: m.enabled === 1,
       rpmLimit: m.rpm_limit,
       rpdLimit: m.rpd_limit,

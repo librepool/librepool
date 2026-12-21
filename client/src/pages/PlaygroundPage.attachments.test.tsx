@@ -116,6 +116,53 @@ describe('Playground attachment staging (#449)', () => {
     expect(chipCount()).toBe(2)
   }, 20_000)
 
+  it('does not restore a staged chip when New chat happens during a pending read (#500)', async () => {
+    await openPlayground()
+    let resolveRead!: (value: string) => void
+    const pending = new Promise<string>(resolve => { resolveRead = resolve })
+    vi.mocked(readImageAttachment).mockReturnValueOnce(pending)
+
+    dropFiles([new File([new Uint8Array(8)], 'late.png', { type: 'image/png' })])
+    await vi.waitFor(() => expect(readImageAttachment).toHaveBeenCalledTimes(1))
+
+    const newChat = container.querySelector<HTMLButtonElement>('button[aria-label="New chat"]')
+    expect(newChat, 'new chat button').toBeTruthy()
+    act(() => { newChat!.click() })
+    await tick()
+
+    resolveRead(makeDataUrl(1000))
+    await tick()
+    await tick()
+    await tick()
+    expect(chipCount()).toBe(0)
+  }, 20_000)
+
+  it('discards an in-flight batch when a staged chip is removed mid-read (#500)', async () => {
+    await openPlayground()
+
+    vi.mocked(readImageAttachment).mockResolvedValueOnce(makeDataUrl(1000))
+    dropFiles([new File([new Uint8Array(8)], 'first.png', { type: 'image/png' })])
+    await vi.waitFor(() => expect(chipCount()).toBe(1), { timeout: 3000, interval: 20 })
+
+    let resolveRead!: (value: string) => void
+    const pending = new Promise<string>(resolve => { resolveRead = resolve })
+    vi.mocked(readImageAttachment).mockReturnValueOnce(pending)
+    dropFiles([new File([new Uint8Array(8)], 'second.png', { type: 'image/png' })])
+    await vi.waitFor(() => expect(readImageAttachment).toHaveBeenCalledTimes(2))
+
+    const remove = container.querySelector<HTMLButtonElement>('div.flex.flex-wrap button[aria-label="Remove"]')
+    expect(remove, 'remove chip button').toBeTruthy()
+    act(() => { remove!.click() })
+    await tick()
+    expect(chipCount()).toBe(0)
+
+    resolveRead(makeDataUrl(1000))
+    await tick()
+    await tick()
+    await tick()
+    expect(chipCount()).toBe(0)
+  }, 20_000)
+
   it('caps concurrent text staging at the per-message text budget', async () => {
     await openPlayground()
 

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { app, dialog, ipcMain, clipboard, nativeTheme, net, screen, shell, type Tray } from 'electron';
+import { app, dialog, ipcMain, clipboard, nativeTheme, net, screen, type Tray } from 'electron';
 import { startServer, ensureSessionToken, getUnifiedApiKey, isAutoUpdateCheckEnabled, backupBeforeUpdate, outboundProxyUrl, setCatalogFallbackFetch } from './server.mjs';
 import { loadConfig, saveConfig, setDataDir } from './config.js';
 import { installFileLogger } from './logger.js';
@@ -16,6 +16,7 @@ import { resolveBootThemeChoice, type ThemeChoice } from './theme-choice.js';
 import { installGpuRecovery } from './gpu-recovery-host.js';
 import { initUpdater, getUpdateState, checkForUpdates, downloadUpdate, installUpdate, checkFromTray } from './updater.js';
 import { gatewayBaseUrl, parseBaseUrlKind } from './base-urls.js';
+import { attachExternalLinkHandlers } from './external-links.js';
 
 // Deprecated FreeLLMAPI-era names for the desktop-only variables, accepted
 // for one release (new LIBREPOOL_* name wins when both are set).
@@ -113,16 +114,7 @@ if (!app.requestSingleInstanceLock()) {
     }
   };
   app.on('web-contents-created', (_event, contents) => {
-    contents.setWindowOpenHandler(({ url }) => {
-      if (isExternal(url)) shell.openExternal(url);
-      return { action: 'deny' };
-    });
-    contents.on('will-navigate', (event, url) => {
-      if (isExternal(url)) {
-        event.preventDefault();
-        shell.openExternal(url);
-      }
-    });
+    attachExternalLinkHandlers(contents, isExternal);
   });
 
   registerAgentSetup({ port: () => resolvedPort, key: getUnifiedApiKey, dashboard: getDashboardWindow });
@@ -335,7 +327,7 @@ if (!app.requestSingleInstanceLock()) {
           () => loadConfig().showInDock ?? true,
           toggleShowInDock,
           getUpdateState,
-          () => void checkFromTray(),
+          () => { void checkFromTray().catch(err => console.warn('[desktop] tray update check failed:', err)); },
         );
       } catch (err) {
         console.warn('[desktop] could not create the tray icon:', err);

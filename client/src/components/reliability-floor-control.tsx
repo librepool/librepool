@@ -3,6 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useI18n } from '@/i18n'
 import { apiFetch } from '@/lib/api'
 import { Tooltip } from '@/components/tooltip'
+import { QueryError } from '@/components/query-error'
 
 // Minimum reliability floor (#filter): drop models whose observed success rate
 // falls below this decimal from routing. Independent of the routing-strategy
@@ -20,7 +21,9 @@ function isFloorText(text: string): boolean {
 export function ReliabilityFloorControl() {
   const { t } = useI18n()
   const queryClient = useQueryClient()
-  const { data } = useQuery({ queryKey: ['settings', 'min-reliability-floor'], queryFn: fetchFloor })
+  const {
+    data, isError, error, refetch, isFetching,
+  } = useQuery({ queryKey: ['settings', 'min-reliability-floor'], queryFn: fetchFloor })
   const floor = data ?? null
 
   const [text, setText] = useState(floor == null ? '' : String(floor))
@@ -50,6 +53,10 @@ export function ReliabilityFloorControl() {
     const next = text === '' ? null : Number(text)
     if (next === floor) return
     mutation.mutate(next)
+  }
+
+  if (isError && data === undefined) {
+    return <QueryError compact error={error} onRetry={() => refetch()} retrying={isFetching} />
   }
 
   return (

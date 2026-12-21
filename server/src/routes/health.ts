@@ -3,7 +3,7 @@ import type { Request, Response } from 'express';
 import { getDb, isKeyStoreDecryptable } from '../db/index.js';
 import { checkKeyHealth, checkAllKeys, pollKeyQuota, supportsQuotaPolling, visibleHealthError } from '../services/health.js';
 import { getDegradationStatus } from '../services/degradation.js';
-import { runModelProbePass } from '../services/model-probe.js';
+import { runModelProbePassGuarded } from '../services/model-probe.js';
 import { hasProvider, resolveProvider } from '../providers/index.js';
 import { getQuotaStateForKeys } from '../services/provider-quota.js';
 import { getActiveCooldownKeyCounts } from '../services/ratelimit.js';
@@ -136,9 +136,10 @@ healthRouter.post('/quota/:keyId', async (req: Request, res: Response) => {
 // Run one proactive model-probe pass now (#1438 PR 1). The scheduled pass runs
 // every 30 minutes; this is the manual override — an operator wanting fresh
 // labels immediately instead of waiting for the next pass. Same shape as
-// POST /check-all: the operator pressed the button, so run a full pass.
+// POST /check-all: the operator pressed the button, so run a full pass, and
+// join the scheduled pass if one is already in flight.
 healthRouter.post('/probe-models', async (_req: Request, res: Response) => {
-  const result = await runModelProbePass();
+  const result = await runModelProbePassGuarded();
   res.json({
     probed: result.probed.map(c => ({
       platform: c.platform,

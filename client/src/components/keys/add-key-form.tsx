@@ -7,6 +7,7 @@ import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { Label } from '@/components/ui/label'
 import { ModelCombobox } from '@/components/model-combobox'
+import { QueryError } from '@/components/query-error'
 import { FieldError } from '@/components/ui/field-error'
 import type { ApiKey, Platform } from '../../../../shared/types'
 import { useI18n } from '@/i18n'
@@ -57,11 +58,18 @@ export function AddKeyForm({ onSuccess, initialPlatform }: { onSuccess: (offer?:
   // recommendation, not alphabetically — and the search box handles "find it
   // fast". The added/not-added split reads the same ['keys'] query the
   // Providers tab owns, so it costs no extra request.
-  const { data: keys = [] } = useQuery<ApiKey[]>({
+  const {
+    data: keysData,
+    isError: keysError,
+    error: keysErrorDetail,
+    refetch: refetchKeys,
+    isFetching: keysFetching,
+  } = useQuery<ApiKey[]>({
     queryKey: ['keys'],
     queryFn: () => apiFetch('/api/keys'),
   })
-  const addedPlatforms = useMemo(() => new Set<string>(keys.map(k => k.platform)), [keys])
+  const keysUnavailable = keysData === undefined && keysError
+  const addedPlatforms = useMemo(() => new Set<string>((keysData ?? []).map(k => k.platform)), [keysData])
   const [hideAdded, setHideAdded] = useState(false)
 
   // #657 post-add scope picker: the platform's model list. This is the same
@@ -220,6 +228,7 @@ export function AddKeyForm({ onSuccess, initialPlatform }: { onSuccess: (offer?:
                   id="hide-added-platforms"
                   type="checkbox"
                   checked={hideAdded}
+                  disabled={keysUnavailable}
                   onChange={e => setHideAdded(e.target.checked)}
                   className="size-3.5 accent-foreground"
                 />
@@ -316,6 +325,16 @@ export function AddKeyForm({ onSuccess, initialPlatform }: { onSuccess: (offer?:
           </div>
         </div>
       </form>
+      {keysUnavailable && (
+        <div className="mt-2">
+          <QueryError
+            compact
+            error={keysErrorDetail}
+            onRetry={() => refetchKeys()}
+            retrying={keysFetching}
+          />
+        </div>
+      )}
       {(addKey.isError || addSeveral.isError) && (
         <p className="text-destructive text-xs mt-2">{((addKey.error ?? addSeveral.error) as Error).message}</p>
       )}

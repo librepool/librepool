@@ -4,6 +4,7 @@ import { apiFetch } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { useI18n } from '@/i18n'
+import { QueryError } from '@/components/query-error'
 
 // Claude (Anthropic) model families the mapping editor exposes. Anthropic
 // clients send these names; each maps to "auto" (router picks a free model) or
@@ -30,14 +31,23 @@ export function AnthropicSection() {
     ? `http://${window.location.hostname}:${__SERVER_PORT__}`
     : window.location.origin
 
-  const { data: mapData } = useQuery<{ map: AnthropicMap }>({
+  const {
+    data: mapData, isError: mapError, error: mapErrorDetail,
+    refetch: refetchMap, isFetching: mapFetching,
+  } = useQuery<{ map: AnthropicMap }>({
     queryKey: ['anthropic-map'],
     queryFn: () => apiFetch('/api/settings/anthropic-map'),
   })
-  const { data: models = [] } = useQuery<MappableModel[]>({
+  const {
+    data: modelsData, isError: modelsError, error: modelsErrorDetail,
+    refetch: refetchModels, isFetching: modelsFetching,
+  } = useQuery<MappableModel[]>({
     queryKey: ['fallback'],
     queryFn: () => apiFetch('/api/fallback'),
   })
+  const models = modelsData ?? []
+  const mapUnavailable = (mapError && mapData === undefined)
+    || (modelsError && modelsData === undefined)
 
   const [draft, setDraft] = useState<AnthropicMap | null>(null)
   useEffect(() => { if (mapData?.map) setDraft(mapData.map) }, [mapData])
@@ -71,29 +81,40 @@ export function AnthropicSection() {
         <code className="font-mono">x-api-key</code>
       </div>
 
-      <div className="space-y-2">
-        {FAMILY_ORDER.map(({ key, labelKey }) => (
-          <div key={key} className="flex items-center gap-3">
-            <span className="w-40 text-xs font-medium shrink-0">{t(labelKey)}</span>
-            <Select
-              value={draft?.[key] ?? 'auto'}
-              onValueChange={(v) => setDraft(d => (d ? { ...d, [key]: v } : d))}
-            >
-              <SelectTrigger className="w-[320px] max-w-full"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="auto">{t('keys.anthropicAuto')}</SelectItem>
-                {/* Keep a currently-pinned-but-now-disabled model selectable. */}
-                {draft?.[key] && draft[key] !== 'auto' && !modelOptions.some(m => m.modelId === draft[key]) && (
-                  <SelectItem value={draft[key]}>{draft[key]}</SelectItem>
-                )}
-                {modelOptions.map(m => (
-                  <SelectItem key={m.modelId} value={m.modelId}>{m.displayName}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-        ))}
-      </div>
+      {mapUnavailable ? (
+        <QueryError
+          compact
+          error={mapError && mapData === undefined ? mapErrorDetail : modelsErrorDetail}
+          onRetry={() => Promise.all([refetchMap(), refetchModels()])}
+          retrying={mapFetching || modelsFetching}
+        />
+      ) : !mapData || !modelsData ? (
+        <p className="text-xs text-muted-foreground">{t('common.loading')}</p>
+      ) : (
+        <div className="space-y-2">
+          {FAMILY_ORDER.map(({ key, labelKey }) => (
+            <div key={key} className="flex items-center gap-3">
+              <span className="w-40 text-xs font-medium shrink-0">{t(labelKey)}</span>
+              <Select
+                value={draft?.[key] ?? 'auto'}
+                onValueChange={(v) => setDraft(d => (d ? { ...d, [key]: v } : d))}
+              >
+                <SelectTrigger className="w-[320px] max-w-full"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="auto">{t('keys.anthropicAuto')}</SelectItem>
+                  {/* Keep a currently-pinned-but-now-disabled model selectable. */}
+                  {draft?.[key] && draft[key] !== 'auto' && !modelOptions.some(m => m.modelId === draft[key]) && (
+                    <SelectItem value={draft[key]}>{draft[key]}</SelectItem>
+                  )}
+                  {modelOptions.map(m => (
+                    <SelectItem key={m.modelId} value={m.modelId}>{m.displayName}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          ))}
+        </div>
+      )}
 
       <p className="text-xs text-muted-foreground mt-4 max-w-prose">{t('keys.anthropicNote')}</p>
     </section>

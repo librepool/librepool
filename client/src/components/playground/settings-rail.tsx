@@ -3,6 +3,7 @@ import { ChevronsLeft, ChevronsRight } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
 import { ModelCombobox, type ModelComboOption } from '@/components/model-combobox'
+import { QueryError } from '@/components/query-error'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import {
   SAMPLING_FIELDS,
@@ -64,11 +65,27 @@ export interface SettingsRailProps {
   onSelectModel: (value: string) => void
   /** Shown under the picker when no platform has an enabled key yet. */
   noModels: boolean
+  /** Model-list read state: never claim "no models" until it succeeded. */
+  modelsLoading: boolean
+  modelsFailed: boolean
+  modelsError?: unknown
+  onRetryModels: () => void | Promise<unknown>
+  modelsRetrying: boolean
+  /** Named-chain read state; a failed read must not silently omit chains. */
+  chainsFailed: boolean
+  chainsError?: unknown
+  onRetryChains: () => void | Promise<unknown>
+  chainsRetrying: boolean
   /** Speech-to-text picker for the composer's mic (#playground dictation). */
   dictationValue: string
   dictationOptions: ModelComboOption[]
   onSelectDictation: (value: string) => void
   dictationUnavailableHint?: string
+  dictationLoading: boolean
+  dictationFailed: boolean
+  dictationError?: unknown
+  onRetryDictation: () => void | Promise<unknown>
+  dictationRetrying: boolean
   systemPrompt: string
   onSystemPromptChange: (value: string) => void
   sampling: SamplingSettings
@@ -282,7 +299,21 @@ export function SettingsRail({
   dictationOptions,
   onSelectDictation,
   dictationUnavailableHint,
+  dictationLoading,
+  dictationFailed,
+  dictationError,
+  onRetryDictation,
+  dictationRetrying,
   noModels,
+  modelsLoading,
+  modelsFailed,
+  modelsError,
+  onRetryModels,
+  modelsRetrying,
+  chainsFailed,
+  chainsError,
+  onRetryChains,
+  chainsRetrying,
   systemPrompt,
   onSystemPromptChange,
   sampling,
@@ -357,13 +388,22 @@ export function SettingsRail({
               align="end"
               triggerClassName="flex h-8 w-full items-center justify-between gap-2 whitespace-nowrap rounded-lg border border-input bg-transparent px-3 text-sm outline-none transition-colors hover:bg-muted/50 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
               footer={
-                noModels ? (
+                noModels && !modelsLoading && !modelsFailed ? (
                   // Models only appear once a platform has an enabled key. Without
                   // one, the list is just Auto/Fusion and looks broken — say why. (#269)
                   <div className="px-2 py-1.5 text-xs text-muted-foreground">{t('playground.noModels')}</div>
                 ) : undefined
               }
             />
+            {modelsLoading && !modelsFailed && (
+              <p className="text-xs text-muted-foreground">{t('common.loading')}</p>
+            )}
+            {modelsFailed && (
+              <QueryError compact error={modelsError} onRetry={onRetryModels} retrying={modelsRetrying} />
+            )}
+            {chainsFailed && (
+              <QueryError compact error={chainsError} onRetry={onRetryChains} retrying={chainsRetrying} />
+            )}
           </div>
 
           {/* Which speech-to-text model the mic uses. Auto lets the router pick
@@ -371,7 +411,11 @@ export function SettingsRail({
               picker shows the same guidance as the mic. */}
           <div className="space-y-1.5">
             <span className="block text-xs font-medium">{t('playground.dictationModel')}</span>
-            {dictationUnavailableHint ? (
+            {dictationFailed ? (
+              <QueryError compact error={dictationError} onRetry={onRetryDictation} retrying={dictationRetrying} />
+            ) : dictationLoading ? (
+              <p className="text-xs text-muted-foreground">{t('common.loading')}</p>
+            ) : dictationUnavailableHint ? (
               <p className="text-xs text-muted-foreground">{dictationUnavailableHint}</p>
             ) : (
               <ModelCombobox

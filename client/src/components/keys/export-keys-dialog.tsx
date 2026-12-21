@@ -7,6 +7,7 @@ import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { Input } from '@/components/ui/input'
 import { FieldError } from '@/components/ui/field-error'
+import { QueryError } from '@/components/query-error'
 import { useI18n } from '@/i18n'
 import { apiFetch, getToken, type ApiError } from '@/lib/api'
 import { toast } from '@/lib/toast'
@@ -82,10 +83,15 @@ export function ExportKeysDialog({ open, onOpenChange }: { open: boolean; onOpen
     queryFn: () => apiFetch('/api/auth/status'),
     staleTime: 30_000,
   })
-  const { data: keys = [] } = useQuery<ApiKey[]>({
+  const {
+    data: keysData, isError: keysError, error: keysErrorDetail,
+    refetch: refetchKeys, isFetching: keysFetching,
+  } = useQuery<ApiKey[]>({
     queryKey: ['keys'],
     queryFn: () => apiFetch('/api/keys'),
   })
+  const keys = keysData ?? []
+  const keysUnavailable = keysError && keysData === undefined
 
   const isOidcPasswordless = !isDesktopApp
     && authStatus?.authSource === 'oidc'
@@ -252,18 +258,27 @@ export function ExportKeysDialog({ open, onOpenChange }: { open: boolean; onOpen
             />
           </div>
 
-          <div className="flex items-center justify-between rounded-lg bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
-            <span>{t('keys.exportWillExport')}</span>
-            <span className="font-medium text-foreground">
-              {exportCount} {exportCount === 1 ? t('keys.exportKey') : t('keys.exportKeys plural')}
-            </span>
-          </div>
+          {keysUnavailable ? (
+            <QueryError
+              compact
+              error={keysErrorDetail}
+              onRetry={() => refetchKeys()}
+              retrying={keysFetching}
+            />
+          ) : (
+            <div className="flex items-center justify-between rounded-lg bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
+              <span>{t('keys.exportWillExport')}</span>
+              <span className="font-medium text-foreground">
+                {exportCount} {exportCount === 1 ? t('keys.exportKey') : t('keys.exportKeys plural')}
+              </span>
+            </div>
+          )}
 
           <Button
             type="button"
             className="w-full"
             onClick={() => (isDesktopApp || hasFreshOidcReauth ? handleExport() : setStep('password'))}
-            disabled={exportCount === 0 || exporting}
+            disabled={keysUnavailable || exportCount === 0 || exporting}
           >
             <Download className="size-3.5" />
             {exporting ? t('keys.exporting') : t('keys.exportDownload')}

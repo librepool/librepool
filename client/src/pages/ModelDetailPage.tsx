@@ -63,14 +63,21 @@ export type SplitAction = {
 export default function ModelDetailPage() {
   const { t } = useI18n()
   const { id } = useParams<{ id: string }>()
-  const canonicalId = id ? decodeURIComponent(id) : ''
+  const canonicalId = id ?? ''
   const queryClient = useQueryClient()
 
   // Read and write ONE chain: the one active when the page loaded. The id rides
   // in the request (?profile=), so the on/off switch cannot write into another
   // chain activated elsewhere while this page is open (#2384). Same cache entry
   // as the Models table.
-  const { data: active, isPending: activePending } = useQuery<{ activeProfileId: number | null }>({
+  const {
+    data: active,
+    isPending: activePending,
+    isError: activeError,
+    error: activeErrorDetail,
+    refetch: refetchActive,
+    isFetching: activeFetching,
+  } = useQuery<{ activeProfileId: number | null }>({
     queryKey: ['profiles', 'active'],
     queryFn: () => apiFetch('/api/profiles/active'),
   })
@@ -85,17 +92,26 @@ export default function ModelDetailPage() {
   } = useQuery<FallbackEntry[]>({
     queryKey: ['fallback', 'chain', activeProfileId],
     queryFn: () => apiFetch(activeProfileId != null ? `/api/fallback?profile=${activeProfileId}` : '/api/fallback'),
-    enabled: !activePending,
+    // Never derive the unpinned chain cache entry from a failed active-profile
+    // read (#377): wait until the active id is actually known.
+    enabled: active !== undefined && !activeError,
   })
   const isLoading = activePending || entriesLoading
   const { data: routing } = useQuery<RoutingData>({
     queryKey: ['fallback', 'routing'],
     queryFn: () => apiFetch('/api/fallback/routing'),
   })
-  const { data: keyData } = useQuery<{ apiKey: string }>({
+  const {
+    data: keyData,
+    isError: keyError,
+    error: keyErrorDetail,
+    refetch: refetchKey,
+    isFetching: keyFetching,
+  } = useQuery<{ apiKey: string }>({
     queryKey: ['unified-key'],
     queryFn: () => apiFetch('/api/settings/api-key'),
   })
+  const keyUnavailable = keyError && keyData === undefined
   const { data: unify, isSuccess: unifyLoaded, isError: unifyFailed } = useQuery<{ enabled: boolean; overrides: UnifyOverrides }>({
     queryKey: ['unify'],
     queryFn: () => apiFetch('/api/settings/unify'),
@@ -241,6 +257,7 @@ export default function ModelDetailPage() {
   }
 
   function handleToggle(modelDbId: number, enabled: boolean) {
+    if (activeError) return
     const row = entries.find(e => e.modelDbId === modelDbId)
     if (!row) return
     saveMutation.mutate({
@@ -288,7 +305,9 @@ export default function ModelDetailPage() {
           <ChevronLeft className="size-4" />{t('models.backToModels')}
         </Link>
 
-        {entriesFailed ? (
+        {activeError ? (
+          <QueryError error={activeErrorDetail} onRetry={() => refetchActive()} retrying={activeFetching} />
+        ) : entriesFailed ? (
           <QueryError error={entriesError} onRetry={() => refetchEntries()} retrying={entriesFetching} />
         ) : isLoading ? (
           <TableSkeleton rows={3} />
@@ -415,13 +434,17 @@ export default function ModelDetailPage() {
             </div>
 
             {/* Ready-to-run snippet that references this model by its unified id. */}
-            <div className="overflow-hidden rounded-2xl border bg-card">
-              <div className="flex items-center gap-2 border-b px-3 py-2">
-                <CopyButton text={snippet} className="size-7 shrink-0" label={t('common.copy')} />
-                <span className="text-xs font-medium">{t('models.codeSnippetHeading')}</span>
+            {keyUnavailable ? (
+              <QueryError compact error={keyErrorDetail} onRetry={() => refetchKey()} retrying={keyFetching} />
+            ) : (
+              <div className="overflow-hidden rounded-2xl border bg-card">
+                <div className="flex items-center gap-2 border-b px-3 py-2">
+                  <CopyButton text={snippet} className="size-7 shrink-0" label={t('common.copy')} />
+                  <span className="text-xs font-medium">{t('models.codeSnippetHeading')}</span>
+                </div>
+                <pre className="overflow-x-auto px-4 py-3 text-[11px] leading-relaxed"><code className="font-mono">{snippet}</code></pre>
               </div>
-              <pre className="overflow-x-auto px-4 py-3 text-[11px] leading-relaxed"><code className="font-mono">{snippet}</code></pre>
-            </div>
+            )}
           </>
         )}
       </div>

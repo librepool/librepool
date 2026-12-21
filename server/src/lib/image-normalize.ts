@@ -45,6 +45,12 @@ const DEFAULT_QUALITY = 90;
 // still covers 48-50 MP phone photos and 61 MP camera photos, and caps one
 // decode at 256 MiB.
 const DEFAULT_MAX_INPUT_PIXELS = 64 * 1024 * 1024;
+// Finite ceilings for the env knobs above: a typo with extra zeros must fall
+// back to the default instead of silently disabling the pixel/dimension guard
+// or the threshold. Values stay safe integers for sharp.
+const MAX_DIMENSION_CEILING = 16_384;
+const MAX_THRESHOLD_KB_CEILING = 1024 * 1024; // 1 GiB
+const MAX_INPUT_PIXELS_CEILING = 256 * 1024 * 1024;
 
 // sharp is a NATIVE module: it ships a prebuilt libvips per platform+arch, and
 // a static `import sharp from 'sharp'` makes a missing or mismatched binary an
@@ -130,11 +136,13 @@ function envFlagOff(raw: string | undefined): boolean {
   return lower === 'off' || lower === 'false' || lower === '0' || lower === 'no';
 }
 
-function envNumber(raw: string | undefined, fallback: number, min: number): number {
+function envNumber(raw: string | undefined, fallback: number, min: number, max?: number): number {
   if (raw === undefined || raw.trim() === '') return fallback;
   const n = Number(raw);
   if (!Number.isFinite(n) || n < min) return fallback;
-  return Math.floor(n);
+  if (max !== undefined && n > max) return fallback;
+  const value = Math.floor(n);
+  return Number.isSafeInteger(value) ? value : fallback;
 }
 
 // Read lazily (not at import) so tests can steer the knobs via process.env
@@ -143,13 +151,13 @@ function resolveOptions(overrides?: ImageNormalizeOptions): ResolvedOptions {
   return {
     enabled: overrides?.enabled ?? !envFlagOff(process.env.IMAGE_NORMALIZE),
     maxDimension: overrides?.maxDimension
-      ?? envNumber(process.env.IMAGE_NORMALIZE_MAX_DIMENSION, DEFAULT_MAX_DIMENSION, 16),
+      ?? envNumber(process.env.IMAGE_NORMALIZE_MAX_DIMENSION, DEFAULT_MAX_DIMENSION, 16, MAX_DIMENSION_CEILING),
     thresholdBytes: overrides?.thresholdBytes
-      ?? envNumber(process.env.IMAGE_NORMALIZE_THRESHOLD_KB, DEFAULT_THRESHOLD_KB, 0) * 1024,
+      ?? envNumber(process.env.IMAGE_NORMALIZE_THRESHOLD_KB, DEFAULT_THRESHOLD_KB, 0, MAX_THRESHOLD_KB_CEILING) * 1024,
     quality: Math.min(100, overrides?.quality
       ?? envNumber(process.env.IMAGE_NORMALIZE_QUALITY, DEFAULT_QUALITY, 1)),
     maxInputPixels: overrides?.maxInputPixels
-      ?? envNumber(process.env.IMAGE_NORMALIZE_MAX_PIXELS, DEFAULT_MAX_INPUT_PIXELS, 1),
+      ?? envNumber(process.env.IMAGE_NORMALIZE_MAX_PIXELS, DEFAULT_MAX_INPUT_PIXELS, 1, MAX_INPUT_PIXELS_CEILING),
   };
 }
 

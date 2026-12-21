@@ -103,18 +103,38 @@ profilesRouter.get('/active', (_req: Request, res: Response) => {
   res.json({ activeProfileId });
 });
 
+// Parse an active-profile id once, strictly: a positive safe integer number or
+// a digit-string id. The parsed number is both looked up and stored so the
+// response and settings can never disagree (#234).
+function parseActiveProfileId(value: unknown): number | null {
+  if (typeof value === 'number') {
+    return Number.isSafeInteger(value) && value > 0 ? value : null;
+  }
+  if (typeof value === 'string' && /^\d+$/.test(value)) {
+    const parsed = Number(value);
+    return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+  }
+  return null;
+}
+
 // POST /api/profiles/active — set or clear the active profile
 profilesRouter.post('/active', (req: Request, res: Response) => {
   const db = getDb();
-  const profileId = req.body?.profileId;
+  const rawProfileId = req.body?.profileId;
 
-  if (profileId === null || profileId === undefined) {
+  if (rawProfileId === null || rawProfileId === undefined) {
     db.prepare(`DELETE FROM settings WHERE key = 'active_profile_id'`).run();
     res.json({ activeProfileId: null });
     return;
   }
 
-  const profile = db.prepare('SELECT id FROM profiles WHERE id = ?').get(Number(profileId)) as any;
+  const profileId = parseActiveProfileId(rawProfileId);
+  if (profileId === null) {
+    res.status(400).json({ error: { message: 'Invalid profileId' } });
+    return;
+  }
+
+  const profile = db.prepare('SELECT id FROM profiles WHERE id = ?').get(profileId) as any;
   if (!profile) {
     res.status(404).json({ error: { message: 'Profile not found' } });
     return;
@@ -124,7 +144,7 @@ profilesRouter.post('/active', (req: Request, res: Response) => {
     INSERT INTO settings (key, value) VALUES ('active_profile_id', ?)
     ON CONFLICT(key) DO UPDATE SET value = excluded.value
   `).run(String(profileId));
-  res.json({ activeProfileId: Number(profileId) });
+  res.json({ activeProfileId: profileId });
 });
 
 // GET /api/profiles/:id/models — get profile model order
@@ -526,70 +546,3 @@ profilesRouter.post('/:id/sort/:preset', (req: Request, res: Response) => {
     res.status(400).json({ error: { message: error.message } });
   }
 });
-
-// Initialize built-in profiles if they don't exist
-export function seedProfiles(db: any): void {
-  const count = db.prepare("SELECT COUNT(*) as cnt FROM profiles WHERE type = 'default' OR type = 'builtin'").get() as { cnt: number };
-  if (count.cnt > 0) return;
-
-  const builtins: Array<{
-    name: string;
-    emoji: string;
-    color: string;
-    profileType: string;
-    modelScores: Array<{ namePattern: string; score: number }>;
-  }> = [
-      {
-        name: 'Default',
-        emoji: '⭐',
-        color: '#6366f1',
-        profileType: 'default',
-        modelScores: [
-          { namePattern: 'gpt-4o', score: 3 },
-          { namePattern: 'qwen3-coder', score: 2 },
-          { namePattern: 'gemini', score: 1 },
-        ],
-      }
-    ];
-
-  const insertProfile = db.prepare('INSERT INTO profiles (name, emoji, color, type, sort_order) VALUES (?, ?, ?, ?, ?)');
-  const insertModel = db.prepare('INSERT INTO profile_models (profile_id, model_db_id, priority, enabled) VALUES (?, ?, ?, ?)');
-
-  const seed = db.transaction(() => {
-    for (const builtin of builtins) {
-      const result = insertProfile.run(builtin.name, builtin.emoji, builtin.color, builtin.profileType, -1);
-      const profileId = result.lastInsertRowid as number;
-
-      const models = db.prepare('SELECT id, LOWER(display_name) as name FROM models ORDER BY id ASC').all() as { id: number; name: string }[];
-
-      const scored = models.map(m => {
-        let score = 0;
-        for (const s of builtin.modelScores) {
-          if (m.name.includes(s.namePattern)) {
-            score = s.score;
-            break;
-          }
-        }
-        return { ...m, score };
-      });
-
-      scored.sort((a, b) => {
-        if (b.score !== a.score) return b.score - a.score;
-        return a.name.localeCompare(b.name);
-      });
-
-      for (let i = 0; i < scored.length; i++) {
-        insertModel.run(profileId, scored[i].id, i + 1, 1);
-      }
-
-      // Set the default active profile
-      db.prepare(`
-        INSERT INTO settings (key, value) VALUES ('active_profile_id', ?)
-        ON CONFLICT(key) DO UPDATE SET value = excluded.value
-      `).run(String(profileId));
-    }
-  });
-  seed();
-
-  console.log(`Seeded Default profile`);
-}

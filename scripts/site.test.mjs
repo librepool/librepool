@@ -155,3 +155,40 @@ test('faded hero buttons stop taking clicks, and take them again on the way back
   scrollPage(0);
   assert.equal(intro.style.pointerEvents, '');
 });
+
+
+test('every librepool.com page referenced from docs or installer shims exists in site/', () => {
+  const root = new URL('../', import.meta.url);
+  const docs = new URL('docs/', root);
+  const files = [];
+  const walk = dir => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const url = new URL(entry.name + (entry.isDirectory() ? '/' : ''), dir);
+      if (entry.isDirectory()) walk(url);
+      else if (/\.(?:md|sh|ps1)$/.test(entry.name)) files.push(url);
+    }
+  };
+  walk(docs);
+  for (const name of readdirSync(root)) {
+    if (/^README.*\.md$/.test(name)) files.push(new URL(name, root));
+  }
+
+  const refs = /https?:\/\/(?:www\.)?librepool\.com(?:\/[^\s)>"'`]*)?/g;
+  let checked = 0;
+  for (const file of files) {
+    const text = readFileSync(file, 'utf8');
+    for (const match of text.matchAll(refs)) {
+      const raw = match[0].replace(/[.,;:]+$/, '');
+      const pathname = decodeURIComponent(new URL(raw).pathname).replace(/^\/+/, '');
+      const candidates = pathname === ''
+        ? ['index.html']
+        : [pathname, `${pathname.replace(/\/$/, '')}.html`, `${pathname.replace(/\/$/, '')}/index.html`];
+      const found = candidates.some(candidate => {
+        try { return statSync(new URL(candidate, site)).isFile(); } catch { return false; }
+      });
+      assert.ok(found, `${file.pathname.replace(root.pathname, '')} references ${raw}, which has no file under site/`);
+      checked++;
+    }
+  }
+  assert.ok(checked > 0, 'found librepool.com references to check');
+});

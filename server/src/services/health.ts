@@ -9,11 +9,14 @@ import { inferQuotaPoolKey } from './provider-quota.js';
 import { updateDegradationState } from './degradation.js';
 import type { Scheduler } from '../lib/scheduler.js';
 import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
-import { providerLog } from '../lib/server-logs.js';
+import { formatLogArgs, providerLog } from '../lib/server-logs.js';
+import { logger } from '../lib/logger.js';
 import { triggerBuiltinModelDiscovery } from './builtin-model-discovery.js';
 import { probeCustomDecisionEndpoint } from './decision.js';
 
 const DEFAULT_CHECK_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
+// Node timers clamp delays above 2^31-1 ms to 1 ms (TimeoutOverflowWarning).
+const MAX_TIMER_MS = 2_147_483_647;
 // Floor of 60s: a misconfigured tiny interval turns the health pass into a
 // self-inflicted abuse-shaped flood, which is the exact traffic #553/#1599 are
 // about. Anything below the floor falls back to the default.
@@ -135,7 +138,7 @@ function getMinSpacingMs(): number {
   return positiveIntEnv(process.env.HEALTH_CHECK_MIN_SPACING_MS, DEFAULT_MIN_SPACING_MS);
 }
 
-function positiveIntEnv(raw: string | undefined, fallback: number, max = Infinity): number {
+function positiveIntEnv(raw: string | undefined, fallback: number, max = MAX_TIMER_MS): number {
   if (raw !== undefined && raw.trim() !== '') {
     const n = Number(raw);
     if (Number.isInteger(n) && n > 0 && n <= max) return n;
@@ -195,6 +198,7 @@ export function clearAllKeyHealthState(): void {
   transportFailures.clear();
   lastTransportErrorLog.clear();
   validationRateLimitedAt.clear();
+  lastHealthyStampedAt.clear();
 }
 
 /** Reset health failure streaks when an operator re-enables a key or replaces
@@ -203,6 +207,7 @@ export function clearKeyHealthFailures(keyId: number): void {
   failureCount.delete(keyId);
   transportFailures.delete(keyId);
   lastTransportErrorLog.delete(keyId);
+  lastHealthyStampedAt.delete(keyId);
 }
 
 /** Increment and apply the park rule. A 429 never reaches here — the caller
@@ -539,12 +544,12 @@ export async function checkKeyHealth(keyId: number): Promise<KeyStatus> {
       `transport error: ${lastError} — status preserved as '${row.status}'`;
     if (parked) {
       lastTransportErrorLog.delete(keyId);
-      console.error(logLine);
+      logger.error(logLine);
     } else {
       const signature = `${row.status}\0${lastError}`;
       if (lastTransportErrorLog.get(keyId) !== signature) {
         lastTransportErrorLog.set(keyId, signature);
-        console.warn(logLine);
+        logger.warn(logLine);
       }
     }
     db.prepare("UPDATE api_keys SET last_health_error = ?, last_checked_at = datetime('now') WHERE id = ?")
@@ -608,6 +613,11 @@ const LAST_HEALTHY_STAMP_INTERVAL_MS = 60_000;
 /** Test seam: drop the stamp throttle so a test can observe consecutive writes. */
 export function clearLastHealthyStampState(): void {
   lastHealthyStampedAt.clear();
+}
+
+/** Drop one key's stamp throttle entry when the key is deleted. */
+export function forgetLastHealthyStamp(keyId: number): void {
+  lastHealthyStampedAt.delete(keyId);
 }
 
 /**
@@ -759,7 +769,7 @@ export function checkAllKeys(opts: HealthPassOptions = {}): Promise<HealthPassRe
     // Keep the degraded-mode state machine in step with the latest verdicts
     // (#904), on rejected passes too so the state cannot stay stale.
     try { updateDegradationState(); }
-    catch (err) { console.error('[Health] Degradation update failed:', err); }
+    catch (err) { logger.error(`[Health] Degradation update failed: ${formatLogArgs([err])}`, { event: 'health_degradation_error' }); }
   });
   entry.promise = pass;
   pendingHealthPasses.push(entry);
@@ -832,7 +842,7 @@ async function runHealthPass(opts: HealthPassOptions): Promise<HealthPassResult>
     ? 0
     : Math.min(requestedSpacing, Math.floor(HEALTH_PASS_TIME_BUDGET_MS / (largestBucket - 1)));
 
-  console.log(
+  logger.info(
     `[Health] Checking ${queue.length} keys` +
     (skippedKeyIds.length > 0 ? ` (${skippedKeyIds.length} checked recently, skipped)` : '') +
     (spacingMs > 0 ? ` — ${spacingMs}ms between probes of the same provider` : '') + '...',
@@ -866,13 +876,13 @@ async function runHealthPass(opts: HealthPassOptions): Promise<HealthPassResult>
       } catch (err) {
         // checkKeyHealth handles its own errors; this is a backstop so one
         // rejection cannot abandon the rest of the pass.
-        console.error(`[Health] Key ${key.id} check threw:`, err);
+        logger.error(`[Health] Key ${key.id} check threw: ${formatLogArgs([err])}`, { event: 'health_check_error' });
       }
     }
   });
   await Promise.all(workers);
 
-  console.log(`[Health] Check complete.`);
+  logger.info(`[Health] Check complete.`);
   return { checkedKeyIds, skippedKeyIds };
 }
 
@@ -890,7 +900,7 @@ let healthCheckerRunning = false;
 export function startHealthChecker(scheduler: Scheduler): void {
   if (healthCheckerRunning) return;
   healthCheckerRunning = true;
-  console.log(
+  logger.info(
     `[Health] Starting health checker (every ~${HEALTH_CHECK_SCHEDULER_INTERVAL_MS / 1000}s ±${CHECK_INTERVAL_JITTER * 100}%)`,
   );
   // Self-rescheduling one-shot timers rather than a fixed interval: each pass
@@ -901,7 +911,7 @@ export function startHealthChecker(scheduler: Scheduler): void {
       try {
         await checkAllKeys();
       } catch (err) {
-        console.error('[Health] Check failed:', err);
+        logger.error(`[Health] Check failed: ${formatLogArgs([err])}`, { event: 'health_check_error' });
       }
       if (healthCheckerRunning) scheduleNext();
     });

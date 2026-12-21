@@ -1,55 +1,53 @@
 import { Suspense, lazy, useEffect, useState, type ReactNode } from 'react'
 import { BrowserRouter, Routes, Route, Navigate, NavLink, Link, useLocation, useNavigate } from 'react-router-dom'
 import { MutationCache, QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
-import { ChevronDown, KeyRound, LogOut, Menu, MoreHorizontal, RefreshCw, Search, Settings, Sparkles } from 'lucide-react'
+import { ChevronDown, Menu, MoreHorizontal, Search } from 'lucide-react'
 import { buttonVariants } from '@/components/ui/button'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
+import type { AccountMenuContentProps, MobileNavEntry, NavMenuEntry } from '@/components/navbar-menus'
 import { AuthGate, ChangeCredentialsModal, type AuthStatus } from '@/components/auth-gate'
 import { CommandPalette } from '@/components/command-palette'
 import { openCommandPalette } from '@/components/command-palette-state'
 import { ErrorBoundary } from '@/components/error-boundary'
-import { SettingsDialog } from '@/components/settings-dialog'
-import { UpdatesDialog } from '@/components/updates-dialog'
+import { loadLazy } from '@/lib/lazy-import'
+// Overlay dialogs are code-split like the pages: mounted on first open, so
+// their Dialog/Popover/Switch dependencies stay out of the entry chunk.
+const SettingsDialog = lazy(() => loadLazy(() => import('@/components/settings-dialog')).then(m => ({ default: m.SettingsDialog })))
+const UpdatesDialog = lazy(() => loadLazy(() => import('@/components/updates-dialog')).then(m => ({ default: m.UpdatesDialog })))
+// Navbar dropdowns load on first open, keeping @base-ui/react out of entry.
+const loadNavMenus = () => loadLazy(() => import('@/components/navbar-menus'))
+const SectionMenu = lazy(() => loadNavMenus().then(m => ({ default: m.SectionMenu })))
+const AccountMenu = lazy(() => loadNavMenus().then(m => ({ default: m.AccountMenu })))
+const MobileMenu = lazy(() => loadNavMenus().then(m => ({ default: m.MobileMenu })))
 import { OPEN_UPDATES_EVENT } from '@/lib/updates'
 import { Toaster } from '@/components/toaster'
 import { UpdateReminder } from '@/components/update-reminder'
 import { NewBuildPrompt } from '@/components/new-build-prompt'
 import { usePremium } from '@/hooks/use-premium'
 import { I18nProvider, useI18n } from '@/i18n'
-import { apiFetch, logout } from '@/lib/api'
+import { apiFetch } from '@/lib/api'
 import { toast } from '@/lib/toast'
 import { ThemeProvider } from '@/theme'
 
 // Route pages are code-split: each loads on first navigation instead of
 // shipping in the entry chunk. Shell, navbar and auth gate stay eager.
-const KeysPage = lazy(() => import('@/pages/KeysPage'))
-const PlaygroundPage = lazy(() => import('@/pages/PlaygroundPage'))
-const FallbackPage = lazy(() => import('@/pages/FallbackPage'))
-const ModelDetailPage = lazy(() => import('@/pages/ModelDetailPage'))
-const FusionPage = lazy(() => import('@/pages/FusionPage'))
-const EmbeddingsPage = lazy(() => import('@/pages/EmbeddingsPage'))
-const ImagePage = lazy(() => import('@/pages/ImagePage'))
-const VideoPage = lazy(() => import('@/pages/VideoPage'))
-const AudioPage = lazy(() => import('@/pages/AudioPage'))
-const SearchPage = lazy(() => import('@/pages/SearchPage'))
-const DecisionPage = lazy(() => import('@/pages/DecisionPage'))
-const MediaDetailPage = lazy(() => import('@/pages/MediaDetailPage'))
-const EmbeddingDetailPage = lazy(() => import('@/pages/EmbeddingDetailPage'))
-const AnalyticsPage = lazy(() => import('@/pages/AnalyticsPage'))
-const LogsPage = lazy(() => import('@/pages/LogsPage'))
-const PremiumPage = lazy(() => import('@/pages/PremiumPage'))
-const NotFoundPage = lazy(() => import('@/pages/NotFoundPage'))
-const AgentsPage = lazy(() => import('@/pages/AgentsPage'))
+const KeysPage = lazy(() => loadLazy(() => import('@/pages/KeysPage')))
+const PlaygroundPage = lazy(() => loadLazy(() => import('@/pages/PlaygroundPage')))
+const FallbackPage = lazy(() => loadLazy(() => import('@/pages/FallbackPage')))
+const ModelDetailPage = lazy(() => loadLazy(() => import('@/pages/ModelDetailPage')))
+const FusionPage = lazy(() => loadLazy(() => import('@/pages/FusionPage')))
+const EmbeddingsPage = lazy(() => loadLazy(() => import('@/pages/EmbeddingsPage')))
+const ImagePage = lazy(() => loadLazy(() => import('@/pages/ImagePage')))
+const VideoPage = lazy(() => loadLazy(() => import('@/pages/VideoPage')))
+const AudioPage = lazy(() => loadLazy(() => import('@/pages/AudioPage')))
+const SearchPage = lazy(() => loadLazy(() => import('@/pages/SearchPage')))
+const DecisionPage = lazy(() => loadLazy(() => import('@/pages/DecisionPage')))
+const MediaDetailPage = lazy(() => loadLazy(() => import('@/pages/MediaDetailPage')))
+const EmbeddingDetailPage = lazy(() => loadLazy(() => import('@/pages/EmbeddingDetailPage')))
+const AnalyticsPage = lazy(() => loadLazy(() => import('@/pages/AnalyticsPage')))
+const LogsPage = lazy(() => loadLazy(() => import('@/pages/LogsPage')))
+const PremiumPage = lazy(() => loadLazy(() => import('@/pages/PremiumPage')))
+const NotFoundPage = lazy(() => loadLazy(() => import('@/pages/NotFoundPage')))
+const AgentsPage = lazy(() => loadLazy(() => import('@/pages/AgentsPage')))
 
 // Every failed mutation surfaces as an error toast, so no action fails
 // silently. A page that already shows the failure inline can opt out with
@@ -175,87 +173,28 @@ if (isDesktopApp) {
   }
 }
 
-function AccountMenuItems({
-  showUpgrade,
-  showLocalCredentials,
-  upgradeLabel,
-  settingsLabel,
-  updatesLabel,
-  signOutLabel,
-  changeEmailLabel,
-  changePasswordLabel,
-  onUpgrade,
-  onOpenSettings,
-  onOpenUpdates,
-  onChangeEmail,
-  onChangePassword,
-}: {
-  showUpgrade: boolean
-  showLocalCredentials: boolean
-  upgradeLabel: string
-  settingsLabel: string
-  updatesLabel: string
-  signOutLabel: string
-  changeEmailLabel: string
-  changePasswordLabel: string
-  onUpgrade: () => void
-  onOpenSettings: () => void
-  onOpenUpdates: () => void
-  onChangeEmail: () => void
-  onChangePassword: () => void
-}) {
-  return (
-    <>
-      {showUpgrade && (
-        <DropdownMenuItem onClick={onUpgrade}>
-          <Sparkles />
-          {upgradeLabel}
-        </DropdownMenuItem>
-      )}
-      <DropdownMenuItem onClick={onOpenSettings}>
-        <Settings />
-        {settingsLabel}
-      </DropdownMenuItem>
-      <DropdownMenuItem onClick={onOpenUpdates}>
-        <RefreshCw />
-        {updatesLabel}
-      </DropdownMenuItem>
-      {/* Desktop signs in with a hidden local account, so it has no credentials
-          to change and no session to end. */}
-      {!isDesktopApp && (
-        <>
-          <DropdownMenuSeparator />
-          {showLocalCredentials && (
-            <>
-              <DropdownMenuItem onClick={onChangeEmail}>
-                <span className="flex size-4 items-center justify-center font-serif text-xs font-bold">@</span>
-                {changeEmailLabel}
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={onChangePassword}>
-                <KeyRound />
-                {changePasswordLabel}
-              </DropdownMenuItem>
-            </>
-          )}
-          <DropdownMenuItem onClick={() => logout()}>
-            <LogOut />
-            {signOutLabel}
-          </DropdownMenuItem>
-        </>
-      )}
-    </>
-  )
-}
-
-function Navbar() {
+export function Navbar() {
   const { t } = useI18n()
   const location = useLocation()
   const navigate = useNavigate()
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [updatesOpen, setUpdatesOpen] = useState(false)
+  const [settingsMounted, setSettingsMounted] = useState(false)
+  const [updatesMounted, setUpdatesMounted] = useState(false)
+  const openSettings = () => { setSettingsMounted(true); setSettingsOpen(true) }
+  const openUpdates = () => { setUpdatesMounted(true); setUpdatesOpen(true) }
+  const [navMenusReady, setNavMenusReady] = useState(false)
+  const [pendingMenu, setPendingMenu] = useState<string | null>(null)
+  const prepareMenu = (key: string) => { setNavMenusReady(true); setPendingMenu(key) }
+  const menuControl = (key: string) => ({
+    defaultOpen: pendingMenu === key,
+    onOpenChange: (open: boolean) => {
+      if (!open) setPendingMenu(current => (current === key ? null : current))
+    },
+  })
   // The update pill lives outside the navbar; it asks for this dialog by event.
   useEffect(() => {
-    const open = () => setUpdatesOpen(true)
+    const open = () => { setUpdatesMounted(true); setUpdatesOpen(true) }
     window.addEventListener(OPEN_UPDATES_EVENT, open)
     return () => window.removeEventListener(OPEN_UPDATES_EVENT, open)
   }, [])
@@ -265,9 +204,55 @@ function Navbar() {
     queryFn: () => apiFetch('/api/auth/status'),
     staleTime: 30_000,
   })
-  const showLocalCredentials = authStatus?.hasLocalPassword !== false
+  const showLocalCredentials = authStatus !== undefined && authStatus.hasLocalPassword !== false
   const { data: premium, licensed, isLoading: premiumLoading, isError: premiumError } = usePremium()
   const showUpgrade = Boolean(premium) && !licensed && !premiumLoading && !premiumError
+  const account: AccountMenuContentProps = {
+    showUpgrade,
+    showLocalCredentials,
+    upgradeLabel: t('nav.upgrade'),
+    settingsLabel: t('nav.settings'),
+    updatesLabel: t('settings.checkForUpdates'),
+    signOutLabel: t('nav.signOut'),
+    changeEmailLabel: t('auth.changeEmail'),
+    changePasswordLabel: t('auth.changePassword'),
+    onUpgrade: () => navigate('/premium'),
+    onOpenSettings: openSettings,
+    onOpenUpdates: openUpdates,
+    onChangeEmail: () => setCredentialsMode('email'),
+    onChangePassword: () => setCredentialsMode('password'),
+  }
+  const mobileEntries: MobileNavEntry[] = navItems.map((item) => {
+    const menu = navMenus[item.to]
+    return {
+      to: item.to,
+      label: t(item.labelKey),
+      active: menu ? menu.isActive(location.pathname) : location.pathname === item.to,
+      items: menu?.items.map(entry => ({ to: entry.to, label: t(entry.labelKey) })),
+    }
+  })
+  const sectionTrigger = (key: string, ariaLabel: string) => (
+    <button
+      type="button"
+      aria-label={ariaLabel}
+      aria-haspopup="menu"
+      className="rounded-md p-1 text-muted-foreground transition-colors hover:text-foreground"
+      onClick={() => prepareMenu(key)}
+    >
+      <ChevronDown className="size-3.5" />
+    </button>
+  )
+  const iconTrigger = (key: string, ariaLabel: string, icon: React.ReactNode) => (
+    <button
+      type="button"
+      aria-label={ariaLabel}
+      aria-haspopup="menu"
+      className={buttonVariants({ variant: 'ghost', size: 'icon' })}
+      onClick={() => prepareMenu(key)}
+    >
+      {icon}
+    </button>
+  )
 
   return (
     <>
@@ -296,21 +281,16 @@ function Navbar() {
                 // pages hiding behind it.
                 <div key={item.to} className="flex items-center gap-0.5">
                   <NavItem to={item.to}>{t(item.labelKey)}</NavItem>
-                  <DropdownMenu>
-                    <DropdownMenuTrigger
-                      aria-label={t(menu.ariaKey)}
-                      className="rounded-md p-1 text-muted-foreground transition-colors hover:text-foreground"
-                    >
-                      <ChevronDown className="size-3.5" />
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="start" className="w-44">
-                      {menu.items.map((entry) => (
-                        <DropdownMenuItem key={entry.to} onClick={() => navigate(entry.to)}>
-                          {t(entry.labelKey)}
-                        </DropdownMenuItem>
-                      ))}
-                    </DropdownMenuContent>
-                  </DropdownMenu>
+                  {navMenusReady ? (
+                    <Suspense fallback={sectionTrigger(item.to, t(menu.ariaKey))}>
+                      <SectionMenu
+                        ariaLabel={t(menu.ariaKey)}
+                        items={menu.items.map(entry => ({ to: entry.to, label: t(entry.labelKey) })) satisfies NavMenuEntry[]}
+                        onNavigate={navigate}
+                        {...menuControl(item.to)}
+                      />
+                    </Suspense>
+                  ) : sectionTrigger(item.to, t(menu.ariaKey))}
                 </div>
               ) : (
                 <NavItem key={item.to} to={item.to}>
@@ -332,93 +312,41 @@ function Navbar() {
               <Search className="size-3.5" />
               <kbd className="text-[10px] text-muted-foreground">{isMac ? '⌘K' : 'Ctrl K'}</kbd>
             </button>
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                className={buttonVariants({ variant: 'ghost', size: 'icon' })}
-                aria-label={t('nav.openMenu')}
-              >
-                <MoreHorizontal />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-48">
-                <AccountMenuItems
-                  showUpgrade={showUpgrade}
-                  showLocalCredentials={showLocalCredentials}
-                  upgradeLabel={t('nav.upgrade')}
-                  settingsLabel={t('nav.settings')}
-                  updatesLabel={t('settings.checkForUpdates')}
-                  signOutLabel={t('nav.signOut')}
-                  changeEmailLabel={t('auth.changeEmail')}
-                  changePasswordLabel={t('auth.changePassword')}
-                  onUpgrade={() => navigate('/premium')}
-                  onOpenSettings={() => setSettingsOpen(true)}
-                  onOpenUpdates={() => setUpdatesOpen(true)}
-                  onChangeEmail={() => setCredentialsMode('email')}
-                  onChangePassword={() => setCredentialsMode('password')}
+            {navMenusReady ? (
+              <Suspense fallback={iconTrigger('desktop-account', t('nav.openMenu'), <MoreHorizontal />)}>
+                <AccountMenu
+                  ariaLabel={t('nav.openMenu')}
+                  account={account}
+                  {...menuControl('desktop-account')}
                 />
-              </DropdownMenuContent>
-            </DropdownMenu>
+              </Suspense>
+            ) : iconTrigger('desktop-account', t('nav.openMenu'), <MoreHorizontal />)}
           </div>
           <div className="ms-auto md:hidden">
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                className={buttonVariants({ variant: 'ghost', size: 'icon' })}
-                aria-label={t('nav.openMenu')}
-              >
-                <Menu />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-52">
-                <DropdownMenuGroup>
-                  {navItems.map((item) => {
-                    const menu = navMenus[item.to]
-                    return menu ? (
-                      <DropdownMenuSub key={item.to}>
-                        <DropdownMenuSubTrigger
-                          className={menu.isActive(location.pathname) ? 'bg-accent text-accent-foreground font-medium' : undefined}
-                        >
-                          {t(item.labelKey)}
-                        </DropdownMenuSubTrigger>
-                        <DropdownMenuSubContent>
-                          {menu.items.map((entry) => (
-                            <DropdownMenuItem key={entry.to} onClick={() => navigate(entry.to)}>
-                              {t(entry.labelKey)}
-                            </DropdownMenuItem>
-                          ))}
-                        </DropdownMenuSubContent>
-                      </DropdownMenuSub>
-                    ) : (
-                      <DropdownMenuItem
-                        key={item.to}
-                        onClick={() => navigate(item.to)}
-                        className={location.pathname === item.to ? 'bg-accent text-accent-foreground font-medium' : undefined}
-                      >
-                        {t(item.labelKey)}
-                      </DropdownMenuItem>
-                    )
-                  })}
-                </DropdownMenuGroup>
-                <DropdownMenuSeparator />
-                <AccountMenuItems
-                  showUpgrade={showUpgrade}
-                  showLocalCredentials={showLocalCredentials}
-                  upgradeLabel={t('nav.upgrade')}
-                  settingsLabel={t('nav.settings')}
-                  updatesLabel={t('settings.checkForUpdates')}
-                  signOutLabel={t('nav.signOut')}
-                  changeEmailLabel={t('auth.changeEmail')}
-                  changePasswordLabel={t('auth.changePassword')}
-                  onUpgrade={() => navigate('/premium')}
-                  onOpenSettings={() => setSettingsOpen(true)}
-                  onOpenUpdates={() => setUpdatesOpen(true)}
-                  onChangeEmail={() => setCredentialsMode('email')}
-                  onChangePassword={() => setCredentialsMode('password')}
+            {navMenusReady ? (
+              <Suspense fallback={iconTrigger('mobile-menu', t('nav.openMenu'), <Menu />)}>
+                <MobileMenu
+                  ariaLabel={t('nav.openMenu')}
+                  entries={mobileEntries}
+                  account={account}
+                  onNavigate={navigate}
+                  {...menuControl('mobile-menu')}
                 />
-              </DropdownMenuContent>
-            </DropdownMenu>
+              </Suspense>
+            ) : iconTrigger('mobile-menu', t('nav.openMenu'), <Menu />)}
           </div>
         </div>
       </header>
-      <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} />
-      <UpdatesDialog open={updatesOpen} onOpenChange={setUpdatesOpen} />
+      {settingsMounted && (
+        <Suspense fallback={null}>
+          <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} />
+        </Suspense>
+      )}
+      {updatesMounted && (
+        <Suspense fallback={null}>
+          <UpdatesDialog open={updatesOpen} onOpenChange={setUpdatesOpen} />
+        </Suspense>
+      )}
       {credentialsMode && (
         <ChangeCredentialsModal mode={credentialsMode} onClose={() => setCredentialsMode(null)} />
       )}

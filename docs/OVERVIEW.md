@@ -15,7 +15,5 @@ For getting started as a user, see [en/README.md](en/README.md) (English entry p
 | [TRANSLATION.md](TRANSLATION.md) | Translating: rules for locale files, the validator, and the settled terminology table. |
 | [index.html](index.html) | Static website asset (not a doc): redirect page to librepool.com. |
 | [success.html](success.html) | Static website asset (not a doc): redirect page to librepool.com/success. |
-| [install.sh](install.sh) | Shim that runs the Unix installer from librepool.com/install.sh. |
-| [install.ps1](install.ps1) | Shim that runs the PowerShell installer from librepool.com/install.ps1. |
 
 > `index.html` and `success.html` are static website assets shipped with the docs directory, not markdown documentation.

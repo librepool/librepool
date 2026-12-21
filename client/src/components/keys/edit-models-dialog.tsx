@@ -4,6 +4,7 @@ import { apiFetch } from '@/lib/api'
 import { invalidateKeyQueries } from '@/lib/keys'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogPopup, DialogTitle } from '@/components/ui/dialog'
+import { QueryError } from '@/components/query-error'
 import { useI18n } from '@/i18n'
 import { toast } from '@/lib/toast'
 import { formatContext, type FallbackEntry } from '@/lib/routing'
@@ -23,11 +24,22 @@ export function EditModelsDialog({
   const { t } = useI18n()
   const queryClient = useQueryClient()
 
-  const { data: catalog = [] } = useQuery<Pick<FallbackEntry, 'platform' | 'modelId' | 'displayName' | 'sizeLabel' | 'contextWindow'>[]>({
+  const {
+    data: catalogData,
+    isLoading: catalogLoading,
+    isError: catalogError,
+    error: catalogErrorDetail,
+    refetch: refetchCatalog,
+    isFetching: catalogFetching,
+  } = useQuery<Pick<FallbackEntry, 'platform' | 'modelId' | 'displayName' | 'sizeLabel' | 'contextWindow'>[]>({
     queryKey: ['models'],
     queryFn: () => apiFetch('/api/models'),
     enabled: apiKey.platform !== 'custom',
   })
+  const catalog = catalogData ?? []
+  const catalogUnavailable = apiKey.platform !== 'custom' && catalogData === undefined && catalogError
+  const catalogPending = apiKey.platform !== 'custom' && catalogData === undefined && catalogLoading
+  const catalogReady = apiKey.platform === 'custom' || catalogData !== undefined
 
   const candidates = apiKey.platform === 'custom'
     ? (apiKey.models ?? [])
@@ -101,7 +113,10 @@ export function EditModelsDialog({
     setAllMode(false)
     setSelected(allSelected ? new Set() : new Set(allIds))
   }
-  const submit = () => save.mutate(allSelected ? null : [...selected])
+  const submit = () => {
+    if (!catalogReady) return
+    save.mutate(allMode || allSelected ? null : [...selected])
+  }
 
   return (
     <Dialog open onOpenChange={onOpenChange}>
@@ -133,9 +148,18 @@ export function EditModelsDialog({
           </div>
         )}
 
-        {apiKey.platform !== 'custom' && catalog.length === 0 && (
+        {catalogUnavailable ? (
+          <div className="mt-4">
+            <QueryError
+              compact
+              error={catalogErrorDetail}
+              onRetry={() => refetchCatalog()}
+              retrying={catalogFetching}
+            />
+          </div>
+        ) : catalogPending ? (
           <p className="mt-4 text-xs text-muted-foreground">{t('common.loading')}</p>
-        )}
+        ) : null}
 
         {candidates.length > 0 && (
           <>
@@ -191,7 +215,7 @@ export function EditModelsDialog({
           <Button type="button" variant="outline" size="sm" onClick={() => onOpenChange(false)}>
             {t('common.cancel')}
           </Button>
-          <Button type="button" size="sm" onClick={submit} disabled={(!allMode && selected.size === 0) || save.isPending}>
+          <Button type="button" size="sm" onClick={submit} disabled={!catalogReady || (!allMode && selected.size === 0) || save.isPending}>
             {save.isPending ? t('common.saving') : t('common.save')}
           </Button>
         </div>

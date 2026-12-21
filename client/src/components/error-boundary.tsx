@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { CircleAlert } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { useI18n } from '@/i18n'
+import { isChunkLoadError } from '@/lib/lazy-import'
 
 // Route-level error boundary: a render throw inside a page shows a friendly
 // crash card instead of white-screening the whole app. Keyed by pathname in
@@ -24,7 +25,18 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, ErrorBound
 
   render() {
     if (this.state.error) {
-      return <CrashScreen error={this.state.error} onRetry={() => this.setState({ error: null })} />
+      // React.lazy caches a rejected import, so clearing state would only throw
+      // it again. A full reload is the only way to fetch a replacement chunk.
+      const chunkLoadFailed = isChunkLoadError(this.state.error)
+      return (
+        <CrashScreen
+          error={this.state.error}
+          onRetry={() => {
+            if (chunkLoadFailed) window.location.reload()
+            else this.setState({ error: null })
+          }}
+        />
+      )
     }
     return this.props.children
   }

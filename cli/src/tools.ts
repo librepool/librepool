@@ -50,9 +50,26 @@ function outputLimit(model: CatalogModel): number {
 }
 
 // The provider id of a profile: a named one sits beside the default, never on it.
+// Simple lowercase names keep their historical slug (`librepool-work-box`).
+// Anything else (uppercase, dots, underscores, repeated/trailing hyphens, or
+// invalid input) gets an escaped body after `librepool--`, so two distinct
+// validated profiles can never collapse onto one provider id (#243). The
+// result only contains [a-z0-9-], safe as a filename, JSON key and TOML key.
 export function providerSlug(profile: string): string {
   if (profile === 'default') return 'librepool';
-  return `librepool-${profile.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')}`;
+  if (/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(profile)) return `librepool-${profile}`;
+  let encoded = '';
+  for (const ch of profile) {
+    if (/^[a-z0-9-]$/.test(ch)) {
+      encoded += ch;
+      continue;
+    }
+    const cp = ch.codePointAt(0)!;
+    encoded += cp <= 0xff
+      ? `_${cp.toString(16).padStart(2, '0')}`
+      : `_u${cp.toString(16)}_`;
+  }
+  return `librepool--${encoded}`;
 }
 
 function yamlString(value: string): string {
@@ -122,38 +139,54 @@ function codex(ctx: GenerateContext): Generation {
     'env_key = "LIBREPOOL_API_KEY"',
     'requires_openai_auth = false',
   ];
-  // Codex reads exactly one file, ~/.codex/config.toml. Named profiles are
-  // `[profiles.NAME]` tables in that same file, selected with
-  // `codex --profile NAME`; separate per-profile files are never read.
-  const content = ctx.profile === 'default'
-    ? [
-      '# librepool:start',
-      `model = ${JSON.stringify(model.id)}`,
-      'model_provider = "librepool"',
-      `model_context_window = ${contextWindow(model)}`,
-      `model_auto_compact_token_limit = ${compact}`,
-      'tool_output_token_limit = 20000',
-      '',
-      ...providerTable,
-      '# librepool:end',
-      '',
-    ]
-    : [
-      '# librepool:start',
-      ...providerTable,
-      '',
-      `[profiles.${/^[A-Za-z0-9_-]+$/.test(ctx.profile) ? ctx.profile : JSON.stringify(ctx.profile)}]`,
-      `model = ${JSON.stringify(model.id)}`,
-      'model_provider = "librepool"',
-      '# librepool:end',
-      '',
-    ];
-  return {
-    files: [{
+  // Codex 0.134+ no longer reads `[profiles.NAME]` from config.toml. A named
+  // profile is `$CODEX_HOME/<profile>.config.toml`, overlaid on config.toml,
+  // with top-level keys selected by `codex --profile NAME`; config.toml keeps
+  // the shared provider table only so the profile does not hijack the default.
+  const modelKeys = [
+    `model = ${JSON.stringify(model.id)}`,
+    'model_provider = "librepool"',
+    `model_context_window = ${contextWindow(model)}`,
+    `model_auto_compact_token_limit = ${compact}`,
+    'tool_output_token_limit = 20000',
+  ];
+  const files: GeneratedFile[] = [];
+  if (ctx.profile === 'default') {
+    files.push({
       path: path.join(codexHome, 'config.toml'),
       format: 'toml',
-      content: content.join('\n'),
-    },
+      content: [
+        '# librepool:start',
+        ...modelKeys,
+        '',
+        ...providerTable,
+        '# librepool:end',
+        '',
+      ].join('\n'),
+    });
+  } else {
+    files.push({
+      path: path.join(codexHome, 'config.toml'),
+      format: 'toml',
+      content: [
+        '# librepool:start',
+        ...providerTable,
+        '# librepool:end',
+        '',
+      ].join('\n'),
+    }, {
+      path: path.join(codexHome, `${ctx.profile.replace(/[^A-Za-z0-9_-]/g, '-') || 'profile'}.config.toml`),
+      format: 'toml',
+      content: [
+        '# librepool:start',
+        ...modelKeys,
+        '# librepool:end',
+        '',
+      ].join('\n'),
+    });
+  }
+  return {
+    files: [...files,
     // `env_key` makes Codex fail with "Missing environment variable:
     // `LIBREPOOL_API_KEY`" whenever the variable is not exported — always the
     // case for the ChatGPT/Codex desktop app and IDE extensions, which never see
