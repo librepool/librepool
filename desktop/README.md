@@ -17,7 +17,7 @@ choose **arm64** for Apple Silicon (M-series) or **x64** for Intel. Both require
 
 ## Prerequisites
 
-- Node.js 20.18 or later, below 25 (the root `package.json` `engines`)
+- Node.js 22.12 or later, below 25 (the desktop `package.json` `engines`; Electron tooling requires ≥ 22.12)
 - A native build toolchain for `better-sqlite3`:
   - **macOS** — Xcode Command Line Tools (`xcode-select --install`) and Python 3
   - **Windows** — Visual Studio Build Tools ("Desktop development with C++")

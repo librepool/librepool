@@ -9,7 +9,7 @@ upstream repo.
 Zero runtime dependencies except the Stripe SDK (`stripe`, for checkout /
 webhook / portal): otherwise Node's built-in `http` + `crypto` only, plus
 `node:sqlite` for the license store. TypeScript with erasable syntax, run
-directly with Node ≥ 22.13 type stripping (`node src/index.ts`) or via
+directly with Node ≥ 22.18 type stripping (`node src/index.ts`) or via
 `npm start`. Tests use the Node test runner. Docs for the productionized
 parts live in `catalog/docs/` (license store, key rotation, scrapers,
 hosting options).

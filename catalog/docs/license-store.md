@@ -14,10 +14,12 @@ JSON file store in the feed-service productionization pass.
 | `better-sqlite3` / `node-sqlite3` | Same engine, extra dependency. `better-sqlite3` is a native addon (needs a rebuild per Node version, which is exactly the kind of deploy friction this service avoids); `node:sqlite` is already in the runtime. |
 
 `node:sqlite` needs no flag on Node ≥ 22.13.0 (unflagged since 22.13.0 /
-23.4.0; added in 22.5.0 behind `--experimental-sqlite`). The package
-`engines` floor therefore rises from `>=20.18.0` to `>=22.13.0` —
-`catalog/package.json` still says `>=20.18.0` and must be updated by the
-coordinator. The VM runs Node 24.22.1, verified working.
+23.4.0; added in 22.5.0 behind `--experimental-sqlite`). Running the
+TypeScript sources directly (`node src/index.ts`, and `node --test
+src/*.test.ts`) needs unflagged type stripping, which Node enables by default
+from 22.18.0, so `catalog/package.json` sets the `engines` floor to
+`>=22.18.0 <25.0.0` (the stricter of the two requirements). The VM runs
+Node 24.22.1, verified working.
 
 ## File location and env
 
