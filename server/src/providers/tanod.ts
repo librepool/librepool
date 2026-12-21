@@ -1,4 +1,7 @@
 import { proxyFetch } from '../lib/proxy.js';
+import { readCappedText } from '../lib/capped-body.js';
+
+const MAX_TANOD_RESPONSE_BYTES = 2 * 1024 * 1024;
 
 const sources: Record<string, string> = {
   'small-en': 'BAAI/bge-small-en-v1.5',
@@ -24,7 +27,9 @@ async function call(path: string, payload: unknown, kind: 'chat' | 'decision' | 
     await response.body?.cancel();
     throw error('Tanod free endpoint returned HTTP ' + response.status, response.status === 402 ? 429 : response.status);
   }
-  return response.json() as Promise<WireResponse>;
+  const text = await readCappedText(response, MAX_TANOD_RESPONSE_BYTES, () =>
+    error('Tanod free endpoint returned an oversized response'));
+  return JSON.parse(text) as WireResponse;
 }
 
 export async function tanodEmbed(model: string, inputs: string[], dims: number) {

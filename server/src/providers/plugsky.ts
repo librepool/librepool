@@ -1,7 +1,9 @@
 import { providerHttpError, type KeyValidationResult } from './base.js';
 import { OpenAICompatProvider } from './openai-compat.js';
+import { readCappedJsonOrNull } from '../lib/capped-body.js';
 
 export const PLUGSKY_BASE_URL = 'https://plugsky.com/v1';
+const MAX_USAGE_RESPONSE_BYTES = 2 * 1024 * 1024;
 
 /** Permanent free chat aliases are catalog-managed. Do not discover the whole
  * public roster: it also includes paid and seven-day trial models. */
@@ -19,7 +21,7 @@ export class PlugskyProvider extends OpenAICompatProvider {
     if (!response.ok) {
       throw providerHttpError(response, 'Plugsky key validation is temporarily inconclusive');
     }
-    const body = await response.json().catch(() => null) as { data?: unknown } | null;
+    const body = await readCappedJsonOrNull(response, MAX_USAGE_RESPONSE_BYTES) as { data?: unknown } | null;
     if (!body || !Array.isArray(body.data)) {
       throw Object.assign(new Error('Plugsky returned an invalid usage response'), { status: 502 });
     }

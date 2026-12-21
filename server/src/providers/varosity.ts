@@ -1,7 +1,9 @@
 import type { ChatCompletionChunk, ChatCompletionResponse } from '@librepool/shared/types.js';
 import { BaseProvider, providerHttpError, type KeyValidationResult } from './base.js';
+import { readCappedText } from '../lib/capped-body.js';
 
 export const VAROSITY_BASE_URL = 'https://varosity.ai/api';
+const MAX_VALIDATION_BODY_BYTES = 16 * 1024;
 
 /** Native media API, not an OpenAI-compatible chat endpoint. Model rows are
  * delivered by the hosted catalog; adding a key never seeds local models. */
@@ -21,7 +23,9 @@ export class VarosityProvider extends BaseProvider {
     if (response.status === 401) return { valid: false, error: 'Invalid Varosity API key' };
     // 403 can mean insufficient scope, not an invalid credential.
     if (!response.ok) throw providerHttpError(response, 'Varosity key validation is inconclusive');
-    const body = await response.json() as { ok?: unknown; balance_cents?: unknown } | null;
+    const text = await readCappedText(response, MAX_VALIDATION_BODY_BYTES, () =>
+      new Error('Varosity balance response exceeded the byte cap; key validity is unknown'));
+    const body = JSON.parse(text) as { ok?: unknown; balance_cents?: unknown } | null;
     if (body?.ok !== true || typeof body.balance_cents !== 'number' || !Number.isFinite(body.balance_cents)) {
       throw new Error('Varosity returned an invalid balance response; key validity is unknown');
     }

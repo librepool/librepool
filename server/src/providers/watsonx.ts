@@ -5,6 +5,7 @@ import { contentToString } from '../lib/content.js';
 import { providerTimeoutMs } from '../lib/provider-timeout.js';
 import { resolveMaxTokens } from '../lib/sampling-params.js';
 import { recordQuotaObservationsFromResponse, type QuotaObservationContext } from '../services/provider-quota.js';
+import { readCappedText } from '../lib/capped-body.js';
 
 /** IBM Cloud IAM token endpoint: an IBM Cloud API key is exchanged for a
  * bearer token here, then the token (not the API key) calls watsonx.ai. */
@@ -116,7 +117,13 @@ export class WatsonxProvider extends BaseProvider {
       }
       throw providerHttpError(res, `watsonx.ai IAM token exchange failed (HTTP ${res.status})`);
     }
-    const data = await res.json().catch(() => null) as { access_token?: unknown; expires_in?: unknown } | null;
+    let data: { access_token?: unknown; expires_in?: unknown } | null = null;
+    try {
+      const text = await readCappedText(res, 16 * 1024, () => new Error('watsonx.ai IAM token response exceeded the byte cap'));
+      data = JSON.parse(text) as { access_token?: unknown; expires_in?: unknown };
+    } catch {
+      data = null;
+    }
     if (typeof data?.access_token !== 'string' || data.access_token.length === 0) {
       throw providerHttpError(res, 'watsonx.ai IAM token exchange returned no access token');
     }

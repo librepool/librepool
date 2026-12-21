@@ -41,3 +41,15 @@ export async function readCappedText(
   }
   return Buffer.concat(chunks.map(c => Buffer.from(c))).toString('utf8');
 }
+
+/** Read and parse a JSON response under a byte cap. Oversized, unreadable and
+ *  malformed bodies all yield null, matching the common
+ *  `res.json().catch(() => null)` probe classification. */
+export async function readCappedJsonOrNull(res: Response, maxBytes: number): Promise<unknown | null> {
+  try {
+    const text = await readCappedText(res, maxBytes, () => new Error('Response body exceeded byte cap'));
+    return JSON.parse(text) as unknown;
+  } catch {
+    return null;
+  }
+}

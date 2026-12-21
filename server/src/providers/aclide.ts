@@ -5,6 +5,7 @@ import { contentToString } from '../lib/content.js';
 import { providerTimeoutMs } from '../lib/provider-timeout.js';
 import { resolveMaxTokens } from '../lib/sampling-params.js';
 import { recordQuotaObservationsFromResponse, type QuotaObservationContext } from '../services/provider-quota.js';
+import { readCappedText } from '../lib/capped-body.js';
 
 const BASE_URL = 'https://aclide.com/v1';
 
@@ -116,7 +117,8 @@ export class AclideProvider extends BaseProvider {
     this.record(res, 'models', quotaContext);
     if ([401, 403].includes(res.status)) return this.validationResult(res);
     if (!res.ok) throw providerHttpError(res, 'ACLIDE key validation is temporarily inconclusive');
-    const roster = await res.json() as { data?: unknown };
+    const text = await readCappedText(res, 2 * 1024 * 1024, () => upstreamError('returned an invalid model roster'));
+    const roster = JSON.parse(text) as { data?: unknown };
     if (!Array.isArray(roster.data)) throw upstreamError('returned an invalid model roster');
     return true;
   }
