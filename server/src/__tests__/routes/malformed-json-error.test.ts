@@ -2,16 +2,16 @@ import { describe, it, expect } from 'vitest';
 import express from 'express';
 import type { Express } from 'express';
 import { createApp } from '../../app.js';
-import { initDb } from '../../db/index.js';
+import { getUnifiedApiKey, initDb } from '../../db/index.js';
 import { errorHandler } from '../../middleware/errorHandler.js';
 
-async function post(app: Express, path: string, body: string) {
+async function post(app: Express, path: string, body: string, headers: Record<string, string> = {}) {
   const server = app.listen(0, '127.0.0.1');
   if (!server.listening) await new Promise<void>(resolve => server.once('listening', () => resolve()));
   const addr = server.address() as { port: number };
   const res = await fetch(`http://127.0.0.1:${addr.port}${path}`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...headers },
     body,
   });
   const json = await res.json().catch(() => null);
@@ -44,9 +44,12 @@ describe('malformed JSON bodies return the normalized 400 (#237)', () => {
     try {
       initDb(':memory:');
       const app = createApp();
+      // #149 made /v1 authenticate before parsing, so malformed bodies now
+      // reach the normalized-400 path only after a valid key.
+      const auth = { Authorization: `Bearer ${getUnifiedApiKey()}` };
 
       for (const path of ['/v1/chat/completions', '/v1/embeddings']) {
-        const { status, body } = await post(app, path, '{"input":');
+        const { status, body } = await post(app, path, '{"input":', auth);
         expect(status, path).toBe(400);
         expect(body?.error?.message, path).toBe('Request body is not valid JSON');
         expect(body?.error?.type, path).toBe('invalid_request_error');

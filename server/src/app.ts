@@ -32,12 +32,13 @@ import { mcpRouter } from './routes/mcp.js';
 import { statusRouter, providersRouter } from './routes/status.js';
 import { geminiRouter } from './routes/gemini.js';
 import { ollamaRouter } from './routes/ollama.js';
-import { urlTokenRouter } from './routes/url-tokens.js';
+import { urlTokenRouter, urlTokenAuthMiddleware } from './routes/url-tokens.js';
 import { updateRouter } from './routes/update.js';
 import { moderationRouter } from './routes/moderation.js';
 import { requireAuth } from './middleware/requireAuth.js';
 import { createHostGuard } from './middleware/allowed-hosts.js';
 import { createProxyRateLimiter, createAdminRateLimiter } from './middleware/rateLimit.js';
+import { inferenceBodyAuthGate } from './middleware/inference-body-auth.js';
 
 // Password-guess ceiling for GET /api/keys/export. Deliberately low: a real
 // user exports keys occasionally, never ten times a minute.
@@ -271,6 +272,55 @@ export function createApp(config?: Config) {
     next();
   });
 
+  // #149: run the per-surface rate limiter, URL-token check and header-only
+  // inference auth BEFORE the body parser. An unauthenticated remote caller
+  // must not make the server buffer/parse up to 25MB (or surface parser 400 /
+  // 413 errors) before auth rejects it. The routers below still re-run their
+  // own auth checks; this is a cheap pre-parse gate, not a replacement.
+  //
+  // Static, unauthenticated API reference: GET /v1/docs (viewer) and
+  // GET /v1/openapi.json (spec). Mounted before the rate limiter so the docs
+  // are always reachable and don't draw down a caller's request budget. It only
+  // owns those two paths; everything else falls through to the routers below.
+  app.use('/v1', docsRouter);
+  // Read-only per-upstream status for meta-gateways (GET /v1/providers, #433).
+  // Unified-key auth is enforced inside the handler; mounted before the rate
+  // limiter (like docsRouter) so status polling doesn't draw down a caller's
+  // request budget.
+  app.use('/v1', providersRouter);
+  // The same per-IP limiter as /v1 runs first on Ollama paths: key-required
+  // mode is a brute-forceable credential check without it. Dashboard traffic
+  // on the shared /api/embeddings path shares the (generous, configurable)
+  // budget.
+  app.use(
+    ['/api/tags', '/api/version', '/api/show', '/api/chat', '/api/generate', '/api/embed', '/api/embeddings'],
+    createProxyRateLimiter(cfg.proxyRateLimitRpm),
+  );
+  // Separately revocable URL tokens for clients that cannot set headers. The
+  // token check injects the unified key internally for the downstream routers;
+  // urlTokenRouter re-validates once routing begins.
+  app.use('/v1/t/:token', createProxyRateLimiter(cfg.proxyRateLimitRpm));
+  app.use('/v1/t/:token', urlTokenAuthMiddleware);
+  // OpenAI-compatible proxy. Per-IP rate limiting (#35 item #6) runs first so
+  // it throttles unauthenticated brute-force / flood attempts before any
+  // routing work. Tune via PROXY_RATE_LIMIT_RPM; 0 disables it. URL-token
+  // aliases have their own limiter above, so skip them here.
+  const v1ProxyRateLimiter = createProxyRateLimiter(cfg.proxyRateLimitRpm);
+  app.use((req, res, next) => {
+    if (req.path === '/v1/t' || req.path.startsWith('/v1/t/')) {
+      next();
+      return;
+    }
+    if (req.path === '/v1' || req.path.startsWith('/v1/')) {
+      v1ProxyRateLimiter(req, res, next);
+      return;
+    }
+    next();
+  });
+  app.use('/v1beta', createProxyRateLimiter(cfg.proxyRateLimitRpm));
+  app.use('/mcp', createProxyRateLimiter(cfg.proxyRateLimitRpm));
+  app.use(inferenceBodyAuthGate);
+
   app.use(
     ['/v1', '/v1beta', '/mcp', '/api/chat', '/api/generate', '/api/show', '/api/embed', '/api/embeddings'],
     express.json({ limit: cfg.requestBodyLimitBytes, verify: verifyJsonBodyDepth }),
@@ -283,13 +333,6 @@ export function createApp(config?: Config) {
   // the dashboard session gate because real Ollama clients do not use that
   // auth scheme. Its legacy /api/embeddings handler explicitly falls through
   // when it sees a valid dashboard session.
-  // The same per-IP limiter as /v1 runs first: key-required mode is a
-  // brute-forceable credential check without it. Dashboard traffic on the
-  // shared /api/embeddings path shares the (generous, configurable) budget.
-  app.use(
-    ['/api/tags', '/api/version', '/api/show', '/api/chat', '/api/generate', '/api/embed', '/api/embeddings'],
-    createProxyRateLimiter(cfg.proxyRateLimitRpm),
-  );
   app.use(ollamaRouter);
 
   // Admin API — all routes share an IP-based rate limiter to throttle
@@ -382,26 +425,10 @@ export function createApp(config?: Config) {
   // rejected anonymous callers with a JSON 401.
   app.use('/api', (req, res) => sendUnknownEndpoint(req, res));
 
-  // Static, unauthenticated API reference: GET /v1/docs (viewer) and
-  // GET /v1/openapi.json (spec). Mounted before the rate limiter so the docs
-  // are always reachable and don't draw down a caller's request budget. It only
-  // owns those two paths; everything else falls through to the routers below.
-  app.use('/v1', docsRouter);
-
-  // Read-only per-upstream status for meta-gateways (GET /v1/providers, #433).
-  // Unified-key auth is enforced inside the handler; mounted before the rate
-  // limiter (like docsRouter) so status polling doesn't draw down a caller's
-  // request budget.
-  app.use('/v1', providersRouter);
-
   // Separately revocable URL tokens for clients that cannot set headers.
-  app.use('/v1/t/:token', createProxyRateLimiter(cfg.proxyRateLimitRpm));
+  // The limiter and token check ran above, before the body parser (#149).
   app.use('/v1/t/:token', urlTokenRouter);
 
-  // OpenAI-compatible proxy. Per-IP rate limiting (#35 item #6) runs first so
-  // it throttles unauthenticated brute-force / flood attempts before any
-  // routing work. Tune via PROXY_RATE_LIMIT_RPM; 0 disables it.
-  app.use('/v1', createProxyRateLimiter(cfg.proxyRateLimitRpm));
   // Anthropic-compatible Messages API (`POST /v1/messages`, `/count_tokens`) for
   // Claude Code and anything else speaking the Anthropic SDK. Mounted BEFORE the
   // OpenAI router so it can content-negotiate `GET /v1/models` (Anthropic shape
@@ -415,7 +442,7 @@ export function createApp(config?: Config) {
   app.use('/v1', responsesRouter);
 
   // Native Gemini wire surface for Gemini CLI and Gemini-lineage agents.
-  app.use('/v1beta', createProxyRateLimiter(cfg.proxyRateLimitRpm));
+  // Its limiter ran above, before the body parser (#149).
   app.use('/v1beta', geminiRouter);
 
   // MCP server (Model Context Protocol over stateless Streamable HTTP):
@@ -423,7 +450,7 @@ export function createApp(config?: Config) {
   // like /v1 — NOT behind the dashboard session gate. Same per-IP limiter as
   // /v1 (its own bucket): both surfaces guard the same unified key, so an
   // unauthenticated brute-force must not get a free throttle-less oracle here.
-  app.use('/mcp', createProxyRateLimiter(cfg.proxyRateLimitRpm));
+  // Its limiter ran above, before the body parser (#149).
   app.use('/mcp', mcpRouter);
 
   // Liveness / readiness probes for orchestrators (GET /livez, /readyz, #433).

@@ -1,0 +1,194 @@
+import type { NextFunction, Request, Response } from 'express';
+import { getUnifiedApiKey } from '../db/index.js';
+import { invalidApiKeyMessage, resolveAuth, timingSafeStringEqual } from '../lib/system-prompt.js';
+import { extractApiToken } from '../routes/proxy.js';
+import { getOllamaEmulationMode, isLoopback } from '../routes/ollama.js';
+import { isMcpServerEnabled } from '../routes/mcp.js';
+import { validateSession } from '../services/auth.js';
+
+// #149: the large JSON body parser on the inference surfaces used to run
+// before authentication and rate limiting, so an unauthenticated caller could
+// make the server buffer and parse up to 25MB per request (or see parser 400 /
+// 413 errors before auth). This gate mirrors each surface's existing auth
+// check using headers/query only, and runs before `express.json`. The routers
+// still re-run their own auth afterwards — correctness first, and it keeps the
+// disabled-MCP / legacy-embeddings fallthrough behavior intact.
+//
+// Only methods that normally carry a body are gated; GET surfaces (docs,
+// provider status, model lists with their own auth) keep today's behavior.
+
+const BODY_METHODS = new Set(['POST', 'PUT', 'PATCH']);
+// Exact Ollama-owned endpoints only: `/api/embeddings/custom` and friends are
+// dashboard routes that merely share the prefix and must reach requireAuth.
+const OLLAMA_BODY_PATHS = new Set(['/api/chat', '/api/generate', '/api/embed', '/api/embeddings', '/api/show']);
+
+function underPrefix(path: string, prefix: string): boolean {
+  return path === prefix || path.startsWith(`${prefix}/`);
+}
+
+function isOllamaBodyPath(path: string): boolean {
+  const normalized = path.length > 1 && path.endsWith('/') ? path.slice(0, -1) : path;
+  return OLLAMA_BODY_PATHS.has(normalized);
+}
+
+function rejectV1Body(req: Request, res: Response): void {
+  const token = extractApiToken(req);
+  res.status(401).json({
+    error: { message: invalidApiKeyMessage(token), type: 'authentication_error' },
+  });
+}
+
+function rejectAnthropicBody(req: Request, res: Response): void {
+  const token = extractApiToken(req);
+  res.status(401).json({
+    type: 'error',
+    error: { type: 'authentication_error', message: invalidApiKeyMessage(token) },
+  });
+}
+
+function rejectGeminiBody(res: Response): void {
+  res.status(401).json({
+    error: { code: 401, message: 'Invalid API key', status: 'UNAUTHENTICATED' },
+  });
+}
+
+// MCP auth failures echo the JSON-RPC id when the body carries one so strict
+// clients can correlate the error. We are before the parser here, but a small
+// body (bounded far below the request ceiling) is safe to read just for that
+// id on an already-rejected request; oversized/chunked bodies get id:null and
+// are never buffered.
+const MCP_ERROR_ID_MAX_BYTES = 64 * 1024;
+
+function sendMcpAuthError(req: Request, res: Response): void {
+  const reply = (id: number | string | null) => {
+    res.status(401).json({
+      jsonrpc: '2.0',
+      id,
+      error: {
+        code: -32001,
+        message: 'Invalid API key. Authenticate with the unified key as a Bearer token.',
+      },
+    });
+  };
+  const contentLength = Number(req.headers['content-length']);
+  if (!Number.isFinite(contentLength) || contentLength <= 0 || contentLength > MCP_ERROR_ID_MAX_BYTES) {
+    reply(null);
+    return;
+  }
+  const chunks: Buffer[] = [];
+  let size = 0;
+  req.on('data', (chunk: Buffer) => {
+    size += chunk.length;
+    if (size <= MCP_ERROR_ID_MAX_BYTES) chunks.push(chunk);
+  });
+  req.on('end', () => {
+    let id: number | string | null = null;
+    try {
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      if (body && typeof body === 'object' && !Array.isArray(body) && body.id !== undefined) {
+        id = body.id as number | string | null;
+      }
+    } catch { /* malformed body still gets the auth error */ }
+    reply(id);
+  });
+  req.on('error', () => reply(null));
+}
+
+function ollamaAuthorizeBeforeBody(req: Request, res: Response): boolean {
+  const mode = getOllamaEmulationMode();
+  if (mode === 'off') {
+    res.status(404).json({ error: 'Ollama emulation is disabled' });
+    return false;
+  }
+  if (mode === 'open-loopback') {
+    if (isLoopback(req)) return true;
+    res.status(403).json({
+      error: 'Ollama open-loopback mode only accepts connections from this machine',
+    });
+    return false;
+  }
+  const token = extractApiToken(req);
+  if (!resolveAuth(token)) {
+    res.status(401).json({ error: invalidApiKeyMessage(token) });
+    return false;
+  }
+  return true;
+}
+
+export function inferenceBodyAuthGate(req: Request, res: Response, next: NextFunction): void {
+  if (!BODY_METHODS.has(req.method)) {
+    next();
+    return;
+  }
+  const path = req.path;
+
+  // URL-token aliases are authenticated (and injected with the unified key)
+  // by the early token middleware in app.ts before this gate runs.
+  if (underPrefix(path, '/v1/t')) {
+    next();
+    return;
+  }
+
+  if (underPrefix(path, '/v1')) {
+    if (!resolveAuth(extractApiToken(req))) {
+      if (underPrefix(path, '/v1/messages')) rejectAnthropicBody(req, res);
+      else rejectV1Body(req, res);
+      return;
+    }
+    next();
+    return;
+  }
+
+  if (underPrefix(path, '/v1beta')) {
+    const queryKey = typeof req.query.key === 'string' ? req.query.key.trim() : '';
+    if (!resolveAuth(extractApiToken(req) ?? queryKey)) {
+      rejectGeminiBody(res);
+      return;
+    }
+    next();
+    return;
+  }
+
+  if (underPrefix(path, '/mcp')) {
+    // A disabled MCP server answers 403 "without touching auth" before its
+    // router sees the body (and echoes the JSON-RPC id from that body), so
+    // leave that path to the router rather than changing its observable shape.
+    if (isMcpServerEnabled()) {
+      const token = extractApiToken(req);
+      if (!token || !timingSafeStringEqual(token, getUnifiedApiKey())) {
+        sendMcpAuthError(req, res);
+        return;
+      }
+    }
+    next();
+    return;
+  }
+
+  if (isOllamaBodyPath(path)) {
+    if (path === '/api/embeddings') {
+      // The dashboard already owns POST /api/embeddings; a valid session falls
+      // through to that router. Otherwise this exact path is Ollama's legacy
+      // embeddings endpoint and follows the emulation auth mode.
+      const dashboardToken = req.headers.authorization?.replace(/^Bearer\s+/i, '')
+        ?? (req.headers['x-dashboard-token'] as string | undefined);
+      if (validateSession(dashboardToken)) {
+        next();
+        return;
+      }
+      if (dashboardToken && getOllamaEmulationMode() !== 'key-required') {
+        res.status(401).json({
+          error: { message: 'Authentication required', type: 'authentication_error' },
+        });
+        return;
+      }
+      if (!ollamaAuthorizeBeforeBody(req, res)) return;
+      next();
+      return;
+    }
+    if (!ollamaAuthorizeBeforeBody(req, res)) return;
+    next();
+    return;
+  }
+
+  next();
+}
