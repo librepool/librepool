@@ -1,6 +1,7 @@
 import { encrypt, decrypt } from '../lib/crypto.js';
 import { sanitizeNullableLabel } from '../lib/label.js';
 import type { Db } from '../db/types.js';
+import { clearCooldownsForKey } from './ratelimit.js';
 
 // ── Custom OpenAI-compatible endpoints: keys per endpoint ────────────────────
 // A custom endpoint is identified by its base_url and can hold SEVERAL
@@ -182,9 +183,15 @@ export function resolveCustomEndpointKey(
     const { encrypted, iv, authTag } = encrypt(providedKey);
     db.prepare(`
       UPDATE api_keys
-         SET label = COALESCE(?, label), encrypted_key = ?, iv = ?, auth_tag = ?${preserveHealth ? '' : ", status = 'unknown', enabled = 1"}
+         SET label = COALESCE(?, label), encrypted_key = ?, iv = ?, auth_tag = ?${preserveHealth ? '' : `,
+             status = 'unknown', enabled = 1,
+             last_checked_at = NULL, last_health_error = NULL,
+             last_healthy_at = NULL, verification_basis = NULL`}
        WHERE id = ?
     `).run(safeLabel ?? null, encrypted, iv, authTag, target.id);
+    // The placeholder's cooldown belongs to the anonymous endpoint, not this
+    // freshly keyed credential (#458).
+    if (!preserveHealth) clearCooldownsForKey(target.id);
     return { keyId: target.id, storedKey: providedKey, created: false };
   }
 

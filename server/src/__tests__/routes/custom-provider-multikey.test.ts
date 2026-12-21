@@ -5,6 +5,7 @@ import { initDb, getDb } from '../../db/index.js';
 import { decrypt } from '../../lib/crypto.js';
 import { routePinnedModel } from '../../services/router.js';
 import { mintDashboardToken, isGatedApiPath } from '../helpers/auth.js';
+import { setCooldown, isOnCooldown, clearCooldownsForKey } from '../../services/ratelimit.js';
 
 // #619(b): a custom endpoint can hold SEVERAL credentials. Adding a second key
 // for a base_url that already has one used to UPDATE the existing row — the
@@ -259,6 +260,61 @@ describe('multiple keys per custom endpoint (#619)', () => {
       // 'no-key' is a placeholder, not a credential, so nothing is lost.
       expect(res.status).toBe(200);
       expect(secrets()).toEqual(['first-secret']);
+    });
+
+    it('clears the placeholder verification trail and cooldowns when upgrading it (#458)', async () => {
+      await post(app, '/api/keys/custom', { baseUrl: ENDPOINT, model: 'relay-model' });
+      const keyId = customKeys()[0]!.id;
+      const db = getDb();
+      db.prepare(`
+        UPDATE api_keys
+           SET status = 'healthy', last_checked_at = '2026-01-01 00:00:00',
+               last_health_error = 'old error', last_healthy_at = '2026-01-01 00:00:00',
+               verification_basis = 'inference_verified'
+         WHERE id = ?
+      `).run(keyId);
+      setCooldown('custom', 'relay-model', keyId, 60_000);
+
+      const res = await post(app, '/api/keys/custom', { baseUrl: ENDPOINT, apiKey: 'first-secret' });
+
+      expect(res.status).toBe(200);
+      const row = db.prepare(`
+        SELECT status, last_checked_at, last_health_error, last_healthy_at, verification_basis
+          FROM api_keys WHERE id = ?
+      `).get(keyId);
+      expect(row).toEqual({
+        status: 'unknown', last_checked_at: null, last_health_error: null,
+        last_healthy_at: null, verification_basis: null,
+      });
+      expect(isOnCooldown('custom', 'relay-model', keyId)).toBe(false);
+    });
+
+    it('leaves the verification trail intact when the same secret is re-submitted (#458)', async () => {
+      await post(app, '/api/keys/custom', { baseUrl: ENDPOINT, model: 'relay-model', apiKey: 'first-secret' });
+      const keyId = customKeys()[0]!.id;
+      const db = getDb();
+      db.prepare(`
+        UPDATE api_keys
+           SET status = 'healthy', last_checked_at = '2026-01-01 00:00:00',
+               last_health_error = 'old error', last_healthy_at = '2026-01-01 00:00:00',
+               verification_basis = 'inference_verified'
+         WHERE id = ?
+      `).run(keyId);
+      setCooldown('custom', 'relay-model', keyId, 60_000);
+
+      const res = await post(app, '/api/keys/custom', { baseUrl: ENDPOINT, model: 'relay-model', apiKey: 'first-secret' });
+
+      expect(res.status).toBe(201);
+      const row = db.prepare(`
+        SELECT last_checked_at, last_health_error, last_healthy_at, verification_basis
+          FROM api_keys WHERE id = ?
+      `).get(keyId);
+      expect(row).toEqual({
+        last_checked_at: '2026-01-01 00:00:00', last_health_error: 'old error',
+        last_healthy_at: '2026-01-01 00:00:00', verification_basis: 'inference_verified',
+      });
+      expect(isOnCooldown('custom', 'relay-model', keyId)).toBe(true);
+      clearCooldownsForKey(keyId);
     });
 
     it('rejects a secret the endpoint already holds', async () => {

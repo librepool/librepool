@@ -1229,7 +1229,11 @@ keysRouter.post('/', (req: Request, res: Response) => {
       // A real key upgrades the anonymous row in place rather than leaving a
       // second, anonymous row competing with it in the pool.
       const { encrypted, iv, authTag } = encrypt(rawKey);
-      const updates = ['encrypted_key = ?', 'iv = ?', 'auth_tag = ?', 'enabled = 1', "status = 'unknown'", 'last_checked_at = NULL', 'last_health_error = NULL'];
+      const updates = [
+        'encrypted_key = ?', 'iv = ?', 'auth_tag = ?', 'enabled = 1',
+        "status = 'unknown'", 'last_checked_at = NULL', 'last_health_error = NULL',
+        'last_healthy_at = NULL', 'verification_basis = NULL',
+      ];
       const values: (string | number | null)[] = [encrypted, iv, authTag];
       if (label !== undefined) { updates.push('label = ?'); values.push(label); }
       if (parsed.data.proxyUrl !== undefined) {
