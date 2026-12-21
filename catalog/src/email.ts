@@ -72,12 +72,6 @@ export function loadEmailConfig(env: NodeJS.ProcessEnv = process.env): EmailConf
   };
 }
 
-/** True when this config can actually deliver a purchase email. The `log`
- *  transport is always "configured" — it just writes to stdout. */
-export function emailIsConfigured(config: EmailConfig): boolean {
-  return config.transport === 'log' || Boolean(config.from && config.resendApiKey);
-}
-
 export interface PurchaseEmailInput {
   /** Buyer's address (from Stripe `customer_details.email`). */
   to: string;
