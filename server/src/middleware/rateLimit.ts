@@ -27,8 +27,10 @@ const WINDOW_MS = 60_000;
 const DEFAULT_RPM = 120;
 const ADMIN_DEFAULT_RPM = 600;
 // Bound the IP map so a flood of distinct (e.g. spoofed) source addresses can't
-// grow it without limit; expired entries are pruned opportunistically.
-const MAX_TRACKED_IPS = 10_000;
+// grow it without limit. Expired entries are pruned opportunistically; if that
+// is not enough, the oldest-inserted live entries are evicted from the front of
+// the Map until the cap is met.
+export const MAX_TRACKED_IPS = 10_000;
 
 interface WindowState {
   count: number;
@@ -47,16 +49,25 @@ function parseEnvLimit(envVar: string, fallback: number): number {
   return Math.floor(n);
 }
 
+export interface RateLimiter {
+  (req: Request, res: Response, next: NextFunction): void;
+  /** Test seam: current number of tracked IP windows. */
+  __trackedIpCountForTests(): number;
+}
+
 /**
  * One fixed-window, per-IP limiter. Each call owns its own window map, so two
  * limiters mounted on different surfaces never share counts. A limit of 0
  * disables limiting entirely (every request passes, no headers set).
  */
-export function createLimiter(rpmLimit: number) {
+export function createLimiter(rpmLimit: number, maxTrackedIps: number = MAX_TRACKED_IPS): RateLimiter {
   const limit = Math.floor(Math.max(0, rpmLimit));
+  const cap = Number.isFinite(maxTrackedIps)
+    ? Math.max(1, Math.floor(maxTrackedIps))
+    : MAX_TRACKED_IPS;
   const windows = new Map<string, WindowState>();
 
-  return function rateLimit(req: Request, res: Response, next: NextFunction): void {
+  const rateLimit = function rateLimit(req: Request, res: Response, next: NextFunction): void {
     if (limit === 0) {
       next();
       return;
@@ -67,14 +78,28 @@ export function createLimiter(rpmLimit: number) {
 
     let state = windows.get(ip);
     if (!state || now >= state.resetAt) {
+      // Re-insert on refresh so insertion order reflects the current window.
+      if (state) windows.delete(ip);
       state = { count: 0, resetAt: now + WINDOW_MS };
       windows.set(ip, state);
     }
     state.count += 1;
 
-    if (windows.size > MAX_TRACKED_IPS) {
+    if (windows.size > cap) {
+      // Map iteration is insertion order, and refreshed windows are deleted and
+      // re-inserted at the back, so resetAt is oldest-first. Expired entries are
+      // therefore a prefix: stop at the first live entry instead of walking the
+      // whole map on every request once a flood has reached the cap.
       for (const [key, value] of windows) {
-        if (now >= value.resetAt) windows.delete(key);
+        if (now < value.resetAt) break;
+        windows.delete(key);
+      }
+      // Still over the cap: evict oldest-live entries from the front until the
+      // map is back within its hard bound.
+      while (windows.size > cap) {
+        const oldest = windows.keys().next().value;
+        if (oldest === undefined) break;
+        windows.delete(oldest);
       }
     }
 
@@ -95,7 +120,9 @@ export function createLimiter(rpmLimit: number) {
     }
 
     next();
-  };
+  } as RateLimiter;
+  rateLimit.__trackedIpCountForTests = () => windows.size;
+  return rateLimit;
 }
 
 export function createProxyRateLimiter(rpmLimit?: number) {
