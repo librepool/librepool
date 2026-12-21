@@ -287,6 +287,63 @@ test('opens a pre-watermark licenses table and backfills the new column (#676)',
   }
 });
 
+test('opens a store with legacy duplicate stripe_subscription_id rows and enforces uniqueness (#146)', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'librepool-licenses-dups-'));
+  const file = path.join(dir, 'licenses.db');
+  const legacy = new DatabaseSync(file);
+  legacy.exec(`
+    CREATE TABLE licenses (
+      key_hash TEXT PRIMARY KEY, plan TEXT NOT NULL, status TEXT NOT NULL,
+      expires_at TEXT NOT NULL, created_at TEXT NOT NULL,
+      cancel_at_period_end INTEGER NOT NULL DEFAULT 0,
+      stripe_customer_id TEXT, stripe_subscription_id TEXT
+    );
+    CREATE INDEX idx_licenses_stripe_subscription_id ON licenses (stripe_subscription_id);
+    CREATE TABLE license_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, key_hash TEXT NOT NULL,
+      event TEXT NOT NULL, detail TEXT, created_at TEXT NOT NULL
+    );
+  `);
+  const insert = legacy.prepare(
+    'INSERT INTO licenses (key_hash, plan, status, expires_at, created_at, stripe_subscription_id) VALUES (?, ?, ?, ?, ?, ?)',
+  );
+  const expiry = '2030-01-01T00:00:00.000Z';
+  const created = '2026-01-01T00:00:00.000Z';
+  insert.run(hashKey('lp_dup_first'), 'annual', 'active', expiry, created, 'sub_dup');
+  insert.run(hashKey('lp_dup_second'), 'annual', 'active', expiry, created, 'sub_dup');
+  insert.run(hashKey('lp_other'), 'annual', 'active', expiry, created, 'sub_other');
+  insert.run(hashKey('lp_no_sub_1'), 'annual', 'active', expiry, created, null);
+  insert.run(hashKey('lp_no_sub_2'), 'annual', 'active', expiry, created, null);
+  legacy.close();
+
+  const store = new LicenseStore(file);
+  try {
+    assert.equal(store.size, 4, 'duplicate subscription rows collapsed; null subscription rows kept');
+    assert.equal(store.find('lp_dup_first')?.status, 'active');
+    assert.equal(store.find('lp_dup_second'), null);
+    assert.equal(store.find('lp_other')?.status, 'active');
+    assert.ok(store.find('lp_no_sub_1'));
+    assert.ok(store.find('lp_no_sub_2'));
+  } finally {
+    store.close();
+  }
+  const raw = new DatabaseSync(file);
+  try {
+    assert.throws(
+      () => raw.prepare(
+        'INSERT INTO licenses (key_hash, plan, status, expires_at, created_at, stripe_subscription_id) VALUES (?, ?, ?, ?, ?, ?)',
+      ).run('dup_after_open', 'annual', 'active', expiry, created, 'sub_dup'),
+      /UNIQUE constraint failed/i,
+    );
+    raw.prepare(
+      'INSERT INTO licenses (key_hash, plan, status, expires_at, created_at, stripe_subscription_id) VALUES (?, ?, ?, ?, ?, ?)',
+    ).run('no_sub_after_open', 'annual', 'active', expiry, created, null);
+  } finally {
+    raw.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('size counts stored licenses', () => {
   const { store } = tmpStore();
   assert.equal(store.size, 0);

@@ -83,6 +83,11 @@ class FakeStore {
     return { key, record };
   }
 
+  issueForSubscription(opts: { stripeCustomerId?: string; stripeSubscriptionId: string; expiresAt?: string }): { key: string; record: LicenseRecord } | null {
+    if (this.findByStripeSubscriptionId(opts.stripeSubscriptionId)) return null;
+    return this.issue(opts);
+  }
+
   /** Seed a record under a known key (portal tests). */
   seed(key: string, record: Omit<LicenseRecord, 'keyHash'>): void {
     const full: LicenseRecord = { ...record, keyHash: `hash-${key}` };
@@ -455,6 +460,109 @@ test('handleStripeWebhook checkout.session.completed: a replay issues no second 
   assert.equal(replay.body.duplicate, true);
   assert.equal(store.issued, 1);
   assert.equal(sent.length, 1);
+});
+
+test('handleStripeWebhook checkout.session.completed: concurrent duplicate deliveries issue one license and send one email (#146)', async () => {
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const { LicenseStore } = await import('./license-store.ts');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'librepool-stripe-dup-concurrent-'));
+  const store = new LicenseStore(path.join(dir, 'licenses.db'));
+  try {
+    const fake = makeFakeStripe({
+      event: checkoutCompletedEvent({ subscription: 'sub_dup_concurrent', customer: 'cus_dup_concurrent', email: 'dup@example.com' }),
+    });
+    let releaseRetrieve!: () => void;
+    const retrieveGate = new Promise<void>((resolve) => { releaseRetrieve = resolve; });
+    let retrievals = 0;
+    fake.client.subscriptions.retrieve = async () => {
+      retrievals += 1;
+      await retrieveGate;
+      return {
+        id: 'sub_dup_concurrent',
+        customer: 'cus_dup_concurrent',
+        status: 'active',
+        items: { data: [{ current_period_end: 1893456000 }] },
+        cancel_at_period_end: false,
+      };
+    };
+    const sent: PurchaseEmailInput[] = [];
+    const deps = { client: fake.client, sendEmail: async (input: PurchaseEmailInput) => { sent.push(input); } };
+
+    const first = handleStripeWebhook(Buffer.from('{}'), 'sig_valid', store, testConfig(), deps);
+    const second = handleStripeWebhook(Buffer.from('{}'), 'sig_valid', store, testConfig(), deps);
+    assert.equal(retrievals, 2, 'both deliveries passed the pre-check and are waiting on Stripe');
+    releaseRetrieve();
+    const results = await Promise.all([first, second]);
+
+    assert.deepEqual(results.map((r) => r.status), [200, 200]);
+    assert.equal(results.filter((r) => r.body.issued === true).length, 1);
+    assert.equal(results.filter((r) => r.body.duplicate === true).length, 1);
+    assert.equal(store.size, 1, 'one license row for the subscription');
+    assert.equal(sent.length, 1, 'only the winning issuance emails the buyer');
+    assert.ok(store.find(sent[0].key));
+  } finally {
+    store.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('handleStripeWebhook subscription.deleted cancels a subscription that has legacy duplicate rows (#146)', async () => {
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const { DatabaseSync } = await import('node:sqlite');
+  const { LicenseStore } = await import('./license-store.ts');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'librepool-stripe-dup-cancel-'));
+  const file = path.join(dir, 'licenses.db');
+  const legacy = new DatabaseSync(file);
+  legacy.exec(`
+    CREATE TABLE licenses (
+      key_hash TEXT PRIMARY KEY, plan TEXT NOT NULL, status TEXT NOT NULL,
+      expires_at TEXT NOT NULL, created_at TEXT NOT NULL,
+      cancel_at_period_end INTEGER NOT NULL DEFAULT 0,
+      stripe_customer_id TEXT, stripe_subscription_id TEXT
+    );
+    CREATE INDEX idx_licenses_stripe_subscription_id ON licenses (stripe_subscription_id);
+    CREATE TABLE license_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, key_hash TEXT NOT NULL,
+      event TEXT NOT NULL, detail TEXT, created_at TEXT NOT NULL
+    );
+  `);
+  const insert = legacy.prepare(
+    'INSERT INTO licenses (key_hash, plan, status, expires_at, created_at, stripe_subscription_id) VALUES (?, ?, ?, ?, ?, ?)',
+  );
+  for (const keyHash of ['legacy_dup_1', 'legacy_dup_2']) {
+    insert.run(keyHash, 'annual', 'active', '2030-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', 'sub_legacy_dup');
+  }
+  legacy.close();
+
+  const store = new LicenseStore(file);
+  try {
+    const fake = makeFakeStripe({
+      event: subscriptionEvent('customer.subscription.deleted', {
+        id: 'sub_legacy_dup', customer: 'cus_legacy_dup', status: 'canceled',
+        cancel_at_period_end: false, items: { data: [{ current_period_end: 1893456000 }] },
+      }, 300),
+    });
+    const result = await handleStripeWebhook(Buffer.from('{}'), 'sig_valid', store, testConfig(), { client: fake.client });
+    assert.equal(result.status, 200);
+    assert.equal(result.body.updated, true);
+
+    const check = new DatabaseSync(file, { readOnly: true });
+    try {
+      const active = check.prepare(
+        "SELECT COUNT(*) AS n FROM licenses WHERE stripe_subscription_id = ? AND status = 'active'",
+      ).get('sub_legacy_dup') as { n: number };
+      assert.equal(active.n, 0, 'no duplicate license remains active after cancellation');
+    } finally {
+      check.close();
+    }
+  } finally {
+    store.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('handleStripeWebhook checkout.session.completed: waits when payment is not settled or subscription is incomplete (#236)', async () => {

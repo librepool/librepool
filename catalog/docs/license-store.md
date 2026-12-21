@@ -49,7 +49,8 @@ CREATE TABLE licenses (
   stripe_customer_id TEXT,
   stripe_subscription_id TEXT
 );
-CREATE INDEX idx_licenses_stripe_subscription_id ON licenses (stripe_subscription_id);
+CREATE UNIQUE INDEX idx_licenses_stripe_subscription_id ON licenses (stripe_subscription_id)
+  WHERE stripe_subscription_id IS NOT NULL;
 CREATE INDEX idx_licenses_stripe_customer_id ON licenses (stripe_customer_id);
 
 CREATE TABLE pending_subscription_patches (  -- #371: subscription events that beat issuance

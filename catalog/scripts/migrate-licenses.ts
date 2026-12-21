@@ -22,7 +22,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
-import { LICENSE_STORE_SCHEMA, type LicenseRecord } from '../src/license-store.ts';
+import { ensureLicenseStoreSchema, type LicenseRecord } from '../src/license-store.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CATALOG_ROOT = path.resolve(__dirname, '..');
@@ -66,7 +66,7 @@ fs.mkdirSync(path.dirname(toPath), { recursive: true });
 const db = new DatabaseSync(toPath);
 try {
   db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL;');
-  db.exec(LICENSE_STORE_SCHEMA);
+  ensureLicenseStoreSchema(db);
 } catch (err) {
   if (err instanceof Error && /file is not a database/i.test(err.message)) {
     console.error(

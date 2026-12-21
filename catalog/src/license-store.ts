@@ -68,8 +68,9 @@ CREATE TABLE IF NOT EXISTS licenses (
   stripe_subscription_id TEXT,
   last_stripe_event_created INTEGER
 );
-CREATE INDEX IF NOT EXISTS idx_licenses_stripe_subscription_id
-  ON licenses (stripe_subscription_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_licenses_stripe_subscription_id
+  ON licenses (stripe_subscription_id)
+  WHERE stripe_subscription_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_licenses_stripe_customer_id
   ON licenses (stripe_customer_id);
 CREATE TABLE IF NOT EXISTS pending_subscription_patches (
@@ -126,6 +127,61 @@ function statusToEvent(status: LicenseStatusValue): LicenseEventName {
   }
 }
 
+/**
+ * Apply the store schema, upgrading older databases in place.
+ *
+ * Two pre-#146 states need handling before LICENSE_STORE_SCHEMA can run:
+ * - duplicate stripe_subscription_id rows would make the unique partial index
+ *   fail to create, so collapse each subscription to its earliest row (which
+ *   keeps the same row findByStripeSubscriptionId() already resolved). The
+ *   removed duplicates become unknown_key, so a leaked second key is revoked.
+ * - the old non-unique index reused the same name, so CREATE UNIQUE INDEX IF
+ *   NOT EXISTS would silently leave it non-unique; drop that index first.
+ *
+ * Shared with scripts/migrate-licenses.ts so the migration creates the exact
+ * schema this store expects (including the #676 watermark backfill).
+ */
+export function ensureLicenseStoreSchema(db: DatabaseSync): void {
+  const hasLicenses = !!db
+    .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name = 'licenses'")
+    .get();
+  if (hasLicenses) {
+    const before = db.prepare('PRAGMA table_info(licenses)').all() as unknown as Array<{ name: string }>;
+    if (before.some((column) => column.name === 'stripe_subscription_id')) {
+      const removed = db.prepare(`
+        DELETE FROM licenses
+        WHERE stripe_subscription_id IS NOT NULL
+          AND rowid NOT IN (
+            SELECT MIN(rowid)
+            FROM licenses
+            WHERE stripe_subscription_id IS NOT NULL
+            GROUP BY stripe_subscription_id
+          )
+      `).run();
+      if (Number(removed.changes) > 0) {
+        console.warn(
+          `[catalog] license store: removed ${removed.changes} duplicate license row(s) sharing a Stripe subscription id before creating the unique index.`,
+        );
+      }
+    }
+    const existingIndex = db
+      .prepare("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'idx_licenses_stripe_subscription_id'")
+      .get() as { sql: string | null } | undefined;
+    if (existingIndex && !/^\s*CREATE\s+UNIQUE\s+INDEX\b/i.test(existingIndex.sql ?? '')) {
+      db.exec('DROP INDEX idx_licenses_stripe_subscription_id');
+    }
+  }
+
+  db.exec(LICENSE_STORE_SCHEMA);
+
+  // CREATE TABLE IF NOT EXISTS does not add columns to an existing store,
+  // so backfill the webhook watermark column from older files (#676).
+  const columns = db.prepare('PRAGMA table_info(licenses)').all() as unknown as Array<{ name: string }>;
+  if (!columns.some((column) => column.name === 'last_stripe_event_created')) {
+    db.exec('ALTER TABLE licenses ADD COLUMN last_stripe_event_created INTEGER');
+  }
+}
+
 export function hashKey(key: string): string {
   return crypto.createHash('sha256').update(key.trim()).digest('hex');
 }
@@ -170,13 +226,7 @@ export class LicenseStore {
       // cannot tear a half-written row. FULL synchronous keeps the
       // durability the old atomic-rename JSON store had.
       this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON;');
-      this.db.exec(LICENSE_STORE_SCHEMA);
-      // CREATE TABLE IF NOT EXISTS does not add columns to an existing store,
-      // so backfill the webhook watermark column from older files (#676).
-      const columns = this.db.prepare('PRAGMA table_info(licenses)').all() as unknown as Array<{ name: string }>;
-      if (!columns.some((column) => column.name === 'last_stripe_event_created')) {
-        this.db.exec('ALTER TABLE licenses ADD COLUMN last_stripe_event_created INTEGER');
-      }
+      ensureLicenseStoreSchema(this.db);
     } catch (err) {
       if (err instanceof Error && /file is not a database/i.test(err.message)) {
         throw new Error(
@@ -231,10 +281,17 @@ export class LicenseStore {
       .run(keyHash, event, detail ?? null, new Date().toISOString());
   }
 
-  /** Issue a new annual license (1 year from now). Returns the plaintext key
-   *  ONCE — the caller must deliver it to the buyer (purchase email) and
-   *  never store it again. */
-  issue(opts: { stripeCustomerId?: string; stripeSubscriptionId?: string; expiresAt?: string } = {}): { key: string; record: LicenseRecord } {
+  /**
+   * Insert one license atomically. The partial unique index on
+   * stripe_subscription_id decides a subscription race: the winning insert
+   * gets changes=1, a duplicate delivery gets changes=0 and must not audit,
+   * consume a pending subscription patch or send a key.
+   */
+  private insertLicense(opts: { stripeCustomerId?: string; stripeSubscriptionId?: string; expiresAt?: string }): {
+    key: string;
+    record: LicenseRecord;
+    inserted: boolean;
+  } {
     const key = generateLicenseKey();
     const now = new Date();
     const expires = opts.expiresAt ?? new Date(now.getTime() + 365 * 24 * 60 * 60 * 1000).toISOString();
@@ -247,16 +304,20 @@ export class LicenseStore {
       ...opts.stripeCustomerId ? { stripeCustomerId: opts.stripeCustomerId } : {},
       ...opts.stripeSubscriptionId ? { stripeSubscriptionId: opts.stripeSubscriptionId } : {},
     };
+    let inserted = false;
     this.inTransaction(() => {
-      this.db
+      const result = this.db
         .prepare(
           'INSERT INTO licenses (key_hash, plan, status, expires_at, created_at, cancel_at_period_end, stripe_customer_id, stripe_subscription_id) ' +
-          'VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+          'VALUES (?, ?, ?, ?, ?, ?, ?, ?) ' +
+          'ON CONFLICT (stripe_subscription_id) WHERE stripe_subscription_id IS NOT NULL DO NOTHING',
         )
         .run(
           record.keyHash, record.plan, record.status, record.expiresAt, record.createdAt,
           0, record.stripeCustomerId ?? null, record.stripeSubscriptionId ?? null,
         );
+      if (Number(result.changes) !== 1) return;
+      inserted = true;
       this.audit(record.keyHash, 'issue');
       // #371: a subscription.updated/deleted event may have raced the
       // checkout handler's subscription retrieve. Apply the saved patch in
@@ -296,7 +357,28 @@ export class LicenseStore {
         }
       }
     });
-    return { key, record };
+    return { key, record, inserted };
+  }
+
+  /** Issue a new annual license (1 year from now). Returns the plaintext key
+   *  ONCE — the caller must deliver it to the buyer (purchase email) and
+   *  never store it again. Throws when the subscription already has a
+   *  license; the Stripe handler uses issueForSubscription() to treat that
+   *  as a duplicate delivery. */
+  issue(opts: { stripeCustomerId?: string; stripeSubscriptionId?: string; expiresAt?: string } = {}): { key: string; record: LicenseRecord } {
+    const result = this.insertLicense(opts);
+    if (!result.inserted) {
+      throw new Error(`license already exists for stripe subscription ${opts.stripeSubscriptionId}`);
+    }
+    return { key: result.key, record: result.record };
+  }
+
+  /** Atomic checkout issuance: returns null when another delivery already
+   *  issued a license for the subscription (#146) — no key, no audit, no
+   *  pending-patch consumption. */
+  issueForSubscription(opts: { stripeCustomerId?: string; stripeSubscriptionId: string; expiresAt?: string }): { key: string; record: LicenseRecord } | null {
+    const result = this.insertLicense(opts);
+    return result.inserted ? { key: result.key, record: result.record } : null;
   }
 
   find(key: string): LicenseRecord | null {
