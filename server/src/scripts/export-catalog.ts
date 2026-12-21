@@ -126,6 +126,10 @@ interface EmbeddingRow {
   priority: number;
   enabled: number;
   quota_label: string;
+  rpm_limit: number | null;
+  rpd_limit: number | null;
+  tpm_limit: number | null;
+  tpd_limit: number | null;
 }
 
 function main() {
@@ -174,7 +178,8 @@ function main() {
   const embeddingRows = db
     .prepare(
       `SELECT family, platform, model_id, display_name, dimensions, max_input_tokens,
-              priority, enabled, quota_label
+              priority, enabled, quota_label,
+              rpm_limit, rpd_limit, tpm_limit, tpd_limit
          FROM embedding_models
         ORDER BY priority ASC, platform ASC, model_id ASC`,
     )
@@ -256,6 +261,10 @@ function main() {
     priority: m.priority,
     enabled: m.enabled === 1,
     quotaLabel: m.quota_label,
+    rpm: m.rpm_limit,
+    rpd: m.rpd_limit,
+    tpm: m.tpm_limit,
+    tpd: m.tpd_limit,
   }));
 
   const transcriptionModels = byModality('transcription').map((r) => {
