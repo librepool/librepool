@@ -2,6 +2,7 @@ import type { Db } from '../db/types.js';
 import { customEndpointKeyIds } from './custom-endpoint.js';
 import { endpointScopeOfKey } from '../lib/endpoint-scope.js';
 import { QUOTA_LABEL_MAX, sanitizeLabel, sanitizeNullableLabel } from '../lib/label.js';
+import { forgetVerifiedDecisionConfigsForKeyModel } from './decision.js';
 
 // ── Shared custom MEDIA-model registration (#1051) ───────────────────────────
 //
@@ -53,11 +54,11 @@ export function registerCustomMediaModel(
   const decisionFormat = isDecision ? entry.decisionFormat ?? null : null;
 
   const existingModel = db.prepare(`
-    SELECT id, modality, priority, key_id
+    SELECT id, modality, priority, key_id, decision_format
       FROM media_models
      WHERE platform = 'custom' AND model_id = ? AND endpoint_scope = ?
      LIMIT 1
-  `).get(modelId, endpointScope) as { id: number; modality: string; priority: number; key_id: number | null } | undefined;
+  `).get(modelId, endpointScope) as { id: number; modality: string; priority: number; key_id: number | null; decision_format: string | null } | undefined;
   const bindKeyId = existingModel?.key_id != null && endpointKeyIds.has(existingModel.key_id)
     ? existingModel.key_id
     : keyId;
@@ -79,6 +80,15 @@ export function registerCustomMediaModel(
              decision_format = CASE WHEN ? = 1 THEN COALESCE(?, decision_format) ELSE NULL END
        WHERE id = ?
     `).run(displayName, entry.modality, priority, quotaLabel, bindKeyId, isDecision ? 1 : 0, decisionFormat, existingModel.id);
+    // #134: a changed format (or leaving the decision modality) is a new
+    // configuration and must be probed again instead of reusing the old verdict.
+    const formatOf = (raw: string | null | undefined) => raw === 'systemone' ? 'systemone' : 'decide';
+    const leavingDecision = existingModel.modality === 'decision' && !isDecision;
+    const formatChanged = isDecision && formatOf(decisionFormat ?? existingModel.decision_format) !== formatOf(existingModel.decision_format);
+    if (leavingDecision || formatChanged) {
+      if (existingModel.key_id != null) forgetVerifiedDecisionConfigsForKeyModel(existingModel.key_id, modelId);
+      forgetVerifiedDecisionConfigsForKeyModel(bindKeyId, modelId);
+    }
     return { modelDbId: existingModel.id, model: modelId, modality: entry.modality, created: false };
   }
 

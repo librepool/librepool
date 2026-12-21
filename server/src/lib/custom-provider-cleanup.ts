@@ -2,6 +2,8 @@ import type { Db } from '../db/types.js';
 import { forgetKeyLocality } from '../services/ratelimit.js';
 import { forgetLastHealthyStamp } from '../services/health.js';
 import { forgetDecryptedKey } from '../services/decrypt-cache.js';
+import { forgetKeyRevalidation } from './fallback-loop.js';
+import { forgetVerifiedDecisionConfigsForKey } from '../services/decision.js';
 
 function boundModelCount(db: Db, keyId: number): number {
   const chat = db.prepare("SELECT COUNT(*) AS n FROM models WHERE platform = 'custom' AND key_id = ?").get(keyId) as { n: number };
@@ -44,6 +46,8 @@ export function deleteUnusedCustomEndpointKey(db: Db, keyId: number | null | und
     forgetKeyLocality(keyId);
     forgetLastHealthyStamp(keyId);
     forgetDecryptedKey(keyId);
+    forgetKeyRevalidation(keyId);
+    forgetVerifiedDecisionConfigsForKey(keyId);
     return;
   }
 
@@ -56,5 +60,7 @@ export function deleteUnusedCustomEndpointKey(db: Db, keyId: number | null | und
     forgetKeyLocality(id);
     forgetLastHealthyStamp(id);
     forgetDecryptedKey(id);
+    forgetKeyRevalidation(id);
+    forgetVerifiedDecisionConfigsForKey(id);
   }
 }

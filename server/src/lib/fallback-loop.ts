@@ -842,12 +842,29 @@ export const AUTH_FAILURE_COOLDOWN_MS = 5 * 60 * 1000;
 // Dedupe window for the fire-and-forget revalidation: many concurrent requests
 // hitting the same bad key must not stampede the provider's validate endpoint.
 const REVALIDATION_DEDUPE_MS = 30_000;
+// Backstop cap for the revalidation dedupe map (#134); delete paths also forget
+// the entry for their key. Oldest-inserted entries are evicted first.
+export const MAX_KEY_REVALIDATION_ENTRIES = 1000;
 const lastRevalidation = new Map<number, number>();
+
+/** Forget one key's revalidation dedupe stamp when the key row is deleted. */
+export function forgetKeyRevalidation(keyId: number): void {
+  lastRevalidation.delete(keyId);
+}
+
+/** Test seam: forget every revalidation dedupe stamp. */
+export function resetKeyRevalidations(): void {
+  lastRevalidation.clear();
+}
 
 function triggerKeyRevalidation(platform: string, keyId: number): void {
   const now = Date.now();
   const last = lastRevalidation.get(keyId) ?? 0;
   if (now - last < REVALIDATION_DEDUPE_MS) return;
+  if (!lastRevalidation.has(keyId) && lastRevalidation.size >= MAX_KEY_REVALIDATION_ENTRIES) {
+    const oldest = lastRevalidation.keys().next().value as number | undefined;
+    if (oldest !== undefined) lastRevalidation.delete(oldest);
+  }
   lastRevalidation.set(keyId, now);
   console.warn(`[FallbackLoop] Upstream 401 from ${platform} key ${keyId}; revalidating it now instead of waiting for the health cycle`);
   void checkKeyHealth(keyId).catch(err => {

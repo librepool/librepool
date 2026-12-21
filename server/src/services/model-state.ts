@@ -1,6 +1,8 @@
 import type { Db } from '../db/types.js';
 import type { applyCatalog } from './catalog-sync.js';
 import { resolveCatalogCapabilities } from '../lib/model-capabilities.js';
+import { forgetLearnedOutputCap } from '../lib/output-cap.js';
+import { forgetToolCapability, toolCapabilityKey } from '../lib/tool-capability.js';
 
 export type CatalogModelKind = 'chat' | 'media';
 
@@ -277,7 +279,7 @@ export function retireCatalogModelUpstream(
   modelId: string,
   reason: string,
 ): boolean {
-  return db.transaction(() => {
+  const retired = db.transaction(() => {
     const existing = getCatalogModelTombstone(db, 'chat', platform, modelId);
     if (existing) {
       if (existing.source === 'upstream_eol') switchOffRetiredModel(db, modelDbId);
@@ -287,6 +289,13 @@ export function retireCatalogModelUpstream(
     switchOffRetiredModel(db, modelDbId);
     return true;
   })();
+  if (retired) {
+    // #134: a retired model is never read by the router again, so its tool
+    // deferral/bench entries must not outlive the retirement.
+    const scope = db.prepare('SELECT endpoint_scope FROM models WHERE id = ?').get(modelDbId) as { endpoint_scope: string | null } | undefined;
+    forgetToolCapability(toolCapabilityKey(platform, modelId, scope?.endpoint_scope));
+  }
+  return retired;
 }
 
 // Only rows that are on get switched off, and those are marked as switched off
@@ -481,6 +490,9 @@ export function deleteTombstonedCatalogModels(db: Db): number {
   for (const row of chatRows) {
     deleteChatFallback.run(row.id);
     deleteChat.run(row.id);
+    // #134: prune the process-lifetime maps keyed by the deleted model.
+    forgetLearnedOutputCap(row.platform, row.model_id, '');
+    forgetToolCapability(toolCapabilityKey(row.platform, row.model_id, ''));
   }
   for (const row of mediaRows) {
     deleteMedia.run(row.id);

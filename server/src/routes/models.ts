@@ -32,6 +32,7 @@ import { sanitizeNullableLabel } from '../lib/label.js';
 import { providerTimeoutMs } from '../lib/provider-timeout.js';
 import { markKeyHealthyFromRequest } from '../services/health.js';
 import { forgetLearnedOutputCap } from '../lib/output-cap.js';
+import { forgetToolCapability, toolCapabilityKey } from '../lib/tool-capability.js';
 import { quotaContextForRoute } from '../services/provider-quota.js';
 
 export const modelsRouter = Router();
@@ -279,13 +280,13 @@ modelsRouter.delete('/custom/:id', (req: Request, res: Response) => {
   }
 
   const db = getDb();
-  const row = db.prepare("SELECT id, key_id, model_id FROM models WHERE id = ? AND platform = 'custom'").get(id) as { id: number; key_id: number | null; model_id: string } | undefined;
+  const row = db.prepare("SELECT id, key_id, model_id, endpoint_scope FROM models WHERE id = ? AND platform = 'custom'").get(id) as { id: number; key_id: number | null; model_id: string; endpoint_scope: string | null } | undefined;
   if (!row) {
     res.status(404).json({ error: { message: `Unknown custom model ${id}` } });
     return;
   }
 
-  const scope = endpointScopeOfKey(db, row.key_id);
+  const scope = row.endpoint_scope || endpointScopeOfKey(db, row.key_id);
   const remove = db.transaction(() => {
     // #926: keep this deletion across the scheduled custom-model sync, or the
     // next daily pass re-registers a model the operator removed on purpose.
@@ -299,6 +300,7 @@ modelsRouter.delete('/custom/:id', (req: Request, res: Response) => {
   remove();
   forgetModelTestCooldown(id);
   forgetLearnedOutputCap('custom', row.model_id, scope);
+  forgetToolCapability(toolCapabilityKey('custom', row.model_id, scope));
   res.json({ success: true });
 });
 
@@ -448,6 +450,7 @@ modelsRouter.delete('/:id', (req: Request, res: Response) => {
   remove();
   forgetModelTestCooldown(id);
   forgetLearnedOutputCap(row.platform, row.model_id, scope);
+  forgetToolCapability(toolCapabilityKey(row.platform, row.model_id, scope));
 
   res.json({ success: true, tombstoned: isCatalogManagedModel(row) });
 });
