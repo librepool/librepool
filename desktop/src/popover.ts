@@ -1,10 +1,15 @@
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { BrowserWindow, screen, type Tray } from 'electron';
 import { computePopoverPosition } from './popover-position.js';
 import { popoverWebPreferences } from './web-preferences.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+/** The popover is the only file:// page the app loads; the navigation and IPC
+ *  guards pin to this exact URL rather than allowing any local file. */
+export const POPOVER_FILE_PATH = path.join(__dirname, '../renderer/popover.html');
+export const POPOVER_FILE_URL = pathToFileURL(POPOVER_FILE_PATH).href;
 
 const WIDTH = 316;
 // +40 for the second action row (OpenAI / Claude base URLs, #1956).
@@ -60,7 +65,7 @@ export function createPopover(): BrowserWindow {
   // Dock icon off get that back, exactly as before.
   win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
 
-  void win.loadFile(path.join(__dirname, '../renderer/popover.html')).then(() => {
+  void win.loadFile(POPOVER_FILE_PATH).then(() => {
     if (win.isDestroyed()) return;
     if (process.platform !== 'darwin') {
       return win.webContents.executeJavaScript("document.body.classList.add('no-vibrancy')");
