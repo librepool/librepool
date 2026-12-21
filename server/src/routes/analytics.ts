@@ -5,6 +5,7 @@ import { FALLBACK_INPUT_PER_M, FALLBACK_OUTPUT_PER_M } from '../db/model-pricing
 import { providerIdFor, providerDisplayName } from '../lib/provider-identity.js';
 import { normalizeBaseUrl } from '../lib/endpoint-scope.js';
 import { searchAnalytics, type SearchAnalyticsRange } from '../services/search.js';
+import { proxyFetch } from '../lib/proxy.js';
 
 import { randomUUID } from 'node:crypto';
 import { getAppVersion } from '../lib/app-version.js';
@@ -30,6 +31,19 @@ export const analyticsRouter = Router();
 // but rows stored before it did would otherwise split one endpoint in two.
 // Requires the query to LEFT JOIN api_keys as `k`.
 const ENDPOINT_ID_SQL = "COALESCE(rtrim(trim(k.base_url), '/'), '')";
+
+// The `provider` filter accepts the row id `/by-platform` emits: a platform
+// slug or `custom:<base_url>`. Custom endpoints have no 256-byte URL bound, so
+// a tight cap rejected valid long `custom:` ids even though the value is always
+// a bound SQL parameter. This URL-sized ceiling is only about rejecting junk.
+const MAX_PROVIDER_FILTER_LENGTH = 8 * 1024;
+function hasControlChars(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
 
 // Format UTC timestamps the same way SQLite stores created_at text values.
 const toSqliteDateTime = (timestamp: number) =>
@@ -484,7 +498,7 @@ analyticsRouter.get('/by-client', (req: Request, res: Response) => {
       MAX(strftime('%Y-%m-%dT%H:%M:%SZ', created_at)) AS last_seen_at
     FROM requests
     WHERE created_at >= ?
-    GROUP BY client_agent
+    GROUP BY COALESCE(client_agent, 'unknown')
     ORDER BY requests DESC
   `).all(since) as any[];
 
@@ -738,7 +752,7 @@ analyticsRouter.get('/requests', (req: Request, res: Response) => {
   let providerFilterSql = '';
   const providerFilterParams: string[] = [];
   if (provider !== undefined) {
-    if (provider.length > 256 || /[\r\n]/.test(provider)) {
+    if (provider.length > MAX_PROVIDER_FILTER_LENGTH || hasControlChars(provider)) {
       res.status(400).json({ error: 'invalid provider filter' });
       return;
     }
@@ -933,11 +947,11 @@ function wrappedServiceBase(): string {
   return /^https?:\/\/[^\s/]+$/.test(raw) ? raw : WRAPPED_VIDEO_SERVICE_DEFAULT;
 }
 
-function wrappedInstallId(create: boolean): string {
+function wrappedInstallId(): string {
   const existing = getSetting(WRAPPED_INSTALL_SETTING);
   if (existing && /^[A-Za-z0-9-]{8,64}$/.test(existing)) return existing;
   const id = randomUUID();
-  if (create) setSetting(WRAPPED_INSTALL_SETTING, id);
+  setSetting(WRAPPED_INSTALL_SETTING, id);
   return id;
 }
 
@@ -958,7 +972,7 @@ function wrappedInstallPlatform(): 'desktop' | 'docker' | 'server' {
   return 'server';
 }
 
-function buildYearPayload(locale: string | null, createInstallId: boolean): WrappedVideoPayload | null {
+function buildYearPayload(locale: string | null): WrappedVideoPayload | null {
   const db = getDb();
   const yearStart = `${WRAPPED_VIDEO_YEAR}-01-01 00:00:00`;
   const nextYear = `${WRAPPED_VIDEO_YEAR + 1}-01-01 00:00:00`;
@@ -1006,7 +1020,7 @@ function buildYearPayload(locale: string | null, createInstallId: boolean): Wrap
   `).all(yearStart, nextYear) as Array<{ platform: string; requests: number }>;
 
   return buildWrappedVideoPayload({
-    installId: wrappedInstallId(createInstallId),
+    installId: wrappedInstallId(),
     appVersion: getAppVersion(),
     platform: wrappedInstallPlatform(),
     locale,
@@ -1037,7 +1051,7 @@ analyticsRouter.get('/wrapped/video/preview', (req: Request, res: Response) => {
     res.status(404).json({ error: 'Wrapped is not active' });
     return;
   }
-  const payload = buildYearPayload(firstLocale(firstParam(req.query.locale)), false);
+  const payload = buildYearPayload(firstLocale(firstParam(req.query.locale)));
   res.json({ year: WRAPPED_VIDEO_YEAR, payload, video: publicVideo(storedWrappedVideo()) });
 });
 
@@ -1047,19 +1061,19 @@ analyticsRouter.post('/wrapped/video', async (req: Request, res: Response) => {
     res.status(404).json({ error: 'Wrapped is not active' });
     return;
   }
-  const payload = buildYearPayload(firstLocale((req.body as { locale?: unknown } | undefined)?.locale), true);
+  const payload = buildYearPayload(firstLocale((req.body as { locale?: unknown } | undefined)?.locale));
   if (!payload) {
     res.status(409).json({ error: 'no_data' });
     return;
   }
   let upstream: globalThis.Response;
   try {
-    upstream = await fetch(`${wrappedServiceBase()}/v1/wrapped`, {
+    upstream = await proxyFetch(`${wrappedServiceBase()}/v1/wrapped`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'User-Agent': `LibrePool/${payload.appVersion ?? 'dev'}` },
       body: JSON.stringify(payload),
       signal: AbortSignal.timeout(20_000),
-    });
+    }, 'wrapped', 'video', 20_000);
   } catch {
     res.status(502).json({ error: 'unreachable' });
     return;
@@ -1103,10 +1117,10 @@ analyticsRouter.get('/wrapped/video/status', async (_req: Request, res: Response
     return;
   }
   try {
-    const upstream = await fetch(`${wrappedServiceBase()}/v1/wrapped/${v.id}`, {
+    const upstream = await proxyFetch(`${wrappedServiceBase()}/v1/wrapped/${v.id}`, {
       headers: { Authorization: `Bearer ${v.ownerKey}` },
       signal: AbortSignal.timeout(10_000),
-    });
+    }, 'wrapped', 'video', 10_000);
     if (upstream.status === 404 || upstream.status === 410) {
       res.json({ video: publicVideo(v), status: 'gone' });
       return;

@@ -1319,7 +1319,19 @@
       "intro": "Kết nối các công cụ lập trình với một cổng mô hình miễn phí duy nhất bằng cấu hình được tạo sẵn, an toàn khi sao lưu.",
       "all": "Tác nhân",
       "find": "Search",
-      "cursor": "Trình soạn thảo lấy AI làm gốc; đi qua đám mây của Cursor nên cần URL công khai."
+      "cursor": "Trình soạn thảo lấy AI làm gốc; đi qua đám mây của Cursor nên cần URL công khai.",
+      "surfaces": {
+        "editor": "Trình soạn thảo",
+        "api": "API",
+        "editorCli": "Trình soạn thảo / CLI",
+        "cliDesktop": "CLI / Máy tính để bàn",
+        "desktopCli": "Máy tính để bàn / CLI",
+        "agent": "Tác nhân",
+        "desktop": "Máy tính để bàn",
+        "terminal": "Terminal"
+      },
+      "cursorSteps": "Cài đặt Cursor → Mô hình → Ghi đè URL cơ sở OpenAI",
+      "rooImport": "Cài đặt Roo → Nhập"
     },
     "descriptions": {
       "claude": "Tác nhân dòng lệnh của Anthropic: lên kế hoạch, sửa tệp và chạy lệnh trong kho mã của bạn.",

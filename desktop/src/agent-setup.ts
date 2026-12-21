@@ -3,8 +3,8 @@ import { ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from 'electron';
 import { getTool } from '../../cli/src/tools.js';
 import { applyGeneratedFiles } from '../../cli/src/config-files.js';
 import type { CatalogModel } from '../../cli/src/types.js';
-import { nodeSqliteOpener, opencodeDbPath, syncOpencodeCredential } from '../../cli/src/opencode-credential.js';
-import { isTerminalAgent, type AgentSetupBridge, type SetupResult } from '../../shared/agent-setup.js';
+import { credentialSyncNote, nodeSqliteOpener, opencodeDbPath, syncOpencodeCredential } from '../../cli/src/opencode-credential.js';
+import { isTerminalAgent, type AgentSetupBridge, type SetupCredentialSync, type SetupResult } from '../../shared/agent-setup.js';
 import { gatewayBaseUrl } from './base-urls.js';
 import { findAgentExecutable, launchAgent } from './agent-terminal.js';
 
@@ -59,9 +59,20 @@ export function registerAgentSetup(host: SetupHost): void {
       if (action === 'details') return { ok: true, files: files.map(({ path }) => ({ path })) };
       const written = applyGeneratedFiles(files, false);
       // OpenCode 2.4+ keeps its own stored copy of the key, which beats the files.
-      if (tool.id === 'opencode') syncOpencodeCredential(opencodeDbPath(homeDir), ctx.apiKey, await nodeSqliteOpener());
+      let credentialSync: SetupCredentialSync | undefined;
+      if (tool.id === 'opencode') {
+        const synced = syncOpencodeCredential(opencodeDbPath(homeDir), ctx.apiKey, await nodeSqliteOpener());
+        if (synced.status === 'failed' || synced.status === 'unavailable') {
+          const note = credentialSyncNote(synced);
+          if (note) credentialSync = { status: synced.status, note };
+        }
+      }
       configured.add(tool.id);
-      return { ok: true, files: written.map(({ path, changed, backupPath }) => ({ path, changed, backupPath })) };
+      return {
+        ok: true,
+        files: written.map(({ path, changed, backupPath }) => ({ path, changed, backupPath })),
+        ...(credentialSync ? { credentialSync } : {}),
+      };
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code;
       return { ok: false, error: code === 'EACCES' || code === 'EPERM' || code === 'EROFS' ? 'permission' : 'config' };

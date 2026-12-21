@@ -107,7 +107,7 @@ describe('#687 custom endpoints survive an export/import round trip', () => {
 
   it('.csv carries base_url as a fourth column', async () => {
     const text = await exportText(app, 'csv');
-    expect(text.split('\n')[0]).toBe('platform,key,label,base_url');
+    expect(text.split('\n')[0]).toBe('platform,key,label,base_url,proxy_url,model_scope,group_label,monthly_request_cap,monthly_token_cap,models');
     expect(text).toContain('"custom","lmstudio-secret","LM Studio","http://192.168.1.5:1234/v1"');
     expect(text).toContain('"google","goog-secret-1","first google",""');
   });

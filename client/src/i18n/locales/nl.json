@@ -1319,7 +1319,19 @@
       "intro": "Verbind codeertools met één gateway voor gratis modellen, met gegenereerde, back-upveilige configuratie.",
       "all": "Agenten",
       "find": "Search",
-      "cursor": "De AI-gerichte editor; hij loopt via de cloud van Cursor en heeft dus een publieke URL nodig."
+      "cursor": "De AI-gerichte editor; hij loopt via de cloud van Cursor en heeft dus een publieke URL nodig.",
+      "surfaces": {
+        "editor": "Editor",
+        "api": "API",
+        "editorCli": "Editor / CLI",
+        "cliDesktop": "CLI / Desktop",
+        "desktopCli": "Desktop / CLI",
+        "agent": "Agent",
+        "desktop": "Desktop",
+        "terminal": "Terminal"
+      },
+      "cursorSteps": "Cursor-instellingen → Modellen → OpenAI-basis-URL overschrijven",
+      "rooImport": "Roo-instellingen → Importeren"
     },
     "descriptions": {
       "claude": "Anthropics terminalagent: plant, bewerkt bestanden en voert commando's uit in je repository.",

@@ -556,6 +556,21 @@ export async function runModelCall(
   return { ok: false, error: lastError ?? 'no available key for model', failure };
 }
 
+function recordJudgeStreamSuccess(
+  route: RouteResult,
+  text: string,
+  estimatedTokens: number,
+  startedAt: number,
+): CallOutcome {
+  const out = Math.ceil(text.length / 4);
+  const usage: TokenUsage = { prompt_tokens: estimatedTokens, completion_tokens: out, total_tokens: estimatedTokens + out };
+  recordRequest(route.platform, route.modelId, route.keyId);
+  recordTokens(route.platform, route.modelId, route.keyId, usage.total_tokens);
+  recordSuccess(route.modelDbId);
+  logRequest(route.platform, route.modelId, route.keyId, 'success', estimatedTokens, out, Date.now() - startedAt, null, null, FUSION_TAG, null, 'http');
+  return { ok: true, route, text, usage };
+}
+
 /**
  * Like runModelCall, but STREAMS the judge's answer so the client sees it
  * written live instead of waiting for the whole synthesis. Failover only works
@@ -648,13 +663,7 @@ async function runJudgeStreaming(
           lastError = `empty judge completion from ${route.displayName}`;
           return { emptyAttempt: true };
         }
-        const out = Math.ceil(text.length / 4);
-        const usage: TokenUsage = { prompt_tokens: estimatedTokens, completion_tokens: out, total_tokens: estimatedTokens + out };
-        recordRequest(route.platform, route.modelId, route.keyId);
-        recordTokens(route.platform, route.modelId, route.keyId, usage.total_tokens);
-        recordSuccess(route.modelDbId);
-        logRequest(route.platform, route.modelId, route.keyId, 'success', estimatedTokens, out, Date.now() - startedAt, null, null, FUSION_TAG, null, 'http');
-        return { ok: true, route, text, usage };
+        return recordJudgeStreamSuccess(route, text, estimatedTokens, startedAt);
       }));
       if ('emptyAttempt' in outcome) continue;
       return outcome;
@@ -664,28 +673,27 @@ async function runJudgeStreaming(
       const safe = sanitizeProviderErrorMessage(err?.message);
       // #1347: same attribution as the panel path above.
       const attribution = failureAttributionFor(err);
-      logRequest(route.platform, route.modelId, route.keyId, 'error', 0, 0, Date.now() - startedAt, safe, null, FUSION_TAG, null, 'http', attribution);
       lastError = safe;
       // A late key rejection still needs a cooldown and revalidation, but
       // it can only trigger another attempt before the first visible text.
       const clientAborted = isClientAbortError(err);
-      if (!clientAborted && isKeyAuthError(err)) {
+      const authFailure = !clientAborted && isKeyAuthError(err);
+      // Already streamed bytes — can't fail over without duplicating output.
+      // Keep whatever the client already received and book it as the success
+      // it is, instead of logging a zero-token error row.
+      if (started && text) {
+        if (authFailure) recordAuthFailure(route, state);
+        return recordJudgeStreamSuccess(route, text, estimatedTokens, startedAt);
+      }
+      logRequest(route.platform, route.modelId, route.keyId, 'error', 0, 0, Date.now() - startedAt, safe, null, FUSION_TAG, null, 'http', attribution);
+      if (authFailure) {
         recordAuthFailure(route, state);
         if (!started) {
           authRetryModelId = route.modelDbId;
           continue;
         }
       }
-      // Already streamed bytes — can't fail over without duplicating output.
-      // Keep whatever the client already received.
-      if (started) {
-        if (text) {
-          const out = Math.ceil(text.length / 4);
-          return { ok: true, route, text, usage: { prompt_tokens: estimatedTokens, completion_tokens: out, total_tokens: estimatedTokens + out } };
-        }
-        break;
-      }
-      if (clientAborted) break;
+      if (started || clientAborted) break;
       // Too slow for this request: the next attempt moves to another model.
       if (guard.timedOut) skipModels.add(route.modelDbId);
       if (isContextTooLargeError(err)) {

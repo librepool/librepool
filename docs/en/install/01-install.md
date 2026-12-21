@@ -66,7 +66,7 @@ docker compose up -d --build
 
 Open http://localhost:3001, add your provider keys on the **Keys** page, reorder the **Fallback Chain** to taste, and grab your unified API key from the **Keys** page header. That unified key is what you point your OpenAI SDK at.
 
-Your install keeps itself updated from the signed catalog feed. The current full catalog is listed at [librepool.com/models](https://librepool.com/models.html).
+Your install keeps itself updated from the signed catalog feed, so the model roster stays current without manual maintenance.
 
 > **Creating the first account under Docker.** With this compose file the port is published only on `127.0.0.1`, so a browser on this machine creates the first account with no code. With `HOST_BIND=0.0.0.0`, plain `docker run`, or a reverse proxy in front, you need a setup code: while no dashboard account exists, the server prints a one-time code in its log at each start (`docker compose logs librepool`): `First-run setup code: <code>`. Enter it in the **Setup code** field that the sign-up form shows after the first try. A `docker-compose.yml` from an earlier install asks for the code until you update it. An `admin` entry in the [declarative startup config](#declarative-startup-config) creates the account instead, and then no code is made.
 
@@ -427,7 +427,6 @@ rather than clicking repeatedly.
 | npm (`librepool start`) | the terminal it is running in |
 | Docker Compose | `docker compose logs -f librepool` |
 | Plain Docker | `docker logs -f <container>` (`docker ps` lists the name) |
-| One-liner install | `cd ~/librepool && docker compose logs -f librepool` |
 | `npm run dev` / `node server/dist/index.js` | the terminal the server is running in |
 | Desktop app | `<data dir>/logs/librepool.log` — tray icon → right-click → **Open Logs Folder** |
 

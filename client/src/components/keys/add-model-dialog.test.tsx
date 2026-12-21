@@ -65,3 +65,41 @@ it('removes custom binding when switching back to a native provider',async()=>{
   expect(payload.platform).toBe('groq')
   expect(payload.keyId).toBeUndefined()
 })
+it('shows the keys read error instead of the add-custom link and recovers on retry',async()=>{
+  let failing=true
+  vi.mocked(apiFetch).mockImplementation(async path => {
+    if (path === '/api/keys') {
+      if (failing) throw new Error('keys read failed')
+      return [{id:7,platform:'custom',label:'Relay A',baseUrl:'https://relay-a.example/v1'}]
+    }
+    return {success:true}
+  })
+  await mount()
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain('keys read failed')
+  expect(container.textContent).not.toContain('Add a custom OpenAI-compatible model')
+  expect(container.querySelector('#provider-endpoint-key')).toBeNull()
+  const retry=[...container.querySelectorAll('button')].find(b=>b.textContent?.includes('Try again'))
+  expect(retry).toBeTruthy()
+  failing=false
+  await act(async()=>{retry!.click()})
+  await flush()
+  expect(container.querySelector('[role="alert"]')).toBeNull()
+  expect(container.querySelector('#provider-endpoint-key')!.textContent).toContain('Relay A')
+})
+it('shows loading instead of the add-custom link while keys are loading',async()=>{
+  let resolveKeys: ((value: unknown) => void) | undefined
+  vi.mocked(apiFetch).mockImplementation(path => {
+    if (path === '/api/keys') return new Promise(resolve => { resolveKeys = resolve })
+    return Promise.resolve({success:true})
+  })
+  await mount()
+  expect(container.textContent).toContain('Loading')
+  expect(container.textContent).not.toContain('Add a custom OpenAI-compatible model')
+  expect(container.querySelector('#provider-endpoint-key')).toBeNull()
+  await act(async()=>{
+    resolveKeys?.([])
+    await new Promise(r=>setTimeout(r,0))
+  })
+  await flush()
+  expect(container.textContent).toContain('Add a custom OpenAI-compatible model')
+})
