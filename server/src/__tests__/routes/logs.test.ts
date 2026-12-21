@@ -381,6 +381,47 @@ describe('server log viewer', () => {
       expect(body.nextId).toBe(before + 1);
     });
 
+    it('pages oldest-first from sinceId when more than limit entries match (#247)', async () => {
+      const cursor = currentMaxId();
+      for (let i = 0; i < 350; i++) recordLogEntry({ level: 'info', message: `burst ${i}` });
+
+      const first = await fetchLogs(`?sinceId=${cursor}&limit=200`);
+      expect(first.status).toBe(200);
+      expect(first.body.entries).toHaveLength(200);
+      expect(first.body.entries[0]!.message).toBe('burst 0');
+      expect(first.body.entries[199]!.message).toBe('burst 199');
+      expect(first.body.nextId).toBe(first.body.entries[199]!.id);
+
+      const second = await fetchLogs(`?sinceId=${first.body.nextId}&limit=200`);
+      expect(second.status).toBe(200);
+      expect(second.body.entries).toHaveLength(150);
+      expect(second.body.entries[0]!.message).toBe('burst 200');
+      expect(second.body.entries[149]!.message).toBe('burst 349');
+      expect(second.body.nextId).toBe(currentMaxId());
+    });
+
+    it('pages oldest-first from sinceId under filters without dropping matches (#247)', async () => {
+      const cursor = currentMaxId();
+      for (let i = 0; i < 210; i++) {
+        recordLogEntry({ level: 'info', message: `noise ${i}` });
+        recordLogEntry({ level: 'error', message: `err ${i}` });
+      }
+
+      const first = await fetchLogs(`?levels=error&sinceId=${cursor}&limit=50`);
+      expect(first.status).toBe(200);
+      expect(first.body.entries).toHaveLength(50);
+      expect(first.body.entries[0]!.message).toBe('err 0');
+      expect(first.body.entries[49]!.message).toBe('err 49');
+      expect(first.body.nextId).toBe(first.body.entries[49]!.id);
+
+      const second = await fetchLogs(`?levels=error&sinceId=${first.body.nextId}&limit=200`);
+      expect(second.status).toBe(200);
+      expect(second.body.entries).toHaveLength(160);
+      expect(second.body.entries[0]!.message).toBe('err 50');
+      expect(second.body.entries[159]!.message).toBe('err 209');
+      expect(second.body.nextId).toBe(currentMaxId());
+    });
+
     it('rejects a malformed sinceId', async () => {
       expect((await fetchLogs('?sinceId=abc')).status).toBe(400);
       expect((await fetchLogs('?sinceId=-1')).status).toBe(400);

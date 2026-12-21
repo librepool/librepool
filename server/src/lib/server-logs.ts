@@ -535,12 +535,23 @@ function matches(entry: ServerLogEntry, filters: LogFilters): boolean {
   return true;
 }
 
-/** The newest `limit` entries of the filtered set, oldest→newest. */
-export function queryLogs(query: LogQuery = {}): ServerLogEntry[] {
+export interface LogPage {
+  entries: ServerLogEntry[];
+  /** True when another matching entry exists above the returned page. */
+  truncated: boolean;
+}
+
+/** A page of the filtered set, oldest→newest.
+ *
+ *  Without `sinceId` (initial dashboard load) this is the newest `limit`
+ *  entries. With `sinceId` (live-tail poll) it is the OLDEST `limit` matches
+ *  after the cursor, so a burst larger than `limit` is delivered across
+ *  successive polls instead of dropping the older matches forever (#247). */
+export function queryLogsPage(query: LogQuery = {}): LogPage {
   ensureSeeded();
   const sinceId = query.sinceId;
   // A caller already caught up costs one comparison, not a scan.
-  if (sinceId !== undefined && sinceId >= lastId) return [];
+  if (sinceId !== undefined && sinceId >= lastId) return { entries: [], truncated: false };
 
   const filters: LogFilters = {
     levels: query.levels && query.levels.length > 0 ? new Set(query.levels) : null,
@@ -551,13 +562,36 @@ export function queryLogs(query: LogQuery = {}): ServerLogEntry[] {
   const limit = clampLimit(query.limit);
 
   const out: ServerLogEntry[] = [];
+  if (sinceId !== undefined) {
+    // Forward walk from the cursor, stopping after limit matches plus one
+    // probe match to report whether the page was truncated.
+    let truncated = false;
+    for (let i = 0; i < ring.length; i++) {
+      const entry = ring[i]!;
+      if (entry.id <= sinceId) continue;
+      if (!matches(entry, filters)) continue;
+      if (out.length < limit) {
+        out.push(entry);
+      } else {
+        truncated = true;
+        break;
+      }
+    }
+    return { entries: out, truncated };
+  }
+
   // Walk backwards so `limit` bounds the work, not just the result.
   for (let i = ring.length - 1; i >= 0 && out.length < limit; i--) {
     const entry = ring[i]!;
-    if (sinceId !== undefined && entry.id <= sinceId) break;
     if (matches(entry, filters)) out.push(entry);
   }
-  return out.reverse();
+  return { entries: out.reverse(), truncated: false };
+}
+
+/** The page entries, oldest→newest (newest `limit` without `sinceId`; oldest
+ *  `limit` matches above `sinceId` for live-tail polling). */
+export function queryLogs(query: LogQuery = {}): ServerLogEntry[] {
+  return queryLogsPage(query).entries;
 }
 
 /** Empty both tiers. The id counter is deliberately NOT reset: a dashboard tab
