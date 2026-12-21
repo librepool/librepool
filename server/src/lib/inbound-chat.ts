@@ -52,6 +52,7 @@ import { startStreamKeepalive, streamKeepaliveMs } from './stream-keepalive.js';
 import { getStickyModel, setStickyModel } from '../routes/proxy.js';
 import type { CompletionOptions } from '../providers/base.js';
 import { ToolCallAccumulator, type ToolCallAcc } from './tool-call-accumulator.js';
+import { enforceJsonContent } from './structured-output.js';
 
 export interface InboundChatRequest {
   model?: string;
@@ -231,6 +232,10 @@ export async function runInboundChat(
   const state = newFallbackState();
   const attemptLog: AttemptRecord[] = [];
   const wantsTools = (input.tools?.length ?? 0) > 0;
+  // Structured-output mode: text must satisfy enforceJsonContent before it is
+  // returned or streamed, and streaming text is held until the turn ends so a
+  // format violation can still fail over invisibly (#219).
+  const jsonMode = input.responseFormat !== undefined;
   // Lets the failover loop learn which models reject tool calls (#1230).
   state.wantsTools = wantsTools;
   const imageRequest = messageHasImage(input.messages);
@@ -386,6 +391,22 @@ export async function runInboundChat(
           const invalid = invalidToolCallReasons(toolCalls, schemas);
           if (invalid.length > 0) throw invalidToolArgumentsError(route.displayName, invalid);
         }
+        // Structured-output enforcement (#219), matching /v1/chat/completions:
+        // heal fenced/prose-wrapped JSON in place, otherwise fail over without
+        // benching the key (the model ignored response_format, not the key).
+        if (input.responseFormat && text && toolCalls.length === 0) {
+          const enforced = enforceJsonContent(text);
+          if (!enforced.ok) {
+            const truncated = result.choices?.[0]?.finish_reason === 'length';
+            throw Object.assign(
+              new Error(truncated
+                ? `truncated JSON from ${route.displayName} (finish_reason=length — raise max_tokens for this ${input.responseFormat.type} request)`
+                : `${route.displayName} ignored response_format (returned non-JSON despite ${input.responseFormat.type})`),
+              { skipBench: true, skipModelForRequest: true },
+            );
+          }
+          if (enforced.healed) text = enforced.content;
+        }
         const promptTokens = result.usage?.prompt_tokens ?? estimatedInputTokens;
         const completionTokens = result.usage?.completion_tokens
           ?? Math.ceil((text.length + reasoning.length + toolCalls.reduce(
@@ -486,7 +507,7 @@ export async function runInboundChat(
             text += deltaText;
             outputTokens += Math.ceil(deltaText.length / 4);
             const visible = inline.push(deltaText);
-            if (visible) {
+            if (visible && !jsonMode) {
               commit();
               wire.sendTextDelta(res, route, visible);
             }
@@ -495,7 +516,8 @@ export async function runInboundChat(
             reasoning += deltaReasoning;
             outputTokens += Math.ceil(deltaReasoning.length / 4);
             // #1642: long reasoning with nothing sent yet: commit, then stream it live.
-            if (!committed && wire.sendReasoningDelta && Date.now() - attemptStart >= REASONING_HOLD_MAX_MS) commit();
+            // In JSON mode no bytes may go out before the format is validated.
+            if (!jsonMode && !committed && wire.sendReasoningDelta && Date.now() - attemptStart >= REASONING_HOLD_MAX_MS) commit();
             if (committed) {
               wire.sendReasoningDelta?.(res, route, deltaReasoning);
             } else {
@@ -520,12 +542,12 @@ export async function runInboundChat(
           }
           if (rescue.detected && rescue.calls) {
             text = text.slice(0, Math.max(0, text.length - heldText.length)) + rescue.cleanText;
-            if (rescue.cleanText) {
+            if (rescue.cleanText && !jsonMode) {
               commit();
               wire.sendTextDelta(res, route, rescue.cleanText);
             }
             for (const call of rescue.calls) rescuedCalls.push({ name: call.name, args: call.arguments });
-          } else {
+          } else if (!jsonMode) {
             commit();
             wire.sendTextDelta(res, route, heldText);
           }
@@ -555,14 +577,6 @@ export async function runInboundChat(
           const invalid = invalidToolCallReasons(toolCalls, schemas);
           if (invalid.length > 0) throw invalidToolArgumentsError(route.displayName, invalid);
         }
-        if (toolCalls.length) {
-          commit();
-          wire.sendToolCalls?.(res, route, toolCalls);
-          outputTokens += Math.ceil(toolCalls.reduce(
-            (n, call) => n + call.function.name.length + call.function.arguments.length,
-            0,
-          ) / 4);
-        }
         // Reasoning-only is an empty turn to the caller (#1184) — same rule as
         // the non-streaming path above; nothing was committed, so the failover
         // hop is invisible to the client.
@@ -582,6 +596,34 @@ export async function runInboundChat(
             new Error(`empty completion from ${route.displayName} (upstream classification output)`),
             finishReason === 'length' ? { skipBench: true } : {},
           );
+        }
+        // Structured-output enforcement for streams (#219), mirroring
+        // /v1/chat/completions: in JSON mode no text was committed, so a prose
+        // answer still fails over invisibly; a healed answer is sent once.
+        if (input.responseFormat && toolCalls.length === 0) {
+          const enforced = enforceJsonContent(text);
+          if (!enforced.ok) {
+            const truncated = finishReason === 'length';
+            throw Object.assign(
+              new Error(truncated
+                ? `truncated JSON from ${route.displayName} (finish_reason=length — raise max_tokens for this ${input.responseFormat.type} request)`
+                : `${route.displayName} ignored response_format (returned non-JSON despite ${input.responseFormat.type})`),
+              { skipBench: true, skipModelForRequest: true },
+            );
+          }
+          if (enforced.healed) text = enforced.content;
+        }
+        if (jsonMode && text) {
+          commit();
+          wire.sendTextDelta(res, route, text);
+        }
+        if (toolCalls.length) {
+          commit();
+          wire.sendToolCalls?.(res, route, toolCalls);
+          outputTokens += Math.ceil(toolCalls.reduce(
+            (n, call) => n + call.function.name.length + call.function.arguments.length,
+            0,
+          ) / 4);
         }
 
         const promptTokens = upstreamUsage?.prompt_tokens ?? estimatedInputTokens;
