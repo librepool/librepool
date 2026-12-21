@@ -7,6 +7,7 @@ import { clearCooldownsForKey } from './ratelimit.js';
 import { clearKeyHealthFailures } from './health.js';
 import { resolveProvider } from '../providers/index.js';
 import { setCustomWeights, setRoutingStrategy, setKeySelectionStrategy } from './router.js';
+import { forgetDecryptedKey } from './decrypt-cache.js';
 import { ensureModelInProfiles } from './profile-models.js';
 import { customModelSeed } from './custom-model-seed.js';
 import { createUser, userCount } from './auth.js';
@@ -306,6 +307,7 @@ function upsertApiKey(db: Db, input: z.infer<typeof keySchema>): number {
          SET encrypted_key = ?, iv = ?, auth_tag = ?, enabled = ?, status = 'unknown'
        WHERE id = ?
     `).run(key.encrypted, key.iv, key.authTag, enabled, existing.id);
+    forgetDecryptedKey(existing.id);
     if (plaintextOf(existing.encrypted_key, existing.iv, existing.auth_tag) !== keyToStore) {
       clearRotatedCredentialTrail(db, existing.id);
     }
@@ -354,6 +356,7 @@ function upsertCustomEndpointKey(
          SET label = ?, encrypted_key = ?, iv = ?, auth_tag = ?, enabled = ?, status = 'unknown'
        WHERE id = ?
     `).run(label, key.encrypted, key.iv, key.authTag, enabled, target.id);
+    forgetDecryptedKey(target.id);
     if (target.secret !== (providedKey ?? NO_KEY)) {
       clearRotatedCredentialTrail(db, target.id);
     }
