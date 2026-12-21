@@ -362,9 +362,16 @@ function couldBeUpstreamClassificationOutput(text: string, platform: string): bo
   const lower = trimmed.toLowerCase();
   if (platform.toLowerCase() === 'kilo' && ('safe'.startsWith(lower) || 'unsafe'.startsWith(lower))) return true;
   const noticePrefixes = ['to prevent abuse of free resources', 'accounts that have not been recharged'];
-  const sorryMatch = lower.match(/^sorry[\s,.!:;-]*/);
-  if (!sorryMatch && 'sorry'.startsWith(lower)) return true;
-  const rest = sorryMatch ? lower.slice(sorryMatch[0].length) : lower;
+  // A quota notice may open with "Sorry" and separators before either phrase,
+  // and streaming can split anywhere inside that shell. Hold partial "sorry"
+  // input and the bare "Sorry, " / "Sorry." shell (empty remainder) until the
+  // text actually diverges from the notice prefix.
+  let rest = lower;
+  if (lower.startsWith('sorry')) {
+    rest = lower.replace(/^sorry[\s,.!:;-]*/, '');
+  } else if ('sorry'.startsWith(lower)) {
+    return true;
+  }
   if (rest.length === 0) return true;
   return noticePrefixes.some((prefix) => prefix.startsWith(rest));
 }

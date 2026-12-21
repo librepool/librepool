@@ -63,11 +63,12 @@ function addKey(platform: string): number {
   return Number(result.lastInsertRowid);
 }
 
-function sseWithContent(content: string, finishReason: string): ReadableStream<Uint8Array> {
+function sseWithContent(content: string | string[], finishReason: string): ReadableStream<Uint8Array> {
   const enc = new TextEncoder();
+  const chunks = Array.isArray(content) ? content : [content];
   const frames = [
     `data: ${JSON.stringify({ choices: [{ index: 0, delta: { role: 'assistant' }, finish_reason: null }] })}\n\n`,
-    `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content }, finish_reason: null }] })}\n\n`,
+    ...chunks.map((delta) => `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: delta }, finish_reason: null }] })}\n\n`),
     `data: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: finishReason }] })}\n\n`,
     'data: [DONE]\n\n',
   ];
@@ -185,7 +186,7 @@ describe('fusion upstream classification output handling (#571)', () => {
       addKey('kilo');
     });
 
-    function mockJudgeStreams(judgeFinishReason: string) {
+    function mockJudgeStreams(judgeFinishReason: string, judgeContent: string | string[] = 'safe') {
       const origFetch = global.fetch;
       vi.spyOn(global, 'fetch').mockImplementation(async (url, init) => {
         const u = typeof url === 'string' ? url : url.toString();
@@ -201,7 +202,7 @@ describe('fusion upstream classification output handling (#571)', () => {
           return jsonAnswer('unexpected panel host');
         }
         if (body.model === kiloModel) {
-          return { ok: true, status: 200, headers: new Headers(), body: sseWithContent('safe', judgeFinishReason) } as any;
+          return { ok: true, status: 200, headers: new Headers(), body: sseWithContent(judgeContent, judgeFinishReason) } as any;
         }
         return { ok: true, status: 200, headers: new Headers(), body: sseWithContent('CHAIN JUDGE ANSWER', 'stop') } as any;
       });
@@ -240,6 +241,28 @@ describe('fusion upstream classification output handling (#571)', () => {
       const result = await runStreamingJudge();
       expect(result.response.choices[0].message.content).toBe('CHAIN JUDGE ANSWER');
       expect(result.deltas.join('')).not.toContain('safe');
+    });
+
+    it('holds a chunked Sorry quota notice until it is rejected and fails over', async () => {
+      mockJudgeStreams('stop', ['Sorry, ', 'to prevent abuse of free resources, ', 'accounts that have not been recharged can only try 10 times per day.']);
+
+      const result = await runStreamingJudge();
+      expect(result.response.choices[0].message.content).toBe('CHAIN JUDGE ANSWER');
+      expect(result.deltas.join('')).not.toContain('Sorry');
+      expect(result.deltas.join('')).not.toContain('prevent abuse');
+      expect(result.deltas.join('')).toContain('CHAIN JUDGE ANSWER');
+      const logged = getDb().prepare(
+        "SELECT error FROM requests WHERE model_id = ? AND status = 'error' ORDER BY id DESC LIMIT 1",
+      ).get(kiloModel) as { error: string } | undefined;
+      expect(logged?.error).toContain('upstream classification output');
+    });
+
+    it('releases a real judge answer that merely starts with Sorry once it diverges', async () => {
+      mockJudgeStreams('stop', ['Sorry, ', 'I cannot help with that.']);
+
+      const result = await runStreamingJudge();
+      expect(result.response.choices[0].message.content).toBe('Sorry, I cannot help with that.');
+      expect(result.deltas.join('')).toContain('Sorry, I cannot help with that.');
     });
   });
 });
