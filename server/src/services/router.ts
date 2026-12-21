@@ -1859,7 +1859,7 @@ const UNKNOWN_QUOTA_HEADROOM = 0.5;
  */
 function quotaWeightingApplies(entry: ChainRow): boolean {
   if (getKeySelectionStrategy() !== 'least-remaining') return false;
-  return !inferQuotaPoolKey(entry.platform as Platform, entry.model_id).endsWith('::account');
+  return !inferQuotaPoolKey(entry.platform as Platform, entry.model_id, entry.endpoint_scope).endsWith('::account');
 }
 
 /**

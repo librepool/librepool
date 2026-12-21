@@ -123,22 +123,22 @@ freeTierRouter.get('/', (_req: Request, res: Response) => {
   const activeProfileId = getActiveProfileId(db);
   const rows = (activeProfileId
     ? db.prepare(`
-        SELECT m.platform, m.model_id, m.monthly_token_budget, pm.enabled AS chain_enabled
+        SELECT m.platform, m.model_id, m.endpoint_scope, m.monthly_token_budget, pm.enabled AS chain_enabled
         FROM profile_models pm
         JOIN models m ON m.id = pm.model_db_id
         WHERE pm.profile_id = ? AND m.enabled = 1
       `).all(activeProfileId)
     : db.prepare(`
-        SELECT m.platform, m.model_id, m.monthly_token_budget, COALESCE(fc.enabled, 1) AS chain_enabled
+        SELECT m.platform, m.model_id, m.endpoint_scope, m.monthly_token_budget, COALESCE(fc.enabled, 1) AS chain_enabled
         FROM models m
         LEFT JOIN fallback_config fc ON fc.model_db_id = m.id
         WHERE m.enabled = 1
-      `).all()) as { platform: string; model_id: string; monthly_token_budget: string; chain_enabled: number }[];
+      `).all()) as { platform: string; model_id: string; endpoint_scope: string; monthly_token_budget: string; chain_enabled: number }[];
 
   const pools = new Map<string, PoolAgg>();
   for (const row of rows) {
     if (!platformSet.has(row.platform)) continue;
-    const poolKey = inferQuotaPoolKey(row.platform as Platform, row.model_id);
+    const poolKey = inferQuotaPoolKey(row.platform as Platform, row.model_id, row.endpoint_scope);
     const label = row.monthly_token_budget ?? '';
     const budget = parseBudget(label);
     let p = pools.get(poolKey);
