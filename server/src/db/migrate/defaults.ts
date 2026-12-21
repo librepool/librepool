@@ -68,6 +68,7 @@ import * as modelMonthlyUsageSuccessOnly from '../migrations/20261219_000001_mod
 import * as migrationChecksums from '../migrations/20261220_000001_migration_checksums.js';
 import * as profileNameUniqueness from '../migrations/20261220_000002_profile_name_uniqueness.js';
 import * as modelMonthlyUsageScope from '../migrations/20261220_000003_model_monthly_usage_scope.js';
+import * as customEmbeddingEndpointIdentity from '../migrations/20261221_000001_custom_embedding_endpoint_identity.js';
 
 export interface MigrationModule {
   up(db: Db): void;
@@ -147,6 +148,7 @@ export const MODEL_MONTHLY_USAGE_SUCCESS_ONLY_FILENAME = '20261219_000001_model_
 export const MIGRATION_CHECKSUMS_FILENAME = '20261220_000001_migration_checksums.ts';
 export const PROFILE_NAME_UNIQUENESS_FILENAME = '20261220_000002_profile_name_uniqueness.ts';
 export const MODEL_MONTHLY_USAGE_SCOPE_FILENAME = '20261220_000003_model_monthly_usage_scope.ts';
+export const CUSTOM_EMBEDDING_ENDPOINT_IDENTITY_FILENAME = '20261221_000001_custom_embedding_endpoint_identity.ts';
 
 export const DEFAULT_MIGRATIONS: readonly DefaultMigration[] = [
   { filename: LEGACY_BASELINE_FILENAME, module: legacyBaseline },
@@ -218,4 +220,5 @@ export const DEFAULT_MIGRATIONS: readonly DefaultMigration[] = [
   { filename: MIGRATION_CHECKSUMS_FILENAME, module: migrationChecksums },
   { filename: PROFILE_NAME_UNIQUENESS_FILENAME, module: profileNameUniqueness },
   { filename: MODEL_MONTHLY_USAGE_SCOPE_FILENAME, module: modelMonthlyUsageScope },
+  { filename: CUSTOM_EMBEDDING_ENDPOINT_IDENTITY_FILENAME, module: customEmbeddingEndpointIdentity },
 ];

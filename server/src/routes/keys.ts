@@ -1493,8 +1493,8 @@ async function registerImportedModels(
   for (const m of embeds) {
     try {
       const existing = db.prepare(
-        "SELECT dimensions FROM embedding_models WHERE platform = 'custom' AND model_id = ?",
-      ).get(m.id) as { dimensions: number } | undefined;
+        "SELECT dimensions FROM embedding_models WHERE platform = 'custom' AND model_id = ? AND endpoint_scope = ?",
+      ).get(m.id, endpointScopeForBaseUrl(baseUrl)) as { dimensions: number } | undefined;
       const dimensions = existing?.dimensions ?? await probeEmbeddingDimensions(baseUrl, apiKey, m.id, undefined, proxyUrlForStoredKey(db, keyId));
       registerCustomEmbeddingModel(db, {
         keyId,
@@ -2017,8 +2017,8 @@ keysRouter.post('/custom', async (req: Request, res: Response) => {
   for (const e of embedEntries) {
     try {
       const existing = db.prepare(
-        "SELECT dimensions FROM embedding_models WHERE platform = 'custom' AND model_id = ?",
-      ).get(e.modelId) as { dimensions: number } | undefined;
+        "SELECT dimensions FROM embedding_models WHERE platform = 'custom' AND model_id = ? AND endpoint_scope = ?",
+      ).get(e.modelId, endpointScopeForBaseUrl(baseUrl)) as { dimensions: number } | undefined;
       const dimensions = existing?.dimensions ?? await probeEmbeddingDimensions(baseUrl, providedKey ?? storedKey, e.modelId, undefined, embeddingProbeProxyUrl);
       const reg = registerCustomEmbeddingModel(db, {
         keyId,

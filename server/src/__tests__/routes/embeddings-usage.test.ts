@@ -95,10 +95,8 @@ describe('GET /api/embeddings/usage', () => {
     expect(body.totalTokensMonth).toBe(0);
   });
 
-  // #619: a custom embedding row bound to endpoint B must not count
-  // requests served through endpoint A's key (the row is the only
-  // `same-embed` row — embedding_models is UNIQUE(platform, model_id)
-  // until #155 lands — and registration re-binds it per endpoint).
+  // #619 + #155: a custom embedding row counts only requests served through
+  // its own endpoint, and two endpoints sharing a model id each keep their row.
   it('counts only requests served through the row endpoint key (#619)', async () => {
     const addKey = (baseUrl: string) => {
       const { encrypted, iv, authTag } = encrypt(`key-for-${baseUrl}`);
@@ -111,8 +109,8 @@ describe('GET /api/embeddings/usage', () => {
     const keyB = addKey('https://b.example/v1');
     // The single custom row is bound to endpoint B's key.
     getDb().prepare(`
-      INSERT INTO embedding_models (family, platform, model_id, display_name, dimensions, priority, enabled, quota_label, key_id)
-      VALUES ('same-embed', 'custom', 'same-embed', 'same-embed', 1024, 1, 1, '', ?)
+      INSERT INTO embedding_models (family, platform, model_id, display_name, dimensions, priority, enabled, quota_label, key_id, endpoint_scope)
+      VALUES ('same-embed', 'custom', 'same-embed', 'same-embed', 1024, 1, 1, '', ?, 'https://b.example/v1')
     `).run(keyB);
     const addRequest = (keyId: number, tokens: number) => getDb().prepare(`
       INSERT INTO requests (platform, model_id, status, input_tokens, output_tokens, latency_ms, created_at, request_type, key_id)
@@ -127,6 +125,38 @@ describe('GET /api/embeddings/usage', () => {
     expect(body.families[0]).toMatchObject({ family: 'same-embed', requestsToday: 1, tokensMonth: 70 });
     expect(body.totalTokensMonth).toBe(70);
     expect(body.totalRequestsToday).toBe(1);
+  });
+
+  it('joins each custom embedding row to its own endpoint when two share a model id (#155)', async () => {
+    const addKey = (baseUrl: string) => {
+      const { encrypted, iv, authTag } = encrypt(`key-for-${baseUrl}`);
+      return Number(getDb().prepare(`
+        INSERT INTO api_keys (platform, label, encrypted_key, iv, auth_tag, status, enabled, base_url)
+        VALUES ('custom', 'relay', ?, ?, ?, 'healthy', 1, ?)
+      `).run(encrypted, iv, authTag, baseUrl).lastInsertRowid);
+    };
+    const keyA = addKey('https://a.example/v1');
+    const keyB = addKey('https://b.example/v1');
+    const insertRow = getDb().prepare(`
+      INSERT INTO embedding_models
+        (family, platform, model_id, display_name, dimensions, priority, enabled, quota_label, key_id, endpoint_scope)
+      VALUES ('shared-family', 'custom', 'same-embed', ?, 1024, ?, 1, '', ?, ?)
+    `);
+    insertRow.run('same-embed A', 1, keyA, 'https://a.example/v1');
+    insertRow.run('same-embed B', 2, keyB, 'https://b.example/v1');
+    const addRequest = (keyId: number, tokens: number) => getDb().prepare(`
+      INSERT INTO requests (platform, model_id, status, input_tokens, output_tokens, latency_ms, created_at, request_type, key_id)
+      VALUES ('custom', 'same-embed', 'success', ?, 0, 10, datetime('now'), 'embedding', ?)
+    `).run(tokens, keyId);
+    addRequest(keyA, 30);
+    addRequest(keyB, 70);
+
+    const { status, body } = await get(app, '/api/embeddings/usage');
+    expect(status).toBe(200);
+    expect(body.families).toHaveLength(1);
+    expect(body.families[0]).toMatchObject({ family: 'shared-family', requestsToday: 2, tokensMonth: 100 });
+    expect(body.totalTokensMonth).toBe(100);
+    expect(body.totalRequestsToday).toBe(2);
   });
 
   it('exposes no budget field — quota labels are not token budgets', async () => {
