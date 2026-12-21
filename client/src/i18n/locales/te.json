@@ -1319,7 +1319,19 @@
       "intro": "జనరేట్ చేయబడిన, బ్యాకప్-సురక్షిత కాన్ఫిగరేషన్‌తో కోడింగ్ సాధనాలను ఒకే ఉచిత-మోడల్ గేట్‌వేకు కనెక్ట్ చేయండి.",
       "all": "ఏజెంట్లు",
       "find": "Search",
-      "cursor": "The AI-first editor; it calls through Cursor's cloud, so it needs a public URL."
+      "cursor": "The AI-first editor; it calls through Cursor's cloud, so it needs a public URL.",
+      "surfaces": {
+        "editor": "ఎడిటర్",
+        "api": "API",
+        "editorCli": "ఎడిటర్ / CLI",
+        "cliDesktop": "CLI / డెస్క్‌టాప్",
+        "desktopCli": "డెస్క్‌టాప్ / CLI",
+        "agent": "ఏజెంట్",
+        "desktop": "డెస్క్‌టాప్",
+        "terminal": "టెర్మినల్"
+      },
+      "cursorSteps": "Cursor సెట్టింగ్‌లు → మోడల్స్ → OpenAI బేస్ URL ను ఓవర్‌రైడ్ చేయండి",
+      "rooImport": "Roo సెట్టింగ్‌లు → దిగుమతి చేయండి"
     },
     "descriptions": {
       "claude": "Anthropic's terminal agent: it plans, edits files, and runs commands in your repo.",

@@ -1319,7 +1319,19 @@
       "intro": "ကုဒ်ရေးကိရိယာများကို အလိုအလျောက်ထုတ်ပေးထားပြီး အရန်သိမ်းရန် စိတ်ချရသော configuration ဖြင့် အခမဲ့မော်ဒယ် gateway တစ်ခုတည်းသို့ ချိတ်ဆက်ပါ။",
       "all": "အေးဂျင့်များ",
       "find": "Search",
-      "cursor": "The AI-first editor; it calls through Cursor's cloud, so it needs a public URL."
+      "cursor": "The AI-first editor; it calls through Cursor's cloud, so it needs a public URL.",
+      "surfaces": {
+        "editor": "အယ်ဒီတာ",
+        "api": "API",
+        "editorCli": "အယ်ဒီတာ / CLI",
+        "cliDesktop": "CLI / ဒက်စ်တော့",
+        "desktopCli": "ဒက်စ်တော့ / CLI",
+        "agent": "အေးဂျင့်",
+        "desktop": "ဒက်စ်တော့",
+        "terminal": "တာမီနယ်"
+      },
+      "cursorSteps": "Cursor ဆက်တင်များ → မော်ဒယ်များ → OpenAI အခြေခံ URL ကို ထပ်ရေးပါ",
+      "rooImport": "Roo ဆက်တင်များ → တင်သွင်းပါ"
     },
     "descriptions": {
       "claude": "Anthropic's terminal agent: it plans, edits files, and runs commands in your repo.",

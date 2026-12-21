@@ -1319,7 +1319,19 @@
       "intro": "So awọn irinṣẹ kikọ koodu pọ mọ ẹnu-ọna awoṣe ọfẹ kan pẹlu iṣeto ti a ṣẹda, ti o ni aabo afẹyinti.",
       "all": "Awọn aṣoju",
       "find": "Search",
-      "cursor": "The AI-first editor; it calls through Cursor's cloud, so it needs a public URL."
+      "cursor": "The AI-first editor; it calls through Cursor's cloud, so it needs a public URL.",
+      "surfaces": {
+        "editor": "Olootu",
+        "api": "API",
+        "editorCli": "Olootu / CLI",
+        "cliDesktop": "CLI / Tabili",
+        "desktopCli": "Tabili / CLI",
+        "agent": "Aṣojú",
+        "desktop": "Tabili",
+        "terminal": "Terminal"
+      },
+      "cursorSteps": "Ètò Cursor → Awọn awoṣe → Bori URL ipilẹ OpenAI",
+      "rooImport": "Ètò Roo → Gbe wọle"
     },
     "descriptions": {
       "claude": "Anthropic's terminal agent: it plans, edits files, and runs commands in your repo.",

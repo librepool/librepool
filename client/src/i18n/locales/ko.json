@@ -1319,7 +1319,19 @@
       "intro": "자동 생성되고 백업에 안전한 구성으로 코딩 도구를 하나의 무료 모델 게이트웨이에 연결하세요.",
       "all": "에이전트",
       "find": "Search",
-      "cursor": "AI 중심 편집기. Cursor 클라우드를 거치므로 공개 URL이 필요합니다."
+      "cursor": "AI 중심 편집기. Cursor 클라우드를 거치므로 공개 URL이 필요합니다.",
+      "surfaces": {
+        "editor": "편집기",
+        "api": "API",
+        "editorCli": "편집기 / CLI",
+        "cliDesktop": "CLI / 데스크톱",
+        "desktopCli": "데스크톱 / CLI",
+        "agent": "에이전트",
+        "desktop": "데스크톱",
+        "terminal": "터미널"
+      },
+      "cursorSteps": "Cursor 설정 → 모델 → OpenAI 기본 URL 재정의",
+      "rooImport": "Roo 설정 → 가져오기"
     },
     "descriptions": {
       "claude": "Anthropic의 터미널 에이전트. 저장소에서 계획을 세우고 파일을 고치고 명령을 실행합니다.",

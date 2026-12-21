@@ -1319,7 +1319,19 @@
       "intro": "କୋଡିଂ ଉପକରଣଗୁଡ଼ିକୁ ସୃଷ୍ଟି କରାଯାଇଥିବା, ବ୍ୟାକଅପ୍-ସୁରକ୍ଷିତ କନଫିଗରେସନ୍ ସହିତ ଗୋଟିଏ ମାଗଣା-ମଡେଲ ଗେଟୱେ ସହ ସଂଯୋଗ କରନ୍ତୁ।",
       "all": "ଏଜେଣ୍ଟଗୁଡ଼ିକ",
       "find": "Search",
-      "cursor": "The AI-first editor; it calls through Cursor's cloud, so it needs a public URL."
+      "cursor": "The AI-first editor; it calls through Cursor's cloud, so it needs a public URL.",
+      "surfaces": {
+        "editor": "ସମ୍ପାଦକ",
+        "api": "API",
+        "editorCli": "ସମ୍ପାଦକ / CLI",
+        "cliDesktop": "CLI / ଡେସ୍କଟପ୍",
+        "desktopCli": "ଡେସ୍କଟପ୍ / CLI",
+        "agent": "ଏଜେଣ୍ଟ",
+        "desktop": "ଡେସ୍କଟପ୍",
+        "terminal": "ଟର୍ମିନାଲ୍"
+      },
+      "cursorSteps": "Cursor ସେଟିଂସ୍ → ମଡେଲ୍ → OpenAI ବେସ୍ URL ଓଭରରାଇଡ୍ କରନ୍ତୁ",
+      "rooImport": "Roo ସେଟିଂସ୍ → ଆମଦାନୀ କରନ୍ତୁ"
     },
     "descriptions": {
       "claude": "Anthropic's terminal agent: it plans, edits files, and runs commands in your repo.",

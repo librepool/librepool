@@ -1319,7 +1319,19 @@
       "intro": "Pripojte kódovacie nástroje k jednej bráne bezplatných modelov s generovanou konfiguráciou bezpečnou pre zálohy.",
       "all": "Agenti",
       "find": "Search",
-      "cursor": "The AI-first editor; it calls through Cursor's cloud, so it needs a public URL."
+      "cursor": "The AI-first editor; it calls through Cursor's cloud, so it needs a public URL.",
+      "surfaces": {
+        "editor": "Editor",
+        "api": "API",
+        "editorCli": "Editor / CLI",
+        "cliDesktop": "CLI / Plocha",
+        "desktopCli": "Plocha / CLI",
+        "agent": "Agent",
+        "desktop": "Plocha",
+        "terminal": "Terminál"
+      },
+      "cursorSteps": "Nastavenia Cursor → Modely → Prepísať základnú URL OpenAI",
+      "rooImport": "Nastavenia Roo → Importovať"
     },
     "descriptions": {
       "claude": "Anthropic's terminal agent: it plans, edits files, and runs commands in your repo.",
