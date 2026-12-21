@@ -113,6 +113,46 @@ describe('encrypted SQLite backup', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
+  it('skips re-uploading an unchanged database and uploads again after a change (#179)', async () => {
+    _resetDbBackupStateForTesting();
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'librepool-db-backup-unchanged-'));
+    const dbPath = path.join(dir, 'librepool.db');
+    const backupPath = path.join(dir, 'backup.bin');
+    process.env.ENCRYPTION_KEY = 'a'.repeat(64);
+    process.env.LIBREPOOL_DB_BACKUP_PATH = backupPath;
+    try {
+      const db = new Database(dbPath);
+      db.exec("CREATE TABLE items (name TEXT NOT NULL); INSERT INTO items (name) VALUES ('first')");
+
+      const first = await backupDbNow(db, dbPath);
+      expect(first.ok).toBe(true);
+      const firstBytes = fs.readFileSync(backupPath);
+
+      // Same database: encryption uses a fresh IV, so any real upload would
+      // change the target's bytes. The skip must leave them untouched.
+      const second = await backupDbNow(db, dbPath);
+      expect(second).toEqual({ ok: true, target: backupPath, skipped: 'unchanged' });
+      expect(fs.readFileSync(backupPath).equals(firstBytes)).toBe(true);
+
+      db.exec("INSERT INTO items (name) VALUES ('second')");
+      const third = await backupDbNow(db, dbPath);
+      db.close();
+      expect(third.ok).toBe(true);
+      expect(third.skipped).toBeUndefined();
+      expect(fs.readFileSync(backupPath).equals(firstBytes)).toBe(false);
+
+      fs.rmSync(dbPath);
+      expect((await restoreDbBackupIfNeeded(dbPath)).restored).toBe(true);
+      const restored = new Database(dbPath);
+      const names = (restored.prepare('SELECT name FROM items ORDER BY name').all() as { name: string }[]).map(r => r.name);
+      restored.close();
+      expect(names).toEqual(['first', 'second']);
+    } finally {
+      _resetDbBackupStateForTesting();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('never overwrites a backup that appears after a boot that found none', async () => {
     // The NAS holding the backup is mounted after the server starts: at boot
     // the path is missing, so the server starts on an empty database. When the
@@ -644,6 +684,7 @@ describe('atomic backup file write (#2239)', () => {
     try {
       expect((await backupDbNow(db, dbPath)).ok).toBe(true);
       const good = fs.readFileSync(backupPath);
+      db.exec("INSERT INTO items (name) VALUES ('second')");
       vi.spyOn(_renameRetry, 'delay').mockResolvedValue();
       const rename = vi.spyOn(fs, 'renameSync').mockImplementation((() => {
         throw Object.assign(new Error('EBUSY: resource busy or locked, rename'), { code: 'EBUSY' });
