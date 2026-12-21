@@ -47,6 +47,44 @@ describe('GoogleProvider', () => {
     expect(result._routed_via?.platform).toBe('google');
   });
 
+  it('does not reject a tool schema with a malformed percent-escaped $ref (#153)', async () => {
+    let capturedBody: any;
+    const fetchSpy = vi.spyOn(global, 'fetch').mockImplementation(async (_url, init) => {
+      capturedBody = JSON.parse((init as any).body);
+      return {
+        ok: true,
+        json: () => Promise.resolve({
+          candidates: [{ content: { parts: [{ text: 'ok' }] }, finishReason: 'STOP' }],
+          usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1, totalTokenCount: 2 },
+        }),
+      } as any;
+    });
+
+    const result = await provider.chatCompletion(
+      'test-key',
+      [{ role: 'user', content: 'hi' }],
+      'gemini-2.5-flash',
+      {
+        tools: [{
+          type: 'function',
+          function: {
+            name: 'lookup',
+            description: 'look up a value',
+            parameters: {
+              type: 'object',
+              $defs: { 'a%b': { type: 'string' } },
+              properties: { x: { $ref: '#/$defs/a%b' } },
+            },
+          },
+        }],
+      },
+    );
+
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(result.choices[0].message.content).toBe('ok');
+    expect(capturedBody.tools[0].functionDeclarations[0].parameters.properties.x).toEqual({});
+  });
+
   it('converts an image_url data URL into a Gemini inlineData part (#118)', async () => {
     const fetchSpy = vi.spyOn(global, 'fetch').mockResolvedValueOnce({
       ok: true,

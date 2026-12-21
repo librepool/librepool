@@ -176,6 +176,29 @@ describe('sanitizeForGemini $ref handling', () => {
     });
   });
 
+  it('drops a $ref whose pointer contains a literal percent sign (#153)', () => {
+    const input = {
+      type: 'object',
+      $defs: { 'a%b': { type: 'string' } },
+      properties: { x: { $ref: '#/$defs/a%b' } },
+    };
+    expect(sanitizeForGemini(input)).toEqual({
+      type: 'object',
+      properties: { x: {} },
+    });
+  });
+
+  it('drops a $ref whose pointer contains an invalid UTF-8 escape (#153)', () => {
+    const input = {
+      type: 'object',
+      properties: { x: { $ref: '#/$defs/%E0%A4%A' } },
+    };
+    expect(sanitizeForGemini(input)).toEqual({
+      type: 'object',
+      properties: { x: {} },
+    });
+  });
+
   it('stops expanding a self-referential definition', () => {
     const input = {
       type: 'object',
