@@ -150,10 +150,12 @@ export function resolveCustomEndpointKey(
   providedKey: string | undefined,
   label: string | undefined,
   pinnedKeyId?: number,
+  options: { preserveHealth?: boolean } = {},
 ): ResolvedEndpointKey {
   const rows = endpointKeyRows(db, baseUrl);
   const stored = rows.map(row => ({ row, secret: plaintextOf(row) }));
   const safeLabel = sanitizeNullableLabel(label) ?? undefined;
+  const preserveHealth = options.preserveHealth === true;
 
   if (!providedKey) {
     const pinned = pinnedKeyId === undefined
@@ -161,13 +163,15 @@ export function resolveCustomEndpointKey(
       : stored.find(s => s.row.id === pinnedKeyId);
     const first = pinned ?? stored[0];
     if (!first) return insertKey(db, baseUrl, NO_KEY, safeLabel);
-    touch(db, first.row.id);
+    // An unattended pass (scheduled model sync) only needs the key identity and
+    // secret; touching the row would erase a recorded health verdict (#218).
+    if (!preserveHealth) touch(db, first.row.id);
     return { keyId: first.row.id, storedKey: first.secret ?? NO_KEY, created: false };
   }
 
   const same = stored.find(s => s.secret === providedKey);
   if (same) {
-    touch(db, same.row.id);
+    if (!preserveHealth) touch(db, same.row.id);
     return { keyId: same.row.id, storedKey: providedKey, created: false };
   }
 
@@ -178,8 +182,7 @@ export function resolveCustomEndpointKey(
     const { encrypted, iv, authTag } = encrypt(providedKey);
     db.prepare(`
       UPDATE api_keys
-         SET label = COALESCE(?, label), encrypted_key = ?, iv = ?, auth_tag = ?,
-             status = 'unknown', enabled = 1
+         SET label = COALESCE(?, label), encrypted_key = ?, iv = ?, auth_tag = ?${preserveHealth ? '' : ", status = 'unknown', enabled = 1"}
        WHERE id = ?
     `).run(safeLabel ?? null, encrypted, iv, authTag, target.id);
     return { keyId: target.id, storedKey: providedKey, created: false };

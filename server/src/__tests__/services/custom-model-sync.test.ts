@@ -247,6 +247,56 @@ describe('custom model sync', () => {
     expect(customModelIds()).toEqual(['model-a']);
   });
 
+  it('sync registering new models preserves an invalid key health state (#218)', async () => {
+    addCustomEndpoint('http://localhost:9999');
+    const db = getDb();
+    db.prepare(`
+      UPDATE api_keys
+         SET status = 'invalid', enabled = 1,
+             last_checked_at = '2026-12-15 10:00:00', last_health_error = '401 unauthorized'
+       WHERE base_url = 'http://localhost:9999'
+    `).run();
+    (discoverEndpointModels as unknown as ReturnType<typeof vi.fn>).mockResolvedValue([
+      { id: 'model-new', ownedBy: null },
+    ]);
+
+    const result = await runCustomModelSync(db);
+
+    expect(result.added).toBe(1);
+    expect(customModelIds()).toEqual(['model-new']);
+    const key = db.prepare("SELECT status, enabled, last_checked_at, last_health_error FROM api_keys WHERE base_url = 'http://localhost:9999'")
+      .get() as { status: string; enabled: number; last_checked_at: string; last_health_error: string };
+    expect(key).toEqual({
+      status: 'invalid',
+      enabled: 1,
+      last_checked_at: '2026-12-15 10:00:00',
+      last_health_error: '401 unauthorized',
+    });
+  });
+
+  it('explicit registration still re-enables an existing credential and inserts a new secret (#218)', async () => {
+    addCustomEndpoint('http://localhost:9999');
+    const db = getDb();
+    db.prepare("UPDATE api_keys SET status = 'invalid', enabled = 0 WHERE base_url = 'http://localhost:9999'").run();
+
+    // Explicit POST re-submitting the endpoint's existing credential (no key
+    // supplied) still resets status and re-enables the row, as before.
+    const resubmitted = registerCustomModels(db, 'http://localhost:9999', undefined, 'endpoint', undefined, [
+      { modelId: 'model-manual', displayName: null },
+    ]);
+    const afterResubmit = db.prepare("SELECT status, enabled FROM api_keys WHERE id = ?")
+      .get(resubmitted.keyId) as { status: string; enabled: number };
+    expect(afterResubmit).toEqual({ status: 'unknown', enabled: 1 });
+
+    // A new secret for the same endpoint adds a second credential row.
+    const added = registerCustomModels(db, 'http://localhost:9999', 'brand-new-secret', 'second', undefined, [
+      { modelId: 'model-second', displayName: null },
+    ]);
+    expect(added.keyId).not.toBe(resubmitted.keyId);
+    const rows = db.prepare("SELECT id FROM api_keys WHERE base_url = 'http://localhost:9999' ORDER BY id").all() as { id: number }[];
+    expect(rows).toHaveLength(2);
+  });
+
   it('skips discovered media/embedding models instead of registering them as chat (#1051)', async () => {
     addCustomEndpoint('http://localhost:9999');
     (discoverEndpointModels as unknown as ReturnType<typeof vi.fn>).mockResolvedValue([
