@@ -560,6 +560,21 @@ function backupFilePath(db: Db, row: BackupRow): string {
   if (!isInside(root, candidate)) {
     throw httpError('Backup file lies outside the database directory', 400);
   }
+  // A symlink planted under the data dir passes the lexical check but still
+  // makes download/restore follow it elsewhere. Check the real target too.
+  if (fs.existsSync(candidate)) {
+    let realRoot: string;
+    let realCandidate: string;
+    try {
+      realRoot = fs.realpathSync(root);
+      realCandidate = fs.realpathSync(candidate);
+    } catch {
+      throw httpError('Backup file lies outside the database directory', 400);
+    }
+    if (!isInside(realRoot, realCandidate)) {
+      throw httpError('Backup file lies outside the database directory', 400);
+    }
+  }
   return candidate;
 }
 

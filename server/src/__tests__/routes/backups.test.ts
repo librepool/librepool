@@ -498,6 +498,33 @@ describe('Backups API', () => {
     }
   });
 
+  it('refuses to download or restore a backup symlink escaping the data directory (#142)', async () => {
+    const created = await request(app, 'POST', '/api/backups', {});
+    expect(created.status).toBe(201);
+    const id = created.body.backup.id as number;
+    const file = dumpPath(id);
+
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'librepool-backups-symlink-'));
+    const outsideFile = path.join(outside, 'outside.sql');
+    fs.copyFileSync(file, outsideFile);
+    fs.unlinkSync(file);
+    fs.symlinkSync(outsideFile, file);
+    try {
+      const download = await request(app, 'GET', `/api/backups/${id}/download`);
+      expect(download.status).toBe(400);
+      expect(download.body.error.message).toMatch(/outside the database directory/);
+
+      const before = modelCount();
+      const restored = await request(app, 'POST', `/api/backups/${id}/restore`);
+      expect(restored.status).toBe(400);
+      expect(restored.body.error.message).toMatch(/outside the database directory/);
+      expect(modelCount()).toBe(before);
+    } finally {
+      fs.unlinkSync(file);
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
   it('takes only an integer id on the download route', async () => {
     const bad = await request(app, 'GET', '/api/backups/12abc/download');
     expect(bad.status).toBe(400);
