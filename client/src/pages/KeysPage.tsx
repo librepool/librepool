@@ -72,7 +72,9 @@ export default function KeysPage() {
   })
 
   const checkAll = useMutation({
-    mutationFn: () => apiFetch('/api/health/check-all', { method: 'POST' }),
+    // A full pass probes every enabled key; the server bounds each probe, so
+    // this manual action should not be cut off by the dashboard timeout.
+    mutationFn: () => apiFetch('/api/health/check-all', { method: 'POST', timeoutMs: null }),
     onSuccess: () => {
       invalidateKeyQueries(queryClient)
       invalidateSearchQueries(queryClient)

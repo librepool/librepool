@@ -115,7 +115,7 @@ describe('TestModelsDialog', () => {
     act(() => { testButtons()[0].click() })
     await flush()
     const testCalls = vi.mocked(apiFetch).mock.calls.filter(([p]) => String(p).endsWith('/test'))
-    expect(testCalls).toEqual([['/api/models/2/test', { method: 'POST' }]])
+    expect(testCalls).toEqual([['/api/models/2/test', { method: 'POST', timeoutMs: null }]])
     expect(list.textContent).toContain('Pass')
     expect(list.textContent).toContain('321ms')
     expect(toast.success).toHaveBeenCalledTimes(1)

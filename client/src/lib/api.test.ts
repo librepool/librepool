@@ -112,3 +112,83 @@ describe('apiFetch error messages', () => {
     await expect(apiFetch('/api/keys')).rejects.toMatchObject({ status: 500, message: 'HTTP 500' })
   })
 })
+
+describe('apiFetch default timeout', () => {
+  beforeEach(() => {
+    vi.stubGlobal('localStorage', makeStorage())
+    vi.stubGlobal('window', { dispatchEvent: () => true })
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  function hangUntilAborted() {
+    return vi.fn((_url: string, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+      const signal = init?.signal
+      const rejectWithReason = () => reject(signal?.reason ?? new DOMException('Aborted', 'AbortError'))
+      if (!signal) return
+      if (signal.aborted) { rejectWithReason(); return }
+      signal.addEventListener('abort', rejectWithReason, { once: true })
+    }))
+  }
+
+  it('rejects a wedged request with a timeout ApiError naming the path', async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('fetch', hangUntilAborted())
+    const { apiFetch, DEFAULT_API_TIMEOUT_MS } = await import('./api')
+
+    const pending = apiFetch('/api/keys')
+    const assertion = expect(pending).rejects.toMatchObject({
+      code: 'timeout',
+      message: expect.stringContaining('/api/keys'),
+    })
+    await vi.advanceTimersByTimeAsync(DEFAULT_API_TIMEOUT_MS)
+    await assertion
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('propagates a caller abort instead of reporting a timeout', async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('fetch', hangUntilAborted())
+    const { apiFetch } = await import('./api')
+
+    const controller = new AbortController()
+    const reason = new DOMException('component unmounted', 'AbortError')
+    const pending = apiFetch('/api/keys', { signal: controller.signal })
+    const assertion = expect(pending).rejects.toBe(reason)
+    await vi.advanceTimersByTimeAsync(1_000)
+    controller.abort(reason)
+    await assertion
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('accepts a per-call timeout override', async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('fetch', hangUntilAborted())
+    const { apiFetch } = await import('./api')
+
+    let outcome: unknown
+    const pending = apiFetch('/api/slow', { timeoutMs: 50 })
+    const watched = pending.then(() => 'resolved', (err) => { outcome = err; return err })
+    await vi.advanceTimersByTimeAsync(49)
+    expect(outcome).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(1)
+    const err = await watched
+    expect(err).toMatchObject({ code: 'timeout', message: expect.stringContaining('/api/slow') })
+    expect((err as Error).message).toContain('50ms')
+  })
+
+  it('allows opting out with timeoutMs: null', async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('fetch', hangUntilAborted())
+    const { apiFetch, DEFAULT_API_TIMEOUT_MS } = await import('./api')
+
+    let settled = false
+    void apiFetch('/api/slow', { timeoutMs: null }).then(() => { settled = true }, () => { settled = true })
+    await vi.advanceTimersByTimeAsync(DEFAULT_API_TIMEOUT_MS * 2)
+    expect(settled).toBe(false)
+  })
+})
