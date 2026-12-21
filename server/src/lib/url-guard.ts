@@ -28,12 +28,12 @@ import net from 'node:net';
 // guard, so a public base_url answering 302 → an internal address would
 // otherwise defeat every check in this file.
 //
-// Known limitation: hostnames are resolved and classified here, but the
-// actual fetch re-resolves DNS, so a hostile authoritative DNS server could
-// still rebind between check and use. Pinning the resolved address into the
-// dispatcher is the follow-up hardening step; the always-blocked classes
-// above are also re-checked at request time (proxyFetch) which narrows the
-// window to deliberate rebinding rather than casual misuse.
+// Request-time pinning: proxyFetch asks assertProviderUrlAllowed for the
+// assessed addresses and pins them into the connection's lookup, so a hostile
+// authoritative DNS server cannot rebind between the check and the connect.
+// When an outbound proxy is in use, DNS is resolved by the proxy instead; the
+// pin covers direct connections (the common self-hosted case) and proxied
+// setups rely on the proxy's own egress policy.
 
 export type AddressClass = 'metadata' | 'link-local' | 'reserved' | 'loopback' | 'private' | 'public';
 
@@ -231,6 +231,10 @@ export interface AssessOptions {
   allowUnresolved?: boolean;
 }
 
+interface UrlAssessmentWithAddresses extends UrlAssessment {
+  addresses?: string[];
+}
+
 async function defaultResolve(hostname: string): Promise<string[]> {
   const records = await dns.promises.lookup(hostname, { all: true, verbatim: true });
   return records.map(r => r.address);
@@ -240,11 +244,7 @@ function blockPrivateEnabled(): boolean {
   return /^(1|true|yes)$/i.test(process.env.LIBREPOOL_BLOCK_PRIVATE_PROVIDER_URLS ?? '');
 }
 
-/**
- * Assess whether an outbound custom-provider URL is safe to contact.
- * Never throws on malformed input — a bad URL comes back as {allowed: false}.
- */
-export async function assessProviderUrl(rawUrl: string, opts: AssessOptions = {}): Promise<UrlAssessment> {
+async function assessProviderUrlDetailed(rawUrl: string, opts: AssessOptions = {}): Promise<UrlAssessmentWithAddresses> {
   let url: URL;
   try {
     url = new URL(rawUrl);
@@ -308,18 +308,32 @@ export async function assessProviderUrl(rawUrl: string, opts: AssessOptions = {}
       };
     }
   }
-  return { allowed: true };
+  return { allowed: true, addresses };
 }
 
 /**
- * Request-time enforcement: throws when the URL is blocked. Used by
- * proxyFetch for the custom platform so a base_url that slipped into the DB
- * (older install, direct DB edit, DNS change after save) still can't reach a
- * blocked address class.
+ * Assess whether an outbound custom-provider URL is safe to contact.
+ * Never throws on malformed input — a bad URL comes back as {allowed: false}.
  */
-export async function assertProviderUrlAllowed(rawUrl: string): Promise<void> {
-  const verdict = await assessProviderUrl(rawUrl);
+export async function assessProviderUrl(rawUrl: string, opts: AssessOptions = {}): Promise<UrlAssessment> {
+  const verdict = await assessProviderUrlDetailed(rawUrl, opts);
+  return verdict.reason === undefined
+    ? { allowed: verdict.allowed }
+    : { allowed: verdict.allowed, reason: verdict.reason };
+}
+
+/**
+ * Request-time enforcement: throws when the URL is blocked, and returns the
+ * exact addresses that passed assessment so proxyFetch can pin them into the
+ * connection instead of letting DNS resolve a second time (DNS-rebinding
+ * TOCTOU, #132). Used by proxyFetch for the custom platform so a base_url
+ * that slipped into the DB (older install, direct DB edit, DNS change after
+ * save) still can't reach a blocked address class.
+ */
+export async function assertProviderUrlAllowed(rawUrl: string): Promise<string[]> {
+  const verdict = await assessProviderUrlDetailed(rawUrl);
   if (!verdict.allowed) {
     throw new Error(`Custom provider URL blocked: ${verdict.reason}`);
   }
+  return verdict.addresses ?? [];
 }

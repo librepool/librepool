@@ -1,5 +1,6 @@
 import http from 'http';
 import https from 'https';
+import net from 'node:net';
 import { execFileSync } from 'node:child_process';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { getSetting } from '../db/index.js';
@@ -78,6 +79,35 @@ async function fetchWithDispatcher(
 ): Promise<Response> {
   const undici = await loadUndici();
   return undici.fetch(url, { ...init, dispatcher } as Parameters<typeof undici.fetch>[1]) as unknown as Promise<Response>;
+}
+
+/** True when Node's global fetch rejected a dispatcher from a different
+ *  undici major (bundled v8 on Node 26 vs npm v6, #2155). The rejection happens
+ *  before a socket opens, so retrying on npm-undici fetch is safe. */
+function isUndiciDispatcherMismatch(err: unknown): boolean {
+  let cur: any = err;
+  for (let depth = 0; cur && typeof cur === 'object' && depth < 5; depth++) {
+    const message = typeof cur.message === 'string' ? cur.message : '';
+    if (/onError method/i.test(message)) return true;
+    cur = cur.cause;
+  }
+  return false;
+}
+
+/** Drive a pinned Dispatcher with global fetch so existing fetch spies and
+ *  mocks keep intercepting, falling back to npm-undici fetch on a dispatcher
+ *  version mismatch (#2155). */
+async function fetchWithPinnedDispatcher(
+  url: string,
+  init: RequestInit | undefined,
+  dispatcher: unknown,
+): Promise<Response> {
+  try {
+    return await fetch(url, { ...init, dispatcher } as unknown as RequestInit);
+  } catch (err) {
+    if (!isUndiciDispatcherMismatch(err)) throw err;
+    return fetchWithDispatcher(url, init, dispatcher);
+  }
 }
 
 async function loadSocksAgent(): Promise<Ctor<unknown>> {
@@ -971,8 +1001,14 @@ export async function proxyFetch(
     // every request — a URL saved before the guard existed, edited in the DB,
     // or whose DNS now points somewhere blocked still can't reach cloud
     // metadata / link-local addresses.
+    let pinnedAddresses: string[] | undefined;
     if (platform === 'custom') {
-      await assertProviderUrlAllowed(url);
+      // The guard's assessed addresses are pinned into the direct connection
+      // below (DNS-rebinding TOCTOU, #132). When an outbound proxy carries the
+      // request, DNS resolves at the proxy instead; the pin applies to direct
+      // connections (the common self-hosted case) and proxied setups rely on
+      // the proxy's own egress policy.
+      pinnedAddresses = await assertProviderUrlAllowed(url);
       // Redirects are never followed for custom providers: fetch()'s default
       // 'follow' would re-request the Location target WITHOUT re-running the
       // guard above, so a public base_url answering 302 → an internal or
@@ -983,7 +1019,7 @@ export async function proxyFetch(
       init = { ...init, redirect: 'manual' };
     }
 
-    const response = await dispatchFetch(url, init, platform, requestType, timeoutMs);
+    const response = await dispatchFetch(url, init, platform, requestType, timeoutMs, pinnedAddresses);
 
     if (platform === 'custom' && REDIRECT_STATUSES.has(response.status)) {
       const location = response.headers.get('location') ?? 'an unspecified location';
@@ -1106,10 +1142,70 @@ async function getLocalhostDispatcher(): Promise<unknown> {
   return _localhostDispatcher;
 }
 
-/** Direct (no proxy) fetch. `*.localhost` targets connect over loopback
- * without asking the system resolver, which is what the URL guard assumed
- * when it classified them as loopback. */
-async function directFetch(url: string, init: RequestInit | undefined): Promise<Response> {
+function pinnedProviderLookup(expectedHostname: string, addresses: string[]) {
+  const expected = normalizeHostname(expectedHostname);
+  return (hostname: string, options: { all?: boolean; family?: number | string } | LookupCallback, cb?: LookupCallback): void => {
+    const callback = (typeof options === 'function' ? options : cb) as LookupCallback;
+    const opts = typeof options === 'function' ? {} : options;
+    const fail = (): void => {
+      const err: NodeJS.ErrnoException = Object.assign(new Error(`getaddrinfo ENOTFOUND ${hostname}`), {
+        code: 'ENOTFOUND', errno: -3008, syscall: 'getaddrinfo', hostname,
+      });
+      callback(err, opts.all ? [] : '', undefined);
+    };
+    if (normalizeHostname(hostname) !== expected) {
+      fail();
+      return;
+    }
+    const family = opts.family === 6 || opts.family === 'IPv6' ? 6 : opts.family === 4 || opts.family === 'IPv4' ? 4 : 0;
+    const candidates = addresses
+      .map(address => ({ address, family: net.isIP(address) }))
+      .filter(a => (a.family === 4 || a.family === 6) && (family === 0 || a.family === family));
+    if (candidates.length === 0) {
+      fail();
+      return;
+    }
+    if (opts.all) callback(null, candidates);
+    else callback(null, candidates[0].address, candidates[0].family);
+  };
+}
+
+/** Fetch a custom-provider URL through a per-request Agent whose lookup
+ *  answers ONLY with the addresses the URL guard assessed — never a fresh DNS
+ *  resolution that could rebind to metadata/link-local (#132). TLS SNI and
+ *  certificate verification stay on the original URL hostname because only
+ *  `connect.lookup` is overridden. */
+async function fetchWithPinnedAddresses(
+  url: string,
+  init: RequestInit | undefined,
+  addresses: string[],
+): Promise<Response> {
+  const hostname = new URL(url).hostname;
+  const { Agent } = await loadUndici();
+  const agent = new Agent({ connect: { lookup: pinnedProviderLookup(hostname, addresses) as never } });
+  try {
+    const response = await fetchWithPinnedDispatcher(url, init, agent);
+    // Graceful close: in-flight body streaming finishes, then the socket closes.
+    void agent.close().catch(() => {});
+    return response;
+  } catch (err) {
+    await agent.close().catch(() => {});
+    throw err;
+  }
+}
+
+/** Direct (no proxy) fetch. Custom-provider requests pin their assessed
+ * addresses (#132); `*.localhost` names keep their cached loopback dispatcher
+ * so they connect without asking the system resolver, which is what the URL
+ * guard assumed when it classified them as loopback. */
+async function directFetch(
+  url: string,
+  init: RequestInit | undefined,
+  pinnedAddresses?: string[],
+): Promise<Response> {
+  if (pinnedAddresses && pinnedAddresses.length > 0 && !isLocalhostSubdomainUrl(url)) {
+    return fetchWithPinnedAddresses(url, init, pinnedAddresses);
+  }
   if (isLocalhostSubdomainUrl(url)) {
     const dispatcher = await getLocalhostDispatcher();
     return fetchWithDispatcher(url, init, dispatcher);
@@ -1124,6 +1220,7 @@ async function dispatchFetch(
   platform: string | undefined,
   requestType: ProxyRequestType,
   timeoutMs: number | undefined,
+  pinnedAddresses?: string[],
 ): Promise<Response> {
   // #590: a per-key proxy override (set via withKeyProxy around the provider
   // call) takes precedence over the global proxy for THIS request. Empty
@@ -1137,7 +1234,7 @@ async function dispatchFetch(
   const egress = modelEgressStore.getStore();
   if (egress?.mode === 'direct') {
     if (proxyRequired) throw proxyRequiredError(platform, 'the model is set to a direct connection');
-    return directFetch(url, init);
+    return directFetch(url, init, pinnedAddresses);
   }
   if (egress?.mode === 'proxy') {
     if (!_initialized) applyProxyUrl('');
@@ -1182,7 +1279,7 @@ async function dispatchFetch(
     if (proxyRequired) {
       throw proxyRequiredError(platform, 'proxy routing disabled or bypassed');
     }
-    return directFetch(url, init);
+    return directFetch(url, init, pinnedAddresses);
   }
 
   if (_proxyMode === 'fetch-relay' && _proxyUrl) {
@@ -1197,7 +1294,7 @@ async function dispatchFetch(
     if (proxyRequired) {
       throw proxyRequiredError(platform, 'proxy not configured or proxy agent unavailable');
     }
-    return directFetch(url, init);
+    return directFetch(url, init, pinnedAddresses);
   }
 
   // SOCKS proxy → http/https fallback
