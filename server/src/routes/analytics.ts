@@ -946,11 +946,11 @@ function wrappedServiceBase(): string {
   return /^https?:\/\/[^\s/]+$/.test(raw) ? raw : WRAPPED_VIDEO_SERVICE_DEFAULT;
 }
 
-function wrappedInstallId(create: boolean): string {
+function wrappedInstallId(): string {
   const existing = getSetting(WRAPPED_INSTALL_SETTING);
   if (existing && /^[A-Za-z0-9-]{8,64}$/.test(existing)) return existing;
   const id = randomUUID();
-  if (create) setSetting(WRAPPED_INSTALL_SETTING, id);
+  setSetting(WRAPPED_INSTALL_SETTING, id);
   return id;
 }
 
@@ -971,7 +971,7 @@ function wrappedInstallPlatform(): 'desktop' | 'docker' | 'server' {
   return 'server';
 }
 
-function buildYearPayload(locale: string | null, createInstallId: boolean): WrappedVideoPayload | null {
+function buildYearPayload(locale: string | null): WrappedVideoPayload | null {
   const db = getDb();
   const yearStart = `${WRAPPED_VIDEO_YEAR}-01-01 00:00:00`;
   const nextYear = `${WRAPPED_VIDEO_YEAR + 1}-01-01 00:00:00`;
@@ -1019,7 +1019,7 @@ function buildYearPayload(locale: string | null, createInstallId: boolean): Wrap
   `).all(yearStart, nextYear) as Array<{ platform: string; requests: number }>;
 
   return buildWrappedVideoPayload({
-    installId: wrappedInstallId(createInstallId),
+    installId: wrappedInstallId(),
     appVersion: getAppVersion(),
     platform: wrappedInstallPlatform(),
     locale,
@@ -1050,7 +1050,7 @@ analyticsRouter.get('/wrapped/video/preview', (req: Request, res: Response) => {
     res.status(404).json({ error: 'Wrapped is not active' });
     return;
   }
-  const payload = buildYearPayload(firstLocale(firstParam(req.query.locale)), false);
+  const payload = buildYearPayload(firstLocale(firstParam(req.query.locale)));
   res.json({ year: WRAPPED_VIDEO_YEAR, payload, video: publicVideo(storedWrappedVideo()) });
 });
 
@@ -1060,7 +1060,7 @@ analyticsRouter.post('/wrapped/video', async (req: Request, res: Response) => {
     res.status(404).json({ error: 'Wrapped is not active' });
     return;
   }
-  const payload = buildYearPayload(firstLocale((req.body as { locale?: unknown } | undefined)?.locale), true);
+  const payload = buildYearPayload(firstLocale((req.body as { locale?: unknown } | undefined)?.locale));
   if (!payload) {
     res.status(409).json({ error: 'no_data' });
     return;
