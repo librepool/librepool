@@ -1,5 +1,6 @@
 import { getDb } from '../db/index.js';
 import { cloudflareAccountId, benchCloudflareAccountId, msUntilUtcMidnight } from './cloudflare-daily-quota.js';
+import { proxyFetch } from '../lib/proxy.js';
 
 // Cloudflare Workers AI: keep the free neurons free.
 //
@@ -31,6 +32,9 @@ import { cloudflareAccountId, benchCloudflareAccountId, msUntilUtcMidnight } fro
 // meter's gate off, for an operator who WANTS to pay for Workers AI.
 
 export const DEFAULT_CLOUDFLARE_DAILY_NEURON_CAP = 9_000;
+// Generous cap (5x the free daily allowance) so an extra-zero typo such as
+// 90,000 falls back to the default instead of raising the budget 10x (#260).
+export const MAX_CLOUDFLARE_DAILY_NEURON_CAP = 50_000;
 
 /** Workers AI bills $0.011 per 1,000 neurons, so one USD buys this many. */
 const NEURONS_PER_USD = 1000 / 0.011;
@@ -158,7 +162,7 @@ export function getCloudflareDailyNeuronCap(): number | null {
   const raw = process.env.CLOUDFLARE_DAILY_NEURON_CAP;
   if (raw !== undefined && raw.trim() !== '') {
     const v = Number(raw);
-    if (Number.isFinite(v) && v >= 0) return v === 0 ? null : v;
+    if (Number.isFinite(v) && v >= 0 && v <= MAX_CLOUDFLARE_DAILY_NEURON_CAP) return v === 0 ? null : v;
   }
   return DEFAULT_CLOUDFLARE_DAILY_NEURON_CAP;
 }
@@ -454,7 +458,7 @@ export async function refreshRemoteNeurons(apiKey: string, now = Date.now()): Pr
   if (!account || !token) return null;
   const day = utcDay(now);
   try {
-    const res = await fetch('https://api.cloudflare.com/client/v4/graphql', {
+    const res = await proxyFetch('https://api.cloudflare.com/client/v4/graphql', {
       method: 'POST',
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -462,7 +466,7 @@ export async function refreshRemoteNeurons(apiKey: string, now = Date.now()): Pr
         variables: { a: account, d: day },
       }),
       signal: AbortSignal.timeout(10_000),
-    });
+    }, 'cloudflare', 'unknown', 10_000);
     const json = await res.json().catch(() => null) as {
       data?: { viewer?: { accounts?: { aiInferenceAdaptiveGroups?: { sum?: { totalNeurons?: number } }[] }[] } };
       errors?: unknown[] | null;

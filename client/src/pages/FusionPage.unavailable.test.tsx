@@ -84,4 +84,28 @@ describe('FusionPage unavailable panel members (#2384)', () => {
     await flush()
     expect((saved as { models: string[] }).models).toEqual(['live-model'])
   })
+
+  it('shows the server message when saving fusion settings fails (#576)', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+    act(() => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <I18nProvider initialLocale="en"><MemoryRouter><FusionPage /></MemoryRouter></I18nProvider>
+        </QueryClientProvider>,
+      )
+    })
+    await flush()
+
+    const remove = [...container.querySelectorAll('button')].find(b => b.textContent === 'Remove')
+    await act(async () => { remove!.click() })
+    await flush()
+
+    apiFetchMock.mockRejectedValueOnce(new Error('HTTP 500 fusion save failed'))
+    const save = [...document.querySelectorAll('button')].find(b => b.textContent === 'Save')
+    await act(async () => { save!.click() })
+    await flush()
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('HTTP 500 fusion save failed')
+    // Still unsaved: the Save action is offered again.
+    expect([...document.querySelectorAll('button')].find(b => b.textContent === 'Save')).toBeDefined()
+  })
 })

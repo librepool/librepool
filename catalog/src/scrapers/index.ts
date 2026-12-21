@@ -697,12 +697,6 @@ export function registeredPlatforms(): string[] {
   return Object.keys(REGISTRY).sort();
 }
 
-export function createScraper(platform: string, deps?: ScraperDeps): CatalogScraper {
-  const entry = REGISTRY[platform];
-  if (!entry) throw new Error(`no scraper registered for platform "${platform}"`);
-  return entry.create(deps);
-}
-
 /** Every platform named anywhere in the seed (chat, embeddings, transcription, video, search, decision). */
 export function seedPlatforms(seed: SeedCatalog): string[] {
   const out = new Set<string>();

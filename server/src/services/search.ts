@@ -578,16 +578,14 @@ function logSearch(row: SearchEngineRow, keyId: number | null, status: 'ok' | 'e
   // precedent; the dashboard's Search page keeps reading search_requests.
   try {
     logAuxRequest({
-      platform: row.platform,
-      modelId: row.model_id,
-      keyId,
+      platform: row.platform, modelId: row.model_id, keyId,
       status: status === 'ok' ? 'success' : 'error',
-      inputTokens: estimatedTokens,
-      latencyMs,
-      error,
-      requestType: 'search',
-      clientAgentFallback: clientAgent,
+      inputTokens: estimatedTokens, outputTokens: 0, latencyMs, error,
+      requestType: 'search', clientAgent,
     });
+    // Soft budget alert (#1158 follow-on): the ledger trigger fired with this
+    // row, so compare the caps once. No-op for uncapped keys.
+    if (status === 'ok' && keyId != null) noteBudgetAlerts(keyId);
   } catch (e) {
     console.error('Failed to log search request to requests table:', e);
   }
@@ -595,10 +593,6 @@ function logSearch(row: SearchEngineRow, keyId: number | null, status: 'ok' | 'e
 
 /** Bench this key for this engine according to what the upstream said. */
 function coolDown(row: SearchEngineRow, keyId: number, e: SearchError): void {
-  if (row.platform === 'custom') {
-    if (e.status === 429) setCooldown(row.platform, row.model_id, keyId, e.retryAfterMs ?? RATE_LIMIT_COOLDOWN_MS);
-    return;
-  }
   if (e.status === 401 || e.status === 403) {
     setCooldown(row.platform, row.model_id, keyId, BAD_KEY_COOLDOWN_MS);
   } else if (e.status === 402 || e.status === 432 || e.status === 433) {

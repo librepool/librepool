@@ -18,6 +18,11 @@ const KNOWN_UNDOCUMENTED_ENV = new Set([
   'CATALOG_SYNC_DISABLED',
   'LIBREPOOL_DB_BACKUP_TARGET',
   'PREMIUM_SITE_URL',
+  // Internal build/runtime markers set by the desktop shell or Docker image,
+  // not operator configuration.
+  'LIBREPOOL_DESKTOP',
+  'LIBREPOOL_INSTALL_METHOD',
+  'LIBREPOOL_VERSION',
 ]);
 
 const KNOWN_UNDOCUMENTED_PATTERNS = [

@@ -51,7 +51,7 @@ function isMp3(audio: Buffer): boolean {
 
 /** Single logical TTS engine; voice names are parameters, not model rows.
  * Preserve the provider's spoken watermark and do not request paid formats. */
-export async function freeTtsSpeech(model: string, key: string | null, p: SpeechParams): Promise<{ audio: Buffer; contentType: string }> {
+export async function freeTtsSpeech(model: string, key: string | null, p: SpeechParams, clientSignal?: AbortSignal): Promise<{ audio: Buffer; contentType: string }> {
   if (!key?.trim()) throw new FreeTtsMediaError('FreeTTS API key required', 401);
   if (model !== 'neural-tts') throw new FreeTtsMediaError('Unknown FreeTTS speech model', 400);
   if (!p.input.trim() || [...p.input].length > 1000 || /<\/?speak\b/i.test(p.input)) throw new FreeTtsMediaError('FreeTTS requires 1–1000 plain-text characters per request', 400);
@@ -59,7 +59,9 @@ export async function freeTtsSpeech(model: string, key: string | null, p: Speech
   const supplied = p.voice?.trim();
   const voice = !supplied || OPENAI_VOICES.has(supplied.toLowerCase()) ? 'en-US-JennyNeural' : supplied;
   if (!/^[a-z]{2,3}-[A-Z]{2}-[A-Za-z0-9]+Neural$/.test(voice)) throw new FreeTtsMediaError('FreeTTS requires a native neural voice name', 400);
-  const signal = AbortSignal.timeout(60_000), headers = { 'x-api-key': key };
+  const timeoutSignal = AbortSignal.timeout(60_000);
+  const signal = clientSignal ? AbortSignal.any([timeoutSignal, clientSignal]) : timeoutSignal;
+  const headers = { 'x-api-key': key };
   try {
     const response = await proxyFetch(`${BASE}/api/v1/tts`, {
       method: 'POST', redirect: 'error', signal,
@@ -88,7 +90,8 @@ export async function freeTtsSpeech(model: string, key: string | null, p: Speech
     if (!isMp3(audio)) throw new FreeTtsMediaError('FreeTTS returned no valid MP3 audio', 502);
     return { audio, contentType: 'audio/mpeg' };
   } catch (error) {
-    if (signal.aborted) throw new FreeTtsMediaError('FreeTTS speech request timed out', 504);
+    if (clientSignal?.aborted) throw new FreeTtsMediaError('client closed the request', 499);
+    if (timeoutSignal.aborted) throw new FreeTtsMediaError('FreeTTS speech request timed out', 504);
     throw error;
   }
 }

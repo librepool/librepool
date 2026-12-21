@@ -56,6 +56,10 @@ const RATE_LIMIT_COOLDOWN_MS = 60_000;
 const BAD_KEY_COOLDOWN_MS = 60 * 60_000;
 const NO_CREDIT_COOLDOWN_MS = 12 * 60 * 60_000;
 
+function throwIfClientGone(signal?: AbortSignal): void {
+  if (signal?.aborted) throw new RerankError('client closed the request', 499);
+}
+
 function candidates(model?: string): RerankCandidate[] {
   // MegaNova is explicit-only and must be present in this client's signed catalog.
   const predicate = model === megaRankId
@@ -91,22 +95,19 @@ function logRerankRequest(cand: { platform: string }, keyId: number, modelId: st
   status: 'success' | 'error', inputTokens: number, latencyMs: number, error: string | null): void {
   try {
     logAuxRequest({
-      platform: cand.platform,
-      modelId,
-      keyId,
-      status,
-      inputTokens,
-      latencyMs,
-      error,
-      requestType: 'rerank',
+      platform: cand.platform, modelId, keyId, status,
+      inputTokens, outputTokens: 0, latencyMs, error, requestType: 'rerank',
     });
+    // Soft budget alert (#1158 follow-on): the ledger trigger fired with this
+    // row, so compare the caps once. No-op for uncapped keys.
+    if (status === 'success' && keyId != null) noteBudgetAlerts(keyId);
   } catch (e) {
     console.error('Failed to log rerank request:', e);
   }
 }
 
 async function callProvider(cand: RerankCandidate, model: string | undefined, query: string,
-  documents: string[], topN: number): Promise<{ modelId: string; results: RerankResult['results'] }> {
+  documents: string[], topN: number, clientSignal?: AbortSignal): Promise<{ modelId: string; results: RerankResult['results'] }> {
   // Never send a built-in provider credential to a custom base URL.
   const url = cand.platform === 'cohere'
     ? 'https://api.cohere.com/v2/rerank'
@@ -121,7 +122,9 @@ async function callProvider(cand: RerankCandidate, model: string | undefined, qu
     method: 'POST', ...(cand.platform === 'meganova' ? {redirect:'error' as const} : {}),
     headers: { Authorization: `Bearer ${cand.key}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ model: modelId, query, documents, top_n: topN }),
-    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    signal: clientSignal
+      ? AbortSignal.any([AbortSignal.timeout(FETCH_TIMEOUT_MS), clientSignal])
+      : AbortSignal.timeout(FETCH_TIMEOUT_MS),
   }, cand.platform, 'unknown', FETCH_TIMEOUT_MS);
   if (cand.platform === 'meganova') {
     if (!res.ok) {await res.body?.cancel(); throw new RerankError('MegaNova rerank HTTP '+res.status,res.status);}
@@ -168,7 +171,7 @@ function rerankLimits(platform: string, modelId: string) {
 }
 
 export async function runRerank(model: string | undefined, query: string, documents: string[],
-  topN?: number): Promise<RerankResult> {
+  topN?: number, signal?: AbortSignal): Promise<RerankResult> {
   if (documents.length > MAX_DOCUMENTS) {
     throw new RerankError(`Too many documents: ${documents.length} (max ${MAX_DOCUMENTS})`, 400);
   }
@@ -194,6 +197,7 @@ export async function runRerank(model: string | undefined, query: string, docume
   let windowBlocked = false;
   let attempted = 0;
   for (const cand of chain) {
+    throwIfClientGone(signal);
     const modelId = effectiveModel(cand, model);
     if (isOnCooldown(cand.platform, modelId, cand.id)) { coolingDown = true; continue; }
     // Provider-account windows are shared with every other surface on the same
@@ -216,7 +220,7 @@ export async function runRerank(model: string | undefined, query: string, docume
     const leaseId = acquireLease(cand.platform, modelId, cand.id, estTokens);
     const started = Date.now();
     try {
-      const out = await callProvider(cand, model, query, documents, n);
+      const out = await callProvider(cand, model, query, documents, n, signal);
       // A served rerank is evidence the key works, the same as a served chat
       // request (#1493) or a served search (#1612). Rerank candidates come
       // from the same 'healthy'/'unknown' pool, so a key that only ever
@@ -227,6 +231,7 @@ export async function runRerank(model: string | undefined, query: string, docume
       logRerankRequest(cand, cand.id, out.modelId, 'success', estTokens, Date.now() - started, null);
       return { platform: cand.platform, modelId: out.modelId, results: out.results };
     } catch (err: any) {
+      throwIfClientGone(signal);
       lastError = err instanceof RerankError ? err : new RerankError(String(err?.message ?? err), 502);
       coolDown(cand, modelId, lastError);
       logRerankRequest(cand, cand.id, modelId, 'error', 0, Date.now() - started, sanitizeProviderErrorMessage(lastError.message).slice(0, 300));

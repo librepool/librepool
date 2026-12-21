@@ -1,18 +1,12 @@
 import { truncateUnits } from './truncate.js';
+import { credentialRedactionPatterns } from './credential-patterns.js';
 const MAX_PROVIDER_ERROR_LENGTH = 240;
 
+// Same credential shapes as lib/log-redaction.ts (#213), with this module's
+// own additions layered on top: whole-URL stripping plus the caps below.
+// Labelled forms keep the `[redacted]` marker this surface has always emitted.
 const REDACTIONS: Array<[RegExp, string]> = [
-  [/\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi, 'Bearer [redacted]'],
-  // Quote-tolerant so JSON bodies like {"api_key": "..."} are caught too.
-  [/(["']?)\b(api[_-]?key|access[_-]?token|token|secret|authorization)\b\1(\s*[:=]\s*)(["']?)[^"',\s}\]]+/gi, '$1$2$1$3$4[redacted]'],
-  [/\bsk-[A-Za-z0-9_-]{8,}\b/g, '[redacted-key]'],
-  [/\bgsk_[A-Za-z0-9_-]{8,}\b/g, '[redacted-key]'],
-  [/\b(?:librepool|freellmapi)-[A-Za-z0-9_-]{8,}\b/g, '[redacted-key]'], // pre-rebrand freellmapi- keys still redact
-  [/\bAIza[0-9A-Za-z_-]{20,}\b/g, '[redacted-key]'],
-  [/\b[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\b/g, '[redacted-token]'],
-  // Bare high-entropy tokens with no known prefix: any unbroken alphanumeric
-  // run of 32+ chars is overwhelmingly a credential, never prose.
-  [/\b[A-Za-z0-9]{32,}\b/g, '[redacted-token]'],
+  ...credentialRedactionPatterns({ labelledMarker: '[redacted]' }),
   [/\bhttps?:\/\/[^\s"'<>)]*/gi, '[redacted-url]'],
 ];
 

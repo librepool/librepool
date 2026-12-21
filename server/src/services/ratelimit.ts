@@ -154,13 +154,16 @@ function pruneLeases(now: number): void {
  *
  * `MAX_CONCURRENT_REQUESTS_PER_KEY_<PLATFORM>` sets it for one platform;
  * `MAX_CONCURRENT_REQUESTS_PER_KEY` sets a fallback for all of them.
+ * Values above the ceiling are ignored like any other invalid value (#260).
  */
+const MAX_KEY_CONCURRENCY_LIMIT = 10_000;
+
 export function getKeyConcurrencyLimit(platform: string): number | null {
   const raw = process.env[`MAX_CONCURRENT_REQUESTS_PER_KEY_${platform.toUpperCase()}`]
     ?? process.env.MAX_CONCURRENT_REQUESTS_PER_KEY;
   if (raw !== undefined && raw.trim() !== '') {
     const n = Number(raw);
-    if (Number.isInteger(n) && n > 0) return n;
+    if (Number.isInteger(n) && n > 0 && n <= MAX_KEY_CONCURRENCY_LIMIT) return n;
   }
   return null;
 }
@@ -1293,15 +1296,29 @@ function persistCooldown(
   });
 }
 
-function clearPersistedCooldown(platform: string, modelId: string, keyId: number) {
-  withDb(db => {
-    db.prepare(`
-      DELETE FROM rate_limit_cooldowns
-       WHERE platform = ?
-         AND model_id = ?
-         AND key_id = ?
-    `).run(platform, modelId, keyId);
-  });
+function clearPersistedCooldown(
+  platform: string,
+  modelId: string,
+  keyId: number,
+  source?: CooldownSource,
+): number {
+  return withDb(db => {
+    const result = source === undefined
+      ? db.prepare(`
+          DELETE FROM rate_limit_cooldowns
+           WHERE platform = ?
+             AND model_id = ?
+             AND key_id = ?
+        `).run(platform, modelId, keyId)
+      : db.prepare(`
+          DELETE FROM rate_limit_cooldowns
+           WHERE platform = ?
+             AND model_id = ?
+             AND key_id = ?
+             AND source = ?
+        `).run(platform, modelId, keyId, source);
+    return Number(result.changes ?? 0);
+  }) ?? 0;
 }
 
 /**
@@ -1625,9 +1642,16 @@ export function getProbeableCooldowns(now = Date.now()): ProbeableCooldown[] {
  * key that 429s again right after an early recovery re-enters the ladder where
  * it left off instead of starting back at 2 minutes.
  */
-export function clearCooldownEarly(platform: string, modelId: string, keyId: number): void {
-  cooldowns.delete(`${platform}:${modelId}:${keyId}:cooldown`);
-  clearPersistedCooldown(platform, modelId, keyId);
+export function clearCooldownEarly(platform: string, modelId: string, keyId: number): number {
+  const key = `${platform}:${modelId}:${keyId}:cooldown`;
+  // Only a heuristic bench is ours to clear. If the row was re-benched as
+  // authoritative/credit/tier while the probe was in flight, leave it (and the
+  // matching in-memory entry) alone.
+  const cleared = clearPersistedCooldown(platform, modelId, keyId, 'heuristic');
+  if (cleared > 0 || persistedCooldownExpiry(platform, modelId, keyId) === null) {
+    cooldowns.delete(key);
+  }
+  return cleared;
 }
 
 /**

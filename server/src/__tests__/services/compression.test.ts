@@ -199,6 +199,159 @@ describe('preservation and fidelity gate', () => {
   });
 });
 
+describe('array-content messages (#522)', () => {
+  beforeEach(() => {
+    clearCompressionStats();
+    _clearPrefixFreezeForTesting();
+  });
+
+  const IMAGE = { type: 'image_url', image_url: { url: 'https://example.com/a.png' } };
+  const AUDIO = { type: 'input_audio', input_audio: { data: 'AAAA', format: 'wav' } };
+
+  function onlyEngine(id: string, patch: Record<string, unknown> = {}): CompressionConfig {
+    const cfg = config('aggressive');
+    for (const engine of Object.values(cfg.engines)) engine.enabled = false;
+    cfg.engines[id] = { ...cfg.engines[id], enabled: true, ...patch };
+    return cfg;
+  }
+
+  function blocksOf(content: ChatMessage['content']): Array<Record<string, unknown>> {
+    expect(Array.isArray(content)).toBe(true);
+    return content as Array<Record<string, unknown>>;
+  }
+
+  function textOf(content: ChatMessage['content']): string {
+    return blocksOf(content)
+      .filter(block => typeof block === 'string' || typeof block.text === 'string')
+      .map(block => (typeof block === 'string' ? block : block.text))
+      .join('');
+  }
+
+  it('compresses text inside array content while preserving image and audio blocks', () => {
+    const result = compressRequest([{
+      role: 'user',
+      content: [
+        { type: 'text', text: 'alpha   \n\n\n\nbeta' },
+        IMAGE,
+        AUDIO,
+      ],
+    }], { config: onlyEngine('lite'), recordStats: false });
+    expect(result.stats.enginesApplied).toEqual(['lite']);
+    const blocks = blocksOf(result.messages[0].content);
+    expect(blocks).toContainEqual(IMAGE);
+    expect(blocks).toContainEqual(AUDIO);
+    expect(textOf(result.messages[0].content)).toBe('alpha\n\nbeta');
+  });
+
+  it('dedups repeated blocks inside array content without flattening blocks', () => {
+    const block = [
+      'alpha beta gamma delta with enough repeated prose to qualify',
+      'epsilon zeta eta theta with another deliberately long line',
+      'iota kappa lambda mu and a third substantial repeated line',
+    ].join('\n');
+    const result = compressRequest([
+      { role: 'user', content: [{ type: 'text', text: `${block}\n\nfirst` }, IMAGE] },
+      { role: 'assistant', content: 'ack' },
+      { role: 'user', content: [{ type: 'text', text: `${block}\n\nsecond` }, AUDIO] },
+    ], { config: onlyEngine('dedup'), recordStats: false });
+    expect(result.stats.enginesApplied).toEqual(['dedup']);
+    expect(textOf(result.messages[2].content)).toContain('[repeated from earlier in this conversation:');
+    expect(blocksOf(result.messages[2].content)).toContainEqual(AUDIO);
+  });
+
+  it('compacts JSON tables in array-content tool results and keeps non-text blocks', () => {
+    const rows = Array.from({ length: 20 }, (_, index) => ({
+      id: index,
+      provider: `provider-${index}`,
+      healthy: true,
+    }));
+    const result = compressRequest([
+      {
+        role: 'assistant',
+        content: null,
+        tool_calls: [{
+          id: 'call_json_arr',
+          type: 'function' as const,
+          function: { name: 'fetch_rows', arguments: '{}' },
+        }],
+      },
+      {
+        role: 'tool',
+        tool_call_id: 'call_json_arr',
+        content: [{ type: 'text', text: JSON.stringify(rows, null, 2) }, IMAGE],
+      },
+    ], { config: onlyEngine('jsoncompact'), recordStats: false });
+    expect(result.stats.enginesApplied).toEqual(['jsoncompact']);
+    expect(textOf(result.messages[1].content)).toContain('[[json-table:v1');
+    expect(blocksOf(result.messages[1].content)).toContainEqual(IMAGE);
+  });
+
+  it('filters long array-content tool results and keeps non-text blocks', () => {
+    const text = 'plain text line with words only\n'.repeat(200);
+    const result = compressRequest([
+      { role: 'user', content: 'run it' },
+      { role: 'tool', tool_call_id: 'call_long', content: [{ type: 'text', text }, IMAGE] },
+    ], { config: onlyEngine('toolfilter'), recordStats: false });
+    expect(result.stats.enginesApplied).toEqual(['toolfilter']);
+    expect(textOf(result.messages[1].content).length).toBeLessThan(text.length);
+    expect(blocksOf(result.messages[1].content)).toContainEqual(IMAGE);
+  });
+
+  it('condenses older array-content turns and keeps non-text blocks', () => {
+    const olderText = [
+      'We need to implement the welcome page.',
+      ...Array.from({ length: 30 }, () => 'plain background information about layout and colours'),
+    ].join('\n');
+    const result = compressRequest([
+      { role: 'user', content: [{ type: 'text', text: olderText }, IMAGE] },
+      { role: 'assistant', content: 'ok' },
+      { role: 'user', content: 'middle turn' },
+      { role: 'assistant', content: 'ok' },
+      { role: 'user', content: 'recent turn' },
+    ], { config: onlyEngine('aging', { liveTurns: 1, condenseAfterTurns: 2 }), recordStats: false });
+    expect(result.stats.enginesApplied).toEqual(['aging']);
+    expect(textOf(result.messages[0].content)).toContain('[compressed older turn]');
+    expect(blocksOf(result.messages[0].content)).toContainEqual(IMAGE);
+  });
+
+  it('hard-budget trims lines from array-content messages and keeps non-text blocks', () => {
+    const text = Array.from({ length: 40 }, () => 'plain gardening words about flowers and soil').join('\n');
+    const result = compressRequest([
+      { role: 'user', content: [{ type: 'text', text }, IMAGE] },
+    ], {
+      config: onlyEngine('hard-budget'),
+      targetTokens: 50,
+      recordStats: false,
+    });
+    expect(result.stats.enginesApplied).toEqual(['hard-budget']);
+    expect(textOf(result.messages[0].content).length).toBeLessThan(text.length);
+    expect(blocksOf(result.messages[0].content)).toContainEqual(IMAGE);
+  });
+
+  it('relevance scores history against the last user message text blocks, not an older string turn', () => {
+    const history = [
+      ...Array.from({ length: 80 }, () => 'Apple orchard notes describe harvesting red apples in autumn.'),
+      'Banana bread recipe uses ripe bananas and melted butter with a long list of baking instructions for the kitchen.',
+    ].join('\n');
+    const lastUser = [
+      { type: 'text', text: 'How do I make banana bread?' },
+      IMAGE,
+    ];
+    const result = compressRequest([
+      { role: 'user', content: history },
+      { role: 'assistant', content: 'Sure.' },
+      { role: 'user', content: 'Tell me about apple pie.' },
+      { role: 'user', content: lastUser },
+    ], { config: onlyEngine('relevance', { maxChars: 260 }), recordStats: false });
+    expect(result.stats.enginesApplied).toEqual(['relevance']);
+    const compressed = String(result.messages[0].content);
+    expect(compressed).toContain('Banana bread recipe');
+    expect(compressed.length).toBeLessThan(history.length);
+    // The last user message is the query and must not be rewritten/flattened.
+    expect(result.messages[3].content).toEqual(lastUser);
+  });
+});
+
 describe('compression engines', () => {
   beforeEach(() => {
     clearCompressionStats();

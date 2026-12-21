@@ -10,15 +10,17 @@ const VOICES = new Set(['alloy', 'ash', 'ballad', 'coral', 'echo', 'fable', 'nov
 const TTS_HOSTS: Record<string, string> = { coda: 'https://coda.api.rime.ai/', mistv3: 'https://mist.api.rime.ai/' };
 
 /** WAV is the tested native format. Do not mislabel WAV as the caller's MP3. */
-export async function rimeSpeech(model: string, key: string | null, p: SpeechParams): Promise<{ audio: Buffer; contentType: string }> {
+export async function rimeSpeech(model: string, key: string | null, p: SpeechParams, clientSignal?: AbortSignal): Promise<{ audio: Buffer; contentType: string }> {
   if (!key) throw new RimeMediaError('Rime API key required', 401);
   const url = TTS_HOSTS[model];
   if (!url) throw new RimeMediaError('Unknown Rime speech model', 400);
   if (p.format && p.format !== 'wav') throw new RimeMediaError('Rime speech currently supports wav output through this adapter', 400);
   if (!p.input.trim() || p.input.length > 1000) throw new RimeMediaError('Rime speech requires 1–1000 characters per request', 400);
+  if (clientSignal?.aborted) throw new RimeMediaError('client closed the request', 499);
   const speaker = !p.voice || VOICES.has(p.voice.toLowerCase()) ? (model === 'coda' ? 'celeste' : 'cove') : p.voice;
+  const timeout = AbortSignal.timeout(60_000);
   const response = await proxyFetch(url, {
-    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(60_000),
+    method: 'POST', redirect: 'error', signal: clientSignal ? AbortSignal.any([timeout, clientSignal]) : timeout,
     headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', Accept: 'audio/wav' },
     body: JSON.stringify({ text: p.input, speaker, lang: 'en', samplingRate: 24000 }),
   }, 'rime', 'audio', 60_000);
@@ -81,8 +83,9 @@ export function rimePcm(file: Buffer, provider = 'Rime'): Buffer {
   return output;
 }
 
-export async function rimeTranscription(model: string, key: string | null, p: TranscriptionParams): Promise<{ text: string; language: string; duration: number }> {
+export async function rimeTranscription(model: string, key: string | null, p: TranscriptionParams, clientSignal?: AbortSignal): Promise<{ text: string; language: string; duration: number }> {
   if (!key) throw new RimeMediaError('Rime API key required', 401);
+  if (clientSignal?.aborted) throw new RimeMediaError('client closed the request', 499);
   if (model !== 'rime-stt') throw new RimeMediaError('Unknown Rime transcription model', 400);
   const language = p.language ?? 'en';
   if (!['en', 'es'].includes(language)) throw new RimeMediaError('Rime transcription supports en and es languages', 400);
@@ -93,14 +96,17 @@ export async function rimeTranscription(model: string, key: string | null, p: Tr
   return new Promise((resolve, reject) => {
     let settled = false, started = false;
     let pump: ReturnType<typeof setTimeout> | undefined;
+    const onAbort = () => finish(new RimeMediaError('client closed the request', 499));
     const finish = (error?: RimeMediaError, text = '') => {
       if (settled) return;
       settled = true; clearTimeout(timer); clearTimeout(pump);
+      clientSignal?.removeEventListener('abort', onAbort);
       // No second utterance or background work survives success/failure.
       socket.close();
       if (error) reject(error); else resolve({ text, language, duration: pcm.length / 32000 });
     };
     const timer = setTimeout(() => finish(new RimeMediaError('Rime transcription timed out', 504)), 115_000);
+    clientSignal?.addEventListener('abort', onAbort, { once: true });
     socket.addEventListener('open', () => socket.send(JSON.stringify({ start: { language, outputContract: 'STREAMING_OUTPUT_CONTRACT_APPEND_FRAGMENTS' } })));
     socket.addEventListener('error', () => finish(new RimeMediaError('Rime transcription connection or authentication failed', 502)));
     socket.addEventListener('close', () => finish(new RimeMediaError('Rime closed before a final transcript', 502)));

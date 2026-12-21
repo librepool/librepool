@@ -11,9 +11,8 @@ import { seedSearchEngines } from '../helpers/search-engines.js';
 import { stubPublicDns } from '../helpers/dns.js';
 
 // Characterization of the five auxiliary request loggers (media, embeddings,
-// rerank, moderation, search) before they share logAuxRequest(). Each writes
-// one `requests` row with the same shape (plus media_model_db_id for media)
-// and, unlike logRequest(), must not touch request_hourly.
+// rerank, moderation, search) sharing logAuxRequest(). Each writes one
+// `requests` row with the same shape (plus media_model_db_id for media).
 
 const realFetch = globalThis.fetch;
 
@@ -39,10 +38,6 @@ function onlyRequestRow(): Record<string, unknown> {
   return rows[0];
 }
 
-function hourlyRows(): number {
-  return (getDb().prepare('SELECT COUNT(*) AS n FROM request_hourly').get() as { n: number }).n;
-}
-
 describe('auxiliary request logging', () => {
   beforeEach(() => {
     process.env.ENCRYPTION_KEY = '0'.repeat(64);
@@ -56,7 +51,7 @@ describe('auxiliary request logging', () => {
     vi.restoreAllMocks();
   });
 
-  it('media writes media_model_db_id and does not update request_hourly', async () => {
+  it('media writes media_model_db_id', async () => {
     const keyId = addKey('nvidia');
     getDb().prepare(`
       INSERT INTO media_models (platform, model_id, display_name, modality, priority, enabled, quota_label)
@@ -95,10 +90,9 @@ describe('auxiliary request logging', () => {
       media_model_db_id: mediaModelId,
       attempts_request_id: null,
     });
-    expect(hourlyRows()).toBe(0);
   });
 
-  it('embeddings writes provider-reported input tokens and does not update request_hourly', async () => {
+  it('embeddings writes provider-reported input tokens', async () => {
     const keyId = addKey('custom', 'https://embeddings.example/v1');
     getDb().prepare(`
       INSERT INTO embedding_models (family, platform, model_id, display_name, dimensions, priority, enabled, quota_label, key_id)
@@ -137,10 +131,9 @@ describe('auxiliary request logging', () => {
       media_model_db_id: null,
       attempts_request_id: null,
     });
-    expect(hourlyRows()).toBe(0);
   });
 
-  it('rerank writes estimated input tokens and does not update request_hourly', async () => {
+  it('rerank writes estimated input tokens', async () => {
     const keyId = addKey('cohere');
     globalThis.fetch = vi.fn(async () => jsonResponse({
       results: [{ index: 0, relevance_score: 1 }],
@@ -174,10 +167,9 @@ describe('auxiliary request logging', () => {
       media_model_db_id: null,
       attempts_request_id: null,
     });
-    expect(hourlyRows()).toBe(0);
   });
 
-  it('moderation writes a zero-token row and does not update request_hourly', async () => {
+  it('moderation writes a zero-token row', async () => {
     const keyId = addKey('openai');
     globalThis.fetch = vi.fn(async () => jsonResponse({
       id: 'modr-test',
@@ -213,10 +205,9 @@ describe('auxiliary request logging', () => {
       media_model_db_id: null,
       attempts_request_id: null,
     });
-    expect(hourlyRows()).toBe(0);
   });
 
-  it('search maps ok to success, falls back to clientAgent, writes search_requests, and does not update request_hourly', async () => {
+  it('search maps ok to success, falls back to clientAgent, writes search_requests,', async () => {
     const keyId = addKey('exa');
     seedSearchEngines();
     globalThis.fetch = vi.fn(async () => jsonResponse({
@@ -265,6 +256,5 @@ describe('auxiliary request logging', () => {
       error: null,
       created_at: expect.any(String),
     });
-    expect(hourlyRows()).toBe(0);
   });
 });

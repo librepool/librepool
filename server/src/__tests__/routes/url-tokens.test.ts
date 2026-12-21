@@ -5,6 +5,7 @@ import { getDb, getUnifiedApiKey, initDb } from '../../db/index.js';
 import { encrypt } from '../../lib/crypto.js';
 import { mintDashboardToken } from '../helpers/auth.js';
 import { stubPublicDns } from '../helpers/dns.js';
+import { mintUrlToken, revokeUrlToken, validateUrlToken } from '../../services/url-tokens.js';
 
 async function request(
   app: Express,
@@ -111,6 +112,44 @@ describe('revocable URL-token aliases', () => {
     });
     expect(revoked.status).toBe(204);
     expect((await request(app, 'GET', `/v1/t/${minted.body.token}/models`)).status).toBe(401);
+  });
+
+  describe('last_used_at throttling (#181)', () => {
+    function stamp(id: number): string | null {
+      return (getDb().prepare('SELECT last_used_at FROM url_tokens WHERE id = ?').get(id) as { last_used_at: string | null }).last_used_at;
+    }
+
+    it('leaves a fresh stamp unchanged when the token validates', () => {
+      const minted = mintUrlToken('fresh');
+      getDb().prepare("UPDATE url_tokens SET last_used_at = datetime('now', '-30 seconds') WHERE id = ?").run(minted.id);
+      const before = stamp(minted.id);
+      expect(validateUrlToken(minted.token)).toBe(true);
+      expect(stamp(minted.id)).toBe(before);
+    });
+
+    it('advances stale and NULL stamps when the token validates', () => {
+      const stale = mintUrlToken('stale');
+      getDb().prepare("UPDATE url_tokens SET last_used_at = datetime('now', '-2 hours') WHERE id = ?").run(stale.id);
+      const old = stamp(stale.id);
+      expect(validateUrlToken(stale.token)).toBe(true);
+      const fresh = stamp(stale.id);
+      expect(fresh).not.toBeNull();
+      expect(fresh).not.toBe(old);
+
+      const neverUsed = mintUrlToken('never-used');
+      expect(stamp(neverUsed.id)).toBeNull();
+      expect(validateUrlToken(neverUsed.token)).toBe(true);
+      expect(stamp(neverUsed.id)).not.toBeNull();
+    });
+
+    it('rejects unknown and revoked tokens without writing a stamp', () => {
+      expect(validateUrlToken('flmurl_not-a-real-token')).toBe(false);
+      const revoked = mintUrlToken('revoked');
+      expect(revokeUrlToken(revoked.id)).toBe(true);
+      expect(stamp(revoked.id)).toBeNull();
+      expect(validateUrlToken(revoked.token)).toBe(false);
+      expect(stamp(revoked.id)).toBeNull();
+    });
   });
 
   it('never accepts the unified API key as a URL credential', async () => {

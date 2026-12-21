@@ -25,6 +25,8 @@ import { endpointScopeForBaseUrl } from '../lib/endpoint-scope.js';
 /** Default: once a day (#674 asks for daily; #663's 5-minute ask targets the
  *  bundled free catalog, which this pass deliberately never touches). */
 const DEFAULT_SYNC_INTERVAL_MS = 24 * 60 * 60 * 1000;
+// Node timers clamp delays above 2^31-1 ms to 1 ms (TimeoutOverflowWarning).
+const MAX_TIMER_MS = 2_147_483_647;
 
 /** Interval in ms from `CUSTOM_MODEL_SYNC_INTERVAL_MS`; 0 disables the pass,
  *  anything unset or malformed falls back to the daily default. */
@@ -32,7 +34,7 @@ export function customModelSyncIntervalMs(): number {
   const raw = process.env.CUSTOM_MODEL_SYNC_INTERVAL_MS;
   if (raw === undefined || raw.trim() === '') return DEFAULT_SYNC_INTERVAL_MS;
   const ms = Number(raw);
-  return Number.isFinite(ms) && ms >= 0 ? ms : DEFAULT_SYNC_INTERVAL_MS;
+  return Number.isFinite(ms) && ms >= 0 && ms <= MAX_TIMER_MS ? ms : DEFAULT_SYNC_INTERVAL_MS;
 }
 
 /** Comma-separated glob patterns of model ids that are known-free (#746).
@@ -80,8 +82,13 @@ export async function runCustomModelSync(db: Db): Promise<CustomModelSyncResult>
       // A submitted key wins on the manual route; a scheduled pass can only use
       // what the endpoint already has on record. Keyless local servers keep the
       // 'no-key' sentinel, which the provider turns into an anonymous call
-      // with no Authorization header (#1331).
-      const discovered = await discoverEndpointModels(endpoint.baseUrl, endpoint.apiKey ?? 'no-key');
+      // with no Authorization header (#1331). An endpoint whose enabled
+      // credentials are all undecryptable must fail instead of silently
+      // probing without auth (#233).
+      if (endpoint.apiKey === null) {
+        throw new Error('no decryptable credential for endpoint');
+      }
+      const discovered = await discoverEndpointModels(endpoint.baseUrl, endpoint.apiKey);
 
       const scope = endpointScopeForBaseUrl(endpoint.baseUrl);
       const registeredIds = new Set(
@@ -124,7 +131,9 @@ export async function runCustomModelSync(db: Db): Promise<CustomModelSyncResult>
       }
 
       if (fresh.length > 0) {
-        const registered = registerCustomModels(db, endpoint.baseUrl, undefined, undefined, endpoint.keyId, fresh);
+        // Adding model rows is not evidence about the credential's health: keep
+        // the recorded status/enabled untouched (#218).
+        const registered = registerCustomModels(db, endpoint.baseUrl, undefined, undefined, endpoint.keyId, fresh, { preserveHealth: true });
         result.added += registered.registered.filter(m => m.created).length;
       }
     } catch (err: any) {
