@@ -1034,6 +1034,7 @@
     "dictationWindowsShortcut": "හඬින් ටයිප් කිරීම ඇරඹීමට Win + H ඔබන්න.",
     "dictationModel": "කියා ලිවීමේ මාදිලිය",
     "dictationFailed": "ලිවීම අසාර්ථකයි: {reason}",
+    "dictationLimitReached": "Dictation stopped at the length limit. Transcribing what was captured.",
     "artifactOpen": "පෙරදසුන විවෘත කරන්න",
     "artifactPreview": "පෙරදසුන",
     "artifactCode": "කේතය",

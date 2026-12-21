@@ -1034,6 +1034,7 @@
     "dictationWindowsShortcut": "Πατήστε Win + H για να ξεκινήσετε τη φωνητική πληκτρολόγηση.",
     "dictationModel": "Μοντέλο υπαγόρευσης",
     "dictationFailed": "Η μεταγραφή απέτυχε: {reason}",
+    "dictationLimitReached": "Dictation stopped at the length limit. Transcribing what was captured.",
     "artifactOpen": "Άνοιγμα προεπισκόπησης",
     "artifactPreview": "Προεπισκόπηση",
     "artifactCode": "Κώδικας",

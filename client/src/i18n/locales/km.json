@@ -1034,6 +1034,7 @@
     "dictationWindowsShortcut": "ចុច Win + H ដើម្បីចាប់ផ្ដើមវាយអក្សរដោយសំឡេង។",
     "dictationModel": "ម៉ូដែលនិយាយវាយអត្ថបទ",
     "dictationFailed": "ការបំលែងបរាជ័យ: {reason}",
+    "dictationLimitReached": "Dictation stopped at the length limit. Transcribing what was captured.",
     "artifactOpen": "បើកការមើលជាមុន",
     "artifactPreview": "មើលជាមុន",
     "artifactCode": "កូដ",

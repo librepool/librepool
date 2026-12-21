@@ -1034,6 +1034,7 @@
     "dictationWindowsShortcut": "በድምፅ መጻፍ ለመጀመር Win + H ይጫኑ።",
     "dictationModel": "የቃል ጽሕፈት ሞዴል",
     "dictationFailed": "መጻፍ አልተሳካም: {reason}",
+    "dictationLimitReached": "Dictation stopped at the length limit. Transcribing what was captured.",
     "artifactOpen": "ቅድመ እይታ ክፈት",
     "artifactPreview": "ቅድመ እይታ",
     "artifactCode": "ኮድ",

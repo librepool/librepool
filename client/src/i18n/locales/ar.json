@@ -1034,6 +1034,7 @@
     "dictationWindowsShortcut": "اضغط على Win + H لبدء الكتابة بالصوت.",
     "dictationModel": "نموذج الإملاء",
     "dictationFailed": "فشل التحويل إلى نص: {reason}",
+    "dictationLimitReached": "Dictation stopped at the length limit. Transcribing what was captured.",
     "artifactOpen": "فتح المعاينة",
     "artifactPreview": "معاينة",
     "artifactCode": "الكود",

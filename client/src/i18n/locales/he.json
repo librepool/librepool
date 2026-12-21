@@ -1034,6 +1034,7 @@
     "dictationWindowsShortcut": "כדי להתחיל בהקלדה קולית, יש ללחוץ על Win + H.",
     "dictationModel": "מודל הכתבה",
     "dictationFailed": "התמלול נכשל: {reason}",
+    "dictationLimitReached": "Dictation stopped at the length limit. Transcribing what was captured.",
     "artifactOpen": "פתיחת תצוגה מקדימה",
     "artifactPreview": "תצוגה מקדימה",
     "artifactCode": "קוד",

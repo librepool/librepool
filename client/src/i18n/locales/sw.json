@@ -1034,6 +1034,7 @@
     "dictationWindowsShortcut": "Bonyeza Win + H ili uanze kuandika kwa sauti.",
     "dictationModel": "Muundo wa kusema uandikishe",
     "dictationFailed": "Unukuzi umeshindwa: {reason}",
+    "dictationLimitReached": "Dictation stopped at the length limit. Transcribing what was captured.",
     "artifactOpen": "Fungua onyesho la kukagua",
     "artifactPreview": "Onyesho la kukagua",
     "artifactCode": "Msimbo",

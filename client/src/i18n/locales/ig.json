@@ -1034,6 +1034,7 @@
     "dictationWindowsShortcut": "Pịa Win + H ka ị malite iji olu dee ihe.",
     "dictationModel": "Ụdị ikwu ka e dee",
     "dictationFailed": "Ndegharị dara: {reason}",
+    "dictationLimitReached": "Dictation stopped at the length limit. Transcribing what was captured.",
     "artifactOpen": "Mepee nlele",
     "artifactPreview": "Nlele",
     "artifactCode": "Koodu",

@@ -92,6 +92,7 @@ it('records and transcribes through the gateway when a desktop user has a provid
     static isTypeSupported() { return true }
     ondataavailable!: (event: { data: Blob }) => void
     onstop!: () => void
+    constructor(public stream: MediaStream) {}
     start() {}
     stop() {
       this.ondataavailable({ data: new Blob(['test audio']) })
@@ -109,4 +110,53 @@ it('records and transcribes through the gateway when a desktop user has a provid
   }))
   expect(input.value).toBe('Dictated message')
   expect(toast.info).not.toHaveBeenCalled()
+})
+
+it('stops itself at the recording length limit, warns, and still transcribes captured audio (#175)', async () => {
+  const LIMIT_BYTES = 20 * 1024 * 1024
+  getUserMedia.mockResolvedValue({ getTracks: () => [] })
+  const recorders: Array<{
+    ondataavailable: ((event: { data: Blob }) => void) | null
+    onstop: (() => void) | null
+    state: string
+    stopCalls: number
+    emit: (bytes: number) => void
+  }> = []
+  vi.stubGlobal('MediaRecorder', class {
+    static isTypeSupported() { return true }
+    ondataavailable: ((event: { data: Blob }) => void) | null = null
+    onstop: (() => void) | null = null
+    state = 'inactive'
+    stopCalls = 0
+    constructor(public stream: MediaStream) { recorders.push(this) }
+    start() { this.state = 'recording' }
+    stop() {
+      this.state = 'inactive'
+      this.stopCalls += 1
+      this.onstop?.()
+    }
+    emit(bytes: number) {
+      this.ondataavailable?.({ data: new Blob([new Uint8Array(bytes)]) })
+    }
+  })
+  vi.mocked(fetch).mockResolvedValue(Response.json({ text: 'Captured before the limit' }))
+  const { mic, input } = await openPlayground('darwin', [provider])
+  await act(async () => mic.click())
+  expect(mic.dataset.phase).toBe('recording')
+  const recorder = recorders[0]!
+
+  await act(async () => {
+    recorder.emit(LIMIT_BYTES)
+    // stop() must not run synchronously inside the data event.
+    expect(recorder.stopCalls).toBe(0)
+    expect(recorder.state).toBe('recording')
+    await new Promise(resolve => setTimeout(resolve, 0))
+  })
+  expect(recorder.stopCalls).toBe(1)
+  expect(recorder.state).toBe('inactive')
+  expect(toast.info).toHaveBeenCalledWith(en.playground.dictationLimitReached)
+  expect(fetch).toHaveBeenCalledWith('/v1/audio/transcriptions', expect.objectContaining({
+    method: 'POST', headers: { Authorization: 'Bearer gateway-key' }, body: expect.any(FormData),
+  }))
+  expect(input.value).toBe('Captured before the limit')
 })

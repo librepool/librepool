@@ -1034,6 +1034,7 @@
     "dictationWindowsShortcut": "ಧ್ವನಿಯ ಮೂಲಕ ಟೈಪ್ ಮಾಡಲು Win + H ಒತ್ತಿ.",
     "dictationModel": "ಡಿಕ್ಟೇಷನ್ ಮಾದರಿ",
     "dictationFailed": "ಲಿಪ್ಯಂತರ ವಿಫಲ: {reason}",
+    "dictationLimitReached": "Dictation stopped at the length limit. Transcribing what was captured.",
     "artifactOpen": "ಪೂರ್ವವೀಕ್ಷಣೆ ತೆರೆಯಿರಿ",
     "artifactPreview": "ಪೂರ್ವವೀಕ್ಷಣೆ",
     "artifactCode": "ಕೋಡ್",

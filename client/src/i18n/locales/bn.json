@@ -1034,6 +1034,7 @@
     "dictationWindowsShortcut": "ভয়েস টাইপিং শুরু করতে Win + H চাপুন।",
     "dictationModel": "শ্রুতলিখন মডেল",
     "dictationFailed": "লেখা ব্যর্থ হয়েছে: {reason}",
+    "dictationLimitReached": "Dictation stopped at the length limit. Transcribing what was captured.",
     "artifactOpen": "প্রিভিউ খুলুন",
     "artifactPreview": "প্রিভিউ",
     "artifactCode": "কোড",
