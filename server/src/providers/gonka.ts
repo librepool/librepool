@@ -1,15 +1,10 @@
-import type { ChatCompletionChunk, ChatCompletionResponse, ChatMessage } from '@librepool/shared/types.js';
 import type { CompletionOptions } from './base.js';
-import { OpenAICompatProvider } from './openai-compat.js';
 import type { QuotaObservationContext } from '../services/provider-quota.js';
+import type { ChatCompletionChunk, ChatCompletionResponse, ChatMessage } from '@librepool/shared/types.js';
+import { IdentityCheckedProvider } from './identity-checked.js';
 
 export const GONKA_BASE_URL = 'https://proxy.gonkabroker.com/v1';
 export const GONKA_TEST_AUTH_URL = `${GONKA_BASE_URL}/test-auth`;
-
-const upstreamError = (message: string) => Object.assign(new Error(`Gonka Broker ${message}`), { status: 502 });
-function checkModel(requested: string, returned: unknown): void {
-  if (returned !== requested) throw upstreamError('returned a different or missing model identity');
-}
 
 /**
  * Gonka returns a reasoning model's thinking in a dedicated `reasoning` field,
@@ -35,19 +30,18 @@ function moveReasoning(message: { reasoning?: unknown; reasoning_content?: unkno
  * thinking as output tokens. Generative models 404 on /embeddings and
  * embedding models 404 on the chat endpoints. Catalog-only: no bundled rows
  * or automatic discovery that bypasses tiers. */
-export class GonkaProvider extends OpenAICompatProvider {
+export class GonkaProvider extends IdentityCheckedProvider {
   constructor() {
     // Reasoning models (GLM-5.3-Flash thinks longer on json_schema requests)
     // can take well past the 15s default before first byte; 90s matches
     // KiosAPI's allowance for the same shape of slow reasoning upstream.
     super({ platform: 'gonka', name: 'Gonka Broker', baseUrl: GONKA_BASE_URL,
-      validateUrl: GONKA_TEST_AUTH_URL, timeoutMs: 90_000 });
+      validateUrl: GONKA_TEST_AUTH_URL, timeoutMs: 90_000 }, 'skip-unnamed');
   }
 
   override async chatCompletion(apiKey: string, messages: ChatMessage[], modelId: string,
     options?: CompletionOptions, quotaContext?: QuotaObservationContext): Promise<ChatCompletionResponse> {
     const response = await super.chatCompletion(apiKey, messages, modelId, options, quotaContext);
-    checkModel(modelId, response.model);
     for (const choice of response.choices ?? []) {
       if (choice.message) moveReasoning(choice.message as { reasoning?: unknown; reasoning_content?: unknown });
     }
@@ -57,9 +51,6 @@ export class GonkaProvider extends OpenAICompatProvider {
   override async *streamChatCompletion(apiKey: string, messages: ChatMessage[], modelId: string,
     options?: CompletionOptions, quotaContext?: QuotaObservationContext): AsyncGenerator<ChatCompletionChunk> {
     for await (const chunk of super.streamChatCompletion(apiKey, messages, modelId, options, quotaContext)) {
-      // Usage-only chunks (the final chunk carries usage) may omit `model`;
-      // check identity only when the upstream names one.
-      if (typeof chunk.model === 'string' && chunk.model.length > 0) checkModel(modelId, chunk.model);
       for (const choice of chunk.choices ?? []) {
         if (choice.delta) moveReasoning(choice.delta as { reasoning?: unknown; reasoning_content?: unknown });
       }

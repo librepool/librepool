@@ -1,14 +1,6 @@
-import type { ChatCompletionChunk, ChatCompletionResponse, ChatMessage } from '@librepool/shared/types.js';
-import type { CompletionOptions } from './base.js';
-import { OpenAICompatProvider } from './openai-compat.js';
-import type { QuotaObservationContext } from '../services/provider-quota.js';
+import { IdentityCheckedProvider } from './identity-checked.js';
 
 export const TOKENHARBOR_BASE_URL = 'https://tokenharbor.ai/v1';
-
-const upstreamError = (message: string) => Object.assign(new Error(`Token Harbor ${message}`), { status: 502 });
-function checkModel(requested: string, returned: unknown): void {
-  if (returned !== requested) throw upstreamError('returned a different or missing model identity');
-}
 
 /**
  * Free routes are the `:free`-suffixed ids. The free roster ROTATES — the
@@ -43,27 +35,12 @@ function requireFree(modelId: string): void {
  * key (401 invalid_api_key without one, verified live 2026-11-08), so the
  * base class's default key validation applies. Catalog-only: no bundled rows
  * or automatic discovery that bypasses tiers. */
-export class TokenHarborProvider extends OpenAICompatProvider {
+export class TokenHarborProvider extends IdentityCheckedProvider {
   constructor() {
-    super({ platform: 'tokenharbor', name: 'Token Harbor', baseUrl: TOKENHARBOR_BASE_URL });
+    super({ platform: 'tokenharbor', name: 'Token Harbor', baseUrl: TOKENHARBOR_BASE_URL }, 'skip-unnamed');
   }
 
-  override async chatCompletion(apiKey: string, messages: ChatMessage[], modelId: string,
-    options?: CompletionOptions, quotaContext?: QuotaObservationContext): Promise<ChatCompletionResponse> {
+  protected override assertServable(modelId: string): void {
     requireFree(modelId);
-    const response = await super.chatCompletion(apiKey, messages, modelId, options, quotaContext);
-    checkModel(modelId, response.model);
-    return response;
-  }
-
-  override async *streamChatCompletion(apiKey: string, messages: ChatMessage[], modelId: string,
-    options?: CompletionOptions, quotaContext?: QuotaObservationContext): AsyncGenerator<ChatCompletionChunk> {
-    requireFree(modelId);
-    for await (const chunk of super.streamChatCompletion(apiKey, messages, modelId, options, quotaContext)) {
-      // Usage-only chunks (the final chunk carries usage) may omit `model`;
-      // check identity only when the upstream names one.
-      if (typeof chunk.model === 'string' && chunk.model.length > 0) checkModel(modelId, chunk.model);
-      yield chunk;
-    }
   }
 }

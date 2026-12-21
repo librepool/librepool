@@ -1,7 +1,4 @@
-import type { ChatCompletionChunk, ChatCompletionResponse, ChatMessage } from '@librepool/shared/types.js';
-import type { CompletionOptions } from './base.js';
-import { OpenAICompatProvider } from './openai-compat.js';
-import type { QuotaObservationContext } from '../services/provider-quota.js';
+import { IdentityCheckedProvider } from './identity-checked.js';
 
 export const ARLI_BASE_URL = 'https://api.arliai.com/v1';
 
@@ -10,10 +7,6 @@ export const ARLI_BASE_URL = 'https://api.arliai.com/v1';
  * not a routing lane, so it is not seeded and the adapter refuses it. */
 export const ARLI_FREE_MODEL = 'Qwen3.5-27B-Derestricted';
 
-const upstreamError = (message: string) => Object.assign(new Error(`Arli AI ${message}`), { status: 502 });
-function checkModel(requested: string, returned: unknown): void {
-  if (returned !== requested) throw upstreamError('returned a different or missing model identity');
-}
 function requireFree(modelId: string): void {
   if (modelId !== ARLI_FREE_MODEL) {
     throw Object.assign(new Error('Arli AI free tier serves only Qwen3.5-27B-Derestricted; other models are a 5-request / 2-day trial on free accounts'), { status: 400 });
@@ -29,27 +22,12 @@ function requireFree(modelId: string): void {
  * guess one. The catalog is dominated by "derestricted" (uncensored)
  * fine-tunes; only the one permanently free model is seeded. Catalog-only: no
  * bundled rows or automatic discovery that bypasses tiers. */
-export class ArliProvider extends OpenAICompatProvider {
+export class ArliProvider extends IdentityCheckedProvider {
   constructor() {
-    super({ platform: 'arli', name: 'Arli AI', baseUrl: ARLI_BASE_URL });
+    super({ platform: 'arli', name: 'Arli AI', baseUrl: ARLI_BASE_URL }, 'skip-unnamed');
   }
 
-  override async chatCompletion(apiKey: string, messages: ChatMessage[], modelId: string,
-    options?: CompletionOptions, quotaContext?: QuotaObservationContext): Promise<ChatCompletionResponse> {
+  protected override assertServable(modelId: string): void {
     requireFree(modelId);
-    const response = await super.chatCompletion(apiKey, messages, modelId, options, quotaContext);
-    checkModel(modelId, response.model);
-    return response;
-  }
-
-  override async *streamChatCompletion(apiKey: string, messages: ChatMessage[], modelId: string,
-    options?: CompletionOptions, quotaContext?: QuotaObservationContext): AsyncGenerator<ChatCompletionChunk> {
-    requireFree(modelId);
-    for await (const chunk of super.streamChatCompletion(apiKey, messages, modelId, options, quotaContext)) {
-      // Usage-only chunks (the final chunk carries usage) may omit `model`;
-      // check identity only when the upstream names one.
-      if (typeof chunk.model === 'string' && chunk.model.length > 0) checkModel(modelId, chunk.model);
-      yield chunk;
-    }
   }
 }
