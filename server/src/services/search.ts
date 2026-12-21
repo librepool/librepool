@@ -23,6 +23,7 @@ import { parseModelScope, scopeAllows } from '../lib/model-scope.js';
 import { isOnCooldown, setCooldown } from './ratelimit.js';
 import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
 import { markKeyHealthyFromRequest } from './health.js';
+import { customEndpointKeyIds, customEndpointKeys } from './custom-endpoint.js';
 
 // Web search over the key pool (#1174).
 //
@@ -614,8 +615,9 @@ export function searchAvailable(): boolean {
     if (row.enabled !== 1) continue;
     if (row.platform === 'custom') {
       if (row.key_id == null) continue;
-      const k = db.prepare("SELECT model_scope_json FROM api_keys WHERE id = ? AND enabled = 1 AND status IN ('healthy', 'unknown')").get(row.key_id) as { model_scope_json: string | null } | undefined;
-      if (k && scopeAllows(parseModelScope(k.model_scope_json), row.model_id)) return true;
+      const keys = customEndpointKeys(db, row.key_id).filter(k =>
+        k.enabled === 1 && (k.status === 'healthy' || k.status === 'unknown'));
+      if (keys.some(k => scopeAllows(parseModelScope(k.model_scope_json), row.model_id))) return true;
       continue;
     }
     if (!ADAPTERS[row.platform]) continue;
@@ -664,7 +666,9 @@ export function searchStatus(): SearchStatus {
     { id: number; platform: string; status: string; model_scope_json: string | null }[];
   const rows = orderedEngines().filter(r => ADAPTERS[r.platform]);
   const engines = rows.map(row => {
-    const own = (row.platform === 'custom' ? keys.filter(k => k.id === row.key_id) : keys.filter(k => k.platform === row.platform))
+    const own = (row.platform === 'custom'
+      ? (row.key_id == null ? [] : customEndpointKeys(db, row.key_id).filter(k => k.enabled === 1))
+      : keys.filter(k => k.platform === row.platform))
       .filter(k => scopeAllows(parseModelScope(k.model_scope_json), row.model_id));
     const usable = own.filter(k => k.status === 'healthy' || k.status === 'unknown');
     const state: SearchEngineState = row.enabled !== 1 ? 'disabled'
@@ -881,8 +885,9 @@ export function listSearchEngines(): SearchEngineView[] {
 
   return orderedEngines().map(row => {
     const meta = parseSearchMeta(row.meta_json);
+    const poolIds = row.platform === 'custom' && row.key_id != null ? customEndpointKeyIds(db, row.key_id) : null;
     const keys = row.platform === 'custom'
-      ? keyRows.filter(k => k.id === row.key_id)
+      ? (poolIds ? keyRows.filter(k => poolIds.has(k.id)) : [])
       : keyRows.filter(k => k.platform === row.platform);
     const premiumSince = typeof meta.premiumSince === 'string' ? meta.premiumSince : null;
     const premiumMs = premiumSince ? Date.parse(premiumSince) : NaN;

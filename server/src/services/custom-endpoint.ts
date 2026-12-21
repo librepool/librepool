@@ -209,6 +209,46 @@ export function customEndpointKeyIds(db: Db, keyId: number): Set<number> {
   return new Set(siblings.map(s => s.id));
 }
 
+export interface CustomEndpointKeyRow {
+  id: number;
+  enabled: number;
+  status: string;
+  model_scope_json: string | null;
+}
+
+/** Every credential row of the custom endpoint pool `keyId` belongs to (all
+ * custom keys sharing its base_url, or just the key itself when it carries no
+ * base_url), including disabled ones so callers can report total vs healthy
+ * counts (#195). */
+export function customEndpointKeys(db: Db, keyId: number): CustomEndpointKeyRow[] {
+  const row = db.prepare("SELECT base_url FROM api_keys WHERE id = ?").get(keyId) as
+    { base_url: string | null } | undefined;
+  if (!row?.base_url) {
+    return db.prepare("SELECT id, enabled, status, model_scope_json FROM api_keys WHERE id = ?")
+      .all(keyId) as CustomEndpointKeyRow[];
+  }
+  return db.prepare("SELECT id, enabled, status, model_scope_json FROM api_keys WHERE platform = 'custom' AND base_url = ?")
+    .all(row.base_url) as CustomEndpointKeyRow[];
+}
+
+/**
+ * SQL predicate over `api_keys k` and `models m` selecting the credential pool
+ * of m (#195): same platform, limited to m.key_id when bound; for a custom
+ * model every custom key sharing the bound key's base_url is part of the pool,
+ * matching customEndpointKeyIds / reserveProviderCredential.
+ */
+export function keyBelongsToModelPoolSql(k = 'k', m = 'm'): string {
+  return `(${k}.platform = ${m}.platform AND (
+    ${m}.key_id IS NULL
+    OR ${k}.id = ${m}.key_id
+    OR (${m}.platform = 'custom' AND ${k}.platform = 'custom' AND ${k}.base_url IS NOT NULL
+      AND ${k}.base_url = (
+        SELECT bk.base_url FROM api_keys bk
+         WHERE bk.id = ${m}.key_id AND bk.platform = 'custom' AND bk.base_url IS NOT NULL
+      ))
+  ))`;
+}
+
 /**
  * The other key still serving this endpoint once `keyId` is gone, or null when
  * it was the last one. Used to re-home an endpoint's models instead of deleting
