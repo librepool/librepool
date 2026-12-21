@@ -23,6 +23,7 @@ import { reserveProviderCredential, type ReservedProviderCredential } from './pr
 import { parseModelScope, scopeAllows } from '../lib/model-scope.js';
 import { isOnCooldown, setCooldown } from './ratelimit.js';
 import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
+import { readCappedText } from '../lib/capped-body.js';
 import { markKeyHealthyFromRequest } from './health.js';
 import { customEndpointKeyIds, customEndpointKeys } from './custom-endpoint.js';
 
@@ -52,6 +53,11 @@ const PRIORITY_OVERRIDES_SETTING = 'search_engine_priority';
 const FETCH_TIMEOUT_MS = 30_000;
 const MAX_RESULTS = 20;
 const DEFAULT_RESULTS = 5;
+/** Hard byte ceiling for a successful search response before JSON parsing.
+ *  Real payloads are a few KiB (20 hits, 1500 chars each plus MCP wrapping);
+ *  2 MiB leaves generous headroom without letting a hostile relay buffer an
+ *  unbounded body. */
+const MAX_SEARCH_RESPONSE_BYTES = 2 * 1024 * 1024;
 /** Page text per hit for the engines that return full content (Exa). Enough
  *  for a model to ground an answer without flooding its context. */
 const CONTENT_CHARS = 1_500;
@@ -231,13 +237,22 @@ async function upstreamResponse(url: string, platform: string, init: RequestInit
   return res;
 }
 
+async function readSearchJson(res: Response, platform: string): Promise<unknown> {
+  const text = await readCappedText(
+    res,
+    MAX_SEARCH_RESPONSE_BYTES,
+    () => new SearchError(`${platform} search response body is too large`, 502),
+  );
+  return JSON.parse(text);
+}
+
 async function upstream(url: string, platform: string, init: RequestInit, signal?: AbortSignal): Promise<unknown> {
   const res = await upstreamResponse(url, platform, init, signal);
   // MCP servers may answer a POST as a one-event stream instead of plain JSON.
   if ((res.headers?.get('content-type') ?? '').includes('text/event-stream')) {
     return lastSseJson(await res.text());
   }
-  return res.json();
+  return readSearchJson(res, platform);
 }
 
 /** The JSON payload of the last `data:` event in an SSE body. */
@@ -386,7 +401,7 @@ const ADAPTERS: Record<string, Adapter> = {
       if (e.status === 429) throw new SearchError(e.message, 429, undefined, e.retryAfterMs ?? 1_000);
       throw e;
     }
-    const parsed = await res.json() as { web?: { results?: unknown }; results?: unknown } | null;
+    const parsed = await readSearchJson(res, 'brave') as { web?: { results?: unknown }; results?: unknown } | null;
     // Answers, Autosuggest and Spellcheck keys return HTTP 200 whose body has
     // only `type` and `query`. That is not an empty hit list: a Search-plan
     // response with no hits still carries `mixed` (and news carries `results`).

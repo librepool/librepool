@@ -105,6 +105,73 @@ function createTestApp(overrides: Parameters<typeof createUpdateRouter>[0] = {})
   return { app, fetchMock, execMock, logger };
 }
 
+describe('GitHub compare response body ceiling (#353)', () => {
+  function oversizedStream() {
+    const chunk = new Uint8Array(512 * 1024).fill(97);
+    let pulls = 0;
+    let cancelled = false;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulls += 1;
+        if (pulls >= 20) {
+          controller.close();
+          return;
+        }
+        controller.enqueue(chunk);
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    return {
+      response: new Response(stream, {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+      pulls: () => pulls,
+      cancelled: () => cancelled,
+    };
+  }
+
+  it('refuses an oversized compare body on the declared length, before reading it', async () => {
+    const oversized = new Response(JSON.stringify(compareBody('identical')), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json', 'Content-Length': String(3_000_000) },
+    });
+    const textSpy = vi.spyOn(oversized, 'text');
+    const fetchMock = vi.fn(async () => oversized);
+    const { app } = createTestApp({ fetch: fetchMock });
+
+    const result = await httpGet(app, '/api/update/check');
+
+    expect(result.status).toBe(502);
+    expect(textSpy).not.toHaveBeenCalled();
+  });
+
+  it('refuses a compare body that exceeds the ceiling mid-stream', async () => {
+    const body = oversizedStream();
+    const fetchMock = vi.fn(async () => body.response);
+    const { app } = createTestApp({ fetch: fetchMock });
+
+    const result = await httpGet(app, '/api/update/check');
+
+    expect(result.status).toBe(502);
+    expect(body.cancelled()).toBe(true);
+    expect(body.pulls()).toBeLessThan(10);
+  });
+
+  it('still accepts a compare body within the ceiling', async () => {
+    const payload = compareBody('ahead');
+    const fetchMock = vi.fn(async () => response({ ...payload, padding: 'a'.repeat(256 * 1024) }));
+    const { app } = createTestApp({ fetch: fetchMock });
+
+    const result = await httpGet(app, '/api/update/check');
+
+    expect(result.status).toBe(200);
+    expect(result.body.status).toBe('available');
+  });
+});
+
 describe('Update API', () => {
   describe('GET /api/update/check', () => {
     it.each([

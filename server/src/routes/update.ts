@@ -30,7 +30,7 @@ const COMPARE_STATUSES = ['identical', 'ahead', 'behind', 'diverged'] as const;
 const MAX_CHANGES = 8;
 const MAX_CHANGE_MESSAGE_LENGTH = 160;
 const MAX_ATOM_FEED_LENGTH = 1_000_000;
-const MAX_GITHUB_JSON_LENGTH = 5_000_000;
+const MAX_GITHUB_JSON_BYTES = 2 * 1024 * 1024;
 
 // Express's Response is imported into this module, so name the fetch one via the
 // fetch signature rather than the shadowed global.
@@ -273,6 +273,7 @@ async function readCapped(
 ): Promise<string> {
   const declared = Number(response.headers.get('content-length'));
   if (Number.isFinite(declared) && declared > limit) {
+    await response.body?.cancel().catch(() => { /* the ceiling already decided the outcome */ });
     throw new Error(tooLarge);
   }
 
@@ -281,7 +282,7 @@ async function readCapped(
     // A fetch implementation without a readable body (or a stub); fall back to
     // buffering, and still refuse anything over the ceiling.
     const text = await response.text();
-    if (text.length > limit) throw new Error(tooLarge);
+    if (Buffer.byteLength(text, 'utf8') > limit) throw new Error(tooLarge);
     return text;
   }
 
@@ -485,7 +486,7 @@ export function createUpdateRouter(options: UpdateRouterOptions = {}): Router {
     }
 
     const body: unknown = JSON.parse(
-      await readCapped(response, MAX_GITHUB_JSON_LENGTH, 'GitHub compare response is too large'),
+      await readCapped(response, MAX_GITHUB_JSON_BYTES, 'GitHub compare response is too large'),
     );
     if (!isRecord(body)) throw new Error('GitHub compare response is not an object');
     const upstreamStatus = compareStatus(body.status);
@@ -541,7 +542,7 @@ export function createUpdateRouter(options: UpdateRouterOptions = {}): Router {
     }
 
     const body: unknown = JSON.parse(
-      await readCapped(response, MAX_GITHUB_JSON_LENGTH, 'GitHub latest-release response is too large'),
+      await readCapped(response, MAX_GITHUB_JSON_BYTES, 'GitHub latest-release response is too large'),
     );
     if (!isRecord(body)) throw new Error('GitHub latest-release response is not an object');
     if (typeof body.tag_name !== 'string' || body.tag_name.trim().length === 0) {

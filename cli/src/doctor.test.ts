@@ -30,7 +30,10 @@ function gatewayFetch(
   body: unknown = { status: 'ok', version: '0.7.0', uptime_s: 12 },
   status = 200,
 ): typeof fetch {
-  return (async () => ({ status, json: async () => body })) as unknown as typeof fetch;
+  return (async () => new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  })) as unknown as typeof fetch;
 }
 
 /** The real 503 body from routes/status.ts when the db or encryption key is down. */
@@ -450,12 +453,79 @@ describe('probeGateway', () => {
   });
 
   it('treats a non-JSON body as reachable but unidentified', async () => {
-    const htmlFetch = (async () => ({
+    const htmlFetch = (async () => new Response('<html>not json</html>', {
       status: 200,
-      json: async () => { throw new Error('not json'); },
+      headers: { 'Content-Type': 'text/html' },
     })) as unknown as typeof fetch;
     expect(await probeGateway('http://x', htmlFetch))
       .toMatchObject({ reachable: true, identified: false, healthy: false });
+  });
+
+  it('caps an oversized /livez body instead of buffering it all', async () => {
+    const chunk = new Uint8Array(16 * 1024).fill(32);
+    let pulls = 0;
+    let cancelled = false;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulls += 1;
+        if (pulls >= 100) {
+          controller.close();
+          return;
+        }
+        controller.enqueue(chunk);
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    const fetchImpl = (async () => new Response(stream, {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    })) as unknown as typeof fetch;
+
+    const probe = await probeGateway('http://x', fetchImpl);
+
+    expect(probe).toMatchObject({
+      reachable: true,
+      identified: false,
+      healthy: false,
+      error: 'response body too large',
+    });
+    expect(cancelled).toBe(true);
+    expect(pulls).toBeLessThan(10);
+  });
+
+  it('still identifies a within-cap streamed /livez body', async () => {
+    const payload = JSON.stringify({ status: 'ok', version: '1.2.3', uptime_s: 4 });
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(payload));
+        controller.close();
+      },
+    });
+    const fetchImpl = (async () => new Response(stream, {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    })) as unknown as typeof fetch;
+
+    expect(await probeGateway('http://x', fetchImpl)).toMatchObject({
+      reachable: true,
+      identified: true,
+      healthy: true,
+      version: '1.2.3',
+    });
+  });
+
+  it('propagates an abort during the /livez body read untouched', async () => {
+    const abort = new DOMException('The operation was aborted', 'AbortError');
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        controller.error(abort);
+      },
+    });
+    const fetchImpl = (async () => new Response(stream, { status: 200 })) as unknown as typeof fetch;
+
+    await expect(probeGateway('http://x', fetchImpl)).rejects.toBe(abort);
   });
 
   it('still IDENTIFIES the gateway when it answers 503 unavailable', async () => {

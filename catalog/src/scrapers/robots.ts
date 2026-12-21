@@ -31,6 +31,43 @@
 
 export const SCRAPER_USER_AGENT = 'LibrePool-scraper/1.0';
 
+/** Hard byte ceiling for a robots.txt body: real files are a few KiB; 512 KiB
+ *  leaves room for large sites without letting a hostile host buffer forever. */
+const MAX_ROBOTS_TXT_BYTES = 512 * 1024;
+
+class RobotsBodyTooLargeError extends Error {}
+
+/** Read robots.txt with a hard byte ceiling, cancelling the stream on overflow. */
+async function readRobotsTxt(res: Response): Promise<string> {
+  const declared = Number(res.headers?.get?.('content-length') ?? '');
+  if (Number.isFinite(declared) && declared > MAX_ROBOTS_TXT_BYTES) {
+    await res.body?.cancel().catch(() => {});
+    throw new RobotsBodyTooLargeError();
+  }
+  const body = res.body;
+  if (!body || typeof body.getReader !== 'function') {
+    const text = await res.text();
+    if (Buffer.byteLength(text, 'utf8') > MAX_ROBOTS_TXT_BYTES) throw new RobotsBodyTooLargeError();
+    return text;
+  }
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > MAX_ROBOTS_TXT_BYTES) throw new RobotsBodyTooLargeError();
+      chunks.push(value);
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+  return Buffer.concat(chunks.map(chunk => Buffer.from(chunk))).toString('utf8');
+}
+
 /** Thrown by a poll when the provider's robots.txt disallows the list URL. */
 export class RobotsDisallowedError extends Error {
   readonly listUrl: string;
@@ -191,7 +228,18 @@ export async function checkRobotsTxt(
       reason: `${res.status === 403 ? 'robots.txt access denied' : 'robots.txt unavailable'} (HTTP ${res.status}) — poll skipped, will retry next run`,
     };
   }
-  const text = await res.text();
+  let text: string;
+  try {
+    text = await readRobotsTxt(res);
+  } catch (err) {
+    if (err instanceof RobotsBodyTooLargeError) {
+      return {
+        allowed: false,
+        reason: 'robots.txt is too large to read safely — poll skipped, will retry next run',
+      };
+    }
+    throw err;
+  }
   const rules = parseRobotsTxt(text, userAgent);
   const pathname = url.pathname;
   if (isPathAllowed(pathname, rules)) {
