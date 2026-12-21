@@ -15,6 +15,13 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import {
+  tomlArrayHeader,
+  tomlBlocks,
+  tomlContinuations,
+  tomlHeaderName,
+  tomlTableHeader,
+} from './config-files.js';
 
 // 'elsewhere' is not decoration. Without it the first real run of this command
 // reported `OK claude: routed` for a Claude Code pinned to api.anthropic.com —
@@ -233,21 +240,27 @@ export function codexLayers(
 
   // Only root-level keys count: a match inside [profiles.work] selects a
   // profile's provider, not the default Codex uses when no profile is given.
-  const rootLines: string[] = [];
-  for (const line of toml.split('\n')) {
-    if (/^\s*\[/.test(line)) break;
-    rootLines.push(line);
-  }
-  const rootToml = rootLines.join('\n');
-  const selected = /^\s*model_provider\s*=\s*["']([^"']+)["']/m.exec(rootToml)?.[1];
+  // Multi-line values are skipped as continuation lines, so a line starting
+  // with `[` inside an array or string does not end the root region. The
+  // normalization is shared with the config writer so both agree on quoted
+  // keys, spaced dotted keys, padding and trailing header comments (#252).
+  const lines = toml.split(/\r?\n/);
+  const blocks = tomlBlocks(lines);
+  const rootAssignments = tomlAssignments(blocks[0] ?? []);
+  const selected = tomlAssignmentString(rootAssignments.find(a => a.key === 'model_provider')?.value);
   if (selected) {
     // Both spellings the file format allows: a dotted key and a section.
-    const dotted = new RegExp(
-      `^\\s*model_providers\\.${escapeRegExp(selected)}\\.base_url\\s*=\\s*["']([^"']+)["']`,
-      'm',
-    ).exec(toml)?.[1];
-    const section = sectionValue(toml, `model_providers.${selected}`, 'base_url');
-    const url = dotted ?? section;
+    const dotted = rootAssignments.find(a => a.key === `model_providers.${selected}.base_url`);
+    const sectionName = `model_providers.${selected}`;
+    let url = tomlAssignmentString(dotted?.value);
+    if (!url) {
+      for (const block of blocks.slice(1)) {
+        if (tomlTableHeader(block[0] ?? '') !== sectionName) continue;
+        const found = tomlAssignments(block).find(a => a.key === 'base_url');
+        url = tomlAssignmentString(found?.value);
+        if (url) break;
+      }
+    }
     if (url) {
       layers.push({
         source: `${configPath} ([model_providers.${selected}] base_url)`,
@@ -266,26 +279,33 @@ export function codexLayers(
   return layers;
 }
 
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+interface TomlAssignment {
+  key: string;
+  value: string;
 }
 
-/** Value of `key` inside a `[section]` block of a TOML document. */
-function sectionValue(toml: string, section: string, key: string): string | undefined {
-  const lines = toml.split('\n');
-  let inSection = false;
-  for (const raw of lines) {
-    const line = raw.trim();
-    const header = /^\[([^\]]+)\]$/.exec(line);
-    if (header) {
-      inSection = header[1].trim() === section;
-      continue;
-    }
-    if (!inSection) continue;
-    const match = new RegExp(`^${escapeRegExp(key)}\\s*=\\s*["']([^"']+)["']`).exec(line);
-    if (match) return match[1];
-  }
-  return undefined;
+/** Key/value assignments in one TOML block, skipping headers and the
+ *  continuation lines of multi-line values. Keys are normalized with the same
+ *  rules the writer uses (quoted segments, padding, spaced dots). */
+function tomlAssignments(lines: string[]): TomlAssignment[] {
+  const continued = tomlContinuations(lines);
+  const out: TomlAssignment[] = [];
+  lines.forEach((line, index) => {
+    if (continued[index]) return;
+    if (tomlTableHeader(line) !== undefined || tomlArrayHeader(line) !== undefined) return;
+    const equals = line.indexOf('=');
+    if (equals < 0) return;
+    const key = tomlHeaderName(line.slice(0, equals));
+    if (!key) return;
+    out.push({ key, value: line.slice(equals + 1) });
+  });
+  return out;
+}
+
+function tomlAssignmentString(raw: string | undefined): string | undefined {
+  if (raw === undefined) return undefined;
+  const match = /^\s*(?:"([^"]*)"|'([^']*)')/.exec(raw);
+  return match ? match[1] ?? match[2] : undefined;
 }
 
 /** How long the /livez probe waits before calling an endpoint unreachable. */

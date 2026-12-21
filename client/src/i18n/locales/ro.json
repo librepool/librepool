@@ -1319,7 +1319,19 @@
       "intro": "Conectează instrumentele de codare la un singur gateway de modele gratuite, cu configurație generată, sigură pentru backup.",
       "all": "Agenți",
       "find": "Search",
-      "cursor": "The AI-first editor; it calls through Cursor's cloud, so it needs a public URL."
+      "cursor": "The AI-first editor; it calls through Cursor's cloud, so it needs a public URL.",
+      "surfaces": {
+        "editor": "Editor",
+        "api": "API",
+        "editorCli": "Editor / CLI",
+        "cliDesktop": "CLI / Desktop",
+        "desktopCli": "Desktop / CLI",
+        "agent": "Agent",
+        "desktop": "Desktop",
+        "terminal": "Terminal"
+      },
+      "cursorSteps": "Setări Cursor → Modele → Suprascrie URL-ul de bază OpenAI",
+      "rooImport": "Setări Roo → Importă"
     },
     "descriptions": {
       "claude": "Anthropic's terminal agent: it plans, edits files, and runs commands in your repo.",

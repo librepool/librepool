@@ -1319,7 +1319,19 @@
       "intro": "Kodlama araçlarını, otomatik oluşturulan ve yedeklemeye uygun bir yapılandırmayla tek bir ücretsiz model ağ geçidine bağlayın.",
       "all": "Ajanlar",
       "find": "Search",
-      "cursor": "Yapay zekâ odaklı düzenleyici; Cursor bulutundan geçtiği için herkese açık bir URL ister."
+      "cursor": "Yapay zekâ odaklı düzenleyici; Cursor bulutundan geçtiği için herkese açık bir URL ister.",
+      "surfaces": {
+        "editor": "Düzenleyici",
+        "api": "API",
+        "editorCli": "Düzenleyici / CLI",
+        "cliDesktop": "CLI / Masaüstü",
+        "desktopCli": "Masaüstü / CLI",
+        "agent": "Ajan",
+        "desktop": "Masaüstü",
+        "terminal": "Terminal"
+      },
+      "cursorSteps": "Cursor Ayarları → Modeller → OpenAI Temel URL'sini Geçersiz Kıl",
+      "rooImport": "Roo Ayarları → İçe Aktar"
     },
     "descriptions": {
       "claude": "Anthropic'in terminal ajanı: planlar, dosyaları düzenler ve deponuzda komut çalıştırır.",

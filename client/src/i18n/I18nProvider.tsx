@@ -21,6 +21,7 @@ import {
   SUPPORTED_LOCALES,
   type Locale,
 } from './locale-config'
+import { storageGet, storageSet } from '@/lib/safe-storage'
 const supportedLocaleSet = new Set<string>(SUPPORTED_LOCALES)
 const supportedByLowerCase = new Map(
   SUPPORTED_LOCALES.map(locale => [locale.toLowerCase(), locale]),
@@ -54,7 +55,7 @@ function detectLocale(): Locale {
     return DEFAULT_LOCALE
   }
 
-  const stored = window.localStorage.getItem('librepool.locale')
+  const stored = storageGet('librepool.locale')
   if (stored && supportedLocaleSet.has(stored)) return stored as Locale
 
   const legacyLanguage = (navigator as { userLanguage?: string }).userLanguage
@@ -119,7 +120,7 @@ export function I18nProvider({ children, initialLocale }: I18nProviderProps) {
   )
 
   useEffect(() => {
-    window.localStorage.setItem('librepool.locale', locale)
+    storageSet('librepool.locale', locale)
     document.documentElement.lang = locale
     document.documentElement.dir = RTL_LOCALES.has(locale) ? 'rtl' : 'ltr'
   }, [locale])

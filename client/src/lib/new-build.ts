@@ -13,11 +13,23 @@ export function loadedEntryScript(): string | null {
   return document.querySelector<HTMLScriptElement>('script[type="module"][src]')?.src ?? null
 }
 
+/** Bound the same-origin index poll so a wedged server cannot accumulate
+ *  hung fetches or stall the Docker update loop. */
+const INDEX_FETCH_TIMEOUT_MS = 10_000
+
 /** Fetches this server's current index.html, uncached. Throws while it is down. */
 export async function fetchLatestIndex(): Promise<string> {
-  const response = await fetch(import.meta.env.BASE_URL, { cache: 'no-store', headers: { Accept: 'text/html' } })
-  if (!response.ok) throw new Error(`HTTP ${response.status}`)
-  return response.text()
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(new Error('index fetch timed out')), INDEX_FETCH_TIMEOUT_MS)
+  try {
+    const response = await fetch(import.meta.env.BASE_URL, {
+      cache: 'no-store', headers: { Accept: 'text/html' }, signal: controller.signal,
+    })
+    if (!response.ok) throw new Error(`HTTP ${response.status}`)
+    return await response.text()
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 /** The module entry script an index.html loads, or null when it has none. */

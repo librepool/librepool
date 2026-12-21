@@ -625,6 +625,91 @@ describe('Ollama emulation', () => {
     expect(plain.status).toBe(200);
   });
 
+  it('heals fenced JSON in a streaming /api/chat format=json reply (#219)', async () => {
+    setSetting('ollama_emulation', 'open-loopback');
+    const originalFetch = global.fetch;
+    vi.spyOn(global, 'fetch').mockImplementation(async (url, init) => {
+      if (String(url).includes('api.groq.com/openai/v1/chat/completions')) {
+        return new Response(
+          'data: {"id":"x","object":"chat.completion.chunk","created":1,"model":"x","choices":[{"index":0,"delta":{"content":"Here is your JSON:\\n```json\\n{\\"ok\\":true}\\n```"},"finish_reason":null}]}\n\n'
+          + 'data: {"id":"x","object":"chat.completion.chunk","created":1,"model":"x","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\n'
+          + 'data: [DONE]\n\n',
+          { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
+        );
+      }
+      return originalFetch(url, init);
+    });
+    const response = await request(app, 'POST', '/api/chat', {
+      model: 'auto',
+      stream: true,
+      format: 'json',
+      messages: [{ role: 'user', content: 'give json' }],
+    });
+    expect(response.status).toBe(200);
+    const frames = response.text.trim().split('\n').map(line => JSON.parse(line));
+    expect(frames.some((f: any) => f.error)).toBe(false);
+    const content = frames.map((f: any) => f.message?.content ?? '').join('');
+    expect(content).toBe('{"ok":true}');
+  });
+
+  it('fails over a streaming format=json reply that is prose (#219)', async () => {
+    setSetting('ollama_emulation', 'open-loopback');
+    const originalFetch = global.fetch;
+    let upstreamCalls = 0;
+    vi.spyOn(global, 'fetch').mockImplementation(async (url, init) => {
+      if (String(url).includes('api.groq.com/openai/v1/chat/completions')) {
+        upstreamCalls++;
+        const content = upstreamCalls === 1 ? 'plain prose, not json' : '{"ok":true}';
+        return new Response(
+          `data: ${JSON.stringify({ id: 'x', object: 'chat.completion.chunk', created: 1, model: 'x', choices: [{ index: 0, delta: { content }, finish_reason: null }] })}\n\n`
+          + 'data: {"id":"x","object":"chat.completion.chunk","created":1,"model":"x","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\n'
+          + 'data: [DONE]\n\n',
+          { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
+        );
+      }
+      return originalFetch(url, init);
+    });
+    const response = await request(app, 'POST', '/api/chat', {
+      model: 'auto',
+      stream: true,
+      format: 'json',
+      messages: [{ role: 'user', content: 'give json' }],
+    });
+    expect(response.status).toBe(200);
+    expect(upstreamCalls).toBeGreaterThanOrEqual(2);
+    const frames = response.text.trim().split('\n').map(line => JSON.parse(line));
+    expect(frames.some((f: any) => f.error)).toBe(false);
+    const content = frames.map((f: any) => f.message?.content ?? '').join('');
+    expect(content).toBe('{"ok":true}');
+  });
+
+  it('passes valid streaming format=json output through unchanged (#219)', async () => {
+    setSetting('ollama_emulation', 'open-loopback');
+    const originalFetch = global.fetch;
+    vi.spyOn(global, 'fetch').mockImplementation(async (url, init) => {
+      if (String(url).includes('api.groq.com/openai/v1/chat/completions')) {
+        return new Response(
+          'data: {"id":"x","object":"chat.completion.chunk","created":1,"model":"x","choices":[{"index":0,"delta":{"content":"{\\"ok\\":"},"finish_reason":null}]}\n\n'
+          + 'data: {"id":"x","object":"chat.completion.chunk","created":1,"model":"x","choices":[{"index":0,"delta":{"content":"true}"},"finish_reason":null}]}\n\n'
+          + 'data: {"id":"x","object":"chat.completion.chunk","created":1,"model":"x","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\n'
+          + 'data: [DONE]\n\n',
+          { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
+        );
+      }
+      return originalFetch(url, init);
+    });
+    const response = await request(app, 'POST', '/api/chat', {
+      model: 'auto',
+      stream: true,
+      format: 'json',
+      messages: [{ role: 'user', content: 'give json' }],
+    });
+    expect(response.status).toBe(200);
+    const frames = response.text.trim().split('\n').map(line => JSON.parse(line));
+    const content = frames.map((f: any) => f.message?.content ?? '').join('');
+    expect(content).toBe('{"ok":true}');
+  });
+
   it('requires the unified bearer key in key-required mode', async () => {
     setSetting('ollama_emulation', 'key-required');
     expect((await request(app, 'GET', '/api/tags')).status).toBe(401);

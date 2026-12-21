@@ -2,6 +2,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useI18n } from '@/i18n'
 import { apiFetch } from '@/lib/api'
 import { Tooltip } from '@/components/tooltip'
+import { QueryError } from '@/components/query-error'
 
 // Provider-moment failure attribution (#1347, opt-in): tag 429 / 5xx /
 // timeout / transport failures as the provider's bad minute so they steer the
@@ -15,8 +16,9 @@ async function fetchAttribution(): Promise<{ enabled: boolean }> {
 export function ProviderMomentControl() {
   const { t } = useI18n()
   const queryClient = useQueryClient()
-  const { data } = useQuery({ queryKey: ['settings', 'provider-moment-attribution'], queryFn: fetchAttribution })
-  const enabled = data?.enabled ?? false
+  const {
+    data, isLoading, isError, error, refetch, isFetching,
+  } = useQuery({ queryKey: ['settings', 'provider-moment-attribution'], queryFn: fetchAttribution })
 
   const mutation = useMutation({
     mutationFn: (value: boolean) =>
@@ -26,6 +28,21 @@ export function ProviderMomentControl() {
       }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['settings', 'provider-moment-attribution'] }),
   })
+
+  // A failed (or still-loading) read must not render as "off": the setting is
+  // opt-in, so a false off is a claim about the server value we do not have.
+  if (isError && data === undefined) {
+    return <QueryError compact error={error} onRetry={() => refetch()} retrying={isFetching} />
+  }
+  if (isLoading && data === undefined) {
+    return (
+      <span className="inline-flex items-center gap-2 text-xs text-muted-foreground">
+        <span>{t('strategies.providerMomentAttribution')}</span>
+        <span>{t('common.loading')}</span>
+      </span>
+    )
+  }
+  const enabled = data?.enabled ?? false
 
   return (
     <label className="inline-flex items-center gap-2 text-xs text-muted-foreground">

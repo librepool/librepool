@@ -69,8 +69,13 @@ export function validateUrlToken(token: string): boolean {
     WHERE token_hash = ? AND revoked_at IS NULL
   `).get(hash) as { id: number } | undefined;
   if (!row) return false;
+  // last_used_at has one-second resolution and is display-only, so avoid a
+  // synchronous WAL write on every request: refresh it at most once a minute.
   getDb().prepare(
-    "UPDATE url_tokens SET last_used_at = datetime('now') WHERE id = ?",
+    `UPDATE url_tokens
+        SET last_used_at = datetime('now')
+      WHERE id = ?
+        AND (last_used_at IS NULL OR last_used_at < datetime('now', '-60 seconds'))`,
   ).run(row.id);
   return true;
 }

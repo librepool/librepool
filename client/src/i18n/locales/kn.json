@@ -1319,7 +1319,19 @@
       "intro": "ರಚಿಸಲಾದ, ಬ್ಯಾಕಪ್-ಸುರಕ್ಷಿತ ಕಾನ್ಫಿಗರೇಶನ್‌ನೊಂದಿಗೆ ಕೋಡಿಂಗ್ ಉಪಕರಣಗಳನ್ನು ಒಂದು ಉಚಿತ-ಮಾದರಿ ಗೇಟ್‌ವೇಗೆ ಸಂಪರ್ಕಿಸಿ.",
       "all": "ಏಜೆಂಟ್‌ಗಳು",
       "find": "Search",
-      "cursor": "The AI-first editor; it calls through Cursor's cloud, so it needs a public URL."
+      "cursor": "The AI-first editor; it calls through Cursor's cloud, so it needs a public URL.",
+      "surfaces": {
+        "editor": "ಸಂಪಾದಕ",
+        "api": "API",
+        "editorCli": "ಸಂಪಾದಕ / CLI",
+        "cliDesktop": "CLI / ಡೆಸ್ಕ್‌ಟಾಪ್",
+        "desktopCli": "ಡೆಸ್ಕ್‌ಟಾಪ್ / CLI",
+        "agent": "ಏಜೆಂಟ್",
+        "desktop": "ಡೆಸ್ಕ್‌ಟಾಪ್",
+        "terminal": "ಟರ್ಮಿನಲ್"
+      },
+      "cursorSteps": "Cursor ಸೆಟ್ಟಿಂಗ್‌ಗಳು → ಮಾಡೆಲ್‌ಗಳು → OpenAI ಮೂಲ URL ಅನ್ನು ಅತಿಕ್ರಮಿಸಿ",
+      "rooImport": "Roo ಸೆಟ್ಟಿಂಗ್‌ಗಳು → ಆಮದು ಮಾಡಿ"
     },
     "descriptions": {
       "claude": "Anthropic's terminal agent: it plans, edits files, and runs commands in your repo.",

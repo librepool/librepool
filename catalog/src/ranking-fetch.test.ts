@@ -1116,3 +1116,65 @@ test('AA client: a normal three-page payload fetches three pages and is not part
   assert.equal(r.rawCount, 3);
   assert.equal(r.partial, false);
 });
+
+// ---------------------------------------------------------------------------
+// Atomic state writes (#256)
+// ---------------------------------------------------------------------------
+
+test('budget: an interrupted save keeps the previous loadable budget and cleans the temp file (#256)', (t) => {
+  const dir = tmpDir();
+  const file = path.join(dir, 'budget.json');
+  const oldState = emptyBudget(NOW_MS);
+  recordUsage(oldState, 'aa', NOW_MS, 2);
+  saveBudget(file, oldState);
+  const before = fs.readFileSync(file, 'utf8');
+
+  const next = emptyBudget(NOW_MS);
+  recordUsage(next, 'aa', NOW_MS, 9);
+  const realWrite = fs.writeFileSync.bind(fs);
+  const mock = t.mock.method(fs, 'writeFileSync', ((target: fs.PathLike, data: string | Uint8Array, options?: fs.WriteFileOptions) => {
+    realWrite(target, typeof data === 'string' ? data.slice(0, 12) : data, options);
+    throw new Error('injected disk full');
+  }) as typeof fs.writeFileSync);
+  try {
+    assert.throws(() => saveBudget(file, next), /injected disk full/);
+  } finally {
+    mock.mock.restore();
+  }
+
+  assert.equal(fs.readFileSync(file, 'utf8'), before);
+  assert.equal(loadBudget(file, NOW_MS).aa.used, 2);
+  assert.deepEqual(fs.readdirSync(dir), ['budget.json']);
+});
+
+test('cache: an interrupted cache write keeps the old cache, cleans up, and does not fail the fetch (#256)', async (t) => {
+  const dir = tmpDir();
+  const budgetPath = path.join(dir, 'budget.json');
+  const cachePath = path.join(dir, 'cache-aa.json');
+  const oldCache = JSON.stringify({ source: 'aa', fetchedAt: FETCHED_AT, payload: { old: true } }) + '\n';
+  fs.writeFileSync(cachePath, oldCache);
+
+  const realWrite = fs.writeFileSync.bind(fs);
+  const mock = t.mock.method(fs, 'writeFileSync', ((target: fs.PathLike, data: string | Uint8Array, options?: fs.WriteFileOptions) => {
+    if (String(target).includes('cache-aa.json')) {
+      realWrite(target, typeof data === 'string' ? data.slice(0, 20) : data, options);
+      throw new Error('injected disk full');
+    }
+    return realWrite(target, data, options);
+  }) as typeof fs.writeFileSync);
+  let result;
+  try {
+    result = await fetchAa('test-key', TEST_MAP, {
+      fetchFn: stubFetch(stubResponse(200, AA_FIXTURE), {}),
+      budgetPath,
+      cachePath,
+      nowMs: NOW_MS,
+    });
+  } finally {
+    mock.mock.restore();
+  }
+
+  assert.equal(result.scores.get('groq:llama-3.3-70b-versatile')?.aa, 45);
+  assert.equal(fs.readFileSync(cachePath, 'utf8'), oldCache);
+  assert.deepEqual(fs.readdirSync(dir).filter((name) => name.includes('cache-aa.json')), ['cache-aa.json']);
+});

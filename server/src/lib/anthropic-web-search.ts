@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import type { Request, Response } from 'express';
 import {
   WEB_SEARCH_TOOL_NAME,
@@ -25,6 +26,11 @@ import {
 // until it answers, a client tool is called, or max_uses runs out.
 
 const HEARTBEAT_MS = 5_000;
+// Commit the stream (HTTP 200 + message_start) if the first model turn has not
+// come back by then, so a client's response-header or stream-idle watchdog
+// sees events instead of timing out during a slow reasoning turn. A faster
+// first turn that fails keeps its real HTTP status instead (#574).
+const STREAM_COMMIT_AFTER_MS = 3_000;
 
 /** `web_search_20250305`, `web_search_20260209`, `web_search_20260318`, … */
 export function isWebSearchServerTool(tool: unknown): boolean {
@@ -194,6 +200,11 @@ export async function maybeServeAnthropicWebSearch(
 
   const wantsStream = body.stream === true;
   const sse = wantsStream ? new AnthropicSse(res) : null;
+  const earlyMessage = {
+    id: `msg_${crypto.randomBytes(12).toString('hex')}`,
+    model: typeof body.model === 'string' && body.model ? body.model : 'auto',
+  };
+  let commitTimer: NodeJS.Timeout | null = null;
   const assembled: Block[] = [];
   const usage: Usage = { input_tokens: 0, output_tokens: 0 };
   let searchesRun = 0;
@@ -231,7 +242,12 @@ export async function maybeServeAnthropicWebSearch(
         tools,
         ...(toolChoice !== undefined ? { tool_choice: toolChoice } : {}),
       };
+      if (sse && !sse.committed && turn === 0) {
+        commitTimer = setTimeout(() => sse.start(earlyMessage, 0), STREAM_COMMIT_AFTER_MS);
+        commitTimer.unref?.();
+      }
       const captured = await invokeHandlerCaptured(handler, req, res, innerBody, clientAbort.signal);
+      if (commitTimer) { clearTimeout(commitTimer); commitTimer = null; }
       if (res.writableEnded || aborted()) return true;
 
       if (captured.status !== 200 || captured.body?.type !== 'message') {
@@ -320,6 +336,7 @@ export async function maybeServeAnthropicWebSearch(
     return true;
   } finally {
     res.off('close', onResClose);
+    if (commitTimer) clearTimeout(commitTimer);
     sse?.stopHeartbeat();
   }
   return true;

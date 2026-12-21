@@ -20,70 +20,10 @@
 
 import { recordConsoleLine } from './server-logs.js';
 import type { ServerLogLevel } from './server-logs.js';
+import { credentialRedactionPatterns } from './credential-patterns.js';
 
-/* eslint-disable no-useless-escape -- credential regexes deliberately keep
-   explicit `\-` escapes for readability; the redaction must not change. */
-
-const REDACTED = '[redacted-key]';
-
-// Ordered most-specific first: prefixed provider keys, then bearer tokens, then
-// key=value forms, then a conservative high-entropy catch-all.
-const PATTERNS: Array<[RegExp, string]> = [
-  // Known provider key prefixes. Grouped by shape rather than by vendor so a new
-  // provider using an existing convention is covered without an edit here.
-  [/\bsk-[A-Za-z0-9_\-/+=]{8,}/g, REDACTED],           // OpenAI-style: OpenRouter, SiliconFlow, Nara, navy, SEA-LION, Agnes, OpenCode
-  [/\bsk_[A-Za-z0-9_\-]{8,}/g, REDACTED],              // Pollinations
-  [/\bgsk_[A-Za-z0-9_\-]{8,}/g, REDACTED],             // Groq
-  [/\bcsk-[A-Za-z0-9_\-]{8,}/g, REDACTED],             // Cerebras
-  [/\bnvapi-[A-Za-z0-9_\-]{8,}/g, REDACTED],           // NVIDIA
-  [/\bAIza[0-9A-Za-z_\-]{20,}/g, REDACTED],            // Google
-  [/\bgithub_pat_[A-Za-z0-9_]{20,}/g, REDACTED],       // GitHub fine-grained
-  [/\bghp_[A-Za-z0-9]{20,}/g, REDACTED],               // GitHub classic
-  [/\bhf_[A-Za-z0-9]{16,}/g, REDACTED],                // HuggingFace
-  [/\bcfut_[A-Za-z0-9]{16,}/g, REDACTED],              // Cloudflare
-  [/\brc-[0-9a-f]{48}\b/gi, REDACTED],                 // AMD Radeon Cloud
-  [/\bvck_[A-Za-z0-9]{16,}/g, REDACTED],               // Vercel
-  [/\bcpk_[A-Za-z0-9.]{16,}/g, REDACTED],              // Chutes
-  [/\balv2_[A-Za-z0-9]{16,}/g, REDACTED],              // Aion Labs
-  [/\brqsty-sk-[A-Za-z0-9_\-/+=]{16,}/g, REDACTED],    // Requesty
-  [/\b(?:librepool|freellmapi)-[A-Za-z0-9_\-]{8,}/g, REDACTED],      // Keys this gateway issues (freellmapi- is the pre-rebrand prefix)
-  [/\blp_[A-Za-z0-9_\-]{20,}/g, REDACTED],                          // Premium license keys (lp_<base64url>)
-  [/\bflmurl_[A-Za-z0-9_\-]{16,}/g, REDACTED],                      // Shareable URL tokens (flmurl_<base64url>)
-
-  // Authorization headers, in prose or serialised objects. The (?!\[redacted)
-  // guard keeps a value an earlier pattern already replaced from being matched a
-  // second time, which would otherwise append a stray bracket to the marker.
-  [/\bBearer\s+(?!\[redacted)[A-Za-z0-9._~+/\-]+=*/gi, 'Bearer [redacted]'],
-  [/(\bx-goog-api-key\b["']?\s*[:=]\s*["']?)(?!\[redacted)[^"',\s}\]&]+/gi, `$1${REDACTED}`],
-  [/(\bx-api-key\b["']?\s*[:=]\s*["']?)(?!\[redacted)[^"',\s}\]&]+/gi, `$1${REDACTED}`],
-
-  // key=/token=/secret= in query strings, env dumps and JSON bodies. Bounded by
-  // the delimiters that terminate a value in each of those contexts.
-  [
-    /(["']?\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|token|secret|password|encryption[_-]?key|key)\b["']?\s*[:=]\s*["']?)(?!\[redacted)([^"',\s}\]&]{6,})/gi,
-    `$1${REDACTED}`,
-  ],
-
-  // JWTs and other three-segment tokens.
-  [/\b[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\b/g, '[redacted-token]'],
-
-  // Dotted composite keys (Z.ai, Ollama cloud, Chutes) — hex id, dot, secret.
-  [/\b[A-Za-z0-9]{24,}\.[A-Za-z0-9_\-]{16,}\b/g, '[redacted-token]'],
-
-  // Last resort: an unbroken 32+ char alphanumeric run. Long enough to exclude
-  // request ids, git SHAs (40 hex would match, which is an acceptable trade) and
-  // model names, and it catches bare keys with no recognisable prefix.
-  //
-  // The (?!([A-Za-z0-9])\1{31}) guard excludes a run of ONE repeated character.
-  // A credential of 32 identical characters does not exist; padding, separator
-  // rules ('='*40), progress bars and truncation markers made of them do, and
-  // replacing those with [redacted-token] destroyed readable output while
-  // protecting nothing. The exemption is narrow: it only fires when the run's
-  // first 32 characters are all the same one, so anything with two distinct
-  // characters that early — every real key, the more so the higher its entropy —
-  // fails the lookahead and is redacted exactly as before.
-  [/\b(?!([A-Za-z0-9])\1{31})[A-Za-z0-9]{32,}\b/g, '[redacted-token]'],
-];
+// Shared with lib/error-redaction.ts so the two surfaces cannot drift (#213).
+const PATTERNS: Array<[RegExp, string]> = credentialRedactionPatterns();
 
 /** Strip credentials from a string. Safe to call on anything; non-strings are
  *  returned unchanged by the caller, not here. */

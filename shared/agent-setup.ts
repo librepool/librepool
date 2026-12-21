@@ -8,7 +8,13 @@ export function isTerminalAgent(id: string): id is TerminalAgent {
 
 export interface SetupFile { path: string; changed?: boolean; backupPath?: string }
 export type SetupError = 'gateway' | 'catalog' | 'permission' | 'config' | 'missing' | 'terminal';
-export type SetupResult = { ok: true; files: SetupFile[] } | { ok: false; error: SetupError };
+export interface SetupCredentialSync {
+  status: 'failed' | 'unavailable';
+  note: string;
+}
+export type SetupResult =
+  | { ok: true; files: SetupFile[]; credentialSync?: SetupCredentialSync }
+  | { ok: false; error: SetupError };
 export interface AgentSetupBridge {
   details(id: string): Promise<SetupResult>;
   connect(id: string): Promise<SetupResult>;

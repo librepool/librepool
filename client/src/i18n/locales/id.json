@@ -1319,7 +1319,19 @@
       "intro": "Hubungkan alat coding ke satu gateway model gratis dengan konfigurasi yang dihasilkan otomatis dan aman untuk dicadangkan.",
       "all": "Agen",
       "find": "Search",
-      "cursor": "Penyunting yang mengutamakan AI; lewat awan Cursor, jadi perlu URL publik."
+      "cursor": "Penyunting yang mengutamakan AI; lewat awan Cursor, jadi perlu URL publik.",
+      "surfaces": {
+        "editor": "Editor",
+        "api": "API",
+        "editorCli": "Editor / CLI",
+        "cliDesktop": "CLI / Desktop",
+        "desktopCli": "Desktop / CLI",
+        "agent": "Agen",
+        "desktop": "Desktop",
+        "terminal": "Terminal"
+      },
+      "cursorSteps": "Setelan Cursor → Model → Timpa URL Dasar OpenAI",
+      "rooImport": "Setelan Roo → Impor"
     },
     "descriptions": {
       "claude": "Agen terminal dari Anthropic: merencanakan, menyunting berkas, dan menjalankan perintah di repositori Anda.",

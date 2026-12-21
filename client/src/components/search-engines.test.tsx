@@ -84,6 +84,17 @@ it('promotes an engine to default with priority 0', async () => {
   expect(JSON.parse(String(patch?.[1]?.body))).toEqual({ priority: 0 })
 })
 
+it('shows the server message when a toggle PATCH fails (#576)', async () => {
+  await mount([engine({ id: 1 })])
+  vi.mocked(apiFetch).mockRejectedValueOnce(new Error('HTTP 500 search engine update failed'))
+  const toggle = container.querySelector('[role="switch"]') as HTMLElement
+  await act(async () => { toggle.click() })
+  await flush()
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain('HTTP 500 search engine update failed')
+  // The switch keeps its server-controlled state rather than flipping optimistically.
+  expect(toggle.getAttribute('aria-checked')).toBe('true')
+})
+
 it('tests the selected engine through the search test endpoint', async () => {
   await mount([engine({ id: 7 })])
   const button = [...container.querySelectorAll('button')].find(b => b.textContent === 'Test')!

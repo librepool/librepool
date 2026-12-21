@@ -5,6 +5,7 @@ import { apiFetch } from '@/lib/api'
 import { Dialog, DialogClose, DialogPopup, DialogTitle } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { EmptyState } from '@/components/empty-state'
+import { QueryError } from '@/components/query-error'
 import { PausedKeysBanner } from '@/components/paused-keys-banner'
 import { useI18n } from '@/i18n'
 import { toast } from '@/lib/toast'
@@ -61,20 +62,56 @@ export interface TestModelsDialogProps {
 
 export function TestModelsDialog({ platform, keyId, endpointScope, label, onAddProvider, onOpenChange }: TestModelsDialogProps) {
   const { t } = useI18n()
-  const { data: models = [], isLoading: modelsLoading } = useQuery<Model[]>({
+  const {
+    data: modelsData,
+    isLoading: modelsLoading,
+    isError: modelsError,
+    error: modelsErrorDetail,
+    refetch: refetchModels,
+    isFetching: modelsFetching,
+  } = useQuery<Model[]>({
     queryKey: ['models'],
     queryFn: () => apiFetch('/api/models'),
   })
-  const { data: engines = [], isLoading: enginesLoading } = useQuery<SearchEngine[]>({
+  const {
+    data: enginesData,
+    isLoading: enginesLoading,
+    isError: enginesError,
+    error: enginesErrorDetail,
+    refetch: refetchEngines,
+    isFetching: enginesFetching,
+  } = useQuery<SearchEngine[]>({
     queryKey: ['search-engines'],
     queryFn: () => apiFetch('/api/search/engines'),
   })
-  const { data: decisions = [], isLoading: decisionsLoading } = useQuery<DecisionModel[]>({
+  const {
+    data: decisionsData,
+    isLoading: decisionsLoading,
+    isError: decisionsError,
+    error: decisionsErrorDetail,
+    refetch: refetchDecisions,
+    isFetching: decisionsFetching,
+  } = useQuery<DecisionModel[]>({
     queryKey: ['decision-models'],
     queryFn: () => apiFetch('/api/decisions/models'),
   })
 
+  const models = modelsData ?? []
+  const engines = enginesData ?? []
+  const decisions = decisionsData ?? []
   const isLoading = modelsLoading || enginesLoading || decisionsLoading
+  const failed = (modelsError && modelsData === undefined)
+    || (enginesError && enginesData === undefined)
+    || (decisionsError && decisionsData === undefined)
+  const loadError = (modelsError && modelsData === undefined)
+    ? modelsErrorDetail
+    : (enginesError && enginesData === undefined)
+      ? enginesErrorDetail
+      : (decisionsError && decisionsData === undefined)
+        ? decisionsErrorDetail
+        : null
+  const retrying = modelsFetching || enginesFetching || decisionsFetching
+  const retryReads = () => Promise.all([refetchModels(), refetchEngines(), refetchDecisions()])
 
   const chatItems: Item[] = selectTestableModels(models, platform, keyId, endpointScope)
     .map(m => ({ kind: 'chat', id: m.id, label: m.displayName, sublabel: m.modelId, enabled: m.enabled, keyCount: m.keyCount !== undefined ? m.keyCount : 1 }))
@@ -205,6 +242,8 @@ export function TestModelsDialog({ platform, keyId, endpointScope, label, onAddP
 
         {isLoading ? (
           <p className="text-sm text-muted-foreground">{t('common.loading')}</p>
+        ) : failed ? (
+          <QueryError compact error={loadError} onRetry={retryReads} retrying={retrying} />
         ) : items.length === 0 ? (
           <EmptyState title={t('keys.noModelsForProvider')} />
         ) : (
