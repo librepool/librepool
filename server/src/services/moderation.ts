@@ -22,6 +22,9 @@ import { proxyFetch, withKeyProxy } from '../lib/proxy.js';
 import { decryptProxyUrl } from '../lib/key-proxy.js';
 import { reserveMonthlyBudget, secondsUntilNextMonth } from './key-budget.js';
 import { markKeyHealthyFromRequest } from './health.js';
+import { parseRetryAfterMs } from '../providers/base.js';
+import { RetryHintTracker } from '../lib/retry-hint.js';
+import { getActiveCooldownsForKeys, isOnCooldown, setCooldown } from './ratelimit.js';
 
 /* ------------------------------------------------------------------ */
 /*  Types                                                              */
@@ -49,10 +52,13 @@ export class ModerationError extends Error {
   status: number;
   /** Seconds the caller should wait before retrying (429 exhaustion). */
   retryAfterSec?: number;
-  constructor(message: string, status: number, retryAfterSec?: number) {
+  /** Upstream back-off in ms when the whole moderation chain was rate limited. */
+  retryAfterMs?: number;
+  constructor(message: string, status: number, retryAfterSec?: number, retryAfterMs?: number) {
     super(message);
     this.status = status;
     this.retryAfterSec = retryAfterSec;
+    this.retryAfterMs = retryAfterMs;
   }
 }
 
@@ -73,12 +79,15 @@ const MODERATION_MODELS: Record<string, ModerationEndpoint> = {
 
 const PLATFORM_ORDER = ['openai', 'openrouter', 'nvidia'] as const;
 const MAX_MODERATION_RESPONSE_BYTES = 2 * 1024 * 1024;
+const RATE_LIMIT_COOLDOWN_MS = 60_000;
+const BAD_KEY_COOLDOWN_MS = 60 * 60_000;
+const NO_CREDIT_COOLDOWN_MS = 12 * 60 * 60_000;
 
 /* ------------------------------------------------------------------ */
 /*  Helpers                                                            */
 /* ------------------------------------------------------------------ */
 
-export function listModerationModels(): ModerationModelRow[] {
+function configuredModerationModels(): ModerationModelRow[] {
   const db = getDb();
   const rows: ModerationModelRow[] = [];
   for (const platform of PLATFORM_ORDER) {
@@ -111,6 +120,44 @@ export function listModerationModels(): ModerationModelRow[] {
     }
   }
   return rows;
+}
+
+export function listModerationModels(): ModerationModelRow[] {
+  return configuredModerationModels().filter(row =>
+    !isOnCooldown(row.platform, row.modelId, row.keyId));
+}
+
+function soonestCooldownMs(rows: ModerationModelRow[]): number | undefined {
+  if (rows.length === 0) return undefined;
+  const active = getActiveCooldownsForKeys(rows.map(r => r.keyId));
+  let soonest: number | undefined;
+  for (const row of rows) {
+    for (const cooldown of active.get(row.keyId) ?? []) {
+      if (cooldown.platform !== row.platform || cooldown.modelId !== row.modelId) continue;
+      soonest = soonest === undefined ? cooldown.remainingMs : Math.min(soonest, cooldown.remainingMs);
+    }
+  }
+  return soonest;
+}
+
+function coolingDownError(rows: ModerationModelRow[]): ModerationError {
+  const retryAfterMs = soonestCooldownMs(rows);
+  return new ModerationError(
+    'Every moderation provider key is cooling down (rate limited or rejected). Try again later.',
+    429,
+    retryAfterMs !== undefined ? Math.max(1, Math.ceil(retryAfterMs / 1000)) : undefined,
+    retryAfterMs,
+  );
+}
+
+function coolDown(row: ModerationModelRow, e: ModerationError): void {
+  if (e.status === 401 || e.status === 403) {
+    setCooldown(row.platform, row.modelId, row.keyId, BAD_KEY_COOLDOWN_MS);
+  } else if (e.status === 402) {
+    setCooldown(row.platform, row.modelId, row.keyId, NO_CREDIT_COOLDOWN_MS, 'credit');
+  } else if (e.status === 429) {
+    setCooldown(row.platform, row.modelId, row.keyId, e.retryAfterMs ?? RATE_LIMIT_COOLDOWN_MS);
+  }
 }
 
 function getDefaultModel(): string | null {
@@ -149,7 +196,13 @@ async function callProvider(
 
   if (!res.ok) {
     const body = await res.text().catch(() => '');
-    throw new ModerationError(`moderation provider ${row.platform} returned ${res.status}: ${sanitizeProviderErrorMessage(body.slice(0, 200))}`, res.status);
+    const retryAfterMs = parseRetryAfterMs(res.headers.get('retry-after'));
+    throw new ModerationError(
+      `moderation provider ${row.platform} returned ${res.status}: ${sanitizeProviderErrorMessage(body.slice(0, 200))}`,
+      res.status,
+      undefined,
+      retryAfterMs,
+    );
   }
 
   const text = await readCappedText(
@@ -196,14 +249,15 @@ export async function runModerations(
   inputs: string[],
 ): Promise<ModerationResult> {
   const resolved = resolveModel(model);
-  if (!resolved) {
+  const models = listModerationModels();
+  if (!resolved || models.length === 0) {
+    const configured = configuredModerationModels();
+    if (configured.length > 0) throw coolingDownError(configured);
     throw new ModerationError(
       'No moderation providers available. Add an OpenAI, OpenRouter, or NVIDIA API key.',
       503,
     );
   }
-
-  const models = listModerationModels();
   // A default/legacy request walks EVERY available platform in order — each
   // provider calls its own catalog model, which is what makes the cross-
   // platform failover below real (OpenRouter's omni-moderation id carries an
@@ -216,10 +270,14 @@ export async function runModerations(
     ? models
     : models.filter(m => m.modelId === resolved);
   if (chain.length === 0) {
+    const configured = configuredModerationModels()
+      .filter(m => isDefaultRequest || m.modelId === resolved);
+    if (configured.length > 0) throw coolingDownError(configured);
     throw new ModerationError(`No enabled providers for moderation model '${resolved}'.`, 503);
   }
 
   let lastError: ModerationError | null = null;
+  const hints = new RetryHintTracker();
   // #1158: a moderation call spends real provider quota, so a key at its
   // monthly cap must not serve one. Every other inference surface checks the
   // caps before dispatch (router, embeddings, media, search); moderation was
@@ -256,7 +314,9 @@ export async function runModerations(
     } catch (err: any) {
       const e = err instanceof ModerationError ? err : new ModerationError(String(err?.message ?? err), 502);
       logModerationRequest(row, 'error', Date.now() - started, e.message.slice(0, 300));
+      coolDown(row, e);
       lastError = e;
+      hints.record(e.status, e.retryAfterMs);
     } finally {
       reservation.release();
     }
@@ -273,9 +333,17 @@ export async function runModerations(
     throw exhausted;
   }
 
+  // A Retry-After is only an honest promise when every attempted provider was
+  // rate limited with a stated delay (RetryHintTracker); a 429 followed by a
+  // 500 is not a rate-limit verdict.
+  const retryAfterMs = lastError?.status === 429 ? hints.retryAfterMs() : undefined;
+  const retryAfterSec = retryAfterMs !== undefined
+    ? Math.max(1, Math.ceil(retryAfterMs / 1000))
+    : lastError?.retryAfterSec;
   throw new ModerationError(
     `All moderation providers failed${lastError ? ` (last: ${lastError.message.slice(0, 160)})` : ' (no usable keys)'}.`,
     lastError && lastError.status === 429 ? 429 : 502,
-    lastError?.retryAfterSec,
+    retryAfterSec,
+    retryAfterMs,
   );
 }
