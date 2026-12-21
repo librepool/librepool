@@ -15,9 +15,13 @@ type Panel = 'details' | 'guide' | 'quit' | 'saved' | null
 const featured = ['claude', 'cline', 'opencode', 'codex', 'continue', 'aider']
 const tools = [...featured.map(id => catalog.find(tool => tool.id === id)!), ...catalog.filter(tool => !featured.includes(tool.id))]
 const surfaces: Record<string, string> = {
-  cline: 'Editor', continue: 'Editor', roo: 'Editor', cursor: 'Editor', generic: 'API',
-  kilo: 'Editor / CLI', opencode: 'CLI / Desktop', goose: 'CLI / Desktop', zcode: 'Desktop / CLI',
-  reasonix: 'CLI / Desktop', openclaw: 'Agent', hermes: 'Agent', dyad: 'Desktop',
+  cline: 'agents.connect.surfaces.editor', continue: 'agents.connect.surfaces.editor',
+  roo: 'agents.connect.surfaces.editor', cursor: 'agents.connect.surfaces.editor',
+  generic: 'agents.connect.surfaces.api', kilo: 'agents.connect.surfaces.editorCli',
+  opencode: 'agents.connect.surfaces.cliDesktop', goose: 'agents.connect.surfaces.cliDesktop',
+  zcode: 'agents.connect.surfaces.desktopCli', reasonix: 'agents.connect.surfaces.cliDesktop',
+  openclaw: 'agents.connect.surfaces.agent', hermes: 'agents.connect.surfaces.agent',
+  dyad: 'agents.connect.surfaces.desktop',
 }
 
 export function desktopAgentBridge() {
@@ -98,7 +102,7 @@ function AgentCard({ tool, bridge, state, update, active, activate, seen }: {
   }
   return <article className="agent" data-agent={id}>
     <div className="tilebody">
-      <div className="idline"><AgentIcon id={id} name={name} /><span className="route">{surfaces[id] ?? 'Terminal'}</span></div>
+      <div className="idline"><AgentIcon id={id} name={name} /><span className="route">{t(surfaces[id] ?? 'agents.connect.surfaces.terminal')}</span></div>
       <div className="tilecopy"><h3>{name}</h3><p>{t('agents.descriptions.' + id)}</p></div>
       <div className="tileactions">
         <button className="connect" disabled={busy} data-state={saved ? follow ? 'follow' : 'ready' : 'initial'}
@@ -120,7 +124,7 @@ function AgentCard({ tool, bridge, state, update, active, activate, seen }: {
       {panel === 'quit' && <p>{t('agents.connect.quit')}</p>}
       {panel === 'guide' && <>
         <h4>{t('agents.manualLabel')}</h4><p>{id === 'cursor' ? t('agents.connect.cursor') : t('agents.manualHint')}</p>
-        {id === 'cursor' && <code>Cursor Settings → Models → Override OpenAI Base URL</code>}
+        {id === 'cursor' && <code>{t('agents.connect.cursorSteps')}</code>}
         <span className="minor">{t('agents.endpoint')}</span><code className="value">{id === 'cursor' ? 'https://<public-gateway>/v1' : origin + '/v1'}</code>
         <span className="minor">{t('agents.apiKey')}</span><GatewayKey />
         {(id === 'generic' || id === 'dyad') && <><span className="minor">{t('common.model')}</span><code className="value">auto</code></>}
@@ -133,7 +137,7 @@ function AgentCard({ tool, bridge, state, update, active, activate, seen }: {
           <button className="subbutton mt-2" disabled={busy} onClick={() => void perform('launch')}><Terminal /> {t('agents.connect.launch')}</button>
           {state.launched && !error && <span className="minor">{t('common.success')}</span>}
           <details><summary>{t('agents.manualLabel')}</summary><GatewayKey command={id} /></details>
-        </> : id === 'roo' ? <><p>Roo Settings → Import</p><code className="value">{saved[0]?.path}</code></>
+        </> : id === 'roo' ? <><p>{t('agents.connect.rooImport')}</p><code className="value">{saved[0]?.path}</code></>
           : <p>{t(restart ? 'agents.connect.restart' : 'agents.connect.send', { name })}</p>}
         <details><summary>{t('agents.connect.files')}</summary><Files files={saved} /></details>
       </>}

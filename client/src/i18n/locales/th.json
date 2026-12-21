@@ -1319,7 +1319,19 @@
       "intro": "เชื่อมต่อเครื่องมือเขียนโค้ดกับเกตเวย์โมเดลฟรีเดียวด้วยการกำหนดค่าที่สร้างให้และปลอดภัยต่อการสำรองข้อมูล",
       "all": "เอเจนต์",
       "find": "Search",
-      "cursor": "The AI-first editor; it calls through Cursor's cloud, so it needs a public URL."
+      "cursor": "The AI-first editor; it calls through Cursor's cloud, so it needs a public URL.",
+      "surfaces": {
+        "editor": "เอดิเตอร์",
+        "api": "API",
+        "editorCli": "เอดิเตอร์ / CLI",
+        "cliDesktop": "CLI / เดสก์ท็อป",
+        "desktopCli": "เดสก์ท็อป / CLI",
+        "agent": "เอเจนต์",
+        "desktop": "เดสก์ท็อป",
+        "terminal": "เทอร์มินัล"
+      },
+      "cursorSteps": "การตั้งค่า Cursor → โมเดล → แทนที่ URL พื้นฐาน OpenAI",
+      "rooImport": "การตั้งค่า Roo → นำเข้า"
     },
     "descriptions": {
       "claude": "Anthropic's terminal agent: it plans, edits files, and runs commands in your repo.",

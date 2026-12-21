@@ -1319,7 +1319,19 @@
       "intro": "חבר כלי תכנות לשער אחד של מודלים חינמיים עם תצורה שנוצרת אוטומטית ובטוחה לגיבוי.",
       "all": "סוכנים",
       "find": "Search",
-      "cursor": "The AI-first editor; it calls through Cursor's cloud, so it needs a public URL."
+      "cursor": "The AI-first editor; it calls through Cursor's cloud, so it needs a public URL.",
+      "surfaces": {
+        "editor": "עורך",
+        "api": "API",
+        "editorCli": "עורך / CLI",
+        "cliDesktop": "CLI / שולחן עבודה",
+        "desktopCli": "שולחן עבודה / CLI",
+        "agent": "סוכן",
+        "desktop": "שולחן עבודה",
+        "terminal": "מסוף"
+      },
+      "cursorSteps": "הגדרות Cursor → דגמים → החלפת כתובת ה-URL הבסיסית של OpenAI",
+      "rooImport": "הגדרות Roo → ייבוא"
     },
     "descriptions": {
       "claude": "Anthropic's terminal agent: it plans, edits files, and runs commands in your repo.",
