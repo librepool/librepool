@@ -15,6 +15,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { readCappedText } from './capped-body.js';
 
 // 'elsewhere' is not decoration. Without it the first real run of this command
 // reported `OK claude: routed` for a Claude Code pinned to api.anthropic.com —
@@ -290,6 +291,16 @@ function sectionValue(toml: string, section: string, key: string): string | unde
 
 /** How long the /livez probe waits before calling an endpoint unreachable. */
 export const DEFAULT_PROBE_TIMEOUT_MS = 5_000;
+/** /livez answers with a tiny object; anything past this is not that body. */
+const MAX_LIVEZ_BODY_BYTES = 16 * 1024;
+const LIVEZ_TOO_LARGE = 'response body too large';
+
+function isAbortLike(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const { name, message } = error as { name?: unknown; message?: unknown };
+  return name === 'AbortError' || name === 'TimeoutError'
+    || (typeof message === 'string' && /aborted/i.test(message));
+}
 
 /**
  * Probe a base URL's identity AND its health — two separate questions that must
@@ -332,14 +343,16 @@ export async function probeGateway(
   }
   let body: Record<string, unknown> = {};
   try {
-    body = await response.json() as Record<string, unknown>;
-  } catch {
+    const text = await readCappedText(response, MAX_LIVEZ_BODY_BYTES, () => new Error(LIVEZ_TOO_LARGE));
+    body = JSON.parse(text) as Record<string, unknown>;
+  } catch (error) {
+    if (isAbortLike(error)) throw error;
     return {
       reachable: true,
       identified: false,
       healthy: false,
       status: response.status,
-      error: 'response was not JSON',
+      error: error instanceof Error && error.message === LIVEZ_TOO_LARGE ? LIVEZ_TOO_LARGE : 'response was not JSON',
     };
   }
   const serviceStatus = typeof body.status === 'string' ? body.status : undefined;

@@ -165,6 +165,67 @@ test('checkRobotsTxt: 404 (no file, like Nous) is allowed; disallow text blocks;
   assert.match(r3.reason, /fetch failed/);
 });
 
+test('checkRobotsTxt: an oversized robots.txt fails closed and cancels the stream (#353)', async () => {
+  const chunk = new Uint8Array(128 * 1024).fill(32);
+  let pulls = 0;
+  let cancelled = false;
+  const stream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      pulls += 1;
+      if (pulls >= 40) {
+        controller.close();
+        return;
+      }
+      controller.enqueue(chunk);
+    },
+    cancel() {
+      cancelled = true;
+    },
+  });
+  const fetchImpl = (async () => new Response(stream, {
+    status: 200,
+    headers: { 'Content-Type': 'text/plain' },
+  })) as unknown as typeof fetch;
+
+  const result = await checkRobotsTxt('https://example.com/v1/models', fetchImpl);
+
+  assert.equal(result.allowed, false);
+  assert.match(result.reason, /too large/);
+  assert.equal(cancelled, true);
+  assert.ok(pulls < 10, `expected the reader to stop early, pulled ${pulls} times`);
+});
+
+test('checkRobotsTxt: a within-cap streamed robots.txt is parsed normally', async () => {
+  const text = `User-agent: *\nDisallow: /v1/\n${'# padding comment\n'.repeat(100)}`;
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode(text));
+      controller.close();
+    },
+  });
+  const fetchImpl = (async () => new Response(stream, {
+    status: 200,
+    headers: { 'Content-Type': 'text/plain' },
+  })) as unknown as typeof fetch;
+
+  const result = await checkRobotsTxt('https://example.com/v1/models', fetchImpl);
+
+  assert.equal(result.allowed, false);
+  assert.match(result.reason, /Disallow: \/v1\//);
+});
+
+test('checkRobotsTxt: propagates an abort during the robots.txt body read untouched', async () => {
+  const abort = new DOMException('The operation was aborted', 'AbortError');
+  const stream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      controller.error(abort);
+    },
+  });
+  const fetchImpl = (async () => new Response(stream, { status: 200 })) as unknown as typeof fetch;
+
+  await assert.rejects(() => checkRobotsTxt('https://example.com/v1/models', fetchImpl), (err: unknown) => err === abort);
+});
+
 test('checkRobotsTxt: 5xx/429/403 fail closed, 404/410/other 4xx mean no restriction (#414)', async () => {
   for (const status of [500, 503, 429, 403]) {
     const { fetchImpl } = mockFetch({ 'https://example.com/robots.txt': { status } });

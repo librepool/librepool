@@ -856,6 +856,124 @@ describe('decodeEntities', () => {
   });
 });
 
+describe('search response body ceilings (#353)', () => {
+  beforeEach(() => {
+    process.env.ENCRYPTION_KEY = '0'.repeat(64);
+    initDb(':memory:');
+    seedSearchEngines();
+    clearAllCooldowns(Number.MAX_SAFE_INTEGER);
+  });
+
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+    vi.restoreAllMocks();
+  });
+
+  function oversizedStream(contentType = 'application/json') {
+    const chunk = new Uint8Array(512 * 1024).fill(97);
+    let pulls = 0;
+    let cancelled = false;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulls += 1;
+        if (pulls >= 20) {
+          controller.close();
+          return;
+        }
+        controller.enqueue(chunk);
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    return {
+      response: new Response(stream, { status: 200, headers: { 'content-type': contentType } }),
+      pulls: () => pulls,
+      cancelled: () => cancelled,
+    };
+  }
+
+  function streamedText(text: string, contentType = 'application/json') {
+    const bytes = new TextEncoder().encode(text);
+    let pulls = 0;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulls += 1;
+        if (pulls > 1) {
+          controller.close();
+          return;
+        }
+        controller.enqueue(bytes);
+      },
+    });
+    return { response: new Response(stream, { status: 200, headers: { 'content-type': contentType } }), pulls: () => pulls };
+  }
+
+  it('caps an oversized non-SSE success body before parsing it', async () => {
+    addKey('exa');
+    const body = oversizedStream();
+    mockFetch(() => body.response);
+
+    const err = await runSearch('q').catch(e => e) as SearchError;
+
+    expect(err).toBeInstanceOf(SearchError);
+    expect(err.status).toBe(502);
+    expect(err.message).toMatch(/too large/i);
+    expect(body.cancelled()).toBe(true);
+    expect(body.pulls()).toBeLessThan(10);
+  });
+
+  it('reads a within-cap streamed non-SSE success body', async () => {
+    addKey('exa');
+    const payload = {
+      results: [{ title: 'A', url: 'https://a', text: 'alpha' }],
+      padding: 'a'.repeat(256 * 1024),
+    };
+    const body = streamedText(JSON.stringify(payload));
+    mockFetch(() => body.response);
+
+    const out = await runSearch('q');
+
+    expect(out).toMatchObject({ provider: 'exa', results: [{ title: 'A', url: 'https://a', content: 'alpha' }] });
+    expect(body.pulls()).toBe(2);
+  });
+
+  describe('Brave adapter', () => {
+    beforeEach(() => {
+      getDb().prepare(`
+        INSERT INTO media_models (platform, model_id, display_name, modality, priority, enabled, quota_label, meta_json)
+        VALUES ('brave', 'brave-search', 'Brave Search', 'search', -1, 1, 'free monthly credits', '{}')
+      `).run();
+    });
+
+    it('caps an oversized Brave success body before parsing it', async () => {
+      addKey('brave');
+      const body = oversizedStream();
+      mockFetch(() => body.response);
+
+      const err = await runSearch('q', { engine: 'brave-search' }).catch(e => e) as SearchError;
+
+      expect(err).toBeInstanceOf(SearchError);
+      expect(err.status).toBe(502);
+      expect(err.message).toMatch(/too large/i);
+      expect(body.cancelled()).toBe(true);
+      expect(body.pulls()).toBeLessThan(10);
+    });
+
+    it('reads a within-cap streamed Brave success body', async () => {
+      addKey('brave');
+      const body = streamedText(JSON.stringify({
+        web: { results: [{ title: 'A', url: 'https://a', description: 'alpha' }] },
+      }));
+      mockFetch(() => body.response);
+
+      const out = await runSearch('q', { engine: 'brave-search' });
+
+      expect(out).toMatchObject({ provider: 'brave', results: [{ title: 'A', url: 'https://a', content: 'alpha' }] });
+    });
+  });
+});
+
 describe('search status and the no-engine message', () => {
   beforeEach(() => {
     process.env.ENCRYPTION_KEY = '0'.repeat(64);

@@ -41,6 +41,7 @@ import { SILVR_BASE_URL } from '../providers/silvr.js';
 import { tanodEmbed, tanodStatus } from '../providers/tanod.js';
 import { apifyEmbed } from './apify-embeddings.js';
 import { ApifyRunError } from './apify-run.js';
+import { readCappedText } from '../lib/capped-body.js';
 
 // Per-key cooldowns matching search/decision routing (#268).
 const RATE_LIMIT_COOLDOWN_MS = 60_000;
@@ -234,6 +235,42 @@ function estimateTokens(inputs: string[]): number {
 
 const FETCH_TIMEOUT_MS = 30_000;
 
+/** Route input cap for POST /v1/embeddings (EmbeddingsBody in routes/proxy.ts). */
+const MAX_EMBEDDING_INPUTS = 2048;
+/** Widest embedding vector in the catalog (SilvR nemotron-3-5-embed-8b). */
+const MAX_EMBEDDING_DIMENSIONS = 4096;
+/** JSON budget per scalar: sign, 17 significant digits, exponent, separator. */
+const EMBEDDING_JSON_SCALAR_BYTES = 24;
+/** Envelope overhead for model/data/index/usage keys around the vectors. */
+const EMBEDDING_RESPONSE_ENVELOPE_BYTES = 256 * 1024;
+/** Hard byte ceiling for a successful embeddings response:
+ *  2048 inputs × 4096 dimensions × 24 bytes + 256 KiB ≈ 192.25 MiB. */
+const MAX_EMBEDDING_RESPONSE_BYTES =
+  MAX_EMBEDDING_INPUTS * MAX_EMBEDDING_DIMENSIONS * EMBEDDING_JSON_SCALAR_BYTES
+  + EMBEDDING_RESPONSE_ENVELOPE_BYTES;
+
+async function readEmbeddingsJson<T>(res: Response): Promise<T> {
+  const text = await readCappedText(
+    res,
+    MAX_EMBEDDING_RESPONSE_BYTES,
+    () => new EmbeddingsError('upstream embeddings response body is too large', 502),
+  );
+  return JSON.parse(text) as T;
+}
+
+async function readEmbeddingsJsonOrNull<T>(res: Response): Promise<T | null> {
+  const text = await readCappedText(
+    res,
+    MAX_EMBEDDING_RESPONSE_BYTES,
+    () => new EmbeddingsError('upstream embeddings response body is too large', 502),
+  );
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    return null;
+  }
+}
+
 /** Provider adapters that can safely receive catalog-managed embedding rows. */
 export const EMBEDDING_PLATFORMS = new Set([
   'apify',
@@ -302,11 +339,11 @@ async function openAiStyleEmbed(
     }
     throw await upstreamEmbeddingsError(r);
   }
-  const j = (await r.json()) as {
+  const j = await readEmbeddingsJson<{
     model?: string;
     data?: { index?: number; embedding: number[] }[];
     usage?: { prompt_tokens?: number; total_tokens?: number };
-  };
+  }>(r);
   const data = [...(Array.isArray(j?.data) ? j.data : [])].sort((a, b) => (a?.index ?? 0) - (b?.index ?? 0));
   if (['electronhub', 'inferbase', 'llmtr', 'jamai', 'silvr', 'gonka', 'meganova', 'voidai', 'munito'].includes(platform) && (
     j?.model !== modelId || data.length !== inputs.length ||
@@ -340,10 +377,10 @@ async function freeInferenceEmbed(row: EmbeddingModelRow, key: string, inputs: s
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   }, row.platform, 'embedding', FETCH_TIMEOUT_MS);
   if (!r.ok) throw new EmbeddingsError(`FreeInference embeddings error (HTTP ${r.status})`, r.status, undefined, parseRetryAfterMs(r.headers.get('retry-after')));
-  const j = await r.json().catch(() => null) as {
+  const j = await readEmbeddingsJsonOrNull<{
     model?: string; data?: { index?: number; embedding?: number[] }[];
     usage?: { prompt_tokens?: number; total_tokens?: number };
-  } | null;
+  }>(r);
   if (!j || !['bge-m3', 'BAAI/bge-m3'].includes(j.model ?? '') || !Array.isArray(j.data) ||
       j.data.length !== inputs.length || j.data.some(d => !d || !Number.isInteger(d.index))) {
     throw new EmbeddingsError('FreeInference returned mismatched or malformed embeddings', 502);
@@ -369,10 +406,10 @@ async function cloudflareEmbeddingGemma2(row: EmbeddingModelRow, accountId: stri
     body: JSON.stringify({ input: inputs }), signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   }, 'cloudflare', 'embedding', FETCH_TIMEOUT_MS);
   if (!r.ok) throw new EmbeddingsError(`Cloudflare embeddings error (HTTP ${r.status})`, r.status, undefined, parseRetryAfterMs(r.headers.get('retry-after')));
-  const json = await r.json() as {
+  const json = await readEmbeddingsJson<{
     success?: boolean; errors?: unknown[];
     result?: { model?: string; data?: { index?: number; embedding?: number[] }[]; usage?: { prompt_tokens?: number } };
-  };
+  }>(r);
   const data = json.result?.data;
   if (json.success === false || json.errors?.length || json.result?.model !== row.model_id || !Array.isArray(data) || data.length !== inputs.length ||
       data.some(d => !d || !Number.isInteger(d.index))) {
@@ -590,7 +627,7 @@ async function callProvider(row: EmbeddingModelRow, credential: ProviderCredenti
         await r.body?.cancel();
         throw new EmbeddingsError('Roboflow embeddings error (HTTP ' + r.status + ')', r.status, undefined, parseRetryAfterMs(r.headers.get('retry-after')));
       }
-      const body = await r.json().catch(() => null) as { resolved_model?: { model_id?: string }; embeddings?: number[][] } | null;
+      const body = await readEmbeddingsJsonOrNull<{ resolved_model?: { model_id?: string }; embeddings?: number[][] }>(r);
       if (body?.resolved_model?.model_id !== checkpoint || !Array.isArray(body.embeddings) || body.embeddings.length !== inputs.length ||
           body.embeddings.some(v => !Array.isArray(v) || v.length !== expected || !v.every(Number.isFinite) || !v.some(n => n !== 0)))
         throw new EmbeddingsError('Roboflow returned different or malformed CLIP embeddings', 502);
@@ -657,7 +694,7 @@ async function callProvider(row: EmbeddingModelRow, credential: ProviderCredenti
         await r.body?.cancel();
         throw new EmbeddingsError('Free.ai embeddings error (HTTP ' + r.status + ')', r.status, undefined, parseRetryAfterMs(r.headers.get('retry-after')));
       }
-      const body = await r.json().catch(() => null) as { model?: string; embeddings?: number[][]; count?: number; dimensions?: number; tokens_used?: number } | null;
+      const body = await readEmbeddingsJsonOrNull<{ model?: string; embeddings?: number[][]; count?: number; dimensions?: number; tokens_used?: number }>(r);
       if (body?.model !== row.model_id || body.dimensions !== expected || body.count !== inputs.length ||
           !Array.isArray(body.embeddings) || body.embeddings.length !== inputs.length ||
           body.embeddings.some(v => !Array.isArray(v) || v.length !== expected || !v.every(Number.isFinite) || !v.some(x => x !== 0)))
@@ -726,7 +763,7 @@ async function callProvider(row: EmbeddingModelRow, credential: ProviderCredenti
         row.platform, 'embedding', FETCH_TIMEOUT_MS,
       );
       if (!r.ok) throw await upstreamEmbeddingsError(r);
-      const j = await r.json() as number[][] | number[];
+      const j = await readEmbeddingsJson<number[][] | number[]>(r);
       const vectors = Array.isArray(j[0]) ? (j as number[][]) : [j as number[]];
       return { vectors, inputTokens: null };
     }
@@ -743,7 +780,7 @@ async function callProvider(row: EmbeddingModelRow, credential: ProviderCredenti
         signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
       }, row.platform, 'embedding', FETCH_TIMEOUT_MS);
       if (!r.ok) throw await upstreamEmbeddingsError(r);
-      const j = (await r.json()) as { embeddings?: { float?: number[][] }; meta?: { billed_units?: { input_tokens?: number } } };
+      const j = await readEmbeddingsJson<{ embeddings?: { float?: number[][] }; meta?: { billed_units?: { input_tokens?: number } } }>(r);
       return { vectors: j.embeddings?.float ?? [], inputTokens: j.meta?.billed_units?.input_tokens ?? null };
     }
     default:
