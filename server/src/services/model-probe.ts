@@ -489,7 +489,10 @@ export async function runModelProbePass(opts: ProbePassOptions = {}): Promise<Pr
 // Overlap guard, same shape as checkAllKeys / runCooldownProbePass.
 let passInFlight: Promise<ProbePassResult> | null = null;
 
-function runGuardedPass(): Promise<ProbePassResult> {
+/** Run a full pass, joining the in-flight pass when one is already running.
+ *  Used by both the scheduler and the manual POST /probe-models route so a
+ *  click during a scheduled pass never stacks a second concurrent probe. */
+export function runModelProbePassGuarded(): Promise<ProbePassResult> {
   if (passInFlight) return passInFlight;
   passInFlight = runModelProbePass().finally(() => {
     passInFlight = null;
@@ -513,7 +516,7 @@ export function startModelProbe(scheduler: Scheduler): void {
   cancelProbeJob = scheduler.every(
     MODEL_PROBE_INTERVAL_MS,
     async () => {
-      await runGuardedPass().catch(err => logger.error(`[ModelProbe] pass failed: ${formatLogArgs([err])}`, { event: 'model_probe_error' }));
+      await runModelProbePassGuarded().catch(err => logger.error(`[ModelProbe] pass failed: ${formatLogArgs([err])}`, { event: 'model_probe_error' }));
     },
     { name: 'model-probe' },
   );
