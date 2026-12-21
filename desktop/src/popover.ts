@@ -2,6 +2,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BrowserWindow, screen, type Tray } from 'electron';
 import { computePopoverPosition } from './popover-position.js';
+import { popoverWebPreferences } from './web-preferences.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -45,12 +46,7 @@ export function createPopover(): BrowserWindow {
           // Windows 11 acrylic; older Windows falls back to the solid CSS bg.
           backgroundMaterial: 'acrylic' as const,
         }),
-    webPreferences: {
-      preload: path.join(__dirname, 'preload-popover.cjs'),
-      contextIsolation: true,
-      sandbox: false,
-      nodeIntegration: false,
-    },
+    webPreferences: popoverWebPreferences(path.join(__dirname, 'preload-popover.cjs')),
   });
 
   // Follow the user across Spaces. `visibleOnFullScreen` is what lets the
