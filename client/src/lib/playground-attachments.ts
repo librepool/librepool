@@ -35,8 +35,9 @@ export const MAX_ATTACHMENT_CACHE_ENTRIES = 64
 const blobs = new Map<string, Promise<Blob>>()
 const dataUrls = new Map<string, Promise<string>>()
 const objectUrls = new Map<string, Promise<string>>()
-// sha -> the object URL once its promise resolved, so eviction can revoke it.
-const resolvedObjectUrls = new Map<string, string>()
+// sha -> the object URL and the exact promise that produced it, so eviction
+// only revokes a settled URL belonging to the entry it is evicting.
+const resolvedObjectUrls = new Map<string, { promise: Promise<string>; url: string }>()
 // data URI -> its stored reference, learned from save responses.
 const refsByDataUrl = new Map<string, string>()
 // Shared LRU order: insertion order is recency; oldest key is first.
@@ -55,10 +56,13 @@ function evictSha(sha: string): void {
   recentShas.delete(sha)
   blobs.delete(sha)
   dataUrls.delete(sha)
+  const pending = objectUrls.get(sha)
   objectUrls.delete(sha)
   const resolved = resolvedObjectUrls.get(sha)
   resolvedObjectUrls.delete(sha)
-  if (resolved) URL.revokeObjectURL(resolved)
+  // Only revoke a URL that belongs to the evicted (current) object-URL entry;
+  // a pending promise revokes its own URL when it settles if no longer current.
+  if (resolved && resolved.promise === pending) URL.revokeObjectURL(resolved.url)
   const ref = `${ATTACHMENT_REF_PREFIX}${sha}`
   for (const [dataUri, stored] of refsByDataUrl) {
     if (stored === ref) refsByDataUrl.delete(dataUri)
@@ -126,7 +130,7 @@ export function attachmentObjectUrl(sha: string): Promise<string> {
   const promise: Promise<string> = fetchAttachment(sha).then(blob => {
     const url = URL.createObjectURL(blob)
     if (objectUrls.get(sha) === promise) {
-      resolvedObjectUrls.set(sha, url)
+      resolvedObjectUrls.set(sha, { promise, url })
     } else {
       // Evicted (or replaced) before the fetch settled: do not leak the URL.
       URL.revokeObjectURL(url)
@@ -191,7 +195,7 @@ export function toImageRefs(images: string[]): string[] {
 
 /** Test hook: forget everything cached. */
 export function resetAttachmentCaches(): void {
-  for (const url of resolvedObjectUrls.values()) URL.revokeObjectURL(url)
+  for (const { url } of resolvedObjectUrls.values()) URL.revokeObjectURL(url)
   blobs.clear()
   dataUrls.clear()
   objectUrls.clear()
