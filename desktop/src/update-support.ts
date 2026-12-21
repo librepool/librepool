@@ -14,22 +14,52 @@ export type UpdateState =
   /** `during` says which step failed, so the UI can word it ("could not check" vs "could not install"). */
   | { phase: 'error'; during: 'check' | 'download' | 'install'; message: string };
 
+function isLoopbackHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  if (host === 'localhost' || host === '::1') return true;
+  const match = /^127\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  return match !== null && match.slice(1).every((part) => Number(part) <= 255);
+}
+
+/**
+ * Resolve the dev-only LIBREPOOL_UPDATE_FEED override (#372). Packaged builds
+ * ignore it entirely; unpackaged builds accept only https or loopback http
+ * (the local test feeds). Returns the trimmed feed URL, or null when ignored.
+ */
+export function updateFeedUrl(feed: string | undefined, isPackaged: boolean): string | null {
+  if (isPackaged || !feed) return null;
+  const trimmed = feed.trim();
+  if (!trimmed) return null;
+  let url: URL;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (!url.hostname) return null;
+  if (url.protocol === 'https:') return trimmed;
+  if (url.protocol === 'http:' && isLoopbackHost(url.hostname)) return trimmed;
+  return null;
+}
+
 /**
  * Whether this copy of the app can replace itself. Only an installed build
  * can: the Windows NSIS install (it ships an uninstaller next to the exe; the
  * portable .zip does not), a mac .app that is not running from the mounted dmg,
  * and the Linux AppImage. deb/rpm/tar.xz belong to the package manager.
  * LIBREPOOL_UPDATE_FEED lets an unpackaged build exercise the real flow against
- * a local feed during development. A Microsoft Store (MSIX) install never
- * updates itself: the Store signs, ships and installs every update (#1933).
+ * a local https/loopback-http feed during development; packaged builds ignore
+ * it (#372). A Microsoft Store (MSIX) install never updates itself: the Store
+ * signs, ships and installs every update (#1933).
  */
 export function updateSupport(
   env: { isPackaged: boolean; platform: NodeJS.Platform; execPath: string; appImage?: string; feed?: string; productName: string; windowsStore?: boolean },
   exists: (file: string) => boolean = fs.existsSync,
 ): UpdateState | null {
   if (env.windowsStore) return { phase: 'unsupported', reason: 'store' };
-  if (!env.isPackaged && !env.feed) return { phase: 'unsupported', reason: 'dev' };
-  if (env.feed) return null;
+  if (!env.isPackaged) {
+    return updateFeedUrl(env.feed, false) ? null : { phase: 'unsupported', reason: 'dev' };
+  }
   if (env.platform === 'darwin') {
     return env.execPath.startsWith('/Volumes/') ? { phase: 'unsupported', reason: 'package' } : null;
   }
