@@ -39,8 +39,9 @@ permissions:
   contents: write
 
 env:
-  # macOS blocks an unsigned download as "damaged", so a release carries Mac
-  # files only when they can be signed. Adding the secret turns them back on.
+  # Build/release jobs run on Node 22 (matching .nvmrc): Electron,
+  # @electron/rebuild and vitest require >= 22.12 and the desktop engines range
+  # starts there, so Node 20 can no longer install/run the desktop toolchain.
   MACOS_SIGNED: ${{ secrets.MACOS_CSC_LINK != '' }}
 
 jobs:
@@ -97,7 +98,7 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '20'
+          node-version: '22'
 
       # Exercise the retry contract on every OS before any dependency download.
       - name: Test download retry helper
@@ -748,7 +749,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '20'
+          node-version: '22'
       - name: Install metadata tooling
         shell: bash
         run: bash desktop/scripts/retry-network-step.sh npm --prefix desktop ci --ignore-scripts
@@ -801,7 +802,7 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '20'
+          node-version: '22'
 
       - name: Download platform installers for checksums
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

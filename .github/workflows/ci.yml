@@ -73,8 +73,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # catalog requires Node >=22.13 and desktop tests import server/src from
-        # the root workspace install, so cover both supported LTS lines.
+        # catalog requires Node >=22.18 (unflagged .ts stripping) and desktop
+        # tests import server/src from the root workspace install, so cover both
+        # supported LTS lines.
         node-version: ['22', '24']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
