@@ -251,7 +251,7 @@ describe('named fallback chains', () => {
     expect((await request('PUT', '/api/fallback?profile=abc', [])).status).toBe(404);
   });
 
-  it('sorts an empty chain into the chain, not the global table (#1021)', async () => {
+  it('leaves an empty chain empty on /api/fallback/sort and never touches the global table (#217)', async () => {
     const chain = (await request('POST', '/api/profiles', { name: 'sorted', empty: true })).body;
     await request('POST', '/api/profiles/active', { profileId: chain.id });
 
@@ -259,13 +259,7 @@ describe('named fallback chains', () => {
     const sorted = await request('POST', '/api/fallback/sort/speed');
     expect(sorted.status).toBe(200);
 
-    const rows = getDb().prepare(
-      'SELECT model_db_id, priority, enabled FROM profile_models WHERE profile_id = ? ORDER BY priority',
-    ).all(chain.id) as { model_db_id: number; priority: number; enabled: number }[];
-    expect(rows.length).toBeGreaterThan(0);
-    expect(rows.map(r => r.priority)).toEqual(rows.map((_, i) => i + 1));
-    // A sort orders the list; it must never switch models on behind the operator.
-    expect(rows.every(r => r.enabled === 0)).toBe(true);
+    expect(chainSize(chain.id)).toBe(0);
     expect(globalConfig()).toEqual(before);
   });
 
@@ -314,6 +308,30 @@ describe('named fallback chains', () => {
     await request('POST', `/api/profiles/${chain.id}/sort/speed`);
     const expected = [...picks].sort((a, b) => a.speed_rank - b.speed_rank || a.id - b.id).map(p => p.id);
     expect(chainRows(chain.id).map(r => r.model_db_id)).toEqual(expected);
+  });
+
+  it('sorts only the active hand-built chain models via /api/fallback/sort (#217)', async () => {
+    const { chain, picks } = await handBuiltChain('fb-hb');
+    await request('POST', '/api/profiles/active', { profileId: chain.id });
+    const before = chainRows(chain.id);
+
+    const sorted = await request('POST', '/api/fallback/sort/speed');
+    expect(sorted.status).toBe(200);
+
+    const after = chainRows(chain.id);
+    // No catalog rows added: the chain still holds exactly the models it held.
+    expect(after.length).toBe(3);
+    expect(after.map(r => r.model_db_id).sort((a, b) => a - b))
+      .toEqual(picks.map(p => p.id).sort((a, b) => a - b));
+    expect(after.map(r => r.priority)).toEqual([1, 2, 3]);
+    // Every model keeps its own enabled flag.
+    expect(new Map(after.map(r => [r.model_db_id, r.enabled])))
+      .toEqual(new Map(before.map(r => [r.model_db_id, r.enabled])));
+    // Ordered ascending by speed rank (ties keep the chain's previous order).
+    const expected = [...picks]
+      .sort((a, b) => a.speed_rank - b.speed_rank || picks.indexOf(a) - picks.indexOf(b))
+      .map(p => p.id);
+    expect(after.map(r => r.model_db_id)).toEqual(expected);
   });
 
   it('keeps a hand-built chain small when auto_sort is set by PUT (#2240)', async () => {
