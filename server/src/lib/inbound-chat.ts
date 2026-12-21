@@ -48,6 +48,7 @@ import { InlineToolCallStream, rescueInlineToolCalls } from './tool-call-rescue.
 import { sanitizeProviderErrorMessage } from './error-redaction.js';
 import { observeServedModel } from './served-model.js';
 import { newClientAbortError, isUpstreamClassificationOutput } from './error-classify.js';
+import { isProductionEnv } from './config.js';
 import { logRequest } from './request-log.js';
 import { startStreamKeepalive, streamKeepaliveMs } from './stream-keepalive.js';
 import { StreamCeiling, withStreamCeiling } from './stream-ceiling.js';
@@ -777,7 +778,7 @@ export async function runInboundChat(
   } catch (err: any) {
     if (input.stream && (headersFlushedEarly || bodyOpened || res.headersSent) && !res.writableEnded && !clientGone) {
       console.error('[InboundChat] Unexpected error after streaming headers flushed:', err);
-      const message = (process.env.NODE_ENV ?? 'development') === 'production'
+      const message = isProductionEnv()
         ? 'Internal server error'
         : sanitizeProviderErrorMessage(err?.message ?? 'Internal server error');
       try { wire.sendStreamError?.(res, message, 500, 'INTERNAL'); } catch { /* socket gone */ }

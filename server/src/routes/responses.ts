@@ -41,6 +41,7 @@ import { startStreamKeepalive, streamKeepaliveMs } from '../lib/stream-keepalive
 import { applyTokenBudget, tokenBudgetMessage } from '../lib/guardrails.js';
 import { samplingParamSchemaFields, pickSamplingParams, type ResponseFormat } from '../lib/sampling-params.js';
 import { enforceJsonContent } from '../lib/structured-output.js';
+import { isProductionEnv } from '../lib/config.js';
 import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
 import { observeServedModel } from '../lib/served-model.js';
 import { isClientAbortError, newClientAbortError, newHedgeAbortError, isUpstreamClassificationOutput } from '../lib/error-classify.js';
@@ -1972,7 +1973,7 @@ export async function handleResponses(req: Request, res: Response): Promise<void
   } catch (err: any) {
     if (stream && (streamStarted || sseHeadersFlushed || res.headersSent) && !res.writableEnded && !clientGone) {
       console.error('[Responses] Unexpected error after SSE headers flushed:', err);
-      const message = (process.env.NODE_ENV ?? 'development') === 'production'
+      const message = isProductionEnv()
         ? 'Internal server error'
         : sanitizeProviderErrorMessage(err?.message ?? 'Internal server error');
       emitResponsesFailure({ message, type: 'server_error', code: 'server_error' });

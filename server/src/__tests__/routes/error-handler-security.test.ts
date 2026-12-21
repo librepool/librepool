@@ -44,3 +44,35 @@ describe('Error handler — production mode', () => {
     expect(body.error.message).toBe('Missing required field: model');
   });
 });
+
+describe('Error handler — blank or unset NODE_ENV (#114)', () => {
+  const orig = process.env.NODE_ENV;
+
+  afterAll(() => {
+    if (orig === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = orig;
+  });
+
+  it('hides internal details when NODE_ENV is blank (librepool start)', async () => {
+    process.env.NODE_ENV = '';
+    const { status, body } = await triggerError('SQLITE_ERROR: /tmp/librepool.db secret', 500);
+    expect(status).toBe(500);
+    expect(body.error.message).toBe('Internal server error');
+    expect(body.error.message).not.toContain('SQLITE');
+  });
+
+  it('hides internal details when NODE_ENV is unset (desktop)', async () => {
+    delete process.env.NODE_ENV;
+    const { status, body } = await triggerError('ENOENT: /Users/someone/Library/secret', 500);
+    expect(status).toBe(500);
+    expect(body.error.message).toBe('Internal server error');
+    expect(body.error.message).not.toContain('ENOENT');
+  });
+
+  it('still shows the raw message when NODE_ENV is explicitly development', async () => {
+    process.env.NODE_ENV = 'development';
+    const { status, body } = await triggerError('dev diagnostic detail', 500);
+    expect(status).toBe(500);
+    expect(body.error.message).toBe('dev diagnostic detail');
+  });
+});
