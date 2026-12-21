@@ -2195,7 +2195,11 @@ keysRouter.patch('/:id', (req: Request, res: Response) => {
   }
   if (changedKey !== undefined) {
     const { encrypted, iv, authTag } = encrypt(changedKey);
-    updates.push('encrypted_key = ?', 'iv = ?', 'auth_tag = ?', "status = 'unknown'", 'last_checked_at = NULL', 'last_health_error = NULL');
+    updates.push(
+      'encrypted_key = ?', 'iv = ?', 'auth_tag = ?', "status = 'unknown'",
+      'last_checked_at = NULL', 'last_health_error = NULL',
+      'last_healthy_at = NULL', 'verification_basis = NULL',
+    );
     values.push(encrypted, iv, authTag);
     // #1459: pasting in a new key means "use this key". A row the health
     // checker auto-disabled would otherwise stay off with a fresh credential
