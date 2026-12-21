@@ -6,6 +6,7 @@ import { providerIdFor, providerDisplayName } from '../lib/provider-identity.js'
 import { normalizeBaseUrl } from '../lib/endpoint-scope.js';
 import { searchAnalytics, type SearchAnalyticsRange } from '../services/search.js';
 import { proxyFetch } from '../lib/proxy.js';
+import { parseRouteId } from '../lib/route-params.js';
 
 import { randomUUID } from 'node:crypto';
 import { getAppVersion } from '../lib/app-version.js';
@@ -860,8 +861,8 @@ analyticsRouter.get('/requests', (req: Request, res: Response) => {
 // of the ladder returns the same trail. A pointer whose terminal row was
 // already pruned matches nothing and returns an empty attempts array.
 analyticsRouter.get('/requests/:id', (req: Request, res: Response) => {
-  const id = Number.parseInt(req.params.id as string, 10);
-  if (!Number.isInteger(id) || id <= 0) {
+  const id = parseRouteId(req.params.id);
+  if (id === null || id <= 0) {
     res.status(400).json({ error: 'invalid request id' });
     return;
   }

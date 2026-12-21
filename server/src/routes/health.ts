@@ -7,6 +7,7 @@ import { runModelProbePassGuarded } from '../services/model-probe.js';
 import { hasProvider, resolveProvider } from '../providers/index.js';
 import { getQuotaStateForKeys } from '../services/provider-quota.js';
 import { getActiveCooldownKeyCounts } from '../services/ratelimit.js';
+import { parseRouteId } from '../lib/route-params.js';
 import type { Platform } from '@librepool/shared/types.js';
 
 export const healthRouter = Router();
@@ -83,8 +84,8 @@ healthRouter.get('/', (_req: Request, res: Response) => {
 
 // Check a specific key
 healthRouter.post('/check/:keyId', async (req: Request, res: Response) => {
-  const keyId = parseInt(req.params.keyId as string, 10);
-  if (isNaN(keyId)) {
+  const keyId = parseRouteId(req.params.keyId);
+  if (keyId === null) {
     res.status(400).json({ error: { message: 'Invalid key ID' } });
     return;
   }
@@ -108,8 +109,8 @@ healthRouter.post('/check-all', async (_req: Request, res: Response) => {
 // probe recorded (or the fresh state when the provider reported nothing, so
 // the caller can tell "no quota endpoint / probe failed" from "fresh number").
 healthRouter.post('/quota/:keyId', async (req: Request, res: Response) => {
-  const keyId = parseInt(req.params.keyId as string, 10);
-  if (isNaN(keyId)) {
+  const keyId = parseRouteId(req.params.keyId);
+  if (keyId === null) {
     res.status(400).json({ error: { message: 'Invalid key ID' } });
     return;
   }

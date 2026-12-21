@@ -9,6 +9,7 @@ import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { getDb } from '../db/index.js';
 import { monthlyBudgetScore } from '../lib/budget.js';
+import { parseRouteId } from '../lib/route-params.js';
 import { applyKeywordRule, MAX_KEYWORDS, MAX_KEYWORD_LENGTH, normalizeKeywords, parseKeywords } from '../services/profile-models.js';
 
 export const profilesRouter = Router();
@@ -69,8 +70,13 @@ const updateSchema = z.object({
   exclude_keywords: keywordsSchema,
 });
 
-function getId(req: Request): number {
-  return parseInt(req.params.id as string);
+function getId(req: Request, res: Response): number | null {
+  const id = parseRouteId(req.params.id);
+  if (id === null) {
+    res.status(400).json({ error: { message: 'Invalid profile ID' } });
+    return null;
+  }
+  return id;
 }
 
 function isUniqueProfileNameError(error: unknown): boolean {
@@ -150,7 +156,8 @@ profilesRouter.post('/active', (req: Request, res: Response) => {
 // GET /api/profiles/:id/models — get profile model order
 profilesRouter.get('/:id/models', (req: Request, res: Response) => {
   const db = getDb();
-  const profileId = getId(req);
+  const profileId = getId(req, res);
+  if (profileId === null) return;
   const profile = db.prepare('SELECT id FROM profiles WHERE id = ?').get(profileId) as any;
   if (!profile) {
     res.status(404).json({ error: { message: 'Profile not found' } });
@@ -264,7 +271,8 @@ function copyFromDefault(db: any, profileId: number) {
 // PUT /api/profiles/:id — update profile metadata
 profilesRouter.put('/:id', (req: Request, res: Response) => {
   const db = getDb();
-  const profileId = getId(req);
+  const profileId = getId(req, res);
+  if (profileId === null) return;
   const profile = db.prepare('SELECT id, name, type FROM profiles WHERE id = ?').get(profileId) as any;
   if (!profile) {
     res.status(404).json({ error: { message: 'Profile not found' } });
@@ -363,7 +371,8 @@ const reorderSchema = z.array(z.object({
 
 profilesRouter.put('/:id/reorder', (req: Request, res: Response) => {
   const db = getDb();
-  const profileId = getId(req);
+  const profileId = getId(req, res);
+  if (profileId === null) return;
   const profile = db.prepare('SELECT id FROM profiles WHERE id = ?').get(profileId) as any;
   if (!profile) {
     res.status(404).json({ error: { message: 'Profile not found' } });
@@ -402,7 +411,8 @@ profilesRouter.put('/:id/reorder', (req: Request, res: Response) => {
 // POST /api/profiles/:id/reset — reset a profile to fallback baseline
 profilesRouter.post('/:id/reset', (req: Request, res: Response) => {
   const db = getDb();
-  const profileId = getId(req);
+  const profileId = getId(req, res);
+  if (profileId === null) return;
   const profile = db.prepare('SELECT id FROM profiles WHERE id = ?').get(profileId) as any;
   if (!profile) {
     res.status(404).json({ error: { message: 'Profile not found' } });
@@ -441,7 +451,8 @@ profilesRouter.post('/:id/reset', (req: Request, res: Response) => {
 // DELETE /api/profiles/:id — delete a profile
 profilesRouter.delete('/:id', (req: Request, res: Response) => {
   const db = getDb();
-  const profileId = getId(req);
+  const profileId = getId(req, res);
+  if (profileId === null) return;
   const profile = db.prepare('SELECT id, type FROM profiles WHERE id = ?').get(profileId) as any;
   if (!profile) {
     res.status(404).json({ error: { message: 'Profile not found' } });
@@ -530,7 +541,8 @@ function sortProfileModels(db: any, profileId: number, preset: string) {
 
 profilesRouter.post('/:id/sort/:preset', (req: Request, res: Response) => {
   const db = getDb();
-  const profileId = getId(req);
+  const profileId = getId(req, res);
+  if (profileId === null) return;
   const profile = db.prepare('SELECT id FROM profiles WHERE id = ?').get(profileId) as any;
   if (!profile) {
     res.status(404).json({ error: { message: 'Profile not found' } });

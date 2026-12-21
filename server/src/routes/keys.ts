@@ -1126,8 +1126,8 @@ keysRouter.get('/export', (req: Request, res: Response) => {
 keysRouter.post('/:id/reveal', (req: Request, res: Response) => {
   if (!passesReauth(req, res, 'reveal a key')) return;
 
-  const id = parseInt(req.params.id as string, 10);
-  if (isNaN(id)) {
+  const id = parseRouteId(req.params.id);
+  if (id === null) {
     res.status(400).json({ error: { message: 'Invalid key ID' } });
     return;
   }
@@ -2304,8 +2304,8 @@ keysRouter.post('/import-selected', async (req: Request, res: Response) => {
 
 // Delete a key
 keysRouter.delete('/:id', (req: Request, res: Response) => {
-  const id = parseInt(req.params.id as string, 10);
-  if (isNaN(id)) {
+  const id = parseRouteId(req.params.id);
+  if (id === null) {
     res.status(400).json({ error: { message: 'Invalid key ID' } });
     return;
   }
@@ -2466,8 +2466,8 @@ function mergeJamaiKey(key: string, storedKey: string | null): string | null {
 
 // Update key (toggle enable/disable or edit label)
 keysRouter.patch('/:id', (req: Request, res: Response) => {
-  const id = parseInt(req.params.id as string, 10);
-  if (isNaN(id)) {
+  const id = parseRouteId(req.params.id);
+  if (id === null) {
     res.status(400).json({ error: { message: 'Invalid key ID' } });
     return;
   }
