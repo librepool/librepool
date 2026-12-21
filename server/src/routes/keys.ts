@@ -2035,22 +2035,32 @@ keysRouter.delete('/:id', (req: Request, res: Response) => {
 keysRouter.patch('/platform/:platform', (req: Request, res: Response) => {
   const platform = req.params.platform as string;
   if (!(PLATFORMS as readonly string[]).includes(platform)) {
-    res.status(400).json({ error: { message: `Invalid platform '${platform}'` } });
+    res.status(400).json({ error: { message: `Invalid platform '${platform}'`, type: 'invalid_request_error' } });
     return;
   }
 
-  const { enabled } = req.body;
+  // #200: Express 5 leaves req.body undefined when no JSON body was parsed,
+  // and malformed bodies can be null/arrays/primitives. Normalize to {} so the
+  // field checks answer 400 invalid_request_error instead of a destructure
+  // TypeError (500).
+  const rawBody = req.body;
+  const body: Record<string, unknown> =
+    rawBody && typeof rawBody === 'object' && !Array.isArray(rawBody)
+      ? (rawBody as Record<string, unknown>)
+      : {};
+
+  const { enabled } = body;
   if (typeof enabled !== 'boolean') {
-    res.status(400).json({ error: { message: 'enabled must be a boolean' } });
+    res.status(400).json({ error: { message: 'enabled must be a boolean', type: 'invalid_request_error' } });
     return;
   }
 
   // #1176: custom endpoints split into named groups, and a group's switch must
   // reach only that group. `group` narrows the sweep: a label, or null for the
   // ungrouped "Custom" endpoints. Absent keeps the whole-platform sweep.
-  const { group } = req.body;
+  const { group } = body;
   if (group !== undefined && (platform !== 'custom' || (group !== null && typeof group !== 'string'))) {
-    res.status(400).json({ error: { message: 'group applies only to the custom platform and must be a string or null' } });
+    res.status(400).json({ error: { message: 'group applies only to the custom platform and must be a string or null', type: 'invalid_request_error' } });
     return;
   }
 
