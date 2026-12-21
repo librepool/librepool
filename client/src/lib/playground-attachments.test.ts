@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  attachmentObjectUrl,
   attachmentSha,
+  MAX_ATTACHMENT_CACHE_ENTRIES,
   rememberStoredImages,
   resetAttachmentCaches,
   resolveImageForRequest,
@@ -26,6 +28,7 @@ describe('playground attachments', () => {
   })
 
   afterEach(() => {
+    vi.restoreAllMocks()
     vi.unstubAllGlobals()
   })
 
@@ -54,6 +57,50 @@ describe('playground attachments', () => {
     await expect(resolveImageForRequest(REF)).rejects.toThrow(/404/)
     expect(await resolveImageForRequest(REF)).toBe(DATA_URI)
     expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('bounds the caches and revokes evicted object URLs, while keeping newest entries hot', async () => {
+    let created = 0
+    const objectUrlFor = new Map<string, string>()
+    const revoked: string[] = []
+    vi.spyOn(URL, 'createObjectURL').mockImplementation((obj) => {
+      const url = `blob:test-${++created}`
+      objectUrlFor.set(String((obj as Blob).size), url)
+      return url
+    })
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation((url) => { revoked.push(String(url)) })
+
+    const shas = Array.from({ length: MAX_ATTACHMENT_CACHE_ENTRIES + 1 }, (_, i) => i.toString(16).padStart(64, '0'))
+    const urls: string[] = []
+    for (const sha of shas) urls.push(await attachmentObjectUrl(sha))
+    expect(fetchMock).toHaveBeenCalledTimes(MAX_ATTACHMENT_CACHE_ENTRIES + 1)
+    // The oldest object URL was evicted and revoked exactly once.
+    expect(revoked).toEqual([urls[0]])
+
+    // Newest entry is still served from cache without a fetch.
+    const callsAfterFill = fetchMock.mock.calls.length
+    expect(await attachmentObjectUrl(shas[shas.length - 1])).toBe(urls[urls.length - 1])
+    expect(fetchMock).toHaveBeenCalledTimes(callsAfterFill)
+
+    // Re-fetching the oldest creates a fresh object URL.
+    expect(await attachmentObjectUrl(shas[0])).not.toBe(urls[0])
+    expect(fetchMock).toHaveBeenCalledTimes(callsAfterFill + 1)
+  })
+
+  it('bounds learned data-URI references alongside their sha entry', () => {
+    for (let i = 0; i <= MAX_ATTACHMENT_CACHE_ENTRIES; i++) {
+      const sha = (i + 1).toString(16).padStart(64, '0')
+      const dataUri = `data:image/png;base64,${i}`
+      const ref = `attachment:${sha}`
+      const sent: ChatMessage[] = [{ role: 'user', content: 'look', images: [dataUri] }]
+      const saved: ChatMessage[] = [{ role: 'user', content: 'look', images: [ref] }]
+      rememberStoredImages(sent, saved)
+      expect(toImageRefs([dataUri])).toEqual([ref])
+    }
+    const first = `data:image/png;base64,${0}`
+    const newest = `data:image/png;base64,${MAX_ATTACHMENT_CACHE_ENTRIES}`
+    expect(toImageRefs([first])).toEqual([first])
+    expect(toImageRefs([newest])).toEqual([`attachment:${(MAX_ATTACHMENT_CACHE_ENTRIES + 1).toString(16).padStart(64, '0')}`])
   })
 
   it('after a save, sends references for stored images and reuses the bytes in memory', async () => {

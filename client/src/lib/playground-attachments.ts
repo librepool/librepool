@@ -25,22 +25,73 @@ export function attachmentPath(sha: string): string {
   return `/api/conversations/attachments/${sha}`
 }
 
-// One fetch per image per page load. Failed fetches are forgotten, so the next
-// render (or send) tries again.
+/** Bounds memory in a long-lived Playground tab (#97): at most this many
+ *  distinct images are retained across the blob, data-URI, object-URL and
+ *  learned-reference caches. Least-recently-used entries are evicted. */
+export const MAX_ATTACHMENT_CACHE_ENTRIES = 64
+
+// One fetch per image per page load (bounded LRU). Failed fetches are
+// forgotten, so the next render (or send) tries again.
 const blobs = new Map<string, Promise<Blob>>()
 const dataUrls = new Map<string, Promise<string>>()
 const objectUrls = new Map<string, Promise<string>>()
+// sha -> the object URL once its promise resolved, so eviction can revoke it.
+const resolvedObjectUrls = new Map<string, string>()
 // data URI -> its stored reference, learned from save responses.
 const refsByDataUrl = new Map<string, string>()
+// Shared LRU order: insertion order is recency; oldest key is first.
+const recentShas = new Map<string, true>()
+
+function touchSha(sha: string): void {
+  recentShas.delete(sha)
+  recentShas.set(sha, true)
+}
+
+function dropShaIfEmpty(sha: string): void {
+  if (!blobs.has(sha) && !dataUrls.has(sha) && !objectUrls.has(sha)) recentShas.delete(sha)
+}
+
+function evictSha(sha: string): void {
+  recentShas.delete(sha)
+  blobs.delete(sha)
+  dataUrls.delete(sha)
+  objectUrls.delete(sha)
+  const resolved = resolvedObjectUrls.get(sha)
+  resolvedObjectUrls.delete(sha)
+  if (resolved) URL.revokeObjectURL(resolved)
+  const ref = `${ATTACHMENT_REF_PREFIX}${sha}`
+  for (const [dataUri, stored] of refsByDataUrl) {
+    if (stored === ref) refsByDataUrl.delete(dataUri)
+  }
+}
+
+function trimCaches(): void {
+  while (recentShas.size > MAX_ATTACHMENT_CACHE_ENTRIES) {
+    const oldest = recentShas.keys().next().value
+    if (oldest === undefined) break
+    evictSha(oldest)
+  }
+  while (refsByDataUrl.size > MAX_ATTACHMENT_CACHE_ENTRIES) {
+    const oldest = refsByDataUrl.keys().next().value
+    if (oldest === undefined) break
+    refsByDataUrl.delete(oldest)
+  }
+}
 
 function cached<T>(cache: Map<string, Promise<T>>, key: string, load: () => Promise<T>): Promise<T> {
   const hit = cache.get(key)
-  if (hit) return hit
+  if (hit) {
+    touchSha(key)
+    return hit
+  }
   const promise = load()
   cache.set(key, promise)
+  touchSha(key)
   promise.catch(() => {
     if (cache.get(key) === promise) cache.delete(key)
+    dropShaIfEmpty(key)
   })
+  trimCaches()
   return promise
 }
 
@@ -67,7 +118,31 @@ async function blobToDataUrl(blob: Blob): Promise<string> {
 
 /** An object URL for a stored image, for <img src>. */
 export function attachmentObjectUrl(sha: string): Promise<string> {
-  return cached(objectUrls, sha, async () => URL.createObjectURL(await fetchAttachment(sha)))
+  const hit = objectUrls.get(sha)
+  if (hit) {
+    touchSha(sha)
+    return hit
+  }
+  const promise: Promise<string> = fetchAttachment(sha).then(blob => {
+    const url = URL.createObjectURL(blob)
+    if (objectUrls.get(sha) === promise) {
+      resolvedObjectUrls.set(sha, url)
+    } else {
+      // Evicted (or replaced) before the fetch settled: do not leak the URL.
+      URL.revokeObjectURL(url)
+    }
+    return url
+  })
+  objectUrls.set(sha, promise)
+  touchSha(sha)
+  promise.catch(() => {
+    if (objectUrls.get(sha) === promise) {
+      objectUrls.delete(sha)
+      dropShaIfEmpty(sha)
+    }
+  })
+  trimCaches()
+  return promise
 }
 
 /** The data URI a model request needs for one image: references are fetched, data URIs pass through. */
@@ -99,8 +174,12 @@ export function rememberStoredImages(sent: WithImages[], saved: WithImages[]): v
       const ref = savedImages[j]
       const sha = ref ? attachmentSha(ref) : null
       if (sha === null || attachmentSha(src) !== null) return
+      // Refresh LRU position for the reference map entry too.
+      refsByDataUrl.delete(src)
       refsByDataUrl.set(src, ref)
       if (!dataUrls.has(sha)) dataUrls.set(sha, Promise.resolve(src))
+      touchSha(sha)
+      trimCaches()
     })
   })
 }
@@ -112,8 +191,11 @@ export function toImageRefs(images: string[]): string[] {
 
 /** Test hook: forget everything cached. */
 export function resetAttachmentCaches(): void {
+  for (const url of resolvedObjectUrls.values()) URL.revokeObjectURL(url)
   blobs.clear()
   dataUrls.clear()
   objectUrls.clear()
+  resolvedObjectUrls.clear()
   refsByDataUrl.clear()
+  recentShas.clear()
 }
