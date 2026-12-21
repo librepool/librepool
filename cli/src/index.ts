@@ -7,6 +7,7 @@ import spawn from 'cross-spawn';
 import { Writable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { applyGeneratedFiles, printDryRunDiff } from './config-files.js';
+import { readCappedText } from './capped-body.js';
 import { detectChatGptClient } from './detect.js';
 import { getTool, providerSlug, tools } from './tools.js';
 import { credentialSyncNote, nodeSqliteOpener, opencodeDbPath, syncOpencodeCredential } from './opencode-credential.js';
@@ -232,6 +233,9 @@ async function promptForKey(provider = false): Promise<string> {
   }
 }
 
+/** Model catalogs are bounded by the gateway; refuse hostile/oversized bodies. */
+const MAX_CATALOG_RESPONSE_BYTES = 10 * 1024 * 1024;
+
 async function catalog(url: string, apiKey: string, availableOnly = true): Promise<CatalogModel[]> {
   let response: Response;
   try {
@@ -253,7 +257,12 @@ async function catalog(url: string, apiKey: string, availableOnly = true): Promi
     const detail = (await response.text()).slice(0, 200);
     throw new Error(`Catalog request failed (HTTP ${response.status}): ${detail}`);
   }
-  const body = await response.json() as { data?: CatalogModel[] };
+  const bodyText = await readCappedText(response, MAX_CATALOG_RESPONSE_BYTES, () => new Error(
+    `Could not read the model catalog from the LibrePool gateway at ${rootUrl(url)}: response body exceeded `
+    + `${MAX_CATALOG_RESPONSE_BYTES / (1024 * 1024)} MB. Check that --url points at the LibrePool gateway, `
+    + 'or set LIBREPOOL_URL.',
+  ));
+  const body = JSON.parse(bodyText) as { data?: CatalogModel[] };
   const models = body.data ?? [];
   if (!models.length) throw new Error('The live catalog returned no models');
   return models;
