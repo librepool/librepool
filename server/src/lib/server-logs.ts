@@ -429,14 +429,14 @@ function ensureSeeded(): void {
 function seedNow(): void {
   const db = tryDb();
   if (!db || !hasTable(db)) return;
-  seeded = true;
 
   try {
-    const pending = ring.splice(0, ring.length);
+    // Run both reads before touching the ring or the id counter, so a failed
+    // seed keeps the buffered boot lines, leaves `seeded` false for a later
+    // retry, and cannot hand out ids below the persisted maximum.
     const max = db.prepare('SELECT MAX(id) AS maxId FROM server_logs').get() as
       | { maxId: number | null }
       | undefined;
-    lastId = Math.max(lastId, max?.maxId ?? 0);
 
     const rows = db.prepare(`
       SELECT id, level, source, provider, model, event, request_id, message, created_at_ms
@@ -444,6 +444,10 @@ function seedNow(): void {
        ORDER BY created_at_ms DESC, id DESC
        LIMIT ?
     `).all(PRELOAD_LIMIT) as ServerLogRow[];
+
+    const pending = ring.splice(0, ring.length);
+    lastId = Math.max(lastId, max?.maxId ?? 0);
+
     // Read newest-first so LIMIT keeps the recent end; the ring is oldest-first.
     for (const row of rows.reverse()) push(rowToEntry(row));
 
@@ -452,9 +456,10 @@ function seedNow(): void {
       push(entry);
       if (PERSISTED_LEVELS.has(entry.level)) persist(entry);
     }
+    seeded = true;
   } catch {
-    // A seed that fails leaves the counter where it was; ids stay increasing
-    // within this process, which is the guarantee the cursor actually needs.
+    // A seed that fails leaves the counter and ring where they were; the next
+    // line retries, and ids stay increasing within this process.
   }
 }
 
