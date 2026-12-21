@@ -1319,7 +1319,19 @@
       "intro": "کوڈنگ ٹولز کو ایک ہی مفت ماڈل گیٹ وے سے جوڑیں، تیار کردہ اور بیک اپ محفوظ کنفیگریشن کے ساتھ۔",
       "all": "ایجنٹس",
       "find": "Search",
-      "cursor": "The AI-first editor; it calls through Cursor's cloud, so it needs a public URL."
+      "cursor": "The AI-first editor; it calls through Cursor's cloud, so it needs a public URL.",
+      "surfaces": {
+        "editor": "ایڈیٹر",
+        "api": "API",
+        "editorCli": "ایڈیٹر / CLI",
+        "cliDesktop": "CLI / ڈیسک ٹاپ",
+        "desktopCli": "ڈیسک ٹاپ / CLI",
+        "agent": "ایجنٹ",
+        "desktop": "ڈیسک ٹاپ",
+        "terminal": "ٹرمینل"
+      },
+      "cursorSteps": "Cursor سیٹنگز → ماڈلز → OpenAI بیس URL اوور رائیڈ کریں",
+      "rooImport": "Roo سیٹنگز → درآمد کریں"
     },
     "descriptions": {
       "claude": "Anthropic's terminal agent: it plans, edits files, and runs commands in your repo.",

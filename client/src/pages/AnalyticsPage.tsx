@@ -593,7 +593,13 @@ export default function AnalyticsPage() {
   // Response-cache health: how often identical requests were served from memory
   // (zero quota cost) vs. spending a free-tier slot. The cache is process-local,
   // so these are lifetime-this-boot numbers, not range-filtered.
-  const { data: cacheStats } = useQuery({
+  const {
+    data: cacheStats,
+    isError: cacheStatsError,
+    error: cacheStatsErrorDetail,
+    refetch: refetchCacheStats,
+    isFetching: cacheStatsFetching,
+  } = useQuery({
     queryKey: ['cache', 'stats'],
     queryFn: () => apiFetch<CacheStatsResponse>('/api/cache/stats'),
   })
@@ -838,6 +844,17 @@ export default function AnalyticsPage() {
             </>
           )}
         </div>
+
+        {/* A failed cache-stats read must not look like a disabled cache by
+            silently omitting the card. */}
+        {cacheStatsError && cacheStats === undefined && (
+          <QueryError
+            compact
+            error={cacheStatsErrorDetail}
+            onRetry={() => refetchCacheStats()}
+            retrying={cacheStatsFetching}
+          />
+        )}
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <div className="lg:col-span-2">

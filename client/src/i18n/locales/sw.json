@@ -1319,7 +1319,19 @@
       "intro": "Unganisha zana za usimbaji na lango moja la miundo ya bure kwa usanidi ulioundwa na ulio salama kwa hifadhi rudufu.",
       "all": "Mawakala",
       "find": "Search",
-      "cursor": "The AI-first editor; it calls through Cursor's cloud, so it needs a public URL."
+      "cursor": "The AI-first editor; it calls through Cursor's cloud, so it needs a public URL.",
+      "surfaces": {
+        "editor": "Mhariri",
+        "api": "API",
+        "editorCli": "Mhariri / CLI",
+        "cliDesktop": "CLI / Kompyuta ya mezani",
+        "desktopCli": "Kompyuta ya mezani / CLI",
+        "agent": "Wakala",
+        "desktop": "Kompyuta ya mezani",
+        "terminal": "Kituo"
+      },
+      "cursorSteps": "Mipangilio ya Cursor → Miundo → Batilisha URL ya msingi ya OpenAI",
+      "rooImport": "Mipangilio ya Roo → Leta"
     },
     "descriptions": {
       "claude": "Anthropic's terminal agent: it plans, edits files, and runs commands in your repo.",

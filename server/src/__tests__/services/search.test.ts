@@ -262,6 +262,34 @@ describe('search service', () => {
       await expect(brave.validateKey('validation')).rejects.toThrow(/inconclusive/);
     });
 
+    it('caps the validation body and keeps status-based verdicts on overflow (#189)', async () => {
+      const brave = new BraveProvider();
+      const oversized = (status: number) => {
+        const state = { pulls: 0, cancelled: false };
+        const chunk = new Uint8Array(8 * 1024).fill(120);
+        const stream = new ReadableStream<Uint8Array>({
+          pull(controller) {
+            if (state.pulls >= 20) { controller.close(); return; }
+            state.pulls += 1;
+            controller.enqueue(chunk);
+          },
+          cancel() { state.cancelled = true; },
+        });
+        mockFetch(() => new Response(stream, { status }));
+        return state;
+      };
+
+      const bad = oversized(401);
+      expect(await brave.validateKey('k')).toMatchObject({ valid: false });
+      expect(bad.cancelled).toBe(true);
+      expect(bad.pulls).toBeLessThan(10);
+
+      const ok = oversized(200);
+      await expect(brave.validateKey('k')).rejects.toThrow(/inconclusive/);
+      expect(ok.cancelled).toBe(true);
+      expect(ok.pulls).toBeLessThan(10);
+    });
+
     it('rejects Answers, Autosuggest and Spellcheck keys that 200 without web or mixed, or with another plan limit (#2324)', async () => {
       const brave = new BraveProvider();
       const otherPlan = { type: 'search', query: { original: 'weather today' } };
@@ -624,6 +652,54 @@ describe('search service', () => {
     expect(calls(fn).map(c => c[0])).toEqual(['https://relay.example/v1/search', 'https://api.tavily.com/search']);
     expect(out.provider).toBe('tavily');
     expect(logRows().map(r => `${r.platform}:${r.status}`)).toEqual(['custom:error', 'tavily:ok']);
+  });
+
+  it.each([401, 403])('benches a custom relay key on %i so the next search skips it (#230)', async status => {
+    stubPublicDns('93.184.216.34');
+    const customKeyId = addCustomRelay('https://relay.example/v1');
+    addKey('tavily');
+    const fn = mockFetch(url => url.startsWith('https://relay.example')
+      ? json({ error: 'bad relay key' }, status)
+      : json({ results: [{ title: 'T', url: 'https://t', content: 'c', score: 1 }] }));
+    expect((await runSearch('q')).provider).toBe('tavily');
+    expect(isOnCooldown('custom', 'my-relay', customKeyId)).toBe(true);
+    expect((await runSearch('q2')).provider).toBe('tavily');
+    expect(calls(fn).filter(c => c[0].startsWith('https://relay.example'))).toHaveLength(1);
+    expect(calls(fn).map(c => new URL(c[0]).host)).toEqual(['relay.example', 'api.tavily.com', 'api.tavily.com']);
+    expect(logRows().map(r => `${r.platform}:${r.status}`)).toEqual(['custom:error', 'tavily:ok', 'tavily:ok']);
+  });
+
+  it.each([402, 432, 433])('benches a custom relay key on %i as spent credit (#230)', async status => {
+    stubPublicDns('93.184.216.34');
+    const customKeyId = addCustomRelay('https://relay.example/v1');
+    addKey('tavily');
+    mockFetch(url => url.startsWith('https://relay.example')
+      ? json({ error: 'plan exhausted' }, status)
+      : json({ results: [{ title: 'T', url: 'https://t', content: 'c', score: 1 }] }));
+    expect((await runSearch('q')).provider).toBe('tavily');
+    expect(isOnCooldown('custom', 'my-relay', customKeyId)).toBe(true);
+    expect(getDb().prepare(`
+      SELECT source FROM rate_limit_cooldowns
+       WHERE platform = 'custom' AND model_id = 'my-relay' AND key_id = ?
+    `).get(customKeyId)).toEqual({ source: 'credit' });
+  });
+
+  it('benches a custom relay key on 429 for the upstream Retry-After (#230)', async () => {
+    stubPublicDns('93.184.216.34');
+    const customKeyId = addCustomRelay('https://relay.example/v1');
+    addKey('tavily');
+    const fn = mockFetch(url => url.startsWith('https://relay.example')
+      ? json({ detail: 'slow down' }, 429, { 'retry-after': '120' })
+      : json({ results: [{ title: 'T', url: 'https://t', content: 'c', score: 1 }] }));
+    expect((await runSearch('q')).provider).toBe('tavily');
+    expect(isOnCooldown('custom', 'my-relay', customKeyId)).toBe(true);
+    const row = getDb().prepare(`
+      SELECT expires_at_ms FROM rate_limit_cooldowns
+       WHERE platform = 'custom' AND model_id = 'my-relay' AND key_id = ?
+    `).get(customKeyId) as { expires_at_ms: number };
+    expect(row.expires_at_ms - Date.now()).toBeGreaterThan(100_000);
+    await runSearch('q2');
+    expect(calls(fn).filter(c => c[0].startsWith('https://relay.example'))).toHaveLength(1);
   });
 
   it('cools a rate-limited key down and fails over to the next engine', async () => {

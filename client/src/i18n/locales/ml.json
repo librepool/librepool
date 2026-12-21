@@ -1319,7 +1319,19 @@
       "intro": "ജനറേറ്റ് ചെയ്ത, ബാക്കപ്പ്-സുരക്ഷിത കോൺഫിഗറേഷനോടെ കോഡിംഗ് ടൂളുകൾ ഒരു സൗജന്യ-മോഡൽ ഗേറ്റ്‌വേയിലേക്ക് ബന്ധിപ്പിക്കുക.",
       "all": "ഏജൻ്റുകൾ",
       "find": "Search",
-      "cursor": "The AI-first editor; it calls through Cursor's cloud, so it needs a public URL."
+      "cursor": "The AI-first editor; it calls through Cursor's cloud, so it needs a public URL.",
+      "surfaces": {
+        "editor": "എഡിറ്റർ",
+        "api": "API",
+        "editorCli": "എഡിറ്റർ / CLI",
+        "cliDesktop": "CLI / ഡെസ്ക്ടോപ്പ്",
+        "desktopCli": "ഡെസ്ക്ടോപ്പ് / CLI",
+        "agent": "ഏജന്റ്",
+        "desktop": "ഡെസ്ക്ടോപ്പ്",
+        "terminal": "ടെർമിനൽ"
+      },
+      "cursorSteps": "Cursor ക്രമീകരണങ്ങൾ → മോഡലുകൾ → OpenAI അടിസ്ഥാന URL അസാധുവാക്കുക",
+      "rooImport": "Roo ക്രമീകരണങ്ങൾ → ഇറക്കുമതി ചെയ്യുക"
     },
     "descriptions": {
       "claude": "Anthropic's terminal agent: it plans, edits files, and runs commands in your repo.",

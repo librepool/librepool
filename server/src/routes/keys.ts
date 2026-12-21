@@ -12,7 +12,7 @@ import { resolveProvider, getAllProviders } from '../providers/index.js';
 import { OpenAICompatProvider, isAnonymousCredential } from '../providers/openai-compat.js';
 import { getSyncState } from '../services/catalog-sync.js';
 import { encrypt, decrypt, maskKey } from '../lib/crypto.js';
-import { parseKeysFromFile, stripJsoncComments, stripTrailingCommas } from '../lib/key-parser.js';
+import { parseKeysFromFile, stripJsoncComments, stripTrailingCommas, type ParsedModelEntry } from '../lib/key-parser.js';
 import { assessProviderUrl } from '../lib/url-guard.js';
 import { budgetInputSchema } from '../lib/budget-input.js';
 import {
@@ -22,11 +22,14 @@ import {
   isSessionRecentlyReauthenticated,
   type SessionUser,
 } from '../services/auth.js';
-import { getActiveCooldownsForKeys, clearCooldownsForKey, clearApinexCheckinCooldownsForKey, recordRequest, recordTokens } from '../services/ratelimit.js';
+import { getActiveCooldownsForKeys, clearCooldownsForKey, clearApinexCheckinCooldownsForKey, recordRequest, recordTokens, forgetKeyLocality } from '../services/ratelimit.js';
 import { logRequest } from '../lib/request-log.js';
 import { markKeyHealthyFromRequest } from '../services/health.js';
 import { getMonthlyBudgetCaps, getMonthlyUsage, nextMonthResetAt } from '../services/key-budget.js';
-import { visibleHealthError, clearKeyHealthFailures } from '../services/health.js';
+import { visibleHealthError, clearKeyHealthFailures, forgetLastHealthyStamp } from '../services/health.js';
+import { forgetCloudflareRemoteCheck } from '../services/cloudflare-neurons.js';
+import { cloudflareAccountId } from '../services/cloudflare-daily-quota.js';
+import { pruneStaleMonthlyCallUsage } from '../services/specialist-allowance.js';
 import { resolveCustomEndpointKey, customEndpointKeyIds, customEndpointSecrets, siblingEndpointKeyId, endpointHasCredential, normalizeGroupLabel, setCustomEndpointGroup } from '../services/custom-endpoint.js';
 import { registerCustomModels, registerCustomChatModels } from '../services/custom-model-register.js';
 import { registerCustomMediaModel } from '../services/custom-media-register.js';
@@ -178,6 +181,117 @@ const proxyUrlSchema = z.string().max(KEY_PROXY_URL_MAX).refine(isValidKeyProxyU
 const labelForExport = (label: string | null | undefined): string =>
   label == null ? '' : sanitizeLabel(label);
 
+// #564: everything an export needs to restore a key beyond its secret.
+interface ExportKey {
+  id: number;
+  platform: string;
+  key: string;
+  label: string;
+  baseUrl?: string;
+  proxyUrl?: string;
+  modelScope?: string[];
+  groupLabel?: string;
+  monthlyRequestCap?: number;
+  monthlyTokenCap?: number;
+  models?: ParsedModelEntry[];
+}
+
+/**
+ * Models registered against each custom endpoint, keyed by normalized base_url.
+ * Chat rows carry their capability flags; embedding/media rows carry their
+ * explicit kind so import can route them to the right table even when the id
+ * has no keyword.
+ */
+function customEndpointModelsByBaseUrl(db: Db): Map<string, ParsedModelEntry[]> {
+  const byBase = new Map<string, ParsedModelEntry[]>();
+  const seen = new Map<string, Set<string>>();
+  const add = (baseUrl: string | null, entry: ParsedModelEntry) => {
+    if (!baseUrl) return;
+    const scope = normalizeBaseUrl(baseUrl);
+    let list = byBase.get(scope);
+    let ids = seen.get(scope);
+    if (!list || !ids) {
+      list = [];
+      ids = new Set<string>();
+      byBase.set(scope, list);
+      seen.set(scope, ids);
+    }
+    if (ids.has(entry.id)) return;
+    ids.add(entry.id);
+    list.push(entry);
+  };
+
+  const chatRows = db.prepare(`
+    SELECT k.base_url AS base_url, m.model_id, m.supports_tools, m.supports_vision
+      FROM models m
+      JOIN api_keys k ON k.id = m.key_id AND k.platform = 'custom'
+     WHERE m.platform = 'custom' AND k.base_url IS NOT NULL
+     ORDER BY k.base_url, m.model_id
+  `).all() as Array<{ base_url: string; model_id: string; supports_tools: number | null; supports_vision: number | null }>;
+  for (const row of chatRows) {
+    add(row.base_url, {
+      id: row.model_id,
+      ...(row.supports_tools != null ? { supportsTools: row.supports_tools === 1 } : {}),
+      ...(row.supports_vision != null ? { supportsVision: row.supports_vision === 1 } : {}),
+    });
+  }
+
+  const embeddingRows = db.prepare(`
+    SELECT k.base_url AS base_url, e.model_id
+      FROM embedding_models e
+      JOIN api_keys k ON k.id = e.key_id AND k.platform = 'custom'
+     WHERE e.platform = 'custom' AND k.base_url IS NOT NULL
+     ORDER BY k.base_url, e.model_id
+  `).all() as Array<{ base_url: string; model_id: string }>;
+  for (const row of embeddingRows) add(row.base_url, { id: row.model_id, kind: 'embedding' });
+
+  const mediaRows = db.prepare(`
+    SELECT k.base_url AS base_url, mm.model_id, mm.modality
+      FROM media_models mm
+      JOIN api_keys k ON k.id = mm.key_id AND k.platform = 'custom'
+     WHERE mm.platform = 'custom' AND k.base_url IS NOT NULL
+       AND mm.modality IN ('image', 'audio', 'transcription')
+     ORDER BY k.base_url, mm.model_id
+  `).all() as Array<{ base_url: string; model_id: string; modality: 'image' | 'audio' | 'transcription' }>;
+  for (const row of mediaRows) add(row.base_url, { id: row.model_id, kind: row.modality });
+
+  for (const list of byBase.values()) list.sort((a, b) => a.id.localeCompare(b.id));
+  return byBase;
+}
+
+function quoteEnvValue(value: string): string {
+  if (!/[\s#]/.test(value)) return value;
+  if (!value.includes('"')) return `"${value}"`;
+  if (!value.includes("'")) return `'${value}'`;
+  return value;
+}
+
+function formatModelListForEnv(models: ParsedModelEntry[]): string {
+  return models.map(m => {
+    let id = m.id;
+    if (m.kind === 'embedding') id += '-EMBEDDING';
+    else if (m.kind === 'transcription') id += '-TRANSCRIPTION';
+    else if (m.kind === 'image') id += '-IMAGE';
+    else if (m.kind === 'audio') id += '-AUDIO';
+    // Only non-default flags need a suffix: registration defaults tools=1,
+    // vision=0 on insert, and parseModelList treats an unset flag as default.
+    if (m.supportsTools === false) id += '-NO-TOOLS';
+    if (m.supportsVision === true) id += '-VISION';
+    return id;
+  }).join(',');
+}
+
+function exportMetadataLines(stem: string, k: ExportKey): string[] {
+  const lines: string[] = [];
+  if (k.proxyUrl) lines.push(`${stem}_PROXY_URL=${quoteEnvValue(k.proxyUrl)}`);
+  if (k.modelScope?.length) lines.push(`${stem}_MODEL_SCOPE=${k.modelScope.join(',')}`);
+  if (k.platform === 'custom' && k.groupLabel) lines.push(`${stem}_GROUP_LABEL=${quoteEnvValue(k.groupLabel)}`);
+  if (k.monthlyRequestCap) lines.push(`${stem}_MONTHLY_REQUEST_CAP=${k.monthlyRequestCap}`);
+  if (k.monthlyTokenCap) lines.push(`${stem}_MONTHLY_TOKEN_CAP=${k.monthlyTokenCap}`);
+  if (k.platform === 'custom' && k.models?.length) lines.push(`${stem}_MODELS=${formatModelListForEnv(k.models)}`);
+  return lines;
+}
+
 const addKeySchema = z.object({
   platform: z.enum(PLATFORMS),
   key: z.string().optional(),
@@ -219,8 +333,53 @@ const importKeySchema = z.object({
     id: z.string().min(1),
     supportsTools: z.boolean().optional(),
     supportsVision: z.boolean().optional(),
+    kind: z.enum(['embedding', 'image', 'audio', 'transcription']).optional(),
   })).max(200).optional(),
+  // Per-key settings restored from an export (#564).
+  proxyUrl: z.string().max(KEY_PROXY_URL_MAX).optional(),
+  modelScope: z.array(z.string().trim().min(1).max(200)).max(100).nullable().optional(),
+  groupLabel: z.string().trim().max(80).optional(),
+  monthlyRequestCap: z.number().int().min(0).max(1_000_000_000).optional(),
+  monthlyTokenCap: z.number().int().min(0).max(1_000_000_000_000).optional(),
 });
+
+// Duplicate identity for key import: the credential alone is not enough.
+// Custom rows name an endpoint (normalized base_url) and may share the keyless
+// `no-key` sentinel or a secret across distinct relays (#242); catalog rows
+// key by (platform, credential) so the same secret on two providers does not
+// collide. Null when no platform was detected, so unrecognized env entries
+// cannot match a stored row.
+function keyDuplicateIdentity(
+  platform: string | null | undefined,
+  baseUrl: string | null | undefined,
+  keyValue: string,
+): string | null {
+  if (!platform) return null;
+  const credential = keyValue.trim();
+  if (platform === 'custom') {
+    return `custom\u0000${normalizeBaseUrl(baseUrl ?? '')}\u0000${credential}`;
+  }
+  return `${platform}\u0000${credential}`;
+}
+
+function existingKeyIdentities(db: ReturnType<typeof getDb>): Set<string> {
+  const rows = db.prepare(
+    'SELECT platform, base_url, encrypted_key, iv, auth_tag FROM api_keys',
+  ).all() as Array<{
+    platform: string; base_url: string | null;
+    encrypted_key: string; iv: string; auth_tag: string;
+  }>;
+  const identities = new Set<string>();
+  for (const row of rows) {
+    try {
+      const identity = keyDuplicateIdentity(
+        row.platform, row.base_url, decrypt(row.encrypted_key, row.iv, row.auth_tag),
+      );
+      if (identity) identities.add(identity);
+    } catch { /* skip undecryptable rows */ }
+  }
+  return identities;
+}
 
 function handleUploadError(err: any, res: Response, next: NextFunction): boolean {
   if (!err) return false;
@@ -277,7 +436,67 @@ function splitRawKey(rawKey: string) {
   };
 }
 
-function insertImportedKey(platform: (typeof PLATFORMS)[number], keyName: string, keyValue: string) {
+interface ImportedKeyMetadata {
+  proxyUrl?: string;
+  modelScope?: string[] | null;
+  groupLabel?: string;
+  monthlyRequestCap?: number;
+  monthlyTokenCap?: number;
+}
+
+function validateImportedProxyUrl(raw: string | undefined): string | undefined {
+  if (raw === undefined) return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (!isValidKeyProxyUrl(trimmed)) {
+    throw new Error(KEY_PROXY_URL_ERROR);
+  }
+  return trimmed;
+}
+
+function importedScopeJson(scope: string[] | null | undefined): string | null | undefined {
+  if (scope === undefined) return undefined;
+  if (scope === null) return null;
+  const ids = [...new Set(scope.map(id => id.trim()).filter(Boolean))];
+  return ids.length > 0 ? JSON.stringify(ids) : null;
+}
+
+function applyCustomImportMetadata(db: Db, keyId: number, meta: ImportedKeyMetadata): void {
+  const proxyUrl = validateImportedProxyUrl(meta.proxyUrl);
+  const updates: string[] = [];
+  const values: (string | number | null)[] = [];
+  if (proxyUrl !== undefined) {
+    const proxy = encryptProxyUrl(proxyUrl);
+    updates.push('proxy_encrypted = ?', 'proxy_iv = ?', 'proxy_auth_tag = ?');
+    values.push(proxy.encrypted, proxy.iv, proxy.authTag);
+  }
+  if (meta.modelScope !== undefined) {
+    updates.push('model_scope_json = ?');
+    values.push(importedScopeJson(meta.modelScope) ?? null);
+  }
+  if (meta.monthlyRequestCap !== undefined) {
+    updates.push('monthly_request_cap = ?');
+    values.push(meta.monthlyRequestCap);
+  }
+  if (meta.monthlyTokenCap !== undefined) {
+    updates.push('monthly_token_cap = ?');
+    values.push(meta.monthlyTokenCap);
+  }
+  if (updates.length > 0) {
+    values.push(keyId);
+    db.prepare(`UPDATE api_keys SET ${updates.join(', ')} WHERE id = ?`).run(...values);
+  }
+  if (meta.groupLabel !== undefined) {
+    setCustomEndpointGroup(db, keyId, normalizeGroupLabel(meta.groupLabel));
+  }
+}
+
+function insertImportedKey(
+  platform: (typeof PLATFORMS)[number],
+  keyName: string,
+  keyValue: string,
+  meta: ImportedKeyMetadata = {},
+) {
   if (platform === 'custom') {
     throw new Error('Custom providers must be added with a base URL');
   }
@@ -286,11 +505,23 @@ function insertImportedKey(platform: (typeof PLATFORMS)[number], keyName: string
   }
 
   const db = getDb();
+  const proxyUrl = validateImportedProxyUrl(meta.proxyUrl);
+  const scopeJson = importedScopeJson(meta.modelScope);
+  const proxy = encryptProxyUrl(proxyUrl ?? '');
   const { encrypted, iv, authTag } = encrypt(keyValue.trim());
   db.prepare(`
-    INSERT INTO api_keys (platform, label, encrypted_key, iv, auth_tag, status, enabled)
-    VALUES (?, ?, ?, ?, ?, 'unknown', 1)
-  `).run(platform, keyName, encrypted, iv, authTag);
+    INSERT INTO api_keys
+      (platform, label, encrypted_key, iv, auth_tag, status, enabled,
+       proxy_encrypted, proxy_iv, proxy_auth_tag, model_scope_json,
+       monthly_request_cap, monthly_token_cap)
+    VALUES (?, ?, ?, ?, ?, 'unknown', 1, ?, ?, ?, ?, ?, ?)
+  `).run(
+    platform, keyName, encrypted, iv, authTag,
+    proxy.encrypted, proxy.iv, proxy.authTag,
+    scopeJson ?? null,
+    meta.monthlyRequestCap ?? 0,
+    meta.monthlyTokenCap ?? 0,
+  );
 }
 
 // Count enabled catalog models for a platform. Used to warn when a key is
@@ -735,9 +966,10 @@ keysRouter.get('/export', (req: Request, res: Response) => {
   }
 
   const rows = db.prepare(`SELECT * FROM api_keys ${whereClause} ORDER BY platform, created_at ASC`).all() as any[];
+  const customModels = customEndpointModelsByBaseUrl(db);
 
   // Decrypt and filter — only export keys with a real value
-  const decryptedKeys = rows
+  const decryptedKeys: ExportKey[] = rows
     .map(row => {
       let key = '';
       try {
@@ -745,11 +977,22 @@ keysRouter.get('/export', (req: Request, res: Response) => {
       } catch {
         key = '';
       }
+      const baseUrl = row.base_url || undefined;
+      const scope = parseModelScope(row.model_scope_json);
+      const requestCap = Number(row.monthly_request_cap);
+      const tokenCap = Number(row.monthly_token_cap);
       return {
+        id: Number(row.id),
         platform: row.platform,
         key,
         label: row.label || '',
-        baseUrl: row.base_url || undefined,
+        baseUrl,
+        proxyUrl: decryptProxyUrl(row) || undefined,
+        ...(scope ? { modelScope: [...scope] } : {}),
+        ...(row.platform === 'custom' && row.group_label ? { groupLabel: normalizeGroupLabel(row.group_label) ?? undefined } : {}),
+        ...(requestCap > 0 ? { monthlyRequestCap: requestCap } : {}),
+        ...(tokenCap > 0 ? { monthlyTokenCap: tokenCap } : {}),
+        ...(row.platform === 'custom' && baseUrl ? { models: customModels.get(normalizeBaseUrl(baseUrl)) } : {}),
       };
     })
     .filter(k => isExportableKey({ platform: k.platform, baseUrl: k.baseUrl ?? null, key: k.key }));
@@ -775,17 +1018,20 @@ keysRouter.get('/export', (req: Request, res: Response) => {
     const lines = decryptedKeys.map(k => {
       if (k.platform === 'custom' && k.baseUrl) {
         customIndex++;
+        const stem = `CUSTOM_${customIndex}`;
         return [
           `# ${labelForExport(k.label) || `custom endpoint ${customIndex}`}`,
-          `CUSTOM_${customIndex}_BASE_URL=${k.baseUrl}`,
-          `CUSTOM_${customIndex}_KEY=${k.key}`,
+          `${stem}_BASE_URL=${k.baseUrl}`,
+          `${stem}_KEY=${k.key}`,
+          ...exportMetadataLines(stem, k),
         ].join('\n');
       }
       const n = (seenPerPlatform.get(k.platform) ?? 0) + 1;
       seenPerPlatform.set(k.platform, n);
-      const envKey = `${k.platform.toUpperCase()}_KEY${n > 1 ? `_${n}` : ''}=${k.key}`;
+      const stem = `${k.platform.toUpperCase()}_KEY${n > 1 ? `_${n}` : ''}`;
+      const keyLines = [`${stem}=${k.key}`, ...exportMetadataLines(stem, k)];
       const comment = labelForExport(k.label);
-      return comment ? `# ${comment}\n${envKey}` : envKey;
+      return comment ? `# ${comment}\n${keyLines.join('\n')}` : keyLines.join('\n');
     });
     const content = lines.join('\n\n') + '\n';
     res.setHeader('Content-Type', 'text/plain; charset=utf-8');
@@ -810,9 +1056,22 @@ keysRouter.get('/export', (req: Request, res: Response) => {
     // its URL the key cannot be re-imported (#687). Blank for every other
     // platform. The importer tolerates the three-column form too, so files
     // written by older builds still load.
-    const header = 'platform,key,label,base_url';
+    // Newer builds append the per-key fields (#564); they were optional
+    // columns, so older importers ignore them and older files lack them.
+    const header = 'platform,key,label,base_url,proxy_url,model_scope,group_label,monthly_request_cap,monthly_token_cap,models';
     const lines = decryptedKeys.map(k =>
-      [escCsv(k.platform), escCsv(k.key), escCsv(neutralize(labelForExport(k.label))), escCsv(neutralize(k.baseUrl ?? ''))].join(',')
+      [
+        escCsv(k.platform),
+        escCsv(k.key),
+        escCsv(neutralize(labelForExport(k.label))),
+        escCsv(neutralize(k.baseUrl ?? '')),
+        escCsv(neutralize(k.proxyUrl ?? '')),
+        escCsv(neutralize(k.modelScope?.length ? JSON.stringify(k.modelScope) : '')),
+        escCsv(neutralize(k.groupLabel ?? '')),
+        escCsv(k.monthlyRequestCap ? String(k.monthlyRequestCap) : ''),
+        escCsv(k.monthlyTokenCap ? String(k.monthlyTokenCap) : ''),
+        escCsv(k.models?.length ? JSON.stringify(k.models) : ''),
+      ].join(','),
     );
     const content = [header, ...lines].join('\n') + '\n';
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
@@ -823,10 +1082,10 @@ keysRouter.get('/export', (req: Request, res: Response) => {
 
   // Default: JSON format (round-trip safe — can be imported directly)
   const jsonExport = {
-    version: 1,
+    version: 2,
     exportedAt: new Date().toISOString(),
     source: 'librepool',
-    keys: decryptedKeys,
+    keys: decryptedKeys.map(({ id: _id, ...k }) => k),
   };
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Content-Disposition', 'attachment; filename="librepool-keys.json"');
@@ -922,23 +1181,47 @@ keysRouter.post('/', (req: Request, res: Response) => {
       try { return decrypt(r.encrypted_key, r.iv, r.auth_tag); } catch { return null; }
     };
     const sentinel = rows.find(r => isAnonymousCredential(plaintext(r)));
-    const respond = (id: number, maskedKey: string) => res.status(200).json({
-      id,
-      platform,
-      label: label ?? '',
-      maskedKey,
-      status: 'unknown',
-      enabled: true,
-      modelsAvailable: enabledModelCount(platform),
-      notice: noModelsNotice(platform),
-    });
+    const respond = (id: number, maskedKey: string) => {
+      const stored = db.prepare(
+        'SELECT label, proxy_encrypted, proxy_iv, proxy_auth_tag FROM api_keys WHERE id = ?',
+      ).get(id) as {
+        label: string;
+        proxy_encrypted: string | null;
+        proxy_iv: string | null;
+        proxy_auth_tag: string | null;
+      } | undefined;
+      res.status(200).json({
+        id,
+        platform,
+        label: stored?.label ?? '',
+        maskedProxyUrl: maskProxyUrl(decryptProxyUrl(stored)),
+        maskedKey,
+        status: 'unknown',
+        enabled: true,
+        modelsAvailable: enabledModelCount(platform),
+        notice: noModelsNotice(platform),
+      });
+    };
 
     if (!rawKey) {
       // Only one sentinel row is needed: re-enable an existing row instead of
       // piling up duplicates each time the user clicks "Enable".
       const existing = sentinel ?? rows[0];
       if (existing) {
-        db.prepare("UPDATE api_keys SET enabled = 1, status = 'unknown' WHERE id = ?").run(existing.id);
+        const updates = [
+          'enabled = 1',
+          "status = 'unknown'",
+          'last_checked_at = NULL',
+          'last_health_error = NULL',
+        ];
+        const values: (string | number | null)[] = [];
+        if (label !== undefined) { updates.push('label = ?'); values.push(label); }
+        if (parsed.data.proxyUrl !== undefined) {
+          const proxy = encryptProxyUrl(proxyUrl);
+          updates.push('proxy_encrypted = ?', 'proxy_iv = ?', 'proxy_auth_tag = ?');
+          values.push(proxy.encrypted, proxy.iv, proxy.authTag);
+        }
+        db.prepare(`UPDATE api_keys SET ${updates.join(', ')} WHERE id = ?`).run(...values, existing.id);
         respond(existing.id, maskKey(plaintext(existing) ?? keyToStore));
         return;
       }
@@ -1124,21 +1407,23 @@ async function registerImportedModels(
   keyId: number,
   apiKey: string,
   keyName: string,
-  models: Array<{ id: string; supportsTools?: boolean; supportsVision?: boolean }>,
+  models: ParsedModelEntry[],
   errors: Array<{ key: string; error: string }>,
 ): Promise<number> {
   // #1051: classify by id, not just /embedding/. A whisper, diffusion or video
   // id registered as a chat model 404s in every chain; they go to their own
   // tables (or, for video, are skipped — nothing can serve a custom video
-  // model yet).
-  const kindOf = (id: string) => /embedding/i.test(id) ? 'embedding' : classifyModelId(id);
-  const chat = models.filter(m => kindOf(m.id) === undefined);
-  const embeds = models.filter(m => kindOf(m.id) === 'embedding');
+  // model yet). An explicit kind from an export file (#564) is authoritative
+  // because a generic id like "bge-large" has no keyword to classify on.
+  const kindOf = (m: ParsedModelEntry) => m.kind
+    ?? (/embedding/i.test(m.id) ? 'embedding' : classifyModelId(m.id));
+  const chat = models.filter(m => kindOf(m) === undefined);
+  const embeds = models.filter(m => kindOf(m) === 'embedding');
   const media = models.filter(m => {
-    const kind = kindOf(m.id);
+    const kind = kindOf(m);
     return kind === 'image' || kind === 'audio' || kind === 'transcription';
   });
-  const video = models.filter(m => kindOf(m.id) === 'video');
+  const video = models.filter(m => kindOf(m) === 'video');
   let registered = 0;
 
   if (chat.length > 0) {
@@ -1156,7 +1441,7 @@ async function registerImportedModels(
       registerCustomMediaModel(db, keyId, {
         modelId: m.id,
         displayName: null,
-        modality: kindOf(m.id) as 'image' | 'audio' | 'transcription',
+        modality: kindOf(m) as 'image' | 'audio' | 'transcription',
       });
       registered++;
     } catch (err: any) {
@@ -1773,8 +2058,10 @@ keysRouter.post('/import', (req: Request, res: Response, next: NextFunction) => 
             // the resolver as "no key submitted" so it stores the sentinel once
             // instead of treating 'no-key' as a real secret.
             const secret = keyValue.trim() === 'no-key' ? undefined : keyValue.trim() || undefined;
+            validateImportedProxyUrl(parsedKey.proxyUrl);
             const db = getDb();
             const resolved = resolveCustomEndpointKey(db, baseUrl, secret, keyName);
+            applyCustomImportMetadata(db, resolved.keyId, parsedKey);
             imported.push({ keyName, platform: 'custom' });
             if (parsedKey.models?.length) {
               modelsRegistered += await registerImportedModels(
@@ -1793,7 +2080,7 @@ keysRouter.post('/import', (req: Request, res: Response, next: NextFunction) => 
         }
 
         try {
-          insertImportedKey(platformParse.data, keyName, keyValue);
+          insertImportedKey(platformParse.data, keyName, keyValue, parsedKey);
           imported.push({ keyName, platform: platformParse.data });
         } catch (insertErr) {
           errors.push({ key: keyName, error: (insertErr as Error).message });
@@ -1826,20 +2113,17 @@ keysRouter.post('/preview', (req: Request, res: Response, next: NextFunction) =>
 
       const keys: Array<{
         keyName: string; keyValue: string; detectedPlatform: string | null; prefix: string;
-        baseUrl?: string; models?: Array<{ id: string; supportsTools?: boolean; supportsVision?: boolean }>;
+        baseUrl?: string; models?: ParsedModelEntry[];
+        proxyUrl?: string; modelScope?: string[]; groupLabel?: string;
+        monthlyRequestCap?: number; monthlyTokenCap?: number;
         isDuplicate: boolean;
       }> = [];
       const skipped: string[] = [];
 
-      // Build a set of existing decrypted key values for duplicate detection
+      // Match the identity the import routes use: platform + credential, and
+      // for custom rows the normalized endpoint base_url as well (#242).
       const db = getDb();
-      const existingRows = db.prepare('SELECT encrypted_key, iv, auth_tag FROM api_keys').all() as any[];
-      const existingKeys = new Set<string>();
-      for (const row of existingRows) {
-        try {
-          existingKeys.add(decrypt(row.encrypted_key, row.iv, row.auth_tag));
-        } catch { /* skip undecryptable rows */ }
-      }
+      const existingKeys = existingKeyIdentities(db);
 
       let duplicateCount = 0;
 
@@ -1847,7 +2131,8 @@ keysRouter.post('/preview', (req: Request, res: Response, next: NextFunction) =>
         const result = parseUpload(file);
         for (const parsedKey of result.keys) {
           const { keyName, keyValue } = splitParsedKey(parsedKey);
-          const isDuplicate = existingKeys.has(keyValue.trim());
+          const identity = keyDuplicateIdentity(parsedKey.platform, parsedKey.baseUrl, keyValue);
+          const isDuplicate = identity !== null && existingKeys.has(identity);
           if (isDuplicate) duplicateCount++;
           keys.push({
             keyName,
@@ -1860,6 +2145,11 @@ keysRouter.post('/preview', (req: Request, res: Response, next: NextFunction) =>
             // round trip (#382).
             ...(parsedKey.baseUrl ? { baseUrl: parsedKey.baseUrl } : {}),
             ...(parsedKey.models?.length ? { models: parsedKey.models } : {}),
+            ...(parsedKey.proxyUrl ? { proxyUrl: parsedKey.proxyUrl } : {}),
+            ...(parsedKey.modelScope?.length ? { modelScope: parsedKey.modelScope } : {}),
+            ...(parsedKey.groupLabel ? { groupLabel: parsedKey.groupLabel } : {}),
+            ...(parsedKey.monthlyRequestCap !== undefined ? { monthlyRequestCap: parsedKey.monthlyRequestCap } : {}),
+            ...(parsedKey.monthlyTokenCap !== undefined ? { monthlyTokenCap: parsedKey.monthlyTokenCap } : {}),
             isDuplicate,
           });
         }
@@ -1884,15 +2174,9 @@ keysRouter.post('/import-selected', async (req: Request, res: Response) => {
   let modelsRegistered = 0;
   const errors: Array<{ key: string; error: string }> = [];
 
-  // Build a set of existing decrypted key values for duplicate detection
+  // Same duplicate identity as /preview (#242).
   const db = getDb();
-  const existingRows = db.prepare('SELECT encrypted_key, iv, auth_tag FROM api_keys').all() as any[];
-  const existingKeys = new Set<string>();
-  for (const row of existingRows) {
-    try {
-      existingKeys.add(decrypt(row.encrypted_key, row.iv, row.auth_tag));
-    } catch { /* skip undecryptable rows */ }
-  }
+  const existingKeys = existingKeyIdentities(db);
 
   // One SSRF verdict per endpoint, not per key — same reasoning as /import: a
   // pooled endpoint brings several keys to one URL and each check costs a DNS
@@ -1928,7 +2212,9 @@ keysRouter.post('/import-selected', async (req: Request, res: Response) => {
         // through the resolver (not a raw INSERT) keeps endpoint pooling
         // intact, so re-importing does not duplicate the row (#619).
         const secret = key.keyValue.trim() === 'no-key' ? undefined : key.keyValue.trim() || undefined;
+        validateImportedProxyUrl(key.proxyUrl);
         const resolved = resolveCustomEndpointKey(db, baseUrl, secret, keyName);
+        applyCustomImportMetadata(db, resolved.keyId, key);
         imported++;
         if (key.models?.length) {
           modelsRegistered += await registerImportedModels(
@@ -1941,15 +2227,16 @@ keysRouter.post('/import-selected', async (req: Request, res: Response) => {
       continue;
     }
 
-    if (existingKeys.has(key.keyValue.trim())) {
+    const identity = keyDuplicateIdentity(key.platform, null, key.keyValue)!;
+    if (existingKeys.has(identity)) {
       errors.push({ key: keyName, error: 'Duplicate key — already exists' });
       continue;
     }
 
     try {
-      insertImportedKey(key.platform, keyName, key.keyValue);
+      insertImportedKey(key.platform, keyName, key.keyValue, key);
       imported++;
-      existingKeys.add(key.keyValue.trim());
+      existingKeys.add(identity);
     } catch (err) {
       errors.push({ key: keyName, error: (err as Error).message });
     }
@@ -1973,10 +2260,17 @@ keysRouter.delete('/:id', (req: Request, res: Response) => {
   }
 
   const db = getDb();
-  const row = db.prepare('SELECT platform, base_url FROM api_keys WHERE id = ?').get(id) as { platform: string; base_url: string | null } | undefined;
+  const row = db.prepare('SELECT platform, base_url, encrypted_key, iv, auth_tag FROM api_keys WHERE id = ?').get(id) as
+    { platform: string; base_url: string | null; encrypted_key: string; iv: string; auth_tag: string } | undefined;
   if (!row) {
     res.status(404).json({ error: { message: 'Key not found' } });
     return;
+  }
+  let deletedPlaintext: string | null = null;
+  try {
+    deletedPlaintext = decrypt(row.encrypted_key, row.iv, row.auth_tag);
+  } catch {
+    // An undecryptable row still has a platform/base_url; skip account derivations.
   }
   // Another credential for the SAME endpoint keeps it alive — the models move
   // over to it instead of being cascaded away with this key (#619).
@@ -2028,6 +2322,16 @@ keysRouter.delete('/:id', (req: Request, res: Response) => {
     repairDefaultEmbeddingFamily();
   });
   remove();
+  // Registry pruning (#193): per-key caches keyed by id must not survive a
+  // delete (a reused id would inherit the old verdict/stamp/timer), and
+  // specialist usage rows keyed by an account hash must not outlive their key.
+  forgetKeyLocality(id);
+  forgetLastHealthyStamp(id);
+  if (row.platform === 'cloudflare' && deletedPlaintext) {
+    const account = cloudflareAccountId(deletedPlaintext);
+    if (account) forgetCloudflareRemoteCheck(account);
+  }
+  pruneStaleMonthlyCallUsage(db);
   // Model rows are gone: a saved explicit Fusion panel/judge must not keep
   // naming deleted models (#638). Same prune DELETE /api/models/:id runs.
   pruneUnavailableSavedFusionConfig();
@@ -2039,22 +2343,32 @@ keysRouter.delete('/:id', (req: Request, res: Response) => {
 keysRouter.patch('/platform/:platform', (req: Request, res: Response) => {
   const platform = req.params.platform as string;
   if (!(PLATFORMS as readonly string[]).includes(platform)) {
-    res.status(400).json({ error: { message: `Invalid platform '${platform}'` } });
+    res.status(400).json({ error: { message: `Invalid platform '${platform}'`, type: 'invalid_request_error' } });
     return;
   }
 
-  const { enabled } = req.body;
+  // #200: Express 5 leaves req.body undefined when no JSON body was parsed,
+  // and malformed bodies can be null/arrays/primitives. Normalize to {} so the
+  // field checks answer 400 invalid_request_error instead of a destructure
+  // TypeError (500).
+  const rawBody = req.body;
+  const body: Record<string, unknown> =
+    rawBody && typeof rawBody === 'object' && !Array.isArray(rawBody)
+      ? (rawBody as Record<string, unknown>)
+      : {};
+
+  const { enabled } = body;
   if (typeof enabled !== 'boolean') {
-    res.status(400).json({ error: { message: 'enabled must be a boolean' } });
+    res.status(400).json({ error: { message: 'enabled must be a boolean', type: 'invalid_request_error' } });
     return;
   }
 
   // #1176: custom endpoints split into named groups, and a group's switch must
   // reach only that group. `group` narrows the sweep: a label, or null for the
   // ungrouped "Custom" endpoints. Absent keeps the whole-platform sweep.
-  const { group } = req.body;
+  const { group } = body;
   if (group !== undefined && (platform !== 'custom' || (group !== null && typeof group !== 'string'))) {
-    res.status(400).json({ error: { message: 'group applies only to the custom platform and must be a string or null' } });
+    res.status(400).json({ error: { message: 'group applies only to the custom platform and must be a string or null', type: 'invalid_request_error' } });
     return;
   }
 
@@ -2114,6 +2428,7 @@ keysRouter.patch('/:id', (req: Request, res: Response) => {
   const values: (string | number | null)[] = [];
   let changedKey: string | undefined;
   let finalKey: string | undefined;
+  let previousCloudflareAccount: string | null = null;
 
   if (key !== undefined) {
     const db = getDb();
@@ -2146,6 +2461,9 @@ keysRouter.patch('/:id', (req: Request, res: Response) => {
     } catch {
       // An undecryptable old credential is still replaceable.
     }
+    if (stored.platform === 'cloudflare' && storedKey) {
+      previousCloudflareAccount = cloudflareAccountId(storedKey);
+    }
 
     finalKey = key;
     if (stored.platform === 'jamai') {
@@ -2165,7 +2483,11 @@ keysRouter.patch('/:id', (req: Request, res: Response) => {
   }
   if (changedKey !== undefined) {
     const { encrypted, iv, authTag } = encrypt(changedKey);
-    updates.push('encrypted_key = ?', 'iv = ?', 'auth_tag = ?', "status = 'unknown'", 'last_checked_at = NULL', 'last_health_error = NULL');
+    updates.push(
+      'encrypted_key = ?', 'iv = ?', 'auth_tag = ?', "status = 'unknown'",
+      'last_checked_at = NULL', 'last_health_error = NULL',
+      'last_healthy_at = NULL', 'verification_basis = NULL',
+    );
     values.push(encrypted, iv, authTag);
     // #1459: pasting in a new key means "use this key". A row the health
     // checker auto-disabled would otherwise stay off with a fresh credential
@@ -2232,9 +2554,18 @@ keysRouter.patch('/:id', (req: Request, res: Response) => {
     return;
   }
 
+  // Any update path invalidates the cached locality verdict; base_url is not
+  // editable through this schema today, but a row/edit change must not leave
+  // the cooldown path using a stale loopback verdict (#193).
+  forgetKeyLocality(id);
   if (changedKey !== undefined) {
     clearCooldownsForKey(id);
     clearKeyHealthFailures(id);
+    if (previousCloudflareAccount) {
+      const nextAccount = cloudflareAccountId(finalKey ?? '');
+      if (nextAccount !== previousCloudflareAccount) forgetCloudflareRemoteCheck(previousCloudflareAccount);
+    }
+    pruneStaleMonthlyCallUsage(db);
   }
   if (enabled === true) clearKeyHealthFailures(id);
 

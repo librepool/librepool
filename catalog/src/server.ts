@@ -40,6 +40,7 @@ import {
   type StripeConfig,
 } from './stripe.ts';
 import type { EmailConfig } from './email.ts';
+import { clientAddress, TokenBucketLimiter, type RateLimitClass } from './rate-limit.ts';
 
 export interface FeedServiceDeps {
   catalogStore: CatalogStore;
@@ -53,7 +54,16 @@ export interface FeedServiceDeps {
   emailConfig?: EmailConfig;
   /** Injected purchase-email sender (tests); defaults to sendPurchaseEmail(). */
   emailSender?: (input: PurchaseEmailInput) => Promise<unknown>;
+  /** Injected clock for rate limiting (tests); defaults to Date.now. */
+  now?: () => number;
 }
+
+const RATE_LIMITED_ROUTES: Record<string, RateLimitClass> = {
+  '/v1/checkout': 'checkout',
+  '/v1/portal': 'portal',
+  '/v1/license/activate': 'activate',
+  '/v1/license/check': 'licenseCheck',
+};
 
 function readBody(req: http.IncomingMessage): Promise<Buffer> {
   return new Promise((resolve, reject) => {
@@ -92,6 +102,7 @@ export function createFeedHandler(deps: FeedServiceDeps): (req: http.IncomingMes
   const stripeConfig = deps.stripeConfig ?? loadStripeConfig();
   const stripeClient: StripeClient | null = deps.stripeClient
     ?? (stripeConfig.secretKey ? createStripeClient(stripeConfig.secretKey) : null);
+  const rateLimiter = new TokenBucketLimiter(undefined, deps.now ?? Date.now);
 
   return async (req, res) => {
     const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
@@ -102,6 +113,22 @@ export function createFeedHandler(deps: FeedServiceDeps): (req: http.IncomingMes
     };
 
     try {
+      // Rate-limit the public POST route classes before reading their bodies
+      // or touching Stripe/license lookups (#370). The Stripe webhook is
+      // exempt: it is signature-verified and must not drop paid events.
+      if (req.method === 'POST') {
+        const routeClass = RATE_LIMITED_ROUTES[url.pathname];
+        if (routeClass) {
+          const decision = rateLimiter.check(routeClass, clientAddress(req));
+          if (!decision.allowed) {
+            sendJson(429, { error: 'rate_limited' }, {
+              'Retry-After': String(decision.retryAfterSeconds ?? 1),
+            });
+            return;
+          }
+        }
+      }
+
       if (req.method === 'GET' && url.pathname === '/healthz') {
         sendJson(200, { ok: true, version: catalogStore.version });
         return;

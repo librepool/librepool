@@ -22,14 +22,17 @@ const VALIDATION_MODEL = '__librepool_key_validation__';
  */
 export const LLMTR_VALIDATION_MIN_GAP_MS = 2_000;
 export const LLMTR_VALIDATION_GAP_ENV = 'LLMTR_VALIDATION_MIN_GAP_MS';
+// Largest delay Node timers accept. A larger gap would overflow setTimeout and
+// turn the pacing floor into a 1ms sleep, silently defeating it (#260).
+const MAX_VALIDATION_GAP_MS = 2_147_483_647;
 
 function validationMinGapMs(): number {
   const raw = process.env[LLMTR_VALIDATION_GAP_ENV];
   if (raw !== undefined && raw.trim() !== '') {
     const n = Number(raw);
-    if (Number.isInteger(n) && n >= 0) return n;
+    if (Number.isInteger(n) && n >= 0 && n <= MAX_VALIDATION_GAP_MS) return n;
     console.warn(
-      `[config] Ignoring ${LLMTR_VALIDATION_GAP_ENV}="${raw}": expected a non-negative integer of milliseconds (0 disables pacing). Using the default ${LLMTR_VALIDATION_MIN_GAP_MS}ms.`,
+      `[config] Ignoring ${LLMTR_VALIDATION_GAP_ENV}="${raw}": expected a non-negative integer of milliseconds no greater than ${MAX_VALIDATION_GAP_MS} (0 disables pacing). Using the default ${LLMTR_VALIDATION_MIN_GAP_MS}ms.`,
     );
   }
   return LLMTR_VALIDATION_MIN_GAP_MS;

@@ -418,21 +418,35 @@ function healthcheck(): unknown {
   };
 }
 
-async function webSearch(args: Record<string, unknown>): Promise<unknown> {
+async function webSearch(args: Record<string, unknown>, req: Request, res: Response): Promise<unknown> {
   const query = typeof args.query === 'string' ? args.query.trim() : '';
   if (!query) throw new Error('query is required');
   const maxResults = typeof args.max_results === 'number' && Number.isFinite(args.max_results)
     ? Math.min(Math.max(Math.floor(args.max_results), 1), 20)
     : 5;
   const topic = args.topic === 'news' ? 'news' : 'general';
-  const result = await runSearch(query, { maxResults, topic });
-  return {
-    query: result.query,
-    provider: result.provider,
-    ...((result as { engine?: unknown }).engine ? { engine: (result as { engine?: unknown }).engine } : {}),
-    ...(result.answer ? { answer: result.answer } : {}),
-    results: result.results.map(r => ({ title: r.title, url: r.url, content: r.content })),
-  };
+  // A departed MCP client drops the upstream search instead of spending the
+  // engine's quota and moving on to the next engine.
+  const controller = new AbortController();
+  const abortOnDisconnect = () => { if (!res.writableFinished) controller.abort(); };
+  req.once('aborted', abortOnDisconnect);
+  res.once('close', abortOnDisconnect);
+  try {
+    const result = await runSearch(query, { maxResults, topic, signal: controller.signal });
+    return {
+      query: result.query,
+      provider: result.provider,
+      ...((result as { engine?: unknown }).engine ? { engine: (result as { engine?: unknown }).engine } : {}),
+      ...(result.answer ? { answer: result.answer } : {}),
+      results: result.results.map(r => ({ title: r.title, url: r.url, content: r.content })),
+    };
+  } catch (err: any) {
+    if (controller.signal.aborted) throw new Error('Web search cancelled by the client');
+    throw err;
+  } finally {
+    req.off('aborted', abortOnDisconnect);
+    res.off('close', abortOnDisconnect);
+  }
 }
 
 // ── Tool registry ────────────────────────────────────────────────────────

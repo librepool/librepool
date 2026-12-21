@@ -70,9 +70,13 @@ export function registerCustomModels(
   label: string | undefined,
   pinnedKeyId: number | undefined,
   entries: CustomModelEntry[],
+  options: { preserveHealth?: boolean } = {},
 ): RegisterCustomModelsResult {
   return db.transaction(() => {
-    const { keyId, storedKey } = resolveCustomEndpointKey(db, baseUrl, providedKey, label, pinnedKeyId);
+    // The scheduled sync passes preserveHealth so adding model rows never
+    // rewrites the existing credential's health state (#218); explicit
+    // registrations keep the re-enable behaviour.
+    const { keyId, storedKey } = resolveCustomEndpointKey(db, baseUrl, providedKey, label, pinnedKeyId, options);
     const registered = registerCustomChatModels(db, baseUrl, keyId, entries);
     return { keyId, storedKey, registered };
   })();

@@ -5,6 +5,7 @@ import { CloudflareProvider } from '../../providers/cloudflare.js';
 import { CohereProvider } from '../../providers/cohere.js';
 import { GoogleProvider } from '../../providers/google.js';
 import { AIHordeProvider } from '../../providers/aihorde.js';
+import { PuterProvider } from '../../providers/puter.js';
 import {
   defaultMaxTokensFor,
   UNIFIED_MAX_TOKENS_SETTING,
@@ -120,6 +121,14 @@ const ADAPTERS: Array<{
       return cap.body().max_tokens;
     },
   },
+  {
+    name: 'puter',
+    send: async (options) => {
+      const cap = captureBody(() => Response.json({ result: { message: { content: 'Hi' } } }));
+      await new PuterProvider().chatCompletion('test-key', MESSAGES, 'gemini-3.8-flash', options as any);
+      return cap.body().args.max_tokens;
+    },
+  },
 ];
 
 beforeAll(() => {
@@ -156,6 +165,25 @@ describe('the unified cap reaches every adapter', () => {
       expect(await adapter.send({ max_tokens: CLIENT_ASKED })).toBe(CLIENT_ASKED);
     });
   }
+});
+
+describe('Puter max_tokens clamping (#248)', () => {
+  it('clamps both chatCompletion and streamChatCompletion to the context budget', async () => {
+    setSetting(UNIFIED_MAX_TOKENS_SETTING, 'off');
+    const chat = captureBody(() => Response.json({ result: { message: { content: 'Hi' } } }));
+    await new PuterProvider().chatCompletion('test-key', MESSAGES, 'gemini-3.8-flash', {
+      max_tokens: 65536, contextBudget: 1234,
+    });
+    expect(chat.body().args.max_tokens).toBe(1234);
+
+    const streamed = captureBody(() => new Response(
+      '{"type":"text","text":"Hi"}\n{"type":"usage","finish_reason":"stop"}\n',
+    ));
+    for await (const _chunk of new PuterProvider().streamChatCompletion('test-key', MESSAGES, 'gemini-3.8-flash', {
+      max_tokens: 65536, contextBudget: 4321,
+    })) { /* drain */ }
+    expect(streamed.body().args.max_tokens).toBe(4321);
+  });
 });
 
 describe('the cap applies to values the client never sent', () => {
