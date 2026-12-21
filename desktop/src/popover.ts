@@ -8,7 +8,10 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 /** The popover is the only file:// page the app loads; the navigation and IPC
  *  guards pin to this exact URL rather than allowing any local file. */
-export const POPOVER_FILE_PATH = path.join(__dirname, '../renderer/popover.html');
+export const POPOVER_FILE_PATH = path.join(
+  __dirname,
+  '../renderer/popover.html',
+);
 export const POPOVER_FILE_URL = pathToFileURL(POPOVER_FILE_PATH).href;
 
 const WIDTH = 316;
@@ -51,7 +54,9 @@ export function createPopover(): BrowserWindow {
           // Windows 11 acrylic; older Windows falls back to the solid CSS bg.
           backgroundMaterial: 'acrylic' as const,
         }),
-    webPreferences: popoverWebPreferences(path.join(__dirname, 'preload-popover.cjs')),
+    webPreferences: popoverWebPreferences(
+      path.join(__dirname, 'preload-popover.cjs'),
+    ),
   });
 
   // Follow the user across Spaces. `visibleOnFullScreen` is what lets the
@@ -63,18 +68,26 @@ export function createPopover(): BrowserWindow {
   // The cost: with the icon shown, macOS will not float the popover over
   // someone else's fullscreen Space (a rule since 10.14). Users who turn the
   // Dock icon off get that back, exactly as before.
-  win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
-
-  void win.loadFile(POPOVER_FILE_PATH).then(() => {
-    if (win.isDestroyed()) return;
-    if (process.platform !== 'darwin') {
-      return win.webContents.executeJavaScript("document.body.classList.add('no-vibrancy')");
-    }
-  }).catch(() => {
-    // The window can be closed or recreated while the file loads (or while the
-    // no-vibrancy script runs). A destroyed window needs silence, not a fatal
-    // unhandled rejection from the process safety net (#192).
+  win.setVisibleOnAllWorkspaces(true, {
+    visibleOnFullScreen: true,
+    skipTransformProcessType: true,
   });
+
+  void win
+    .loadFile(POPOVER_FILE_PATH)
+    .then(() => {
+      if (win.isDestroyed()) return;
+      if (process.platform !== 'darwin') {
+        return win.webContents.executeJavaScript(
+          "document.body.classList.add('no-vibrancy')",
+        );
+      }
+    })
+    .catch(() => {
+      // The window can be closed or recreated while the file loads (or while the
+      // no-vibrancy script runs). A destroyed window needs silence, not a fatal
+      // unhandled rejection from the process safety net (#192).
+    });
 
   win.on('blur', () => win.hide());
   win.on('closed', () => {

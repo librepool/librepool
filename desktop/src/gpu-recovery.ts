@@ -67,32 +67,60 @@ export interface LaunchFlags {
   repairAcl: boolean;
 }
 
-export function launchFlags(platform: string, state: GpuRecoveryState | null): LaunchFlags {
-  const none = { disableGpuSandbox: false, disableHardwareAcceleration: false, repairAcl: false };
+export function launchFlags(
+  platform: string,
+  state: GpuRecoveryState | null,
+): LaunchFlags {
+  const none = {
+    disableGpuSandbox: false,
+    disableHardwareAcceleration: false,
+    repairAcl: false,
+  };
   if (platform !== 'win32' || !state) return none;
   switch (state.step) {
     case 'repair':
-      return { disableGpuSandbox: true, disableHardwareAcceleration: false, repairAcl: true };
+      return {
+        disableGpuSandbox: true,
+        disableHardwareAcceleration: false,
+        repairAcl: true,
+      };
     case 'no-sandbox':
-      return { disableGpuSandbox: true, disableHardwareAcceleration: false, repairAcl: false };
+      return {
+        disableGpuSandbox: true,
+        disableHardwareAcceleration: false,
+        repairAcl: false,
+      };
     case 'no-gpu':
-      return { disableGpuSandbox: true, disableHardwareAcceleration: true, repairAcl: false };
+      return {
+        disableGpuSandbox: true,
+        disableHardwareAcceleration: true,
+        repairAcl: false,
+      };
     case 'repaired':
       return none;
   }
 }
 
 /** Only an abnormal GPU process exit on Windows is ours to handle. */
-export function isGpuCrash(platform: string, details: ChildProcessGone): boolean {
+export function isGpuCrash(
+  platform: string,
+  details: ChildProcessGone,
+): boolean {
   if (platform !== 'win32' || details.type !== 'GPU') return false;
-  return details.reason === 'crashed' || details.reason === 'launch-failed' || details.reason === 'abnormal-exit';
+  return (
+    details.reason === 'crashed' ||
+    details.reason === 'launch-failed' ||
+    details.reason === 'abnormal-exit'
+  );
 }
 
 /**
  * The step to persist after a GPU crash in a run that used `state`, or null
  * when there is nothing left to try (the crash is then left to Chromium).
  */
-export function nextStepAfterCrash(state: GpuRecoveryState | null): GpuRecoveryStep | null {
+export function nextStepAfterCrash(
+  state: GpuRecoveryState | null,
+): GpuRecoveryStep | null {
   switch (state?.step) {
     case undefined:
       return 'repair';
@@ -114,7 +142,14 @@ export function nextStepAfterCrash(state: GpuRecoveryState | null): GpuRecoveryS
  * inheritance is broken; /C keeps going past a locked file; /Q is quiet.
  */
 export function aclGrantArgs(dir: string): string[] {
-  return [dir, '/grant', `*${RESTRICTED_APP_PACKAGES_SID}:(OI)(CI)(RX)`, '/T', '/C', '/Q'];
+  return [
+    dir,
+    '/grant',
+    `*${RESTRICTED_APP_PACKAGES_SID}:(OI)(CI)(RX)`,
+    '/T',
+    '/C',
+    '/Q',
+  ];
 }
 
 /**
@@ -123,6 +158,8 @@ export function aclGrantArgs(dir: string): string[] {
  * may be user-writable, so a bare `icacls` can be hijacked (#393). Mirrors
  * the System32 resolution in server/src/lib/file-permissions.ts.
  */
-export function icaclsPath(systemRoot: string | undefined = process.env.SystemRoot): string {
+export function icaclsPath(
+  systemRoot: string | undefined = process.env.SystemRoot,
+): string {
   return path.join(systemRoot ?? 'C:\\Windows', 'System32', 'icacls.exe');
 }

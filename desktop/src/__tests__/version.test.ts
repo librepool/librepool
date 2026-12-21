@@ -18,11 +18,15 @@ import { describe, it, expect } from 'vitest';
 // rewrite package-lock.json before this file ever runs.
 
 const here = dirname(fileURLToPath(import.meta.url));
-const pkg = JSON.parse(readFileSync(resolve(here, '../../package.json'), 'utf8')) as {
+const pkg = JSON.parse(
+  readFileSync(resolve(here, '../../package.json'), 'utf8'),
+) as {
   name: string;
   version: string;
 };
-const lock = JSON.parse(readFileSync(resolve(here, '../../package-lock.json'), 'utf8')) as {
+const lock = JSON.parse(
+  readFileSync(resolve(here, '../../package-lock.json'), 'utf8'),
+) as {
   name: string;
   version: string;
   packages: Record<string, { version?: string }>;

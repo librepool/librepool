@@ -32,7 +32,9 @@ export const IN_FLIGHT = new Set([
 
 /** "0.16.45" or "0.16.45.0" → [0,16,45]; null when it does not parse. */
 export function parseVersion(text) {
-  const match = /^v?(\d+)\.(\d+)\.(\d+)(?:\.\d+)?$/.exec(String(text ?? '').trim());
+  const match = /^v?(\d+)\.(\d+)\.(\d+)(?:\.\d+)?$/.exec(
+    String(text ?? '').trim(),
+  );
   return match ? match.slice(1, 4).map(Number) : null;
 }
 
@@ -45,23 +47,51 @@ export function compareVersions(a, b) {
  * pendingStatus / pendingVersion: the pending submission, or null when there is none.
  * liveVersion / candidate: version strings, or null when unknown / not given.
  */
-export function decide({ pendingStatus, pendingVersion, liveVersion, candidate }) {
+export function decide({
+  pendingStatus,
+  pendingVersion,
+  liveVersion,
+  candidate,
+}) {
   if (pendingStatus && IN_FLIGHT.has(pendingStatus)) {
-    return { publish: false, reason: `a submission${pendingVersion ? ` of ${pendingVersion}` : ""} is in ${pendingStatus}; replacing it would cancel it` };
+    return {
+      publish: false,
+      reason: `a submission${pendingVersion ? ` of ${pendingVersion}` : ''} is in ${pendingStatus}; replacing it would cancel it`,
+    };
   }
   const live = parseVersion(liveVersion);
   const next = parseVersion(candidate);
-  if (candidate && !next) return { publish: false, reason: `candidate version "${candidate}" does not parse` };
+  if (candidate && !next)
+    return {
+      publish: false,
+      reason: `candidate version "${candidate}" does not parse`,
+    };
   // MSSTORE_SUBMIT=draft leaves an uncommitted draft for a person to submit;
   // re-uploading the same version over it on every scheduled run helps no one.
   const pending = parseVersion(pendingVersion);
-  if (pendingStatus === 'PendingCommit' && pending && next && compareVersions(next, pending) <= 0) {
-    return { publish: false, reason: `a draft with ${pendingVersion} is waiting in Partner Center` };
+  if (
+    pendingStatus === 'PendingCommit' &&
+    pending &&
+    next &&
+    compareVersions(next, pending) <= 0
+  ) {
+    return {
+      publish: false,
+      reason: `a draft with ${pendingVersion} is waiting in Partner Center`,
+    };
   }
   if (live && next && compareVersions(next, live) <= 0) {
-    return { publish: false, reason: `the Store already has ${liveVersion}, not older than ${candidate}` };
+    return {
+      publish: false,
+      reason: `the Store already has ${liveVersion}, not older than ${candidate}`,
+    };
   }
-  return { publish: true, reason: pendingStatus ? `the pending submission is ${pendingStatus}, safe to replace` : 'no submission in progress' };
+  return {
+    publish: true,
+    reason: pendingStatus
+      ? `the pending submission is ${pendingStatus}, safe to replace`
+      : 'no submission in progress',
+  };
 }
 
 const API = 'https://manage.devcenter.microsoft.com/v1.0/my';
@@ -73,13 +103,18 @@ async function token(env) {
     client_secret: env.MSSTORE_CLIENT_SECRET,
     resource: 'https://manage.devcenter.microsoft.com',
   });
-  const res = await fetch(`https://login.microsoftonline.com/${env.MSSTORE_TENANT_ID}/oauth2/token`, { method: 'POST', body });
+  const res = await fetch(
+    `https://login.microsoftonline.com/${env.MSSTORE_TENANT_ID}/oauth2/token`,
+    { method: 'POST', body },
+  );
   if (!res.ok) throw new Error(`token request failed: HTTP ${res.status}`);
   return (await res.json()).access_token;
 }
 
 async function get(path, auth) {
-  const res = await fetch(`${API}/${path}`, { headers: { Authorization: `Bearer ${auth}` } });
+  const res = await fetch(`${API}/${path}`, {
+    headers: { Authorization: `Bearer ${auth}` },
+  });
   if (!res.ok) throw new Error(`GET ${path} failed: HTTP ${res.status}`);
   return res.json();
 }
@@ -102,33 +137,51 @@ export async function readStore(env = process.env) {
   let pendingVersion = null;
   if (app.pendingApplicationSubmission?.id) {
     const id = app.pendingApplicationSubmission.id;
-    pendingStatus = (await get(`applications/${appId}/submissions/${id}/status`, auth)).status ?? null;
-    pendingVersion = submissionVersion(await get(`applications/${appId}/submissions/${id}`, auth));
+    pendingStatus =
+      (await get(`applications/${appId}/submissions/${id}/status`, auth))
+        .status ?? null;
+    pendingVersion = submissionVersion(
+      await get(`applications/${appId}/submissions/${id}`, auth),
+    );
   }
   let liveVersion = null;
   if (app.lastPublishedApplicationSubmission?.id) {
-    liveVersion = submissionVersion(await get(`applications/${appId}/submissions/${app.lastPublishedApplicationSubmission.id}`, auth));
+    liveVersion = submissionVersion(
+      await get(
+        `applications/${appId}/submissions/${app.lastPublishedApplicationSubmission.id}`,
+        auth,
+      ),
+    );
   }
   return { pendingStatus, pendingVersion, liveVersion };
 }
 
 async function main() {
-  for (const name of ['MSSTORE_TENANT_ID', 'MSSTORE_CLIENT_ID', 'MSSTORE_CLIENT_SECRET']) {
+  for (const name of [
+    'MSSTORE_TENANT_ID',
+    'MSSTORE_CLIENT_ID',
+    'MSSTORE_CLIENT_SECRET',
+  ]) {
     if (!process.env[name]) throw new Error(`${name} is not set`);
   }
   const candidate = process.argv[2] || null;
   const store = await readStore();
   const verdict = decide({ ...store, candidate });
-  console.log(`Store: live ${store.liveVersion ?? 'unknown'}; pending ${store.pendingVersion ?? '-'} (${store.pendingStatus ?? 'none'}); candidate ${candidate ?? '-'}`);
+  console.log(
+    `Store: live ${store.liveVersion ?? 'unknown'}; pending ${store.pendingVersion ?? '-'} (${store.pendingStatus ?? 'none'}); candidate ${candidate ?? '-'}`,
+  );
   console.log(`${verdict.publish ? 'Publish' : 'Hold'}: ${verdict.reason}`);
   if (process.env.GITHUB_OUTPUT) {
-    fs.appendFileSync(process.env.GITHUB_OUTPUT, [
-      `publish=${verdict.publish}`,
-      `pending_status=${store.pendingStatus ?? ''}`,
-      `pending_version=${store.pendingVersion ?? ''}`,
-      `live_version=${store.liveVersion ?? ''}`,
-      `reason=${verdict.reason}`,
-    ].join('\n') + '\n');
+    fs.appendFileSync(
+      process.env.GITHUB_OUTPUT,
+      [
+        `publish=${verdict.publish}`,
+        `pending_status=${store.pendingStatus ?? ''}`,
+        `pending_version=${store.pendingVersion ?? ''}`,
+        `live_version=${store.liveVersion ?? ''}`,
+        `reason=${verdict.reason}`,
+      ].join('\n') + '\n',
+    );
   }
 }
 

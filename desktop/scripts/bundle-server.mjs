@@ -19,8 +19,12 @@ await build({
   outfile: path.resolve(__dirname, '../build/server.mjs'),
   external: ['better-sqlite3', 'sharp'],
   define: {
-    'process.env.LIBREPOOL_COMMIT_SHA': JSON.stringify(hasBuildIdentity ? githubSha : ''),
-    'process.env.LIBREPOOL_INSTALL_METHOD': JSON.stringify(hasBuildIdentity ? 'desktop' : ''),
+    'process.env.LIBREPOOL_COMMIT_SHA': JSON.stringify(
+      hasBuildIdentity ? githubSha : '',
+    ),
+    'process.env.LIBREPOOL_INSTALL_METHOD': JSON.stringify(
+      hasBuildIdentity ? 'desktop' : '',
+    ),
   },
   // Some inlined CJS deps (express internals) reference `require` at runtime;
   // give the ESM bundle a working one.

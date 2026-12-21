@@ -16,7 +16,11 @@ export function writeTextFileAtomic(filePath: string, contents: string): void {
     fs.writeFileSync(tmpPath, contents, { encoding: 'utf8', flag: 'wx' });
     fs.renameSync(tmpPath, filePath);
   } catch (err) {
-    try { fs.rmSync(tmpPath, { force: true }); } catch { /* best effort */ }
+    try {
+      fs.rmSync(tmpPath, { force: true });
+    } catch {
+      /* best effort */
+    }
     throw err;
   }
 }

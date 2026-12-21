@@ -24,7 +24,12 @@ describe('tray base URLs (#1956)', () => {
   it('labels both copy buttons and their hints in every native locale', () => {
     for (const locale of NATIVE_LOCALES) {
       const s = nativeStrings(locale);
-      for (const key of ['copyOpenAiUrl', 'copyClaudeUrl', 'openAiUrlHint', 'claudeUrlHint']) {
+      for (const key of [
+        'copyOpenAiUrl',
+        'copyClaudeUrl',
+        'openAiUrlHint',
+        'claudeUrlHint',
+      ]) {
         expect(s[key], `${locale}.${key}`).toBeTruthy();
       }
       expect(s.copyClaudeUrl, locale).toContain('Claude');

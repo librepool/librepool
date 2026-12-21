@@ -60,7 +60,10 @@ export const DEFAULT_EMAIL_TIMEOUT_MS = 20_000;
  *  an oversized or hostile stream. */
 const MAX_EMAIL_ERROR_BODY_BYTES = 8 * 1024;
 
-async function readErrorBodyPrefix(res: Response, maxBytes: number): Promise<string> {
+async function readErrorBodyPrefix(
+  res: Response,
+  maxBytes: number,
+): Promise<string> {
   const body = res.body;
   if (!body || typeof body.getReader !== 'function') {
     const text = await res.text();
@@ -87,11 +90,17 @@ async function readErrorBodyPrefix(res: Response, maxBytes: number): Promise<str
   } finally {
     await reader.cancel().catch(() => {});
   }
-  return Buffer.concat(chunks.map(chunk => Buffer.from(chunk))).toString('utf8');
+  return Buffer.concat(chunks.map((chunk) => Buffer.from(chunk))).toString(
+    'utf8',
+  );
 }
 
 function isAbortReason(signal: AbortSignal, err: unknown): boolean {
-  return signal.aborted || (err instanceof Error && (err.name === 'AbortError' || err.name === 'TimeoutError'));
+  return (
+    signal.aborted ||
+    (err instanceof Error &&
+      (err.name === 'AbortError' || err.name === 'TimeoutError'))
+  );
 }
 
 /** Reject as soon as the signal aborts, even if a fetch implementation ignores
@@ -102,13 +111,21 @@ function raceAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
     const onAbort = () => reject(signal.reason);
     signal.addEventListener('abort', onAbort, { once: true });
     promise.then(
-      value => { signal.removeEventListener('abort', onAbort); resolve(value); },
-      err => { signal.removeEventListener('abort', onAbort); reject(err); },
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (err) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      },
     );
   });
 }
 
-export function loadEmailConfig(env: NodeJS.ProcessEnv = process.env): EmailConfig {
+export function loadEmailConfig(
+  env: NodeJS.ProcessEnv = process.env,
+): EmailConfig {
   const pick = (name: string): string | null => {
     const v = env[name];
     return v && v.trim().length > 0 ? v.trim() : null;
@@ -146,7 +163,10 @@ export interface PurchaseEmail {
   text: string;
 }
 
-export function buildPurchaseEmail(input: PurchaseEmailInput, from: string): PurchaseEmail {
+export function buildPurchaseEmail(
+  input: PurchaseEmailInput,
+  from: string,
+): PurchaseEmail {
   const parsed = new Date(input.expiresAt);
   const expiresLabel = Number.isNaN(parsed.getTime())
     ? input.expiresAt
@@ -197,20 +217,26 @@ export interface EmailSendResult {
 export async function sendPurchaseEmail(
   config: EmailConfig,
   input: PurchaseEmailInput,
-  deps: { fetchFn?: typeof fetch; log?: (...args: unknown[]) => void; timeoutMs?: number } = {},
+  deps: {
+    fetchFn?: typeof fetch;
+    log?: (...args: unknown[]) => void;
+    timeoutMs?: number;
+  } = {},
 ): Promise<EmailSendResult> {
   const email = buildPurchaseEmail(input, config.from ?? DEFAULT_EMAIL_FROM);
   if (config.transport === 'log') {
     (deps.log ?? console.log)(
-      '[catalog] purchase email (log transport — dev only, NOT sent):\n'
-      + '---\n'
-      + `To: ${email.to}\nFrom: ${email.from}\nSubject: ${email.subject}\n\n${email.text}\n---`,
+      '[catalog] purchase email (log transport — dev only, NOT sent):\n' +
+        '---\n' +
+        `To: ${email.to}\nFrom: ${email.from}\nSubject: ${email.subject}\n\n${email.text}\n---`,
     );
     return { transport: 'log' };
   }
   // resend transport.
   if (!config.resendApiKey) {
-    throw new Error('EMAIL_TRANSPORT=resend requires RESEND_API_KEY to be set.');
+    throw new Error(
+      'EMAIL_TRANSPORT=resend requires RESEND_API_KEY to be set.',
+    );
   }
   if (!config.from) {
     throw new Error(
@@ -218,25 +244,34 @@ export async function sendPurchaseEmail(
     );
   }
   const fetchFn = deps.fetchFn ?? fetch;
-  const signal = AbortSignal.timeout(deps.timeoutMs ?? DEFAULT_EMAIL_TIMEOUT_MS);
-  const res = await raceAbort(fetchFn(config.resendApiUrl, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${config.resendApiKey}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      from: email.from,
-      to: email.to,
-      subject: email.subject,
-      text: email.text,
-      ...(config.replyTo ? { reply_to: config.replyTo } : {}),
+  const signal = AbortSignal.timeout(
+    deps.timeoutMs ?? DEFAULT_EMAIL_TIMEOUT_MS,
+  );
+  const res = await raceAbort(
+    fetchFn(config.resendApiUrl, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${config.resendApiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: email.from,
+        to: email.to,
+        subject: email.subject,
+        text: email.text,
+        ...(config.replyTo ? { reply_to: config.replyTo } : {}),
+      }),
+      signal,
     }),
     signal,
-  }), signal);
+  );
   if (!res.ok) {
-    const body = await raceAbort(readErrorBodyPrefix(res, MAX_EMAIL_ERROR_BODY_BYTES), signal).catch((err: unknown) => {
-      if (isAbortReason(signal, err)) throw err instanceof Error ? err : signal.reason;
+    const body = await raceAbort(
+      readErrorBodyPrefix(res, MAX_EMAIL_ERROR_BODY_BYTES),
+      signal,
+    ).catch((err: unknown) => {
+      if (isAbortReason(signal, err))
+        throw err instanceof Error ? err : signal.reason;
       return '';
     });
     throw new Error(
@@ -251,6 +286,11 @@ export async function sendPurchaseEmail(
     data = {};
   }
   const messageId =
-    data && typeof data === 'object' && 'id' in data && typeof data.id === 'string' ? data.id : undefined;
+    data &&
+    typeof data === 'object' &&
+    'id' in data &&
+    typeof data.id === 'string'
+      ? data.id
+      : undefined;
   return { transport: 'resend', ...(messageId ? { messageId } : {}) };
 }

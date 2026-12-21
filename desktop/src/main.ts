@@ -1,8 +1,25 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { app, dialog, ipcMain, clipboard, nativeTheme, net, screen, type Tray } from 'electron';
-import { startServer, ensureSessionToken, getUnifiedApiKey, isAutoUpdateCheckEnabled, backupBeforeUpdate, outboundProxyUrl, setCatalogFallbackFetch } from './server.mjs';
+import {
+  app,
+  dialog,
+  ipcMain,
+  clipboard,
+  nativeTheme,
+  net,
+  screen,
+  type Tray,
+} from 'electron';
+import {
+  startServer,
+  ensureSessionToken,
+  getUnifiedApiKey,
+  isAutoUpdateCheckEnabled,
+  backupBeforeUpdate,
+  outboundProxyUrl,
+  setCatalogFallbackFetch,
+} from './server.mjs';
 import { loadConfig, saveConfig, setDataDir } from './config.js';
 import { installFileLogger } from './logger.js';
 import { buildTray, refreshTrayLocale, refreshTrayMenu } from './tray.js';
@@ -11,15 +28,35 @@ import { shouldOpenDashboardOnLaunch } from './tray-platform.js';
 import { registerAgentSetup } from './agent-setup.js';
 import { getDashboardWindow, openDashboard } from './window.js';
 import { todaySummary, hourlyRequests } from './stats.js';
-import { normalizeLocale, nativeStrings, dt, type NativeLocale } from './i18n.js';
+import {
+  normalizeLocale,
+  nativeStrings,
+  dt,
+  type NativeLocale,
+} from './i18n.js';
 import { resolveBootThemeChoice, type ThemeChoice } from './theme-choice.js';
 import { installGpuRecovery } from './gpu-recovery-host.js';
-import { initUpdater, getUpdateState, checkForUpdates, downloadUpdate, installUpdate, checkFromTray } from './updater.js';
+import {
+  initUpdater,
+  getUpdateState,
+  checkForUpdates,
+  downloadUpdate,
+  installUpdate,
+  checkFromTray,
+} from './updater.js';
 import { gatewayBaseUrl, parseBaseUrlKind } from './base-urls.js';
 import { attachExternalLinkHandlers } from './external-links.js';
 import { resolveSessionToken } from './session-token.js';
-import { externalUrlFor, isAllowedInWindowUrl, type NavigationPolicy } from './navigation.js';
-import { guardIpcHandler, isTrustedIpcSender, type IpcTrustContext } from './ipc-guard.js';
+import {
+  externalUrlFor,
+  isAllowedInWindowUrl,
+  type NavigationPolicy,
+} from './navigation.js';
+import {
+  guardIpcHandler,
+  isTrustedIpcSender,
+  type IpcTrustContext,
+} from './ipc-guard.js';
 import { POPOVER_FILE_URL, getPopoverWindow } from './popover.js';
 
 // Deprecated FreeLLMAPI-era names for the desktop-only variables, accepted
@@ -32,7 +69,8 @@ for (const [oldName, newName] of [
   ['FREEAPI_UPDATE_FEED', 'LIBREPOOL_UPDATE_FEED'],
 ] as const) {
   if (process.env[oldName] !== undefined) {
-    if (process.env[newName] === undefined) process.env[newName] = process.env[oldName] as string;
+    if (process.env[newName] === undefined)
+      process.env[newName] = process.env[oldName] as string;
     console.warn(`[config] ${oldName} is deprecated; use ${newName} instead.`);
   }
 }
@@ -65,12 +103,17 @@ if (!app.requestSingleInstanceLock()) {
   // case themeSource is handed back to the OS so the dashboard's
   // prefers-color-scheme tracks live appearance changes; `theme` is always
   // the resolved dark/light the popover snapshot needs.
-  let themeChoice: ThemeChoice =
-    resolveBootThemeChoice(process.env.LIBREPOOL_THEME, loadConfig().theme); // env is the dev-only screenshot override
+  let themeChoice: ThemeChoice = resolveBootThemeChoice(
+    process.env.LIBREPOOL_THEME,
+    loadConfig().theme,
+  ); // env is the dev-only screenshot override
   nativeTheme.themeSource = themeChoice;
-  let theme: 'dark' | 'light' = themeChoice === 'system'
-    ? (nativeTheme.shouldUseDarkColors ? 'dark' : 'light')
-    : themeChoice;
+  let theme: 'dark' | 'light' =
+    themeChoice === 'system'
+      ? nativeTheme.shouldUseDarkColors
+        ? 'dark'
+        : 'light'
+      : themeChoice;
   // With a 'system' choice the OS can flip appearance while the dashboard
   // window (and its reporting preload) is closed — track it here too.
   nativeTheme.on('updated', async () => {
@@ -121,7 +164,11 @@ if (!app.requestSingleInstanceLock()) {
     );
   });
 
-  registerAgentSetup({ port: () => resolvedPort, key: getUnifiedApiKey, dashboard: getDashboardWindow });
+  registerAgentSetup({
+    port: () => resolvedPort,
+    key: getUnifiedApiKey,
+    dashboard: getDashboardWindow,
+  });
 
   // Privileged IPC must come from the expected window's main frame on the exact
   // dashboard origin or popover file URL; preloads are attached to whatever
@@ -140,32 +187,39 @@ if (!app.requestSingleInstanceLock()) {
   };
 
   // ── popover IPC ──────────────────────────────────────────────────────────
-  ipcMain.handle('librepool:snapshot', guardIpcHandler('popover', ipcTrust, () => {
-    const s = todaySummary();
-    return {
-      port: resolvedPort,
-      requests: s.requests,
-      tokens: s.tokens,
-      lastModel: s.lastModel,
-      successRate: s.successRate,
-      hourly: hourlyRequests(),
-      loginItem: app.getLoginItemSettings().openAtLogin,
-      version: app.getVersion(),
-      theme,
-      locale,
-      // The popover renderer is a file:// page with no access to the desktop
-      // i18n module, so ship it the resolved string bundle for the active locale.
-      strings: nativeStrings(locale),
-    };
-  }));
+  ipcMain.handle(
+    'librepool:snapshot',
+    guardIpcHandler('popover', ipcTrust, () => {
+      const s = todaySummary();
+      return {
+        port: resolvedPort,
+        requests: s.requests,
+        tokens: s.tokens,
+        lastModel: s.lastModel,
+        successRate: s.successRate,
+        hourly: hourlyRequests(),
+        loginItem: app.getLoginItemSettings().openAtLogin,
+        version: app.getVersion(),
+        theme,
+        locale,
+        // The popover renderer is a file:// page with no access to the desktop
+        // i18n module, so ship it the resolved string bundle for the active locale.
+        strings: nativeStrings(locale),
+      };
+    }),
+  );
   ipcMain.on('librepool:theme-changed', async (event, raw: unknown) => {
     if (!isTrustedIpcSender(event, 'dashboard', ipcTrust)) return;
     // Older preloads sent the bare resolved string; current ones send
     // { resolved, choice } so a 'system' choice can reach nativeTheme.
-    const payload = typeof raw === 'string' ? { resolved: raw } : (raw ?? {}) as { resolved?: unknown; choice?: unknown };
+    const payload =
+      typeof raw === 'string'
+        ? { resolved: raw }
+        : ((raw ?? {}) as { resolved?: unknown; choice?: unknown });
     const resolved = payload.resolved;
     if (resolved !== 'dark' && resolved !== 'light') return;
-    const choice: 'dark' | 'light' | 'system' = payload.choice === 'system' ? 'system' : resolved;
+    const choice: 'dark' | 'light' | 'system' =
+      payload.choice === 'system' ? 'system' : resolved;
     if (resolved === theme && choice === themeChoice) return;
     theme = resolved;
     themeChoice = choice;
@@ -187,37 +241,72 @@ if (!app.requestSingleInstanceLock()) {
     const { getPopoverWindow } = await import('./popover.js');
     getPopoverWindow()?.webContents.send('librepool:refresh');
   });
-  ipcMain.handle('librepool:open-dashboard', guardIpcHandler('popover', ipcTrust,
-    () => openDashboard(resolvedPort, sessionToken)));
-  ipcMain.handle('librepool:copy-base-url', guardIpcHandler('popover', ipcTrust,
-    (_e, kind: unknown) => clipboard.writeText(gatewayBaseUrl(resolvedPort, parseBaseUrlKind(kind)))));
-  ipcMain.handle('librepool:copy-api-key', guardIpcHandler('popover', ipcTrust,
-    () => clipboard.writeText(getUnifiedApiKey())));
-  ipcMain.handle('librepool:get-login-item', guardIpcHandler('dashboard', ipcTrust,
-    () => app.getLoginItemSettings().openAtLogin));
-  ipcMain.handle('librepool:set-login-item', guardIpcHandler('either', ipcTrust,
-    (_e, open: boolean) => app.setLoginItemSettings({ openAtLogin: open })));
-  ipcMain.handle('librepool:quit', guardIpcHandler('popover', ipcTrust,
-    () => app.quit()));
+  ipcMain.handle(
+    'librepool:open-dashboard',
+    guardIpcHandler('popover', ipcTrust, () =>
+      openDashboard(resolvedPort, sessionToken),
+    ),
+  );
+  ipcMain.handle(
+    'librepool:copy-base-url',
+    guardIpcHandler('popover', ipcTrust, (_e, kind: unknown) =>
+      clipboard.writeText(gatewayBaseUrl(resolvedPort, parseBaseUrlKind(kind))),
+    ),
+  );
+  ipcMain.handle(
+    'librepool:copy-api-key',
+    guardIpcHandler('popover', ipcTrust, () =>
+      clipboard.writeText(getUnifiedApiKey()),
+    ),
+  );
+  ipcMain.handle(
+    'librepool:get-login-item',
+    guardIpcHandler(
+      'dashboard',
+      ipcTrust,
+      () => app.getLoginItemSettings().openAtLogin,
+    ),
+  );
+  ipcMain.handle(
+    'librepool:set-login-item',
+    guardIpcHandler('either', ipcTrust, (_e, open: boolean) =>
+      app.setLoginItemSettings({ openAtLogin: open }),
+    ),
+  );
+  ipcMain.handle(
+    'librepool:quit',
+    guardIpcHandler('popover', ipcTrust, () => app.quit()),
+  );
   // Dashboard → the in-app updater (preload __LIBREPOOL_UPDATER__). Each call
   // returns the new state; progress arrives as 'librepool:update-state' events.
-  ipcMain.handle('librepool:update-state', guardIpcHandler('dashboard', ipcTrust,
-    () => getUpdateState()));
-  ipcMain.handle('librepool:update-check', guardIpcHandler('dashboard', ipcTrust,
-    () => checkForUpdates()));
-  ipcMain.handle('librepool:update-download', guardIpcHandler('dashboard', ipcTrust,
-    () => downloadUpdate()));
-  ipcMain.handle('librepool:update-install', guardIpcHandler('dashboard', ipcTrust,
-    () => installUpdate()));
+  ipcMain.handle(
+    'librepool:update-state',
+    guardIpcHandler('dashboard', ipcTrust, () => getUpdateState()),
+  );
+  ipcMain.handle(
+    'librepool:update-check',
+    guardIpcHandler('dashboard', ipcTrust, () => checkForUpdates()),
+  );
+  ipcMain.handle(
+    'librepool:update-download',
+    guardIpcHandler('dashboard', ipcTrust, () => downloadUpdate()),
+  );
+  ipcMain.handle(
+    'librepool:update-install',
+    guardIpcHandler('dashboard', ipcTrust, () => installUpdate()),
+  );
   // Dashboard → the session for the hidden machine account (preload
   // __LIBREPOOL_SESSION__). The window never shows a login form: its account has
   // a random password nobody knows, so when the boot-time session is gone the
   // only sane answer is a new one. Later windows reuse the cached token instead
   // of minting another permanent sessions row (#151).
-  ipcMain.handle('librepool:session-token', guardIpcHandler('dashboard', ipcTrust, () => {
-    sessionToken = resolveSessionToken(sessionToken, ensureSessionToken);
-    return sessionToken;
-  }));
+  ipcMain.handle(
+    'librepool:session-token',
+    guardIpcHandler('dashboard', ipcTrust, () => {
+      sessionToken = resolveSessionToken(sessionToken, ensureSessionToken);
+      return sessionToken;
+    }),
+  );
 
   // Flip the LAN-access flag and relaunch so the server rebinds (127.0.0.1 ↔
   // 0.0.0.0). Enabling shows a one-time warning: the API becomes reachable by
@@ -259,7 +348,9 @@ if (!app.requestSingleInstanceLock()) {
       return; // a diagnostic must never be the thing that breaks startup
     }
     if (visible) return;
-    console.log('[desktop] the menu bar is not showing our tray icon — see #807');
+    console.log(
+      '[desktop] the menu bar is not showing our tray icon — see #807',
+    );
 
     const cfg = loadConfig();
     if (cfg.trayHiddenNoticeVersion === app.getVersion()) return;
@@ -301,7 +392,8 @@ if (!app.requestSingleInstanceLock()) {
     // Packaged: client/dist ships in extraResources (Resources/client-dist).
     // Dev: use this repo's own client/dist (desktop/ lives in the monorepo;
     // LIBREPOOL_REPO can still point at a different checkout if ever needed).
-    const repoRoot = process.env.LIBREPOOL_REPO ?? path.resolve(__dirname, '../..');
+    const repoRoot =
+      process.env.LIBREPOOL_REPO ?? path.resolve(__dirname, '../..');
     const clientDist = app.isPackaged
       ? path.join(process.resourcesPath, 'client-dist')
       : path.join(repoRoot, 'client/dist');
@@ -320,11 +412,19 @@ if (!app.requestSingleInstanceLock()) {
 
     initUpdater({
       autoCheckEnabled: () => {
-        try { return isAutoUpdateCheckEnabled(); } catch { return false; }
+        try {
+          return isAutoUpdateCheckEnabled();
+        } catch {
+          return false;
+        }
       },
       backupBeforeUpdate,
       outboundProxyUrl: () => {
-        try { return outboundProxyUrl(); } catch { return ''; }
+        try {
+          return outboundProxyUrl();
+        } catch {
+          return '';
+        }
       },
       getLocale: () => locale,
       // The Linux tray menu is attached, not rebuilt per click (#1804).
@@ -359,12 +459,18 @@ if (!app.requestSingleInstanceLock()) {
           () => loadConfig().showInDock ?? true,
           toggleShowInDock,
           getUpdateState,
-          () => { void checkFromTray().catch(err => console.warn('[desktop] tray update check failed:', err)); },
+          () => {
+            void checkFromTray().catch((err) =>
+              console.warn('[desktop] tray update check failed:', err),
+            );
+          },
         );
       } catch (err) {
         console.warn('[desktop] could not create the tray icon:', err);
       }
-      console.log(`[desktop] LibrePool running on http://${host}:${port}${cfg.lanAccess ? ' (LAN access enabled)' : ''}`);
+      console.log(
+        `[desktop] LibrePool running on http://${host}:${port}${cfg.lanAccess ? ' (LAN access enabled)' : ''}`,
+      );
       // A tray that macOS refuses to draw still constructs cleanly, so the only
       // way to notice is to look at where the item landed (#807).
       if (tray && process.platform === 'darwin') {
@@ -374,11 +480,15 @@ if (!app.requestSingleInstanceLock()) {
 
       const welcomedBefore = loadConfig().launchDashboardShown ?? false;
       if (
-        !process.env.LIBREPOOL_SHOT
-        && shouldOpenDashboardOnLaunch(process.platform, { trayBuilt: tray !== null, welcomedBefore })
+        !process.env.LIBREPOOL_SHOT &&
+        shouldOpenDashboardOnLaunch(process.platform, {
+          trayBuilt: tray !== null,
+          welcomedBefore,
+        })
       ) {
         openDashboard(port, sessionToken);
-        if (!welcomedBefore) saveConfig({ ...loadConfig(), launchDashboardShown: true });
+        if (!welcomedBefore)
+          saveConfig({ ...loadConfig(), launchDashboardShown: true });
       }
 
       // Dev-only UI verification: LIBREPOOL_SHOT=1 opens the popover and the
@@ -387,14 +497,19 @@ if (!app.requestSingleInstanceLock()) {
       // capture can include the compositor's vibrancy. Never set when packaged.
       if (tray && process.env.LIBREPOOL_SHOT && !app.isPackaged) {
         const fs = await import('node:fs');
-        const { togglePopover, getPopoverWindow } = await import('./popover.js');
+        const { togglePopover, getPopoverWindow } =
+          await import('./popover.js');
         const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
         await sleep(800);
         togglePopover(tray);
         if (process.env.LIBREPOOL_SHOT === 'hold') {
           const pop = getPopoverWindow();
           pop?.removeAllListeners('blur'); // stay open unfocused
-          if (pop) fs.writeFileSync('/tmp/librepool-popover-bounds.json', JSON.stringify(pop.getBounds()));
+          if (pop)
+            fs.writeFileSync(
+              '/tmp/librepool-popover-bounds.json',
+              JSON.stringify(pop.getBounds()),
+            );
           // LIBREPOOL_THEME forces a theme for captures — skip the dashboard
           // then, or its theme report would immediately override the override.
           if (!process.env.LIBREPOOL_THEME) {
@@ -405,7 +520,10 @@ if (!app.requestSingleInstanceLock()) {
               dashWin.show();
               dashWin.focus();
               dashWin.moveTop();
-              fs.writeFileSync('/tmp/librepool-dashboard-bounds.json', JSON.stringify(dashWin.getBounds()));
+              fs.writeFileSync(
+                '/tmp/librepool-dashboard-bounds.json',
+                JSON.stringify(dashWin.getBounds()),
+              );
             }
           }
           return;
@@ -416,7 +534,8 @@ if (!app.requestSingleInstanceLock()) {
         openDashboard(port, sessionToken);
         await sleep(3000);
         const dash = await getDashboardWindow()?.webContents.capturePage();
-        if (dash) fs.writeFileSync('/tmp/librepool-dashboard.png', dash.toPNG());
+        if (dash)
+          fs.writeFileSync('/tmp/librepool-dashboard.png', dash.toPNG());
         app.quit();
       }
     } catch (err: any) {

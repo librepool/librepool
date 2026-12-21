@@ -9,24 +9,45 @@ import { describe, expect, it } from 'vitest';
 const yaml = createRequire(import.meta.url)('js-yaml');
 const here = dirname(fileURLToPath(import.meta.url));
 type Step = { name?: string; if?: string; run?: string; shell?: string };
-const workflow = yaml.load(readFileSync(resolve(here, '../../../.github/workflows/desktop-release.yml'), 'utf8'));
+const workflow = yaml.load(
+  readFileSync(
+    resolve(here, '../../../.github/workflows/desktop-release.yml'),
+    'utf8',
+  ),
+);
 const steps: Step[] = workflow.jobs.build.steps;
-const mitigation = steps.find(step => step.name === 'Use TCP for Apple notarization on Intel macOS')!;
+const mitigation = steps.find(
+  (step) => step.name === 'Use TCP for Apple notarization on Intel macOS',
+)!;
 
 describe('Intel notarization network workaround', () => {
   it('only applies to signed Intel builds, before app and DMG notarization', () => {
-    expect(mitigation.if).toBe("matrix.os == 'macos-15-intel' && steps.maccreds.outputs.signed == 'true'");
+    expect(mitigation.if).toBe(
+      "matrix.os == 'macos-15-intel' && steps.maccreds.outputs.signed == 'true'",
+    );
     expect(mitigation.shell).toBe('bash');
     const index = steps.indexOf(mitigation);
-    expect(index).toBeGreaterThan(steps.findIndex(step => step.name === 'Validate macOS signing credentials'));
-    expect(index).toBeLessThan(steps.findIndex(step => step.name === 'Package installer'));
-    expect(index).toBeLessThan(steps.findIndex(step => step.name === 'Notarize and staple the DMG'));
-    const credentials = steps.find(step => step.name === 'Validate macOS signing credentials')!;
+    expect(index).toBeGreaterThan(
+      steps.findIndex(
+        (step) => step.name === 'Validate macOS signing credentials',
+      ),
+    );
+    expect(index).toBeLessThan(
+      steps.findIndex((step) => step.name === 'Package installer'),
+    );
+    expect(index).toBeLessThan(
+      steps.findIndex((step) => step.name === 'Notarize and staple the DMG'),
+    );
+    const credentials = steps.find(
+      (step) => step.name === 'Validate macOS signing credentials',
+    )!;
     expect(credentials.if).toContain("startsWith(github.ref, 'refs/tags/')");
   });
 
   it('does not bypass notarization, ticket validation, Gatekeeper or metadata verification', () => {
-    const notarize = steps.find(step => step.name === 'Notarize and staple the DMG')!;
+    const notarize = steps.find(
+      (step) => step.name === 'Notarize and staple the DMG',
+    )!;
     expect(notarize.run).toContain('xcrun notarytool submit');
     expect(notarize.run).toContain('--wait --timeout 30m');
     expect(notarize.run).toContain('xcrun stapler staple');
@@ -45,7 +66,9 @@ describe('Intel notarization network workaround', () => {
       const log = join(dir, 'commands');
       const rules = join(dir, 'rules');
       try {
-        writeFileSync(join(dir, 'sudo'), `#!/bin/sh
+        writeFileSync(
+          join(dir, 'sudo'),
+          `#!/bin/sh
 printf '%s\\n' "$*" >> "$PFCTL_TEST_LOG"
 [ "$1" = pfctl ] || exit 99
 case "$2" in
@@ -53,20 +76,37 @@ case "$2" in
   -E) [ "$PFCTL_TEST_FAIL" != enable ] || exit 1 ;;
   *) exit 99 ;;
 esac
-`, { mode: 0o755 });
+`,
+          { mode: 0o755 },
+        );
         const result = spawnSync('bash', ['-c', mitigation.run!], {
-          env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, PFCTL_TEST_LOG: log, PFCTL_TEST_RULES: rules, PFCTL_TEST_FAIL: failure },
-          encoding: 'utf8', timeout: 5000,
+          env: {
+            ...process.env,
+            PATH: `${dir}:${process.env.PATH}`,
+            PFCTL_TEST_LOG: log,
+            PFCTL_TEST_RULES: rules,
+            PFCTL_TEST_FAIL: failure,
+          },
+          encoding: 'utf8',
+          timeout: 5000,
         });
         if (result.error) throw result.error;
-        return { status: result.status, commands: readFileSync(log, 'utf8'), rules: readFileSync(rules, 'utf8') };
+        return {
+          status: result.status,
+          commands: readFileSync(log, 'utf8'),
+          rules: readFileSync(rules, 'utf8'),
+        };
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }
     }
 
     it('blocks only UDP 443, then enables PF, leaving TCP HTTPS available', () => {
-      expect(execute()).toEqual({ status: 0, commands: 'pfctl -f -\npfctl -E\n', rules: 'block return out quick proto udp from any to any port 443\n' });
+      expect(execute()).toEqual({
+        status: 0,
+        commands: 'pfctl -f -\npfctl -E\n',
+        rules: 'block return out quick proto udp from any to any port 443\n',
+      });
     });
 
     it('stops if loading the rule fails', () => {

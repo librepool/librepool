@@ -32,21 +32,31 @@ function mainFrameUrl(event: IpcSenderEvent): string | null {
   return typeof frame.url === 'string' ? frame.url : null;
 }
 
-function trustedForDashboard(event: IpcSenderEvent, ctx: IpcTrustContext): boolean {
+function trustedForDashboard(
+  event: IpcSenderEvent,
+  ctx: IpcTrustContext,
+): boolean {
   if (event.sender !== ctx.dashboardWebContents()) return false;
   const url = mainFrameUrl(event);
   if (!url) return false;
   return isDashboardLocation(url, ctx.dashboardOrigin());
 }
 
-function trustedForPopover(event: IpcSenderEvent, ctx: IpcTrustContext): boolean {
+function trustedForPopover(
+  event: IpcSenderEvent,
+  ctx: IpcTrustContext,
+): boolean {
   if (event.sender !== ctx.popoverWebContents()) return false;
   const url = mainFrameUrl(event);
   if (!url) return false;
   return isPopoverLocation(url, ctx.popoverFileUrl);
 }
 
-export function isTrustedIpcSender(event: IpcSenderEvent, trust: IpcTrust, ctx: IpcTrustContext): boolean {
+export function isTrustedIpcSender(
+  event: IpcSenderEvent,
+  trust: IpcTrust,
+  ctx: IpcTrustContext,
+): boolean {
   if (!event || typeof event !== 'object') return false;
   if (trust === 'dashboard') return trustedForDashboard(event, ctx);
   if (trust === 'popover') return trustedForPopover(event, ctx);

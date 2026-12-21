@@ -44,7 +44,10 @@ const NOW_MS = Date.parse(FETCHED_AT);
 const TEST_MAP: ModelMap = {
   version: 'test',
   aa: {
-    'Llama 3.3 70B Instruct': ['groq:llama-3.3-70b-versatile', 'openrouter:meta-llama/llama-3.3-70b-instruct:free'],
+    'Llama 3.3 70B Instruct': [
+      'groq:llama-3.3-70b-versatile',
+      'openrouter:meta-llama/llama-3.3-70b-instruct:free',
+    ],
     'llama-3-1-8b-instruct': 'groq:llama-3.1-8b-instant',
   },
   benchlm: {
@@ -52,12 +55,19 @@ const TEST_MAP: ModelMap = {
     'Llama 3.1 8B Instruct': 'groq:llama-3.1-8b-instant',
   },
   llmstats: {
-    'DeepSeek V4.1 Flash': ['zro:deepseek-v4.1-flash', 'tokenharbor:deepseek-v4.1-flash:free'],
+    'DeepSeek V4.1 Flash': [
+      'zro:deepseek-v4.1-flash',
+      'tokenharbor:deepseek-v4.1-flash:free',
+    ],
   },
 };
 
 /** Minimal stub Response. `headers` is a plain record. */
-function stubResponse(status: number, body: unknown, headers: Record<string, string> = {}): MinimalResponse {
+function stubResponse(
+  status: number,
+  body: unknown,
+  headers: Record<string, string> = {},
+): MinimalResponse {
   const text = typeof body === 'string' ? body : JSON.stringify(body);
   const lower: Record<string, string> = {};
   for (const [k, v] of Object.entries(headers)) lower[k.toLowerCase()] = v;
@@ -70,7 +80,10 @@ function stubResponse(status: number, body: unknown, headers: Record<string, str
   };
 }
 
-function stubFetch(res: MinimalResponse, seen: { url?: string; headers?: unknown }): FetchFn {
+function stubFetch(
+  res: MinimalResponse,
+  seen: { url?: string; headers?: unknown },
+): FetchFn {
   return (async (url: string, init?: Record<string, unknown>) => {
     seen.url = url;
     seen.headers = init?.headers;
@@ -123,8 +136,14 @@ test('AA: parses the documented envelope, maps by display name, unmatched stays 
   assert.equal(r.version, 'aa-v5');
   assert.equal(r.rawCount, 4);
   assert.equal(r.scores.get('groq:llama-3.3-70b-versatile')?.aa, 45);
-  assert.equal(r.scores.get('openrouter:meta-llama/llama-3.3-70b-instruct:free')?.aa, 45);
-  assert.equal(r.scores.get('groq:llama-3.3-70b-versatile')?.sourceDate, FETCHED_AT);
+  assert.equal(
+    r.scores.get('openrouter:meta-llama/llama-3.3-70b-instruct:free')?.aa,
+    45,
+  );
+  assert.equal(
+    r.scores.get('groq:llama-3.3-70b-versatile')?.sourceDate,
+    FETCHED_AT,
+  );
   assert.equal(r.matchedCount, 3);
   assert.deepEqual(r.unmatched, ['unmapped-model']);
   assert.deepEqual(r.unscored, ['no-score-model']);
@@ -136,7 +155,13 @@ test('AA: accepts the index as a nested { value } object', () => {
     {
       intelligence_index_version: 5,
       data: [
-        { slug: 'llama-3-3-70b-instruct', name: 'Llama 3.3 70B Instruct', evaluations: { artificial_analysis_intelligence_index: { value: 50 } } },
+        {
+          slug: 'llama-3-3-70b-instruct',
+          name: 'Llama 3.3 70B Instruct',
+          evaluations: {
+            artificial_analysis_intelligence_index: { value: 50 },
+          },
+        },
       ],
     },
     TEST_MAP,
@@ -177,22 +202,42 @@ test('AA: performance_v3 rows still parse (Dec 10 2026 migration) — performanc
 
 test('AA: version mismatch (v4) refuses to parse — never mix versions', () => {
   assert.throws(
-    () => parseAaResponse({ intelligence_index_version: 4, data: [] }, TEST_MAP, FETCHED_AT),
-    (err: unknown) => err instanceof RankingFetchError && err.code === 'version_mismatch',
+    () =>
+      parseAaResponse(
+        { intelligence_index_version: 4, data: [] },
+        TEST_MAP,
+        FETCHED_AT,
+      ),
+    (err: unknown) =>
+      err instanceof RankingFetchError && err.code === 'version_mismatch',
   );
 });
 
 test('AA: string-typed intelligence_index_version is validated and normalized (#413)', () => {
   for (const bad of ['4', '4.0', 'v5', '']) {
     assert.throws(
-      () => parseAaResponse({ intelligence_index_version: bad, data: [] }, TEST_MAP, FETCHED_AT),
-      (err: unknown) => err instanceof RankingFetchError && err.code === 'version_mismatch',
+      () =>
+        parseAaResponse(
+          { intelligence_index_version: bad, data: [] },
+          TEST_MAP,
+          FETCHED_AT,
+        ),
+      (err: unknown) =>
+        err instanceof RankingFetchError && err.code === 'version_mismatch',
       `expected ${JSON.stringify(bad)} to be rejected`,
     );
   }
-  const ok = parseAaResponse({ intelligence_index_version: '5', data: [] }, TEST_MAP, FETCHED_AT);
+  const ok = parseAaResponse(
+    { intelligence_index_version: '5', data: [] },
+    TEST_MAP,
+    FETCHED_AT,
+  );
   assert.equal(ok.version, 'aa-v5');
-  const okDecimal = parseAaResponse({ intelligence_index_version: '5.0', data: [] }, TEST_MAP, FETCHED_AT);
+  const okDecimal = parseAaResponse(
+    { intelligence_index_version: '5.0', data: [] },
+    TEST_MAP,
+    FETCHED_AT,
+  );
   assert.equal(okDecimal.version, 'aa-v5');
 });
 
@@ -204,12 +249,24 @@ test('AA client: mid-pagination version change rejects without writing a merged 
     'https://artificialanalysis.ai/api/v2/language/models/free?page=1': {
       intelligence_index_version: 4,
       pagination: { page: 1, total_pages: 2, has_more: true },
-      data: [{ slug: 'llama-3-3-70b-instruct', name: 'Llama 3.3 70B Instruct', evaluations: { artificial_analysis_intelligence_index: 40 } }],
+      data: [
+        {
+          slug: 'llama-3-3-70b-instruct',
+          name: 'Llama 3.3 70B Instruct',
+          evaluations: { artificial_analysis_intelligence_index: 40 },
+        },
+      ],
     },
     'https://artificialanalysis.ai/api/v2/language/models/free?page=2': {
       intelligence_index_version: 5,
       pagination: { page: 2, total_pages: 2, has_more: false },
-      data: [{ slug: 'llama-3-1-8b-instruct', name: 'Llama 3.1 8B Instruct', evaluations: { artificial_analysis_intelligence_index: 30 } }],
+      data: [
+        {
+          slug: 'llama-3-1-8b-instruct',
+          name: 'Llama 3.1 8B Instruct',
+          evaluations: { artificial_analysis_intelligence_index: 30 },
+        },
+      ],
     },
   };
   const urls: string[] = [];
@@ -218,8 +275,15 @@ test('AA client: mid-pagination version change rejects without writing a merged 
     return stubResponse(200, pages[url]);
   }) as FetchFn;
   await assert.rejects(
-    () => fetchAa('test-key', TEST_MAP, { fetchFn, budgetPath, cachePath, nowMs: NOW_MS }),
-    (err: unknown) => err instanceof RankingFetchError && err.code === 'version_mismatch',
+    () =>
+      fetchAa('test-key', TEST_MAP, {
+        fetchFn,
+        budgetPath,
+        cachePath,
+        nowMs: NOW_MS,
+      }),
+    (err: unknown) =>
+      err instanceof RankingFetchError && err.code === 'version_mismatch',
   );
   assert.equal(urls.length, 2);
   assert.equal(fs.existsSync(cachePath), false);
@@ -233,28 +297,61 @@ test('AA client: a later page omitting the version keeps the first page version 
     'https://artificialanalysis.ai/api/v2/language/models/free?page=1': {
       intelligence_index_version: 5,
       pagination: { page: 1, total_pages: 2, has_more: true },
-      data: [{ slug: 'llama-3-3-70b-instruct', name: 'Llama 3.3 70B Instruct', evaluations: { artificial_analysis_intelligence_index: 45 } }],
+      data: [
+        {
+          slug: 'llama-3-3-70b-instruct',
+          name: 'Llama 3.3 70B Instruct',
+          evaluations: { artificial_analysis_intelligence_index: 45 },
+        },
+      ],
     },
     'https://artificialanalysis.ai/api/v2/language/models/free?page=2': {
       pagination: { page: 2, total_pages: 2, has_more: false },
-      data: [{ slug: 'llama-3-1-8b-instruct', name: 'Llama 3.1 8B Instruct', evaluations: { artificial_analysis_intelligence_index: 30 } }],
+      data: [
+        {
+          slug: 'llama-3-1-8b-instruct',
+          name: 'Llama 3.1 8B Instruct',
+          evaluations: { artificial_analysis_intelligence_index: 30 },
+        },
+      ],
     },
   };
-  const fetchFn: FetchFn = (async (url: string) => stubResponse(200, pages[url])) as FetchFn;
-  const r = await fetchAa('test-key', TEST_MAP, { fetchFn, budgetPath, cachePath, nowMs: NOW_MS });
+  const fetchFn: FetchFn = (async (url: string) =>
+    stubResponse(200, pages[url])) as FetchFn;
+  const r = await fetchAa('test-key', TEST_MAP, {
+    fetchFn,
+    budgetPath,
+    cachePath,
+    nowMs: NOW_MS,
+  });
   assert.equal(r.version, 'aa-v5');
   assert.equal(r.scores.get('groq:llama-3.3-70b-versatile')?.aa, 45);
   assert.equal(r.scores.get('groq:llama-3.1-8b-instant')?.aa, 30);
 });
 
 test('AA: malformed payloads throw malformed_payload', () => {
-  assert.throws(() => parseAaResponse(null, TEST_MAP, FETCHED_AT), /not a JSON object/);
-  assert.throws(() => parseAaResponse({ data: 'nope' }, TEST_MAP, FETCHED_AT), /no `data` array/);
+  assert.throws(
+    () => parseAaResponse(null, TEST_MAP, FETCHED_AT),
+    /not a JSON object/,
+  );
+  assert.throws(
+    () => parseAaResponse({ data: 'nope' }, TEST_MAP, FETCHED_AT),
+    /no `data` array/,
+  );
 });
 
 test('AA: non-numeric score is unscored, never 0', () => {
   const r = parseAaResponse(
-    { intelligence_index_version: 5, data: [{ slug: 'llama-3-3-70b-instruct', name: 'Llama 3.3 70B Instruct', evaluations: { artificial_analysis_intelligence_index: 'high' } }] },
+    {
+      intelligence_index_version: 5,
+      data: [
+        {
+          slug: 'llama-3-3-70b-instruct',
+          name: 'Llama 3.3 70B Instruct',
+          evaluations: { artificial_analysis_intelligence_index: 'high' },
+        },
+      ],
+    },
     TEST_MAP,
     FETCHED_AT,
   );
@@ -264,7 +361,11 @@ test('AA: non-numeric score is unscored, never 0', () => {
 
 test('AA: has_more flags the result partial (one request per run)', () => {
   const r = parseAaResponse(
-    { intelligence_index_version: 5, pagination: { page: 1, has_more: true }, data: [] },
+    {
+      intelligence_index_version: 5,
+      pagination: { page: 1, has_more: true },
+      data: [],
+    },
     TEST_MAP,
     FETCHED_AT,
   );
@@ -277,8 +378,18 @@ test('AA: has_more flags the result partial (one request per run)', () => {
 
 const BENCHLM_FIXTURE = {
   data: [
-    { model: 'Llama 3.3 70B Instruct', score: 70, evidence: 'Supported', scoring_date: '2026-11-07' },
-    { model: 'Llama 3.1 8B Instruct', score: 60, evidence: 'Estimated', scoring_date: '2026-11-07' },
+    {
+      model: 'Llama 3.3 70B Instruct',
+      score: 70,
+      evidence: 'Supported',
+      scoring_date: '2026-11-07',
+    },
+    {
+      model: 'Llama 3.1 8B Instruct',
+      score: 60,
+      evidence: 'Estimated',
+      scoring_date: '2026-11-07',
+    },
     { model: 'Unmapped Model', score: 55, evidence: 'Supported' },
     { model: 'No Score Model', evidence: 'Supported' },
   ],
@@ -304,17 +415,34 @@ test('BenchLM: parses rows, maps evidence labels to benchlmQuality', () => {
 
 test('BenchLM: accepts the alternate envelope/row spellings defensively', () => {
   const r = parseBenchlmResponse(
-    { rankings: [{ model_name: 'Llama 3.3 70B Instruct', final_score: 71, evidence_label: 'supported' }] },
+    {
+      rankings: [
+        {
+          model_name: 'Llama 3.3 70B Instruct',
+          final_score: 71,
+          evidence_label: 'supported',
+        },
+      ],
+    },
     TEST_MAP,
     FETCHED_AT,
   );
   assert.equal(r.scores.get('groq:llama-3.3-70b-versatile')?.benchlm, 71);
-  assert.equal(r.scores.get('groq:llama-3.3-70b-versatile')?.benchlmQuality, 'supported');
+  assert.equal(
+    r.scores.get('groq:llama-3.3-70b-versatile')?.benchlmQuality,
+    'supported',
+  );
 });
 
 test('BenchLM: malformed payload throws', () => {
-  assert.throws(() => parseBenchlmResponse({ nope: true }, TEST_MAP, FETCHED_AT), /no row array/);
-  assert.throws(() => parseBenchlmResponse('text', TEST_MAP, FETCHED_AT), /no row array/);
+  assert.throws(
+    () => parseBenchlmResponse({ nope: true }, TEST_MAP, FETCHED_AT),
+    /no row array/,
+  );
+  assert.throws(
+    () => parseBenchlmResponse('text', TEST_MAP, FETCHED_AT),
+    /no row array/,
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -326,17 +454,37 @@ const LLMSTATS_FIXTURE = {
     category: 'general',
     ranked_at: '2026-12-13T00:00:00.000Z',
     models: [
-      { model_id: 'deepseek-v4-1-flash', model_name: 'DeepSeek V4.1 Flash', conservative_rating: 40 },
-      { model_id: 'llama-3-3-70b-versatile', model_name: 'Llama 3.3 70B Instruct', conservative_rating: 20 },
-      { model_id: 'unmapped-model', model_name: 'Unmapped Model', conservative_rating: 10 },
-      { model_id: 'no-rating', model_name: 'No Rating', conservative_rating: 'high' },
+      {
+        model_id: 'deepseek-v4-1-flash',
+        model_name: 'DeepSeek V4.1 Flash',
+        conservative_rating: 40,
+      },
+      {
+        model_id: 'llama-3-3-70b-versatile',
+        model_name: 'Llama 3.3 70B Instruct',
+        conservative_rating: 20,
+      },
+      {
+        model_id: 'unmapped-model',
+        model_name: 'Unmapped Model',
+        conservative_rating: 10,
+      },
+      {
+        model_id: 'no-rating',
+        model_name: 'No Rating',
+        conservative_rating: 'high',
+      },
     ],
   },
   reasoning: {
     category: 'reasoning',
     ranked_at: '2026-12-13T00:00:00.000Z',
     models: [
-      { model_id: 'deepseek-v4-1-flash', model_name: 'DeepSeek V4.1 Flash', conservative_rating: 60 },
+      {
+        model_id: 'deepseek-v4-1-flash',
+        model_name: 'DeepSeek V4.1 Flash',
+        conservative_rating: 60,
+      },
     ],
   },
 };
@@ -346,14 +494,24 @@ test('LLM Stats rankings: mean conservative_rating across categories, maps to se
   assert.equal(r.version, 'llmstats-rankings-2026-12-13');
   // DeepSeek ranks in general (40) and reasoning (60) -> mean 50, both catalog rows.
   assert.equal(r.scores.get('zro:deepseek-v4.1-flash')?.llmstats, 50);
-  assert.equal(r.scores.get('tokenharbor:deepseek-v4.1-flash:free')?.llmstats, 50);
-  assert.equal(r.scores.get('zro:deepseek-v4.1-flash')?.sourceDate, '2026-12-13T00:00:00.000Z');
+  assert.equal(
+    r.scores.get('tokenharbor:deepseek-v4.1-flash:free')?.llmstats,
+    50,
+  );
+  assert.equal(
+    r.scores.get('zro:deepseek-v4.1-flash')?.sourceDate,
+    '2026-12-13T00:00:00.000Z',
+  );
   assert.deepEqual(r.unmatched, ['llama-3-3-70b-versatile', 'unmapped-model']);
   assert.deepEqual(r.unscored, ['no-rating']);
 });
 
 test('LLM Stats rankings: malformed category payload throws', () => {
-  assert.throws(() => parseLlmStatsRankings({ general: { nope: true } }, TEST_MAP, FETCHED_AT), /no models array/);
+  assert.throws(
+    () =>
+      parseLlmStatsRankings({ general: { nope: true } }, TEST_MAP, FETCHED_AT),
+    /no models array/,
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -362,16 +520,30 @@ test('LLM Stats rankings: malformed category payload throws', () => {
 
 test('model map: exact match only — slug, name, case, near-misses', () => {
   // Slug key present in the map wins.
-  assert.deepEqual(resolveModel(TEST_MAP, 'aa', ['llama-3-1-8b-instruct']), ['groq:llama-3.1-8b-instant']);
-  // Display-name key wins when the slug is absent from the map.
-  assert.deepEqual(resolveModel(TEST_MAP, 'aa', ['llama-3-3-70b-instruct', 'Llama 3.3 70B Instruct']), [
-    'groq:llama-3.3-70b-versatile',
-    'openrouter:meta-llama/llama-3.3-70b-instruct:free',
+  assert.deepEqual(resolveModel(TEST_MAP, 'aa', ['llama-3-1-8b-instruct']), [
+    'groq:llama-3.1-8b-instant',
   ]);
+  // Display-name key wins when the slug is absent from the map.
+  assert.deepEqual(
+    resolveModel(TEST_MAP, 'aa', [
+      'llama-3-3-70b-instruct',
+      'Llama 3.3 70B Instruct',
+    ]),
+    [
+      'groq:llama-3.3-70b-versatile',
+      'openrouter:meta-llama/llama-3.3-70b-instruct:free',
+    ],
+  );
   // No fuzzy matching: wrong case, partial name, and slug-without-key all miss.
-  assert.deepEqual(resolveModel(TEST_MAP, 'aa', ['llama 3.3 70b instruct']), []);
+  assert.deepEqual(
+    resolveModel(TEST_MAP, 'aa', ['llama 3.3 70b instruct']),
+    [],
+  );
   assert.deepEqual(resolveModel(TEST_MAP, 'aa', ['Llama 3.3 70B']), []);
-  assert.deepEqual(resolveModel(TEST_MAP, 'aa', ['llama-3-3-70b-instruct']), []);
+  assert.deepEqual(
+    resolveModel(TEST_MAP, 'aa', ['llama-3-3-70b-instruct']),
+    [],
+  );
 });
 
 test('shipped model map loads and every target exists in the real seed catalog', () => {
@@ -413,7 +585,10 @@ test('budget: BenchLM 250/month UTC calendar month — exhausted refuses, new mo
   const state = emptyBudget(NOW_MS);
   state.benchlm = { used: 250, month: '2026-11' };
   assert.equal(budgetStatus(state, 'benchlm', NOW_MS).allowed, false);
-  assert.equal(budgetStatus(state, 'benchlm', NOW_MS).limit, BENCHLM_MONTHLY_LIMIT);
+  assert.equal(
+    budgetStatus(state, 'benchlm', NOW_MS).limit,
+    BENCHLM_MONTHLY_LIMIT,
+  );
 
   const old = emptyBudget(NOW_MS);
   old.benchlm = { used: 250, month: '2026-10' };
@@ -456,14 +631,26 @@ test('AA client: success uses the /free endpoint with x-api-key and records 1 us
     cachePath,
     nowMs: NOW_MS,
   });
-  assert.equal(seen.url, 'https://artificialanalysis.ai/api/v2/language/models/free?page=1');
-  assert.equal((seen.headers as Record<string, string>)['x-api-key'], 'test-key');
+  assert.equal(
+    seen.url,
+    'https://artificialanalysis.ai/api/v2/language/models/free?page=1',
+  );
+  assert.equal(
+    (seen.headers as Record<string, string>)['x-api-key'],
+    'test-key',
+  );
   assert.equal(r.scores.get('groq:llama-3.3-70b-versatile')?.aa, 45);
   assert.equal(loadBudget(budgetPath, NOW_MS).aa.used, 1);
   // Raw snapshot cached with its fetch date.
-  const cached = JSON.parse(fs.readFileSync(cachePath, 'utf8')) as { fetchedAt: string; payload: unknown };
+  const cached = JSON.parse(fs.readFileSync(cachePath, 'utf8')) as {
+    fetchedAt: string;
+    payload: unknown;
+  };
   assert.equal(cached.fetchedAt, FETCHED_AT);
-  assert.equal((cached.payload as typeof AA_FIXTURE).data.length, AA_FIXTURE.data.length);
+  assert.equal(
+    (cached.payload as typeof AA_FIXTURE).data.length,
+    AA_FIXTURE.data.length,
+  );
 });
 
 test('AA client: budget exhaustion refuses WITHOUT calling fetch', async () => {
@@ -479,7 +666,8 @@ test('AA client: budget exhaustion refuses WITHOUT calling fetch', async () => {
   }) as FetchFn;
   await assert.rejects(
     () => fetchAa('test-key', TEST_MAP, { fetchFn, budgetPath, nowMs: NOW_MS }),
-    (err: unknown) => err instanceof RankingFetchError && err.code === 'budget_exhausted',
+    (err: unknown) =>
+      err instanceof RankingFetchError && err.code === 'budget_exhausted',
   );
   assert.equal(called, false);
   assert.equal(loadBudget(budgetPath, NOW_MS).aa.used, 100);
@@ -495,7 +683,10 @@ test('AA client: 401 is unauthorized; the (consumed) request is still counted', 
         budgetPath,
         nowMs: NOW_MS,
       }),
-    (err: unknown) => err instanceof RankingFetchError && err.code === 'unauthorized' && err.status === 401,
+    (err: unknown) =>
+      err instanceof RankingFetchError &&
+      err.code === 'unauthorized' &&
+      err.status === 401,
   );
   assert.equal(loadBudget(budgetPath, NOW_MS).aa.used, 1);
 });
@@ -505,12 +696,17 @@ test('AA client: 429 surfaces retry-after; 403 is forbidden', async () => {
   await assert.rejects(
     () =>
       fetchAa('k', TEST_MAP, {
-        fetchFn: stubFetch(stubResponse(429, { error: 'slow down' }, { 'Retry-After': '120' }), {}),
+        fetchFn: stubFetch(
+          stubResponse(429, { error: 'slow down' }, { 'Retry-After': '120' }),
+          {},
+        ),
         budgetPath: path.join(dir, 'b.json'),
         nowMs: NOW_MS,
       }),
     (err: unknown) =>
-      err instanceof RankingFetchError && err.code === 'rate_limited' && err.retryAfterSeconds === 120,
+      err instanceof RankingFetchError &&
+      err.code === 'rate_limited' &&
+      err.retryAfterSeconds === 120,
   );
   await assert.rejects(
     () =>
@@ -519,7 +715,8 @@ test('AA client: 429 surfaces retry-after; 403 is forbidden', async () => {
         budgetPath: path.join(dir, 'b2.json'),
         nowMs: NOW_MS,
       }),
-    (err: unknown) => err instanceof RankingFetchError && err.code === 'forbidden',
+    (err: unknown) =>
+      err instanceof RankingFetchError && err.code === 'forbidden',
   );
 });
 
@@ -531,15 +728,21 @@ test('AA client: network error is not counted against the budget', async () => {
   }) as FetchFn;
   await assert.rejects(
     () => fetchAa('k', TEST_MAP, { fetchFn, budgetPath, nowMs: NOW_MS }),
-    (err: unknown) => err instanceof RankingFetchError && err.code === 'network_error',
+    (err: unknown) =>
+      err instanceof RankingFetchError && err.code === 'network_error',
   );
   assert.equal(loadBudget(budgetPath, NOW_MS).aa.used, 0);
 });
 
 test('AA client: missing key throws before any budget or network use', async () => {
   await assert.rejects(
-    () => fetchAa('', TEST_MAP, { budgetPath: path.join(tmpDir(), 'b.json'), nowMs: NOW_MS }),
-    (err: unknown) => err instanceof RankingFetchError && err.code === 'missing_key',
+    () =>
+      fetchAa('', TEST_MAP, {
+        budgetPath: path.join(tmpDir(), 'b.json'),
+        nowMs: NOW_MS,
+      }),
+    (err: unknown) =>
+      err instanceof RankingFetchError && err.code === 'missing_key',
   );
 });
 
@@ -553,8 +756,14 @@ test('BenchLM client: success uses Bearer auth on the Overall surface and record
     cachePath: path.join(dir, 'cache-benchlm.json'),
     nowMs: NOW_MS,
   });
-  assert.equal(seen.url, 'https://data.benchlm.ai/v1/rankings/current?surface=overall&limit=100&offset=0');
-  assert.equal((seen.headers as Record<string, string>).Authorization, 'Bearer test-key');
+  assert.equal(
+    seen.url,
+    'https://data.benchlm.ai/v1/rankings/current?surface=overall&limit=100&offset=0',
+  );
+  assert.equal(
+    (seen.headers as Record<string, string>).Authorization,
+    'Bearer test-key',
+  );
   assert.equal(r.scores.get('groq:llama-3.3-70b-versatile')?.benchlm, 70);
   assert.equal(loadBudget(budgetPath, NOW_MS).benchlm.used, 1);
 });
@@ -572,7 +781,8 @@ test('BenchLM client: budget exhaustion refuses without calling fetch; 401/429 h
   }) as FetchFn;
   await assert.rejects(
     () => fetchBenchlm('k', TEST_MAP, { fetchFn, budgetPath, nowMs: NOW_MS }),
-    (err: unknown) => err instanceof RankingFetchError && err.code === 'budget_exhausted',
+    (err: unknown) =>
+      err instanceof RankingFetchError && err.code === 'budget_exhausted',
   );
   assert.equal(called, false);
 
@@ -583,7 +793,8 @@ test('BenchLM client: budget exhaustion refuses without calling fetch; 401/429 h
         budgetPath: path.join(dir, 'b2.json'),
         nowMs: NOW_MS,
       }),
-    (err: unknown) => err instanceof RankingFetchError && err.code === 'unauthorized',
+    (err: unknown) =>
+      err instanceof RankingFetchError && err.code === 'unauthorized',
   );
   await assert.rejects(
     () =>
@@ -592,7 +803,8 @@ test('BenchLM client: budget exhaustion refuses without calling fetch; 401/429 h
         budgetPath: path.join(dir, 'b3.json'),
         nowMs: NOW_MS,
       }),
-    (err: unknown) => err instanceof RankingFetchError && err.code === 'rate_limited',
+    (err: unknown) =>
+      err instanceof RankingFetchError && err.code === 'rate_limited',
   );
 });
 
@@ -603,11 +815,24 @@ test('AA client: paginates the /free list until has_more is false, one budget un
   const fetchFn: FetchFn = (async (url: string) => {
     urls.push(url);
     const page = url.endsWith('page=1')
-      ? { intelligence_index_version: 5, pagination: { page: 1, total_pages: 2, has_more: true }, data: [AA_FIXTURE.data[0]] }
-      : { intelligence_index_version: 5, pagination: { page: 2, total_pages: 2, has_more: false }, data: [AA_FIXTURE.data[1]] };
+      ? {
+          intelligence_index_version: 5,
+          pagination: { page: 1, total_pages: 2, has_more: true },
+          data: [AA_FIXTURE.data[0]],
+        }
+      : {
+          intelligence_index_version: 5,
+          pagination: { page: 2, total_pages: 2, has_more: false },
+          data: [AA_FIXTURE.data[1]],
+        };
     return stubResponse(200, page);
   }) as FetchFn;
-  const r = await fetchAa('k', TEST_MAP, { fetchFn, budgetPath, cachePath: path.join(dir, 'c.json'), nowMs: NOW_MS });
+  const r = await fetchAa('k', TEST_MAP, {
+    fetchFn,
+    budgetPath,
+    cachePath: path.join(dir, 'c.json'),
+    nowMs: NOW_MS,
+  });
   assert.deepEqual(urls, [
     'https://artificialanalysis.ai/api/v2/language/models/free?page=1',
     'https://artificialanalysis.ai/api/v2/language/models/free?page=2',
@@ -626,11 +851,24 @@ test('AA client: keeps paging while has_more is true when total_pages is missing
   const fetchFn: FetchFn = (async (url: string) => {
     urls.push(url);
     if (url.endsWith('page=1')) {
-      return stubResponse(200, { intelligence_index_version: 5, pagination: { page: 1, has_more: true }, data: [AA_FIXTURE.data[0]] });
+      return stubResponse(200, {
+        intelligence_index_version: 5,
+        pagination: { page: 1, has_more: true },
+        data: [AA_FIXTURE.data[0]],
+      });
     }
-    return stubResponse(200, { intelligence_index_version: 5, pagination: { page: 2, has_more: false }, data: [AA_FIXTURE.data[1]] });
+    return stubResponse(200, {
+      intelligence_index_version: 5,
+      pagination: { page: 2, has_more: false },
+      data: [AA_FIXTURE.data[1]],
+    });
   }) as FetchFn;
-  const r = await fetchAa('k', TEST_MAP, { fetchFn, budgetPath: path.join(dir, 'b.json'), cachePath: path.join(dir, 'c.json'), nowMs: NOW_MS });
+  const r = await fetchAa('k', TEST_MAP, {
+    fetchFn,
+    budgetPath: path.join(dir, 'b.json'),
+    cachePath: path.join(dir, 'c.json'),
+    nowMs: NOW_MS,
+  });
   assert.deepEqual(urls, [
     'https://artificialanalysis.ai/api/v2/language/models/free?page=1',
     'https://artificialanalysis.ai/api/v2/language/models/free?page=2',
@@ -651,7 +889,12 @@ test('AA client: a string total_pages does not stop pagination while has_more is
       data: [AA_FIXTURE.data[page - 1]],
     });
   }) as FetchFn;
-  const r = await fetchAa('k', TEST_MAP, { fetchFn, budgetPath: path.join(dir, 'b.json'), cachePath: path.join(dir, 'c.json'), nowMs: NOW_MS });
+  const r = await fetchAa('k', TEST_MAP, {
+    fetchFn,
+    budgetPath: path.join(dir, 'b.json'),
+    cachePath: path.join(dir, 'c.json'),
+    nowMs: NOW_MS,
+  });
   assert.deepEqual(urls, [
     'https://artificialanalysis.ai/api/v2/language/models/free?page=1',
     'https://artificialanalysis.ai/api/v2/language/models/free?page=2',
@@ -667,11 +910,37 @@ test('BenchLM client: paginates limit=100 offsets on pagination.nextOffset (live
   const fetchFn: FetchFn = (async (url: string) => {
     urls.push(url);
     const body = url.includes('offset=0')
-      ? { items: [{ slug: 'llama-3-3-70b-versatile', name: 'Llama 3.3 70B Instruct', score: 70 }], methodology: { version: 'bench-align-v6.0-2026-11-19' }, dataAsOf: '2026-12-03', pagination: { total: 2, nextOffset: 100 } }
-      : { items: [{ slug: 'llama-3-1-8b-instant', name: 'Llama 3.1 8B Instruct', score: 60 }], methodology: { version: 'bench-align-v6.0-2026-11-19' }, pagination: { total: 2, nextOffset: null } };
+      ? {
+          items: [
+            {
+              slug: 'llama-3-3-70b-versatile',
+              name: 'Llama 3.3 70B Instruct',
+              score: 70,
+            },
+          ],
+          methodology: { version: 'bench-align-v6.0-2026-11-19' },
+          dataAsOf: '2026-12-03',
+          pagination: { total: 2, nextOffset: 100 },
+        }
+      : {
+          items: [
+            {
+              slug: 'llama-3-1-8b-instant',
+              name: 'Llama 3.1 8B Instruct',
+              score: 60,
+            },
+          ],
+          methodology: { version: 'bench-align-v6.0-2026-11-19' },
+          pagination: { total: 2, nextOffset: null },
+        };
     return stubResponse(200, body);
   }) as FetchFn;
-  const r = await fetchBenchlm('k', TEST_MAP, { fetchFn, budgetPath, cachePath: path.join(dir, 'c.json'), nowMs: NOW_MS });
+  const r = await fetchBenchlm('k', TEST_MAP, {
+    fetchFn,
+    budgetPath,
+    cachePath: path.join(dir, 'c.json'),
+    nowMs: NOW_MS,
+  });
   assert.equal(urls.length, 2);
   assert.match(urls[1], /offset=100$/);
   assert.equal(r.version, 'benchlm-bench-align-v6.0-2026-11-19');
@@ -681,20 +950,38 @@ test('BenchLM client: paginates limit=100 offsets on pagination.nextOffset (live
 
 test('canonicalize: freellmapi join rules (versions, org, :free, dates, claude)', () => {
   assert.equal(canonicalize('deepseek-v4.1-flash-1017'), 'deepseek-v4-1-flash');
-  assert.equal(canonicalize('@cf/meta/Llama-3.3-70B-Instruct (CF)'), 'meta-llama-3-3-70b-instruct');
+  assert.equal(
+    canonicalize('@cf/meta/Llama-3.3-70B-Instruct (CF)'),
+    'meta-llama-3-3-70b-instruct',
+  );
   assert.equal(canonicalize('openai:gpt-5'), 'openai-gpt-5');
   assert.equal(canonicalize('claude-5.5-haiku'), 'claude-haiku-5-5');
-  assert.notEqual(canonicalize('deepseek-v4-flash'), canonicalize('deepseek-v4.1-flash'));
+  assert.notEqual(
+    canonicalize('deepseek-v4-flash'),
+    canonicalize('deepseek-v4.1-flash'),
+  );
 });
 
 test('canonical map: builds the seed join automatically, hand map still wins exactly', () => {
   const empty: ModelMap = { aa: {}, benchlm: {}, llmstats: {} };
   const map = buildCanonicalModelMap(empty, [
-    { platform: 'openrouter', modelId: 'meta-llama/llama-3.3-70b-instruct:free', displayName: 'Llama 3.3 70B Instruct' },
-    { platform: 'zro', modelId: 'deepseek-v4.1-flash-1017', displayName: 'DeepSeek V4.1 Flash 1017' },
+    {
+      platform: 'openrouter',
+      modelId: 'meta-llama/llama-3.3-70b-instruct:free',
+      displayName: 'Llama 3.3 70B Instruct',
+    },
+    {
+      platform: 'zro',
+      modelId: 'deepseek-v4.1-flash-1017',
+      displayName: 'DeepSeek V4.1 Flash 1017',
+    },
   ]);
-  assert.deepEqual(resolveModel(map, 'aa', ['llama-3-3-70b-instruct']), ['openrouter:meta-llama/llama-3.3-70b-instruct:free']);
-  assert.deepEqual(resolveModel(map, 'llmstats', ['DeepSeek V4.1 Flash']), ['zro:deepseek-v4.1-flash-1017']);
+  assert.deepEqual(resolveModel(map, 'aa', ['llama-3-3-70b-instruct']), [
+    'openrouter:meta-llama/llama-3.3-70b-instruct:free',
+  ]);
+  assert.deepEqual(resolveModel(map, 'llmstats', ['DeepSeek V4.1 Flash']), [
+    'zro:deepseek-v4.1-flash-1017',
+  ]);
   // Different variant stays unmatched (v4 ≠ v4.1).
   assert.deepEqual(resolveModel(map, 'llmstats', ['DeepSeek V4 Flash']), []);
 });
@@ -702,37 +989,66 @@ test('canonical map: builds the seed join automatically, hand map still wins exa
 test('LLM Stats client: one rankings request per category with Bearer + Idempotency-Key, mean score', async () => {
   const urls: string[] = [];
   const seenHeaders: Record<string, unknown>[] = [];
-  const fetchFn: FetchFn = (async (url: string, init?: Record<string, unknown>) => {
+  const fetchFn: FetchFn = (async (
+    url: string,
+    init?: Record<string, unknown>,
+  ) => {
     urls.push(url);
     seenHeaders.push(init?.headers as Record<string, unknown>);
     const category = /category=([a-z_]+)/.exec(url)?.[1] ?? '';
-    const body = (LLMSTATS_FIXTURE as Record<string, unknown>)[category] ?? { category, ranked_at: '2026-12-13T00:00:00.000Z', models: [] };
+    const body = (LLMSTATS_FIXTURE as Record<string, unknown>)[category] ?? {
+      category,
+      ranked_at: '2026-12-13T00:00:00.000Z',
+      models: [],
+    };
     return stubResponse(200, body);
   }) as FetchFn;
-  const r = await fetchLlmStats('test-key', TEST_MAP, { fetchFn, cachePath: path.join(tmpDir(), 'c.json'), nowMs: NOW_MS });
+  const r = await fetchLlmStats('test-key', TEST_MAP, {
+    fetchFn,
+    cachePath: path.join(tmpDir(), 'c.json'),
+    nowMs: NOW_MS,
+  });
   assert.equal(urls.length, LLMSTATS_CATEGORIES.length);
-  assert.match(urls[0], /^https:\/\/api\.llm-stats\.com\/stats\/v1\/rankings\?category=general&limit=50$/);
+  assert.match(
+    urls[0],
+    /^https:\/\/api\.llm-stats\.com\/stats\/v1\/rankings\?category=general&limit=50$/,
+  );
   assert.equal(seenHeaders[0].Authorization, 'Bearer test-key');
-  assert.equal(seenHeaders[0]['Idempotency-Key'], 'librepool-rankings-2026-11-08-general');
+  assert.equal(
+    seenHeaders[0]['Idempotency-Key'],
+    'librepool-rankings-2026-11-08-general',
+  );
   assert.equal(r.scores.get('zro:deepseek-v4.1-flash')?.llmstats, 50);
   assert.equal(r.partial, false);
 });
 
 test('LLM Stats client: missing key throws before any network use', async () => {
   await assert.rejects(
-    () => fetchLlmStats('', TEST_MAP, { cachePath: path.join(tmpDir(), 'c.json') }),
-    (err: unknown) => err instanceof RankingFetchError && err.code === 'missing_key',
+    () =>
+      fetchLlmStats('', TEST_MAP, { cachePath: path.join(tmpDir(), 'c.json') }),
+    (err: unknown) =>
+      err instanceof RankingFetchError && err.code === 'missing_key',
   );
 });
 
 test('cache: fetchFromCache replays a cached snapshot with no network or budget use', () => {
   const dir = tmpDir();
   const cachePath = path.join(dir, 'cache.json');
-  fs.writeFileSync(cachePath, JSON.stringify({ source: 'aa', fetchedAt: FETCHED_AT, payload: AA_FIXTURE }));
+  fs.writeFileSync(
+    cachePath,
+    JSON.stringify({
+      source: 'aa',
+      fetchedAt: FETCHED_AT,
+      payload: AA_FIXTURE,
+    }),
+  );
   const r = fetchFromCache('aa', cachePath, TEST_MAP)!;
   assert.equal(r.fromCache, true);
   assert.equal(r.scores.get('groq:llama-3.3-70b-versatile')?.aa, 45);
-  assert.equal(fetchFromCache('aa', path.join(dir, 'missing.json'), TEST_MAP), null);
+  assert.equal(
+    fetchFromCache('aa', path.join(dir, 'missing.json'), TEST_MAP),
+    null,
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -758,7 +1074,13 @@ function fixtureSeed(): SeedCatalog {
         supportsVision: false,
         supportsTools: true,
         premiumSince: '2026-09-01T00:00:00.000Z',
-        benchmarks: { aa: 45, benchlm: 70, benchlmQuality: 'supported', llmstats: 55, sourceDate: '2026-11-06T00:00:00.000Z' },
+        benchmarks: {
+          aa: 45,
+          benchlm: 70,
+          benchlmQuality: 'supported',
+          llmstats: 55,
+          sourceDate: '2026-11-06T00:00:00.000Z',
+        },
       },
       {
         platform: 'groq',
@@ -804,13 +1126,21 @@ test('merge: seed round-trips unchanged except benchmarks/sourceDate; other sour
   const { seed: merged, changed } = mergeBenchmarks(seed, [aa, benchlm]);
 
   // Only the two groq rows change; the image model is untouched.
-  assert.deepEqual(changed.sort(), ['groq:llama-3.1-8b-instant', 'groq:llama-3.3-70b-versatile']);
+  assert.deepEqual(changed.sort(), [
+    'groq:llama-3.1-8b-instant',
+    'groq:llama-3.3-70b-versatile',
+  ]);
   const untouched = merged.models.find((m) => m.modelId === 'flux')!;
-  assert.deepEqual(untouched, before.models.find((m) => m.modelId === 'flux')!);
+  assert.deepEqual(
+    untouched,
+    before.models.find((m) => m.modelId === 'flux')!,
+  );
 
   // 3.3-70b: AA 45 (same) + BenchLM 70 (same) — values unchanged, but the
   // sourceDate moves to the newer fetch, so it counts as changed.
-  const best = merged.models.find((m) => m.modelId === 'llama-3.3-70b-versatile')!;
+  const best = merged.models.find(
+    (m) => m.modelId === 'llama-3.3-70b-versatile',
+  )!;
   assert.deepEqual(best.benchmarks, {
     aa: 45,
     benchlm: 70,
@@ -819,7 +1149,9 @@ test('merge: seed round-trips unchanged except benchmarks/sourceDate; other sour
     sourceDate: FETCHED_AT,
   });
   // 3.1-8b: fresh AA (slug key) + BenchLM; no prior benchmarks to preserve.
-  const small = merged.models.find((m) => m.modelId === 'llama-3.1-8b-instant')!;
+  const small = merged.models.find(
+    (m) => m.modelId === 'llama-3.1-8b-instant',
+  )!;
   assert.deepEqual(small.benchmarks, {
     aa: 30,
     benchlm: 60,
@@ -839,7 +1171,10 @@ test('merge: seed round-trips unchanged except benchmarks/sourceDate; other sour
 
 test('merge: an older incoming sourceDate never rewinds a newer stored date', () => {
   const seed = fixtureSeed();
-  const oldFetch: BenchmarkInputs = { aa: 46, sourceDate: '2026-11-01T00:00:00.000Z' };
+  const oldFetch: BenchmarkInputs = {
+    aa: 46,
+    sourceDate: '2026-11-01T00:00:00.000Z',
+  };
   const { seed: merged } = mergeBenchmarks(seed, [
     {
       source: 'aa',
@@ -888,14 +1223,29 @@ test('served documents contain no benchmarks field after a merge (hard invariant
   const aa = parseAaResponse(AA_FIXTURE, TEST_MAP, FETCHED_AT);
   const benchlm = parseBenchlmResponse(BENCHLM_FIXTURE, TEST_MAP, FETCHED_AT);
   const llmstats = parseLlmStatsRankings(
-    { general: { ranked_at: FETCHED_AT, models: [{ model_id: 'deepseek-v4-1-flash', model_name: 'DeepSeek V4.1 Flash', conservative_rating: 79.2 }] } },
+    {
+      general: {
+        ranked_at: FETCHED_AT,
+        models: [
+          {
+            model_id: 'deepseek-v4-1-flash',
+            model_name: 'DeepSeek V4.1 Flash',
+            conservative_rating: 79.2,
+          },
+        ],
+      },
+    },
     TEST_MAP,
     FETCHED_AT,
   );
   const { seed: merged } = mergeBenchmarks(seed, [aa, benchlm, llmstats]);
   const store = new CatalogStore(merged);
-  const liveJson = JSON.stringify(store.liveDocument(Date.parse('2026-11-08T00:00:00.000Z')));
-  const monthlyJson = JSON.stringify(store.monthlyDocument(Date.parse('2026-11-08T00:00:00.000Z')));
+  const liveJson = JSON.stringify(
+    store.liveDocument(Date.parse('2026-11-08T00:00:00.000Z')),
+  );
+  const monthlyJson = JSON.stringify(
+    store.monthlyDocument(Date.parse('2026-11-08T00:00:00.000Z')),
+  );
   for (const json of [liveJson, monthlyJson]) {
     assert.equal(json.includes('benchmarks'), false);
     assert.equal(json.includes('"aa"'), false);
@@ -904,7 +1254,9 @@ test('served documents contain no benchmarks field after a merge (hard invariant
   }
   // …and the aggregate still folded in: the scored model moved off its seed rank.
   const live = store.liveDocument(Date.parse('2026-11-08T00:00:00.000Z'));
-  const ranked = live.models.find((m) => m.modelId === 'llama-3.3-70b-versatile')!;
+  const ranked = live.models.find(
+    (m) => m.modelId === 'llama-3.3-70b-versatile',
+  )!;
   assert.notEqual(ranked.intelligenceRank, 120);
 });
 
@@ -915,12 +1267,19 @@ test('nextSeedVersion: date bump, same-day suffix, always lexicographically grea
   const t2 = Date.parse('2026-12-13T09:30:05.000Z');
   assert.equal(nextSeedVersion('2026.12.13.041700', t2), '2026.12.13.093005');
   assert.ok(nextSeedVersion('2026.12.13.041700', t2) > '2026.12.13.041700');
-  assert.ok(nextSeedVersion('2026.12.13.235959', Date.parse('2026-12-14T00:00:01.000Z')) > '2026.12.13.235959');
+  assert.ok(
+    nextSeedVersion(
+      '2026.12.13.235959',
+      Date.parse('2026-12-14T00:00:01.000Z'),
+    ) > '2026.12.13.235959',
+  );
 });
 
 test('benchlmFreeWindow: parses the Free-tier 403 body (rowsPerRead/rowWindow), ignores other errors', () => {
   assert.deepEqual(
-    benchlmFreeWindow('benchlm: HTTP 403 {"code":"data_pro_required","rowsPerRead":25,"rowWindow":100,"total":221}'),
+    benchlmFreeWindow(
+      'benchlm: HTTP 403 {"code":"data_pro_required","rowsPerRead":25,"rowWindow":100,"total":221}',
+    ),
     { limit: 25, maxRows: 100 },
   );
   assert.equal(benchlmFreeWindow('benchlm: HTTP 401 bad key'), null);
@@ -933,13 +1292,32 @@ test('BenchLM client: Free-tier 403 restarts at 25-row pages within the window',
   const fetchFn: FetchFn = (async (url: string) => {
     urls.push(url);
     if (url.includes('limit=100')) {
-      return stubResponse(403, { error: { code: 'data_pro_required' }, rowsPerRead: 25, rowWindow: 50, total: 221 });
+      return stubResponse(403, {
+        error: { code: 'data_pro_required' },
+        rowsPerRead: 25,
+        rowWindow: 50,
+        total: 221,
+      });
     }
     const offset = Number(/offset=(\d+)/.exec(url)?.[1] ?? 0);
-    const items = [{ slug: 'llama-3-3-70b-versatile', name: 'Llama 3.3 70B Instruct', score: 70 }];
-    return stubResponse(200, { items, pagination: { total: 221, nextOffset: offset + 25 } });
+    const items = [
+      {
+        slug: 'llama-3-3-70b-versatile',
+        name: 'Llama 3.3 70B Instruct',
+        score: 70,
+      },
+    ];
+    return stubResponse(200, {
+      items,
+      pagination: { total: 221, nextOffset: offset + 25 },
+    });
   }) as FetchFn;
-  const r = await fetchBenchlm('k', TEST_MAP, { fetchFn, budgetPath, cachePath: path.join(dir, 'c.json'), nowMs: NOW_MS });
+  const r = await fetchBenchlm('k', TEST_MAP, {
+    fetchFn,
+    budgetPath,
+    cachePath: path.join(dir, 'c.json'),
+    nowMs: NOW_MS,
+  });
   assert.ok(urls[1].includes('limit=25&offset=0'));
   assert.equal(r.partial, true);
   assert.equal(r.scores.get('groq:llama-3.3-70b-versatile')?.benchlm, 70);
@@ -952,7 +1330,12 @@ test('BenchLM client: Free-tier restart is not partial when the full listing fit
   const budgetPath = path.join(dir, 'budget.json');
   const fetchFn: FetchFn = (async (url: string) => {
     if (url.includes('limit=100')) {
-      return stubResponse(403, { code: 'data_pro_required', rowsPerRead: 25, rowWindow: 100, total: 30 });
+      return stubResponse(403, {
+        code: 'data_pro_required',
+        rowsPerRead: 25,
+        rowWindow: 100,
+        total: 30,
+      });
     }
     const offset = Number(/offset=(\d+)/.exec(url)?.[1] ?? 0);
     const count = offset === 0 ? 25 : 5;
@@ -961,9 +1344,17 @@ test('BenchLM client: Free-tier restart is not partial when the full listing fit
       name: i === 0 ? 'Llama 3.3 70B Instruct' : `Model ${offset + i}`,
       score: 70,
     }));
-    return stubResponse(200, { items, pagination: { total: 30, ...(offset === 0 ? { nextOffset: 25 } : {}) } });
+    return stubResponse(200, {
+      items,
+      pagination: { total: 30, ...(offset === 0 ? { nextOffset: 25 } : {}) },
+    });
   }) as FetchFn;
-  const r = await fetchBenchlm('k', TEST_MAP, { fetchFn, budgetPath, cachePath: path.join(dir, 'c.json'), nowMs: NOW_MS });
+  const r = await fetchBenchlm('k', TEST_MAP, {
+    fetchFn,
+    budgetPath,
+    cachePath: path.join(dir, 'c.json'),
+    nowMs: NOW_MS,
+  });
   assert.equal(r.partial, false);
   assert.equal(r.scores.get('groq:llama-3.3-70b-versatile')?.benchlm, 70);
 });
@@ -972,35 +1363,76 @@ test('BenchLM client: Free window overflow mid-pagination keeps the rows already
   const dir = tmpDir();
   const fetchFn: FetchFn = (async (url: string) => {
     if (url.includes('offset=100')) {
-      return stubResponse(403, { error: { code: 'data_pro_required' }, rowsPerRead: 25, rowWindow: 100, total: 221 });
+      return stubResponse(403, {
+        error: { code: 'data_pro_required' },
+        rowsPerRead: 25,
+        rowWindow: 100,
+        total: 221,
+      });
     }
     return stubResponse(200, {
-      items: [{ slug: 'llama-3-3-70b-versatile', name: 'Llama 3.3 70B Instruct', score: 70 }],
+      items: [
+        {
+          slug: 'llama-3-3-70b-versatile',
+          name: 'Llama 3.3 70B Instruct',
+          score: 70,
+        },
+      ],
       pagination: { total: 221, nextOffset: 100 },
     });
   }) as FetchFn;
-  const r = await fetchBenchlm('k', TEST_MAP, { fetchFn, budgetPath: path.join(dir, 'b.json'), cachePath: path.join(dir, 'c.json'), nowMs: NOW_MS });
+  const r = await fetchBenchlm('k', TEST_MAP, {
+    fetchFn,
+    budgetPath: path.join(dir, 'b.json'),
+    cachePath: path.join(dir, 'c.json'),
+    nowMs: NOW_MS,
+  });
   assert.equal(r.partial, true);
   assert.equal(r.scores.get('groq:llama-3.3-70b-versatile')?.benchlm, 70);
 });
 
 test('AA: exact-slug (Max) score is not overwritten by a later canonical variant (Low)', () => {
-  const map: ModelMap = { aa: { 'gpt-6-luna': 'x:gpt-6-luna' }, benchlm: {}, llmstats: {} };
-  const row = (slug: string, name: string, aa: number) => ({ slug, name, evaluations: { artificial_analysis_intelligence_index: aa } });
+  const map: ModelMap = {
+    aa: { 'gpt-6-luna': 'x:gpt-6-luna' },
+    benchlm: {},
+    llmstats: {},
+  };
+  const row = (slug: string, name: string, aa: number) => ({
+    slug,
+    name,
+    evaluations: { artificial_analysis_intelligence_index: aa },
+  });
   const maxThenLow = parseAaResponse(
-    { intelligence_index_version: 5, data: [row('gpt-6-luna', 'GPT-6 Luna (Max)', 28), row('gpt-6-luna-low', 'GPT-6 Luna (Low)', 10)] },
-    map, FETCHED_AT,
+    {
+      intelligence_index_version: 5,
+      data: [
+        row('gpt-6-luna', 'GPT-6 Luna (Max)', 28),
+        row('gpt-6-luna-low', 'GPT-6 Luna (Low)', 10),
+      ],
+    },
+    map,
+    FETCHED_AT,
   );
   assert.equal(maxThenLow.scores.get('x:gpt-6-luna')?.aa, 28);
   const lowThenMax = parseAaResponse(
-    { intelligence_index_version: 5, data: [row('gpt-6-luna-low', 'GPT-6 Luna (Low)', 10), row('gpt-6-luna', 'GPT-6 Luna (Max)', 28)] },
-    map, FETCHED_AT,
+    {
+      intelligence_index_version: 5,
+      data: [
+        row('gpt-6-luna-low', 'GPT-6 Luna (Low)', 10),
+        row('gpt-6-luna', 'GPT-6 Luna (Max)', 28),
+      ],
+    },
+    map,
+    FETCHED_AT,
   );
   assert.equal(lowThenMax.scores.get('x:gpt-6-luna')?.aa, 28);
 });
 
 test('candidateKeys: no poison generic keys from :free / /auto remainders', () => {
-  const keys = candidateKeys('meta-llama/llama-3.1-8b-instruct:free', 'Llama 3.1 8B Instruct');
+  const keys = candidateKeys(
+    'meta-llama/llama-3.1-8b-instruct:free',
+    'Llama 3.1 8B Instruct',
+  );
   assert.ok(!keys.includes('free'), keys.join(','));
   assert.ok(keys.includes('llama-3-1-8b-instruct'));
   assert.ok(!candidateKeys('kilo-auto/free').includes('free'));
@@ -1042,31 +1474,56 @@ test('nextSeedVersion: fallback stays strictly greater (same second, earlier clo
 test('LLM Stats client: below half the categories fails the source instead of merging a skewed mean', async () => {
   const dir = tmpDir();
   const fetchFn: FetchFn = (async (url: string) => {
-    if (url.includes('category=general')) return stubResponse(200, LLMSTATS_FIXTURE.general);
+    if (url.includes('category=general'))
+      return stubResponse(200, LLMSTATS_FIXTURE.general);
     return stubResponse(503, { error: 'down' });
   }) as FetchFn;
   await assert.rejects(
-    () => fetchLlmStats('k', TEST_MAP, { fetchFn, cachePath: path.join(dir, 'c.json'), nowMs: NOW_MS }),
-    (err: unknown) => err instanceof RankingFetchError && err.code === 'network_error' && /only 1\/7 categories/.test(err.message),
+    () =>
+      fetchLlmStats('k', TEST_MAP, {
+        fetchFn,
+        cachePath: path.join(dir, 'c.json'),
+        nowMs: NOW_MS,
+      }),
+    (err: unknown) =>
+      err instanceof RankingFetchError &&
+      err.code === 'network_error' &&
+      /only 1\/7 categories/.test(err.message),
   );
 });
 
 test('LLM Stats client: minority category failures still merge with partial=true', async () => {
   const dir = tmpDir();
   const fetchFn: FetchFn = (async (url: string) => {
-    if (url.includes('category=knowledge') || url.includes('category=science')) return stubResponse(503, { error: 'down' });
+    if (url.includes('category=knowledge') || url.includes('category=science'))
+      return stubResponse(503, { error: 'down' });
     const category = /category=([a-z_]+)/.exec(url)?.[1] ?? '';
-    const body = (LLMSTATS_FIXTURE as Record<string, unknown>)[category] ?? { category, ranked_at: '2026-12-13T00:00:00.000Z', models: [] };
+    const body = (LLMSTATS_FIXTURE as Record<string, unknown>)[category] ?? {
+      category,
+      ranked_at: '2026-12-13T00:00:00.000Z',
+      models: [],
+    };
     return stubResponse(200, body);
   }) as FetchFn;
-  const r = await fetchLlmStats('k', TEST_MAP, { fetchFn, cachePath: path.join(dir, 'c.json'), nowMs: NOW_MS });
+  const r = await fetchLlmStats('k', TEST_MAP, {
+    fetchFn,
+    cachePath: path.join(dir, 'c.json'),
+    nowMs: NOW_MS,
+  });
   assert.equal(r.partial, true);
   assert.equal(r.scores.get('zro:deepseek-v4.1-flash')?.llmstats, 50);
 });
 
 test('nextSeedVersion: future-dated / nonstandard current versions still strictly increase (no hang)', () => {
   const t = Date.parse('2026-12-13T04:17:00.000Z');
-  for (const cur of ['2027.01.01', '2026.12.14', '2026.12.13.99999', '2026.12.13~', '2026.12.14.041700', '2026.12.14.041700~']) {
+  for (const cur of [
+    '2027.01.01',
+    '2026.12.14',
+    '2026.12.13.99999',
+    '2026.12.13~',
+    '2026.12.14.041700',
+    '2026.12.14.041700~',
+  ]) {
     const v = nextSeedVersion(cur, t);
     assert.ok(v > cur, `${cur} -> ${v}`);
   }
@@ -1088,7 +1545,10 @@ test('AA client: caps pagination when upstream always reports has_more true (#84
   }) as FetchFn;
   const budgetPath = path.join(dir, 'b.json');
   const r = await fetchAa('k', TEST_MAP, {
-    fetchFn, budgetPath, cachePath: path.join(dir, 'c.json'), nowMs: NOW_MS,
+    fetchFn,
+    budgetPath,
+    cachePath: path.join(dir, 'c.json'),
+    nowMs: NOW_MS,
   });
   assert.equal(urls.length, 50);
   assert.equal(r.rawCount, 50);
@@ -1110,7 +1570,10 @@ test('AA client: a normal three-page payload fetches three pages and is not part
     });
   }) as FetchFn;
   const r = await fetchAa('k', TEST_MAP, {
-    fetchFn, budgetPath: path.join(dir, 'b.json'), cachePath: path.join(dir, 'c.json'), nowMs: NOW_MS,
+    fetchFn,
+    budgetPath: path.join(dir, 'b.json'),
+    cachePath: path.join(dir, 'c.json'),
+    nowMs: NOW_MS,
   });
   assert.equal(urls.length, 3);
   assert.equal(r.rawCount, 3);
@@ -1132,8 +1595,16 @@ test('budget: an interrupted save keeps the previous loadable budget and cleans 
   const next = emptyBudget(NOW_MS);
   recordUsage(next, 'aa', NOW_MS, 9);
   const realWrite = fs.writeFileSync.bind(fs);
-  const mock = t.mock.method(fs, 'writeFileSync', ((target: fs.PathLike, data: string | Uint8Array, options?: fs.WriteFileOptions) => {
-    realWrite(target, typeof data === 'string' ? data.slice(0, 12) : data, options);
+  const mock = t.mock.method(fs, 'writeFileSync', ((
+    target: fs.PathLike,
+    data: string | Uint8Array,
+    options?: fs.WriteFileOptions,
+  ) => {
+    realWrite(
+      target,
+      typeof data === 'string' ? data.slice(0, 12) : data,
+      options,
+    );
     throw new Error('injected disk full');
   }) as typeof fs.writeFileSync);
   try {
@@ -1151,13 +1622,26 @@ test('cache: an interrupted cache write keeps the old cache, cleans up, and does
   const dir = tmpDir();
   const budgetPath = path.join(dir, 'budget.json');
   const cachePath = path.join(dir, 'cache-aa.json');
-  const oldCache = JSON.stringify({ source: 'aa', fetchedAt: FETCHED_AT, payload: { old: true } }) + '\n';
+  const oldCache =
+    JSON.stringify({
+      source: 'aa',
+      fetchedAt: FETCHED_AT,
+      payload: { old: true },
+    }) + '\n';
   fs.writeFileSync(cachePath, oldCache);
 
   const realWrite = fs.writeFileSync.bind(fs);
-  const mock = t.mock.method(fs, 'writeFileSync', ((target: fs.PathLike, data: string | Uint8Array, options?: fs.WriteFileOptions) => {
+  const mock = t.mock.method(fs, 'writeFileSync', ((
+    target: fs.PathLike,
+    data: string | Uint8Array,
+    options?: fs.WriteFileOptions,
+  ) => {
     if (String(target).includes('cache-aa.json')) {
-      realWrite(target, typeof data === 'string' ? data.slice(0, 20) : data, options);
+      realWrite(
+        target,
+        typeof data === 'string' ? data.slice(0, 20) : data,
+        options,
+      );
       throw new Error('injected disk full');
     }
     return realWrite(target, data, options);
@@ -1176,7 +1660,10 @@ test('cache: an interrupted cache write keeps the old cache, cleans up, and does
 
   assert.equal(result.scores.get('groq:llama-3.3-70b-versatile')?.aa, 45);
   assert.equal(fs.readFileSync(cachePath, 'utf8'), oldCache);
-  assert.deepEqual(fs.readdirSync(dir).filter((name) => name.includes('cache-aa.json')), ['cache-aa.json']);
+  assert.deepEqual(
+    fs.readdirSync(dir).filter((name) => name.includes('cache-aa.json')),
+    ['cache-aa.json'],
+  );
 });
 
 test('ranking-fetch: default fetch is bounded by an AbortSignal timeout and classifies it as network_error', async () => {
@@ -1184,7 +1671,10 @@ test('ranking-fetch: default fetch is bounded by an AbortSignal timeout and clas
   const budgetPath = path.join(dir, 'budget.json');
   const originalFetch = globalThis.fetch;
   let sawSignal = false;
-  globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+  globalThis.fetch = (async (
+    _url: string | URL | Request,
+    init?: RequestInit,
+  ) => {
     const signal = init?.signal;
     if (!(signal instanceof AbortSignal)) {
       throw new Error('fetch was called without a signal');
@@ -1192,16 +1682,26 @@ test('ranking-fetch: default fetch is bounded by an AbortSignal timeout and clas
     sawSignal = true;
     signal.throwIfAborted();
     return await new Promise<Response>((_resolve, reject) => {
-      signal.addEventListener('abort', () => reject(signal.reason ?? new Error('aborted')), { once: true });
+      signal.addEventListener(
+        'abort',
+        () => reject(signal.reason ?? new Error('aborted')),
+        { once: true },
+      );
     });
   }) as typeof fetch;
   const startedAt = Date.now();
   try {
     await assert.rejects(
-      () => fetchAa('test-key', TEST_MAP, { budgetPath, timeoutMs: 25, nowMs: NOW_MS }),
-      (err: unknown) => err instanceof RankingFetchError
-        && err.code === 'network_error'
-        && /timeout|abort/i.test(err.message),
+      () =>
+        fetchAa('test-key', TEST_MAP, {
+          budgetPath,
+          timeoutMs: 25,
+          nowMs: NOW_MS,
+        }),
+      (err: unknown) =>
+        err instanceof RankingFetchError &&
+        err.code === 'network_error' &&
+        /timeout|abort/i.test(err.message),
     );
   } finally {
     globalThis.fetch = originalFetch;

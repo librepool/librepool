@@ -1,12 +1,24 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error -- plain .mjs build script, no types
-import { computeChecksums, formatReleaseNotesSection, formatSha256Sums, isReleaseChecksumAsset, mergeReleaseNotes } from '../../scripts/release-checksums.mjs';
+import {
+  computeChecksums,
+  formatReleaseNotesSection,
+  formatSha256Sums,
+  isReleaseChecksumAsset,
+  mergeReleaseNotes,
+} from '../../scripts/release-checksums.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const scriptPath = resolve(here, '../../scripts/release-checksums.mjs');
@@ -46,23 +58,38 @@ describe('release-checksums.mjs', () => {
     try {
       mkdirSync(join(dir, 'windows-installer'), { recursive: true });
       mkdirSync(join(dir, 'macos-installer-arm64'), { recursive: true });
-      writeFileSync(join(dir, 'windows-installer/LibrePool-Setup-1.0.0.exe'), 'win-setup');
-      writeFileSync(join(dir, 'windows-installer/latest.yml'), 'version: 1.0.0\n');
-      writeFileSync(join(dir, 'macos-installer-arm64/LibrePool-1.0.0-macos-arm64.dmg'), 'mac-dmg');
+      writeFileSync(
+        join(dir, 'windows-installer/LibrePool-Setup-1.0.0.exe'),
+        'win-setup',
+      );
+      writeFileSync(
+        join(dir, 'windows-installer/latest.yml'),
+        'version: 1.0.0\n',
+      );
+      writeFileSync(
+        join(dir, 'macos-installer-arm64/LibrePool-1.0.0-macos-arm64.dmg'),
+        'mac-dmg',
+      );
 
       const entries = computeChecksums(dir);
       expect(entries).toEqual([
-        { fileName: 'LibrePool-1.0.0-macos-arm64.dmg', sha256: sha256('mac-dmg') },
+        {
+          fileName: 'LibrePool-1.0.0-macos-arm64.dmg',
+          sha256: sha256('mac-dmg'),
+        },
         { fileName: 'LibrePool-Setup-1.0.0.exe', sha256: sha256('win-setup') },
       ]);
       expect(formatSha256Sums(entries)).toBe(
         `${sha256('mac-dmg')}  LibrePool-1.0.0-macos-arm64.dmg\n` +
-        `${sha256('win-setup')}  LibrePool-Setup-1.0.0.exe\n`,
+          `${sha256('win-setup')}  LibrePool-Setup-1.0.0.exe\n`,
       );
 
       // Duplicate filename with different content must throw instead of picking one silently.
       mkdirSync(join(dir, 'conflict'), { recursive: true });
-      writeFileSync(join(dir, 'conflict/LibrePool-Setup-1.0.0.exe'), 'tampered');
+      writeFileSync(
+        join(dir, 'conflict/LibrePool-Setup-1.0.0.exe'),
+        'tampered',
+      );
       expect(() => computeChecksums(dir)).toThrow(/conflicting SHA-256/i);
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -70,18 +97,27 @@ describe('release-checksums.mjs', () => {
   });
 
   it('merges checksums into release notes idempotently', () => {
-    const entries = [{ fileName: 'LibrePool-Setup-1.0.0.exe', sha256: sha256('v1') }];
+    const entries = [
+      { fileName: 'LibrePool-Setup-1.0.0.exe', sha256: sha256('v1') },
+    ];
     const section1 = formatReleaseNotesSection(entries);
-    const first = mergeReleaseNotes('## Highlights\n\n- Fixed a bug.', section1);
+    const first = mergeReleaseNotes(
+      '## Highlights\n\n- Fixed a bug.',
+      section1,
+    );
     expect(first).toContain('## Highlights\n\n- Fixed a bug.');
     expect(first).toContain('## SHA-256 checksums');
     expect(first).toContain(`${sha256('v1')}  LibrePool-Setup-1.0.0.exe`);
     expect(first).toContain('Get-FileHash');
-    expect(first).toContain('https://github.com/librepool/librepool/blob/main/docs/en/install/04-windows-warnings.md');
+    expect(first).toContain(
+      'https://github.com/librepool/librepool/blob/main/docs/en/install/04-windows-warnings.md',
+    );
     expect(first).not.toContain('tashfeenahmed/freellmapi');
     expect(first).not.toContain('—');
 
-    const updated = [{ fileName: 'LibrePool-Setup-1.0.0.exe', sha256: sha256('v2') }];
+    const updated = [
+      { fileName: 'LibrePool-Setup-1.0.0.exe', sha256: sha256('v2') },
+    ];
     const second = mergeReleaseNotes(first, formatReleaseNotesSection(updated));
     expect(second).toContain('## Highlights\n\n- Fixed a bug.');
     expect(second).toContain(`${sha256('v2')}  LibrePool-Setup-1.0.0.exe`);
@@ -102,14 +138,28 @@ describe('release-checksums.mjs', () => {
 
       const res = spawnSync(
         process.execPath,
-        [scriptPath, '--dir', artifacts, '--sums-out', sumsOut, '--notes-in', notesIn, '--notes-out', notesOut],
+        [
+          scriptPath,
+          '--dir',
+          artifacts,
+          '--sums-out',
+          sumsOut,
+          '--notes-in',
+          notesIn,
+          '--notes-out',
+          notesOut,
+        ],
         { encoding: 'utf8' },
       );
       expect(res.status, res.stderr).toBe(0);
-      expect(readFileSync(sumsOut, 'utf8')).toBe(`${sha256('exe-bytes')}  LibrePool-Setup-2.0.0.exe\n`);
+      expect(readFileSync(sumsOut, 'utf8')).toBe(
+        `${sha256('exe-bytes')}  LibrePool-Setup-2.0.0.exe\n`,
+      );
       const merged = readFileSync(notesOut, 'utf8');
       expect(merged).toContain('Release 2.0.0');
-      expect(merged).toContain(`${sha256('exe-bytes')}  LibrePool-Setup-2.0.0.exe`);
+      expect(merged).toContain(
+        `${sha256('exe-bytes')}  LibrePool-Setup-2.0.0.exe`,
+      );
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

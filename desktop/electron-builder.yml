@@ -7,7 +7,7 @@ files:
   - build/**/*
   - renderer/**/*
   - assets/**/*
-  - "!**/*.map"
+  - '!**/*.map'
 # Update metadata. With a publish provider configured, electron-builder emits
 # latest.yml / latest-mac.yml next to the installers — the manifest ANY updater
 # (electron-updater or otherwise) reads to learn what the newest version is and
@@ -25,9 +25,9 @@ asar: true
 afterPack: ./scripts/after-pack-linux-sandbox.mjs
 afterSign: ./scripts/after-sign-notarize.mjs
 asarUnpack:
-  - "**/node_modules/@img/**"
-  - "**/node_modules/better-sqlite3/**/*.node"
-  - "**/node_modules/better-sqlite3/build/Release/**"
+  - '**/node_modules/@img/**'
+  - '**/node_modules/better-sqlite3/**/*.node'
+  - '**/node_modules/better-sqlite3/build/Release/**'
 # client-dist is staged into desktop/ by `npm run stage:client` (scripts/stage-client.mjs).
 # It MUST stay a path inside desktop/: a `../` source makes electron-builder treat the
 # repo root as a copy base and reject every root file ("must be under .../desktop/").
@@ -35,7 +35,7 @@ extraResources:
   - from: client-dist
     to: client-dist
 mac:
-  artifactName: "${productName}-${version}-macos-${arch}.${ext}"
+  artifactName: '${productName}-${version}-macos-${arch}.${ext}'
   category: public.app-category.developer-tools
   icon: assets/icon.icns
   hardenedRuntime: true
@@ -111,7 +111,7 @@ appx:
   maxVersionTested: 10.0.26100.0
   # .msix, not .appx: same package format, and `msstore publish` only picks up
   # .msix / .msixupload files.
-  artifactName: "${productName}-Store-${version}.msix"
+  artifactName: '${productName}-Store-${version}.msix'
 linux:
   category: Development;Utility;
   # The deb/rpm maintainer field; without it the build demands an author email.
@@ -135,7 +135,7 @@ nsis:
   # and latest.yml records it with dashes, while GitHub stores the upload with
   # dots — so the updater asked for a file the release did not have. A name with
   # no spaces is the same string in all three places.
-  artifactName: "${productName}-Setup-${version}.${ext}"
+  artifactName: '${productName}-Setup-${version}.${ext}'
   oneClick: true
   unicode: true
   # Grants the GPU sandbox read access to the install folder (#1759).

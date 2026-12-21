@@ -29,6 +29,8 @@ describe('tray visibility on macOS', () => {
   });
 
   it('rejects a zero-sized item, whatever its position', () => {
-    expect(trayIsInMenuBar({ x: 0, y: 0, width: 0, height: 0 }, [MAIN_DISPLAY])).toBe(false);
+    expect(
+      trayIsInMenuBar({ x: 0, y: 0, width: 0, height: 0 }, [MAIN_DISPLAY]),
+    ).toBe(false);
   });
 });

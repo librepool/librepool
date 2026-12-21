@@ -22,23 +22,32 @@ function run(args: string[]) {
 
 test('--seed with no value is a usage error instead of writing the real seed', () => {
   // Parse in-process: a regression throws before main can touch any seed file.
-  assert.throws(() => parseArgs(['--apply', '--offline', '--seed']), (err: unknown) => {
-    assert.ok(err instanceof UsageError);
-    assert.match(err.message, /--seed needs a value/);
-    return true;
-  });
+  assert.throws(
+    () => parseArgs(['--apply', '--offline', '--seed']),
+    (err: unknown) => {
+      assert.ok(err instanceof UsageError);
+      assert.match(err.message, /--seed needs a value/);
+      return true;
+    },
+  );
 });
 
 test('--seed followed by another flag is a usage error', () => {
-  assert.throws(() => parseArgs(['--apply', '--seed', '--dry-run']), (err: unknown) => {
-    assert.ok(err instanceof UsageError);
-    assert.match(err.message, /--seed needs a value/);
-    return true;
-  });
+  assert.throws(
+    () => parseArgs(['--apply', '--seed', '--dry-run']),
+    (err: unknown) => {
+      assert.ok(err instanceof UsageError);
+      assert.match(err.message, /--seed needs a value/);
+      return true;
+    },
+  );
 });
 
 test('--dry-run wins over --apply regardless of flag order', () => {
-  for (const argv of [['--dry-run', '--apply'], ['--apply', '--dry-run']]) {
+  for (const argv of [
+    ['--dry-run', '--apply'],
+    ['--apply', '--dry-run'],
+  ]) {
     const opts = parseArgs(argv);
     assert.equal(opts.dryRun, true);
     assert.equal(opts.apply, false);

@@ -18,7 +18,10 @@ function parseUrl(raw: string): URL | null {
   }
 }
 
-export function isDashboardLocation(rawUrl: string, dashboardOrigin: string): boolean {
+export function isDashboardLocation(
+  rawUrl: string,
+  dashboardOrigin: string,
+): boolean {
   const url = parseUrl(rawUrl);
   const origin = parseUrl(dashboardOrigin);
   if (!url || !origin) return false;
@@ -29,7 +32,10 @@ export function isDashboardLocation(rawUrl: string, dashboardOrigin: string): bo
   return url.origin === origin.origin;
 }
 
-export function isPopoverLocation(rawUrl: string, popoverFileUrl: string): boolean {
+export function isPopoverLocation(
+  rawUrl: string,
+  popoverFileUrl: string,
+): boolean {
   const url = parseUrl(rawUrl);
   const expected = parseUrl(popoverFileUrl);
   if (!url || !expected) return false;
@@ -37,19 +43,29 @@ export function isPopoverLocation(rawUrl: string, popoverFileUrl: string): boole
   return url.href === expected.href;
 }
 
-export function isAllowedInWindowUrl(rawUrl: string, policy: NavigationPolicy): boolean {
-  return isDashboardLocation(rawUrl, policy.dashboardOrigin)
-    || isPopoverLocation(rawUrl, policy.popoverFileUrl);
+export function isAllowedInWindowUrl(
+  rawUrl: string,
+  policy: NavigationPolicy,
+): boolean {
+  return (
+    isDashboardLocation(rawUrl, policy.dashboardOrigin) ||
+    isPopoverLocation(rawUrl, policy.popoverFileUrl)
+  );
 }
 
 function isExternalHttpUrl(rawUrl: string): boolean {
   const url = parseUrl(rawUrl);
-  return url !== null && (url.protocol === 'http:' || url.protocol === 'https:');
+  return (
+    url !== null && (url.protocol === 'http:' || url.protocol === 'https:')
+  );
 }
 
 /** The URL to hand to `shell.openExternal`, or null when the target is
  *  allowed in-window or is not an http(s) URL (which must never reach the OS). */
-export function externalUrlFor(rawUrl: string, policy: NavigationPolicy): string | null {
+export function externalUrlFor(
+  rawUrl: string,
+  policy: NavigationPolicy,
+): string | null {
   if (isAllowedInWindowUrl(rawUrl, policy)) return null;
   return isExternalHttpUrl(rawUrl) ? rawUrl : null;
 }

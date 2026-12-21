@@ -18,7 +18,9 @@ export const MAX_MODEL_LIST_RESPONSE_BYTES = 4 * 1024 * 1024;
 /** A 1-token serving probe response is tiny. */
 export const MAX_SERVING_PROBE_RESPONSE_BYTES = 256 * 1024;
 
-function hasStreamableBody(res: CappedResponseLike): res is CappedResponseLike & { body: ReadableStream<Uint8Array> } {
+function hasStreamableBody(
+  res: CappedResponseLike,
+): res is CappedResponseLike & { body: ReadableStream<Uint8Array> } {
   return !!res.body && typeof res.body.getReader === 'function';
 }
 
@@ -54,7 +56,9 @@ export async function readCappedText(
   } finally {
     await reader.cancel().catch(() => {});
   }
-  return Buffer.concat(chunks.map((chunk) => Buffer.from(chunk))).toString('utf8');
+  return Buffer.concat(chunks.map((chunk) => Buffer.from(chunk))).toString(
+    'utf8',
+  );
 }
 
 /**
@@ -91,7 +95,9 @@ export async function readCappedTextPrefix(
   } finally {
     await reader.cancel().catch(() => {});
   }
-  return Buffer.concat(chunks.map((chunk) => Buffer.from(chunk))).toString('utf8');
+  return Buffer.concat(chunks.map((chunk) => Buffer.from(chunk))).toString(
+    'utf8',
+  );
 }
 
 /**
@@ -105,7 +111,7 @@ export async function readCappedJson<T>(
   tooLarge: () => Error,
 ): Promise<T> {
   if (!hasStreamableBody(res) && typeof res.json === 'function') {
-    return await res.json() as T;
+    return (await res.json()) as T;
   }
   const text = await readCappedText(res, maxBytes, tooLarge);
   return JSON.parse(text) as T;

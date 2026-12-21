@@ -16,7 +16,9 @@ const { state, windows } = vi.hoisted(() => {
 vi.mock('electron', () => {
   class BrowserWindow {
     webContents = {
-      executeJavaScript: vi.fn((...args: unknown[]) => state.executeJavaScript(...args)),
+      executeJavaScript: vi.fn((...args: unknown[]) =>
+        state.executeJavaScript(...args),
+      ),
       send: vi.fn(),
     };
     loadFile = vi.fn((...args: unknown[]) => state.loadFile(...args));
@@ -28,27 +30,38 @@ vi.mock('electron', () => {
     focus = vi.fn();
     setPosition = vi.fn();
     isDestroyed = vi.fn(() => state.destroyed);
-    constructor() { windows.push(this); }
+    constructor() {
+      windows.push(this);
+    }
   }
   return {
     app: { getVersion: () => '0.0.0' },
     BrowserWindow,
     screen: {
       getCursorScreenPoint: () => ({ x: 0, y: 0 }),
-      getDisplayMatching: () => ({ workArea: { x: 0, y: 0, width: 1920, height: 1080 } }),
-      getDisplayNearestPoint: () => ({ workArea: { x: 0, y: 0, width: 1920, height: 1080 } }),
+      getDisplayMatching: () => ({
+        workArea: { x: 0, y: 0, width: 1920, height: 1080 },
+      }),
+      getDisplayNearestPoint: () => ({
+        workArea: { x: 0, y: 0, width: 1920, height: 1080 },
+      }),
     },
   };
 });
 
-const tray = { getBounds: () => ({ x: 10, y: 10, width: 20, height: 20 }) } as any;
+const tray = {
+  getBounds: () => ({ x: 10, y: 10, width: 20, height: 20 }),
+} as any;
 const hostPlatform = process.platform;
-const setPlatform = (value: NodeJS.Platform) => Object.defineProperty(process, 'platform', { value, configurable: true });
-const tick = () => new Promise(resolve => setTimeout(resolve, 10));
+const setPlatform = (value: NodeJS.Platform) =>
+  Object.defineProperty(process, 'platform', { value, configurable: true });
+const tick = () => new Promise((resolve) => setTimeout(resolve, 10));
 
 async function expectNoUnhandledRejection(run: () => void) {
   const unhandled: unknown[] = [];
-  const onUnhandled = (reason: unknown) => { unhandled.push(reason); };
+  const onUnhandled = (reason: unknown) => {
+    unhandled.push(reason);
+  };
   process.on('unhandledRejection', onUnhandled);
   try {
     run();
@@ -76,7 +89,8 @@ describe('popover load rejection handling (#192)', () => {
     vi.resetModules();
     const { togglePopover } = await import('../popover.js');
     state.destroyed = true;
-    state.loadFile = () => Promise.reject(new Error('Object has been destroyed'));
+    state.loadFile = () =>
+      Promise.reject(new Error('Object has been destroyed'));
     await expectNoUnhandledRejection(() => togglePopover(tray));
   });
 
@@ -84,7 +98,8 @@ describe('popover load rejection handling (#192)', () => {
     vi.resetModules();
     const { togglePopover } = await import('../popover.js');
     setPlatform('linux');
-    state.executeJavaScript = () => Promise.reject(new Error('Object has been destroyed'));
+    state.executeJavaScript = () =>
+      Promise.reject(new Error('Object has been destroyed'));
     await expectNoUnhandledRejection(() => togglePopover(tray));
   });
 });

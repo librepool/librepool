@@ -13,7 +13,13 @@ import { CatalogStore, loadSeed } from './catalog-store.ts';
 import { LicenseStore } from './license-store.ts';
 import { startFeedService } from './server.ts';
 import { loadPrivateKey, publicKeyPem } from './signing.ts';
-import { loadStripeConfig, stripeCheckoutConfigured, stripeIsConfigured, stripePortalConfigured, stripeWebhookConfigured } from './stripe.ts';
+import {
+  loadStripeConfig,
+  stripeCheckoutConfigured,
+  stripeIsConfigured,
+  stripePortalConfigured,
+  stripeWebhookConfigured,
+} from './stripe.ts';
 import { parseListenPort } from './port.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -24,7 +30,9 @@ export function loadDotEnv(
   env: Record<string, string | undefined> = process.env,
 ): void {
   if (!fs.existsSync(envPath)) return;
-  for (const [name, value] of Object.entries(parseEnv(fs.readFileSync(envPath, 'utf8')))) {
+  for (const [name, value] of Object.entries(
+    parseEnv(fs.readFileSync(envPath, 'utf8')),
+  )) {
     if (!(name in env)) env[name] = value;
   }
 }
@@ -43,17 +51,34 @@ function main(): void {
     console.error(`[catalog] ${err instanceof Error ? err.message : err}`);
     process.exit(1);
   }
-  const seedPath = resolvePath(process.env.CATALOG_SEED_PATH, './data/seed-catalog.json');
-  const licensePath = resolvePath(process.env.CATALOG_LICENSE_DB_PATH, './data/licenses.db');
+  const seedPath = resolvePath(
+    process.env.CATALOG_SEED_PATH,
+    './data/seed-catalog.json',
+  );
+  const licensePath = resolvePath(
+    process.env.CATALOG_LICENSE_DB_PATH,
+    './data/licenses.db',
+  );
   const catalogStore = new CatalogStore(loadSeed(seedPath), seedPath);
   const licenseStore = new LicenseStore(licensePath);
   const privateKey = loadPrivateKey();
   const stripeConfig = loadStripeConfig();
   const host = process.env.CATALOG_HOST ?? '127.0.0.1';
-  console.log(`[catalog] signing public key:\n${publicKeyPem(privateKey).trim()}`);
-  console.log(`[catalog] seed: ${seedPath} (v${catalogStore.version}), licenses: ${licenseStore.size} key(s) in store`);
-  console.log(`[catalog] stripe: ${stripeIsConfigured(stripeConfig) ? 'configured' : `checkout=${stripeCheckoutConfigured(stripeConfig) ? 'yes' : 'no'}/portal=${stripePortalConfigured(stripeConfig) ? 'yes' : 'no'}/webhook=${stripeWebhookConfigured(stripeConfig) ? 'yes' : 'no'} (NOT fully configured)`}`);
-  startFeedService({ catalogStore, licenseStore, privateKey, stripeConfig }, port, host);
+  console.log(
+    `[catalog] signing public key:\n${publicKeyPem(privateKey).trim()}`,
+  );
+  console.log(
+    `[catalog] seed: ${seedPath} (v${catalogStore.version}), licenses: ${licenseStore.size} key(s) in store`,
+  );
+  console.log(
+    `[catalog] stripe: ${stripeIsConfigured(stripeConfig) ? 'configured' : `checkout=${stripeCheckoutConfigured(stripeConfig) ? 'yes' : 'no'}/portal=${stripePortalConfigured(stripeConfig) ? 'yes' : 'no'}/webhook=${stripeWebhookConfigured(stripeConfig) ? 'yes' : 'no'} (NOT fully configured)`}`,
+  );
+  startFeedService(
+    { catalogStore, licenseStore, privateKey, stripeConfig },
+    port,
+    host,
+  );
 }
 
-if (path.resolve(process.argv[1] ?? '') === fileURLToPath(import.meta.url)) main();
+if (path.resolve(process.argv[1] ?? '') === fileURLToPath(import.meta.url))
+  main();

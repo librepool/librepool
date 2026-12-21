@@ -13,13 +13,23 @@ const policy = {
 };
 
 function fakeContents() {
-  const handlers: Record<string, (event: { preventDefault(): void }, url: string) => void> = {};
-  let windowOpen: ((details: { url: string }) => { action: string }) | undefined;
+  const handlers: Record<
+    string,
+    (event: { preventDefault(): void }, url: string) => void
+  > = {};
+  let windowOpen:
+    ((details: { url: string }) => { action: string }) | undefined;
   return {
     handlers,
     contents: {
-      setWindowOpenHandler(fn: (details: { url: string }) => { action: string }) { windowOpen = fn; },
-      on(event: string, fn: any) { handlers[event] = fn; },
+      setWindowOpenHandler(
+        fn: (details: { url: string }) => { action: string },
+      ) {
+        windowOpen = fn;
+      },
+      on(event: string, fn: any) {
+        handlers[event] = fn;
+      },
     } as any,
     openWindow: (url: string) => windowOpen!({ url }),
   };
@@ -71,7 +81,9 @@ describe('desktop window navigation and redirect guard (#128)', () => {
     expect(openWindow('https://example.com/docs')).toEqual({ action: 'deny' });
     expect(openExternal).toHaveBeenCalledWith('https://example.com/docs');
     openExternal.mockClear();
-    expect(openWindow('http://127.0.0.1:31415/keys')).toEqual({ action: 'deny' });
+    expect(openWindow('http://127.0.0.1:31415/keys')).toEqual({
+      action: 'deny',
+    });
     expect(openExternal).not.toHaveBeenCalled();
   });
 });

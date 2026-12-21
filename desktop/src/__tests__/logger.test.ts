@@ -1,4 +1,12 @@
-import { describe, it, expect, afterAll, beforeEach, afterEach, vi } from 'vitest';
+import {
+  describe,
+  it,
+  expect,
+  afterAll,
+  beforeEach,
+  afterEach,
+  vi,
+} from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -14,8 +22,10 @@ vi.mock('electron', () => ({
   shell: { openPath: vi.fn() },
 }));
 
-const { createFileSink, installFileLogger, logFilePath, logsDir } = await import('../logger.js');
-const { generateResetCode } = await import('../../../server/src/lib/reset-code.js');
+const { createFileSink, installFileLogger, logFilePath, logsDir } =
+  await import('../logger.js');
+const { generateResetCode } =
+  await import('../../../server/src/lib/reset-code.js');
 
 afterAll(() => {
   // The tee keeps its file handle open until process exit, and Windows refuses
@@ -44,7 +54,9 @@ describe('desktop file sink', () => {
     sink.write('first');
     sink.write('second');
     sink.close();
-    expect(fs.readFileSync(path.join(nested, 'librepool.log'), 'utf8')).toBe('first\nsecond\n');
+    expect(fs.readFileSync(path.join(nested, 'librepool.log'), 'utf8')).toBe(
+      'first\nsecond\n',
+    );
   });
 
   it('keeps appending across sink instances rather than truncating', () => {
@@ -54,7 +66,9 @@ describe('desktop file sink', () => {
     const second = createFileSink(dir);
     second.write('two');
     second.close();
-    expect(fs.readFileSync(path.join(dir, 'librepool.log'), 'utf8')).toBe('one\ntwo\n');
+    expect(fs.readFileSync(path.join(dir, 'librepool.log'), 'utf8')).toBe(
+      'one\ntwo\n',
+    );
   });
 
   it('rotates to librepool.log.1 at the size limit and keeps only two files', () => {
@@ -63,9 +77,16 @@ describe('desktop file sink', () => {
     sink.write('b'.repeat(30)); // would cross 40 → rotate first
     sink.write('c'.repeat(30)); // crosses again → rotate again, dropping the a's
     sink.close();
-    expect(fs.readFileSync(path.join(dir, 'librepool.log'), 'utf8')).toBe(`${'c'.repeat(30)}\n`);
-    expect(fs.readFileSync(path.join(dir, 'librepool.log.1'), 'utf8')).toBe(`${'b'.repeat(30)}\n`);
-    expect(fs.readdirSync(dir).sort()).toEqual(['librepool.log', 'librepool.log.1']);
+    expect(fs.readFileSync(path.join(dir, 'librepool.log'), 'utf8')).toBe(
+      `${'c'.repeat(30)}\n`,
+    );
+    expect(fs.readFileSync(path.join(dir, 'librepool.log.1'), 'utf8')).toBe(
+      `${'b'.repeat(30)}\n`,
+    );
+    expect(fs.readdirSync(dir).sort()).toEqual([
+      'librepool.log',
+      'librepool.log.1',
+    ]);
   });
 
   it('swallows filesystem errors instead of throwing at the caller', () => {
@@ -99,6 +120,8 @@ describe('console tee', () => {
     passthrough.mockClear();
     console.log('hello from the tee');
     expect(passthrough).toHaveBeenCalledWith('hello from the tee');
-    expect(fs.readFileSync(logFilePath(), 'utf8')).toContain('hello from the tee');
+    expect(fs.readFileSync(logFilePath(), 'utf8')).toContain(
+      'hello from the tee',
+    );
   });
 });

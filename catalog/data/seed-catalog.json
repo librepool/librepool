@@ -11920,9 +11920,7 @@
       "platform": "mistral",
       "premiumSince": "2026-10-10T00:00:00.000Z",
       "priority": 1,
-      "subtitleFormats": [
-        "vtt"
-      ]
+      "subtitleFormats": ["vtt"]
     },
     {
       "displayName": "Whisper Large v3 Turbo",

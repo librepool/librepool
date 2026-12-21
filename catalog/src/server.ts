@@ -41,7 +41,11 @@ import {
   type StripeConfig,
 } from './stripe.ts';
 import type { EmailConfig } from './email.ts';
-import { clientAddress, TokenBucketLimiter, type RateLimitClass } from './rate-limit.ts';
+import {
+  clientAddress,
+  TokenBucketLimiter,
+  type RateLimitClass,
+} from './rate-limit.ts';
 
 export interface FeedServiceDeps {
   catalogStore: CatalogStore;
@@ -85,7 +89,10 @@ export class RequestBodyTooLargeError extends Error {
   }
 }
 
-function readBody(req: http.IncomingMessage, maxBytes = MAX_REQUEST_BODY_BYTES): Promise<Buffer> {
+function readBody(
+  req: http.IncomingMessage,
+  maxBytes = MAX_REQUEST_BODY_BYTES,
+): Promise<Buffer> {
   const declared = Number(req.headers['content-length'] ?? '');
   if (Number.isFinite(declared) && declared > maxBytes) {
     return Promise.reject(new RequestBodyTooLargeError(maxBytes));
@@ -135,7 +142,9 @@ function jsonBody(raw: Buffer): Record<string, unknown> {
   if (raw.length === 0) return {};
   try {
     const parsed: unknown = JSON.parse(raw.toString('utf8'));
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
   } catch {
     return {};
   }
@@ -152,25 +161,43 @@ function bearerKey(req: http.IncomingMessage): string | null {
 
 // /v1/latest answers differ by Authorization (live vs monthly tier), so a shared
 // cache or CDN must never store or reuse them.
-const NO_SHARED_CACHE = { 'Cache-Control': 'private, no-store', Vary: 'Authorization' };
+const NO_SHARED_CACHE = {
+  'Cache-Control': 'private, no-store',
+  Vary: 'Authorization',
+};
 
-export function createFeedHandler(deps: FeedServiceDeps): (req: http.IncomingMessage, res: http.ServerResponse) => void {
+export function createFeedHandler(
+  deps: FeedServiceDeps,
+): (req: http.IncomingMessage, res: http.ServerResponse) => void {
   const { catalogStore, licenseStore, privateKey } = deps;
   const stripeConfig = deps.stripeConfig ?? loadStripeConfig();
-  const stripeClient: StripeClient | null = deps.stripeClient
-    ?? (stripeConfig.secretKey ? createStripeClient(stripeConfig.secretKey) : null);
+  const stripeClient: StripeClient | null =
+    deps.stripeClient ??
+    (stripeConfig.secretKey
+      ? createStripeClient(stripeConfig.secretKey)
+      : null);
   const rateLimiter = new TokenBucketLimiter(undefined, deps.now ?? Date.now);
 
   return async (req, res) => {
-    const sendJson = (status: number, body: unknown, extraHeaders: Record<string, string> = {}): void => {
+    const sendJson = (
+      status: number,
+      body: unknown,
+      extraHeaders: Record<string, string> = {},
+    ): void => {
       const bytes = Buffer.from(JSON.stringify(body));
-      res.writeHead(status, { 'Content-Type': 'application/json', ...extraHeaders });
+      res.writeHead(status, {
+        'Content-Type': 'application/json',
+        ...extraHeaders,
+      });
       res.end(bytes);
     };
 
     let url: URL;
     try {
-      url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
+      url = new URL(
+        req.url ?? '/',
+        `http://${req.headers.host ?? 'localhost'}`,
+      );
     } catch {
       sendJson(400, { error: 'bad_request' });
       return;
@@ -185,9 +212,13 @@ export function createFeedHandler(deps: FeedServiceDeps): (req: http.IncomingMes
         if (routeClass) {
           const decision = rateLimiter.check(routeClass, clientAddress(req));
           if (!decision.allowed) {
-            sendJson(429, { error: 'rate_limited' }, {
-              'Retry-After': String(decision.retryAfterSeconds ?? 1),
-            });
+            sendJson(
+              429,
+              { error: 'rate_limited' },
+              {
+                'Retry-After': String(decision.retryAfterSeconds ?? 1),
+              },
+            );
             return;
           }
         }
@@ -229,7 +260,13 @@ export function createFeedHandler(deps: FeedServiceDeps): (req: http.IncomingMes
         const body = jsonBody(await readBody(req));
         const key = typeof body.key === 'string' ? body.key : '';
         if (!key) {
-          sendJson(400, { valid: false, plan: null, status: null, expiresAt: null, reason: 'missing_key' });
+          sendJson(400, {
+            valid: false,
+            plan: null,
+            status: null,
+            expiresAt: null,
+            reason: 'missing_key',
+          });
           return;
         }
         sendJson(200, licenseStore.activate(key));
@@ -239,7 +276,14 @@ export function createFeedHandler(deps: FeedServiceDeps): (req: http.IncomingMes
       if (req.method === 'POST' && url.pathname === '/v1/license/check') {
         const key = bearerKey(req);
         if (!key) {
-          sendJson(401, { valid: false, plan: null, status: null, expiresAt: null, reason: 'missing_key', checkedAtMs: Date.now() });
+          sendJson(401, {
+            valid: false,
+            plan: null,
+            status: null,
+            expiresAt: null,
+            reason: 'missing_key',
+            checkedAtMs: Date.now(),
+          });
           return;
         }
         sendJson(200, licenseStore.check(key));
@@ -248,8 +292,15 @@ export function createFeedHandler(deps: FeedServiceDeps): (req: http.IncomingMes
 
       if (req.method === 'POST' && url.pathname === '/v1/checkout') {
         const body = jsonBody(await readBody(req));
-        const email = typeof body.email === 'string' && body.email.length > 0 ? body.email : undefined;
-        const result = await createCheckoutSession(stripeClient, stripeConfig, email ? { email } : undefined);
+        const email =
+          typeof body.email === 'string' && body.email.length > 0
+            ? body.email
+            : undefined;
+        const result = await createCheckoutSession(
+          stripeClient,
+          stripeConfig,
+          email ? { email } : undefined,
+        );
         sendJson(result.status, result.body);
         return;
       }
@@ -269,11 +320,16 @@ export function createFeedHandler(deps: FeedServiceDeps): (req: http.IncomingMes
           return;
         }
         if (stripePortalConfigured(stripeConfig)) {
-          const result = await createPortalSession(stripeClient, licenseStore, key, stripeConfig);
+          const result = await createPortalSession(
+            stripeClient,
+            licenseStore,
+            key,
+            stripeConfig,
+          );
           if (
-            result.status === 501
-            && (result.body as { error?: unknown }).error === PORTAL_NO_CUSTOMER
-            && stripeConfig.portalUrl
+            result.status === 501 &&
+            (result.body as { error?: unknown }).error === PORTAL_NO_CUSTOMER &&
+            stripeConfig.portalUrl
           ) {
             // Dev-only fallback: the key was not issued through checkout,
             // so it has no Stripe customer id to open a portal for.
@@ -289,19 +345,30 @@ export function createFeedHandler(deps: FeedServiceDeps): (req: http.IncomingMes
         }
         sendJson(501, {
           error: 'billing_portal_not_configured',
-          detail: 'Stripe Billing Portal is not wired yet. ' + (STRIPE_NOT_CONFIGURED.detail ?? ''),
+          detail:
+            'Stripe Billing Portal is not wired yet. ' +
+            (STRIPE_NOT_CONFIGURED.detail ?? ''),
         });
         return;
       }
 
       if (req.method === 'POST' && url.pathname === '/v1/stripe/webhook') {
         const raw = await readBody(req);
-        const sig = typeof req.headers['stripe-signature'] === 'string' ? req.headers['stripe-signature'] : null;
-        const result = await handleStripeWebhook(raw, sig, licenseStore, stripeConfig, {
-          client: stripeClient,
-          emailConfig: deps.emailConfig,
-          sendEmail: deps.emailSender,
-        });
+        const sig =
+          typeof req.headers['stripe-signature'] === 'string'
+            ? req.headers['stripe-signature']
+            : null;
+        const result = await handleStripeWebhook(
+          raw,
+          sig,
+          licenseStore,
+          stripeConfig,
+          {
+            client: stripeClient,
+            emailConfig: deps.emailConfig,
+            sendEmail: deps.emailSender,
+          },
+        );
         sendJson(result.status, result.body);
         return;
       }
@@ -327,14 +394,21 @@ export function createFeedHandler(deps: FeedServiceDeps): (req: http.IncomingMes
         });
         return;
       }
-      console.error(`[catalog] ${req.method} ${url.pathname}:`, err instanceof Error ? err.message : err);
+      console.error(
+        `[catalog] ${req.method} ${url.pathname}:`,
+        err instanceof Error ? err.message : err,
+      );
       if (!res.headersSent) sendJson(500, { error: 'internal_error' });
       else res.end();
     }
   };
 }
 
-export function startFeedService(deps: FeedServiceDeps, port: number, host: string): http.Server {
+export function startFeedService(
+  deps: FeedServiceDeps,
+  port: number,
+  host: string,
+): http.Server {
   const handler = createFeedHandler(deps);
   // The handler is async and Node ignores a RequestListener's returned promise;
   // catch at the createServer boundary so a future throw outside a route's try
@@ -344,7 +418,10 @@ export function startFeedService(deps: FeedServiceDeps, port: number, host: stri
     void Promise.resolve()
       .then(() => handler(req, res))
       .catch((err: unknown) => {
-        console.error(`[catalog] unhandled ${req.method ?? 'REQUEST'} error:`, err instanceof Error ? err.message : err);
+        console.error(
+          `[catalog] unhandled ${req.method ?? 'REQUEST'} error:`,
+          err instanceof Error ? err.message : err,
+        );
         if (!res.headersSent) {
           try {
             res.writeHead(500, { 'Content-Type': 'application/json' });
@@ -360,7 +437,9 @@ export function startFeedService(deps: FeedServiceDeps, port: number, host: stri
   server.headersTimeout = FEED_HEADERS_TIMEOUT_MS;
   server.requestTimeout = FEED_REQUEST_TIMEOUT_MS;
   server.listen(port, host, () => {
-    console.log(`[catalog] LibrePool feed service listening on http://${host}:${port} (catalog v${deps.catalogStore.version})`);
+    console.log(
+      `[catalog] LibrePool feed service listening on http://${host}:${port} (catalog v${deps.catalogStore.version})`,
+    );
   });
   return server;
 }

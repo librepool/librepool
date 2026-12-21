@@ -12,15 +12,27 @@ import { X509Certificate } from 'node:crypto';
 import type { Server } from 'node:http';
 import { createApp } from '../../server/src/app.js';
 import { initDb, getDb, getUnifiedApiKey } from '../../server/src/db/index.js';
-import { restoreProxySettings, flushProxyCache, getProxyMode, getProxyUrl, isProxyActive } from '../../server/src/lib/proxy.js';
-import { startHealthChecker, checkAllKeys } from '../../server/src/services/health.js';
+import {
+  restoreProxySettings,
+  flushProxyCache,
+  getProxyMode,
+  getProxyUrl,
+  isProxyActive,
+} from '../../server/src/lib/proxy.js';
+import {
+  startHealthChecker,
+  checkAllKeys,
+} from '../../server/src/services/health.js';
 import { startCatalogSync } from '../../server/src/services/catalog-sync.js';
 import { startCooldownProbe } from '../../server/src/services/cooldown-probe.js';
 import { startModelProbe } from '../../server/src/services/model-probe.js';
 import { startCustomModelSync } from '../../server/src/services/custom-model-sync.js';
 import { startBuiltinModelDiscovery } from '../../server/src/services/builtin-model-discovery.js';
 import { startRetentionSweep } from '../../server/src/services/request-retention.js';
-import { startBackupScheduler, createBackup } from '../../server/src/services/backups.js';
+import {
+  startBackupScheduler,
+  createBackup,
+} from '../../server/src/services/backups.js';
 import { isAutoUpdateCheckEnabled } from '../../server/src/routes/update.js';
 import { cleanupExpiredCooldowns } from '../../server/src/services/ratelimit.js';
 import { loadCacheFromDb } from '../../server/src/services/cache.js';
@@ -64,12 +76,17 @@ export interface ServerHandle {
  * True when a PEM certificate is outside its validity window at `now`. An
  * entry that cannot be parsed counts as valid: only provably dead ones go.
  */
-export function isCertificateOutOfDate(pem: string, now: number = Date.now()): boolean {
+export function isCertificateOutOfDate(
+  pem: string,
+  now: number = Date.now(),
+): boolean {
   try {
     const cert = new X509Certificate(pem);
     const from = Date.parse(cert.validFrom);
     const to = Date.parse(cert.validTo);
-    return (Number.isFinite(to) && to < now) || (Number.isFinite(from) && from > now);
+    return (
+      (Number.isFinite(to) && to < now) || (Number.isFinite(from) && from > now)
+    );
   } catch {
     return false;
   }
@@ -96,18 +113,29 @@ export function isCertificateOutOfDate(pem: string, now: number = Date.now()): b
  * complete a chain, so dropping it removes nothing that could ever work.
  */
 export function trustSystemCertificates(
-  tlsModule: Pick<typeof tls, 'getCACertificates' | 'setDefaultCACertificates'> = tls,
+  tlsModule: Pick<
+    typeof tls,
+    'getCACertificates' | 'setDefaultCACertificates'
+  > = tls,
   now: number = Date.now(),
 ): number {
   try {
-    if (typeof tlsModule.getCACertificates !== 'function' || typeof tlsModule.setDefaultCACertificates !== 'function') return 0;
+    if (
+      typeof tlsModule.getCACertificates !== 'function' ||
+      typeof tlsModule.setDefaultCACertificates !== 'function'
+    )
+      return 0;
     const system = tlsModule.getCACertificates('system');
     if (system.length === 0) return 0;
     // 'default' is the bundled roots plus NODE_EXTRA_CA_CERTS.
-    const merged = [...new Set([...tlsModule.getCACertificates('default'), ...system])];
+    const merged = [
+      ...new Set([...tlsModule.getCACertificates('default'), ...system]),
+    ];
     const usable = merged.filter((pem) => !isCertificateOutOfDate(pem, now));
     tlsModule.setDefaultCACertificates(usable);
-    const trusted = system.filter((pem) => !isCertificateOutOfDate(pem, now)).length;
+    const trusted = system.filter(
+      (pem) => !isCertificateOutOfDate(pem, now),
+    ).length;
     const skipped = merged.length - usable.length;
     console.log(
       `[tls] trusting ${trusted} certificate(s) from the OS store` +
@@ -115,7 +143,9 @@ export function trustSystemCertificates(
     );
     return trusted;
   } catch (err) {
-    console.warn(`[tls] could not load the OS certificate store: ${(err as Error)?.message ?? err}`);
+    console.warn(
+      `[tls] could not load the OS certificate store: ${(err as Error)?.message ?? err}`,
+    );
     return 0;
   }
 }
@@ -171,7 +201,9 @@ export async function startServer(opts: StartOptions): Promise<ServerHandle> {
   // collected lazily per route and would otherwise accumulate forever.
   const expiredCooldowns = cleanupExpiredCooldowns();
   if (expiredCooldowns > 0) {
-    console.log(`[ratelimit] cleared ${expiredCooldowns} expired cooldown${expiredCooldowns === 1 ? '' : 's'}`);
+    console.log(
+      `[ratelimit] cleared ${expiredCooldowns} expired cooldown${expiredCooldowns === 1 ? '' : 's'}`,
+    );
   }
   // #949: the standalone server hydrates its proxy state in index.ts after
   // initDb; this embedder builds the app without index.ts, so without this
@@ -184,7 +216,11 @@ export async function startServer(opts: StartOptions): Promise<ServerHandle> {
   // update), so without this the cache is effectively never warm here.
   loadCacheFromDb();
   const app = createApp();
-  const { server, port } = await listenWithScan(app, opts.host, opts.preferredPort);
+  const { server, port } = await listenWithScan(
+    app,
+    opts.host,
+    opts.preferredPort,
+  );
   // Background timers need a Scheduler since the abstraction landed (4cbb571);
   // mirror server/src/index.ts. Without it both calls receive `undefined` and
   // throw "reading 'every'" on the first scheduler.every() during boot.
@@ -206,12 +242,16 @@ export async function startServer(opts: StartOptions): Promise<ServerHandle> {
   startWakeDetect({
     async onWake(event) {
       const idle = Math.round(event.idleMs / 1000);
-      console.log(`[wake] resumed after ~${idle}s (${event.reason}${event.signal ? `:${event.signal}` : ''}) — flushing stale sockets, re-probing keys`);
+      console.log(
+        `[wake] resumed after ~${idle}s (${event.reason}${event.signal ? `:${event.signal}` : ''}) — flushing stale sockets, re-probing keys`,
+      );
       flushProxyCache();
       try {
         await checkAllKeys({ force: true });
       } catch (err: any) {
-        console.error(`[wake] post-wake key re-probe failed: ${err?.message ?? err}`);
+        console.error(
+          `[wake] post-wake key re-probe failed: ${err?.message ?? err}`,
+        );
       }
     },
   });
@@ -237,7 +277,11 @@ async function listenWithScan(
   throw new Error(`No free port found in ${start}–${start + attempts - 1}`);
 }
 
-function tryListen(app: ReturnType<typeof createApp>, host: string, port: number): Promise<Server | null> {
+function tryListen(
+  app: ReturnType<typeof createApp>,
+  host: string,
+  port: number,
+): Promise<Server | null> {
   return new Promise((resolve, reject) => {
     const server = app.listen(port, host);
     server.once('listening', () => resolve(server));

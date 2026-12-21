@@ -24,8 +24,10 @@ describe('native dialogs follow the desktop locale (#347)', () => {
     for (const key of NATIVE_DIALOG_KEYS) {
       const english = dt('en', key);
       expect(english, key).not.toBe(key);
-      for (const locale of NATIVE_LOCALES.filter(l => l !== 'en')) {
-        expect(dt(locale, key), `${locale} ${key} is untranslated`).not.toBe(english);
+      for (const locale of NATIVE_LOCALES.filter((l) => l !== 'en')) {
+        expect(dt(locale, key), `${locale} ${key} is untranslated`).not.toBe(
+          english,
+        );
         expect(dt(locale, key), `${locale} ${key} is empty`).not.toBe('');
       }
     }
@@ -33,7 +35,9 @@ describe('native dialogs follow the desktop locale (#347)', () => {
 
   it('interpolates the port into the LAN warning', () => {
     for (const locale of NATIVE_LOCALES) {
-      expect(dt(locale, 'lanAccessWarning', { port: 31415 })).toContain('31415');
+      expect(dt(locale, 'lanAccessWarning', { port: 31415 })).toContain(
+        '31415',
+      );
     }
   });
 });
@@ -41,8 +45,12 @@ describe('native dialogs follow the desktop locale (#347)', () => {
 describe('boot-time theme validation (#347)', () => {
   it('accepts only dark, light or system and falls back to system', () => {
     for (const raw of [undefined, null, '', 'blue', 'Dark', 42, {}]) {
-      expect(resolveBootThemeChoice(raw, undefined), String(raw)).toBe('system');
-      expect(resolveBootThemeChoice(undefined, raw), String(raw)).toBe('system');
+      expect(resolveBootThemeChoice(raw, undefined), String(raw)).toBe(
+        'system',
+      );
+      expect(resolveBootThemeChoice(undefined, raw), String(raw)).toBe(
+        'system',
+      );
     }
     for (const raw of ['dark', 'light', 'system'] as const) {
       expect(resolveBootThemeChoice(raw, undefined)).toBe(raw);

@@ -6,12 +6,12 @@ JSON file store in the feed-service productionization pass.
 
 ## Why SQLite (and why not the alternatives)
 
-| Option | Verdict |
-|---|---|
-| `node:sqlite` (built-in) | **Chosen.** Zero new dependencies, single self-contained file, WAL mode, synchronous API that matches the store's existing sync callers in `server.ts`. The feed service has a handful of licenses, not thousands of writes/sec — SQLite is far past sufficient. |
-| JSON file (previous store) | Replaced. Whole-file rewrite on every issue, no keyed lookups, no audit trail, and a torn write on crash. Fine for a dev stub, not for a service that takes money. |
-| Postgres | Overkill for this service: another host, another credential, another backup story, for a table that will hold tens of rows. Revisit if the feed service ever outgrows a single host (multi-instance writes, or license volume in the six figures). |
-| `better-sqlite3` / `node-sqlite3` | Same engine, extra dependency. `better-sqlite3` is a native addon (needs a rebuild per Node version, which is exactly the kind of deploy friction this service avoids); `node:sqlite` is already in the runtime. |
+| Option                            | Verdict                                                                                                                                                                                                                                                          |
+| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `node:sqlite` (built-in)          | **Chosen.** Zero new dependencies, single self-contained file, WAL mode, synchronous API that matches the store's existing sync callers in `server.ts`. The feed service has a handful of licenses, not thousands of writes/sec — SQLite is far past sufficient. |
+| JSON file (previous store)        | Replaced. Whole-file rewrite on every issue, no keyed lookups, no audit trail, and a torn write on crash. Fine for a dev stub, not for a service that takes money.                                                                                               |
+| Postgres                          | Overkill for this service: another host, another credential, another backup story, for a table that will hold tens of rows. Revisit if the feed service ever outgrows a single host (multi-instance writes, or license volume in the six figures).               |
+| `better-sqlite3` / `node-sqlite3` | Same engine, extra dependency. `better-sqlite3` is a native addon (needs a rebuild per Node version, which is exactly the kind of deploy friction this service avoids); `node:sqlite` is already in the runtime.                                                 |
 
 `node:sqlite` needs no flag on Node ≥ 22.13.0 (unflagged since 22.13.0 /
 23.4.0; added in 22.5.0 behind `--experimental-sqlite`). Running the

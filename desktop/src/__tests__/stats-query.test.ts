@@ -37,12 +37,26 @@ function insertAt(status: string, when: string, input: number, output: number) {
 
 describe('desktop popover today boundary (#143)', () => {
   it('includes local-midnight UTC cutoff and excludes the second before it', () => {
-    insertAt('success', "datetime('now', 'localtime', 'start of day', 'utc', '-1 second')", 100, 0);
-    insertAt('success', "datetime('now', 'localtime', 'start of day', 'utc')", 1, 2);
+    insertAt(
+      'success',
+      "datetime('now', 'localtime', 'start of day', 'utc', '-1 second')",
+      100,
+      0,
+    );
+    insertAt(
+      'success',
+      "datetime('now', 'localtime', 'start of day', 'utc')",
+      1,
+      2,
+    );
     insertAt('error', "datetime('now')", 3, 4);
 
     expect(todayStatsFromDb(db)).toEqual({ requests: 2, tokens: 10 });
-    expect(todaySummaryFromDb(db)).toEqual({ requests: 2, tokens: 10, successRate: 50 });
+    expect(todaySummaryFromDb(db)).toEqual({
+      requests: 2,
+      tokens: 10,
+      successRate: 50,
+    });
   });
 
   it('combines headline totals and success rate in one aggregate with canceled excluded from the rate', () => {
@@ -52,12 +66,20 @@ describe('desktop popover today boundary (#143)', () => {
 
     expect(todayStatsFromDb(db)).toEqual({ requests: 3, tokens: 20 });
     expect(successRateTodayFromDb(db)).toBe(50);
-    expect(todaySummaryFromDb(db)).toEqual({ requests: 3, tokens: 20, successRate: 50 });
+    expect(todaySummaryFromDb(db)).toEqual({
+      requests: 3,
+      tokens: 20,
+      successRate: 50,
+    });
   });
 
   it('returns null success rate when only canceled rows exist today', () => {
     insertAt('canceled', "datetime('now')", 1, 1);
-    expect(todaySummaryFromDb(db)).toEqual({ requests: 1, tokens: 2, successRate: null });
+    expect(todaySummaryFromDb(db)).toEqual({
+      requests: 1,
+      tokens: 2,
+      successRate: null,
+    });
   });
 });
 
@@ -98,9 +120,15 @@ describe('desktop popover stats query plans (#143)', () => {
   }
 
   function assertIndexPlan(sql: string) {
-    const plan = db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all() as { detail: string }[];
-    expect(plan.some(row => row.detail.includes('idx_requests_created_at'))).toBe(true);
-    expect(plan.some(row => row.detail.startsWith('SCAN requests'))).toBe(false);
+    const plan = db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all() as {
+      detail: string;
+    }[];
+    expect(
+      plan.some((row) => row.detail.includes('idx_requests_created_at')),
+    ).toBe(true);
+    expect(plan.some((row) => row.detail.startsWith('SCAN requests'))).toBe(
+      false,
+    );
   }
 
   it('uses idx_requests_created_at for today stats and success rate', () => {

@@ -4,7 +4,9 @@ import os from 'node:os';
 import path from 'node:path';
 
 const userDataDir = vi.hoisted(() => ({ value: '' }));
-vi.mock('electron', () => ({ app: { getPath: () => userDataDir.value, setPath: vi.fn() } }));
+vi.mock('electron', () => ({
+  app: { getPath: () => userDataDir.value, setPath: vi.fn() },
+}));
 
 const { loadConfig, saveConfig } = await import('../config.js');
 
@@ -32,8 +34,14 @@ describe('desktop config persistence (#255)', () => {
 
   it('keeps other fields while ignoring a malformed port', () => {
     for (const port of ['abc', 99999, -1, 3.5, 0, null, true]) {
-      fs.writeFileSync(configFile(), JSON.stringify({ port, theme: 'light', locale: 'fr' }));
-      expect(loadConfig(), `port=${JSON.stringify(port)}`).toEqual({ theme: 'light', locale: 'fr' });
+      fs.writeFileSync(
+        configFile(),
+        JSON.stringify({ port, theme: 'light', locale: 'fr' }),
+      );
+      expect(loadConfig(), `port=${JSON.stringify(port)}`).toEqual({
+        theme: 'light',
+        locale: 'fr',
+      });
     }
   });
 
@@ -74,7 +82,10 @@ describe('desktop config persistence (#255)', () => {
     expect(path.dirname(tempPaths[0]!)).toBe(dir);
     expect(fsyncedFds.size).toBeGreaterThan(0);
     expect(fs.readdirSync(dir)).toEqual(['config.json']);
-    expect(JSON.parse(fs.readFileSync(configFile(), 'utf8'))).toEqual({ port: 4124, theme: 'light' });
+    expect(JSON.parse(fs.readFileSync(configFile(), 'utf8'))).toEqual({
+      port: 4124,
+      theme: 'light',
+    });
     if (process.platform !== 'win32') {
       expect(fs.statSync(configFile()).mode & 0o777).toBe(0o600);
     }
@@ -84,9 +95,11 @@ describe('desktop config persistence (#255)', () => {
     saveConfig({ port: 4123, theme: 'dark' });
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
 
-    const writeSpy = vi.spyOn(fs, 'writeFileSync').mockImplementationOnce(() => {
-      throw new Error('disk full');
-    });
+    const writeSpy = vi
+      .spyOn(fs, 'writeFileSync')
+      .mockImplementationOnce(() => {
+        throw new Error('disk full');
+      });
     saveConfig({ port: 5555, theme: 'light' });
     expect(fs.readdirSync(dir)).toEqual(['config.json']);
     expect(loadConfig()).toEqual({ port: 4123, theme: 'dark' });

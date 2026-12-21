@@ -25,7 +25,10 @@ test('parseListenPort rejects invalid values naming the env var', () => {
 });
 
 test('catalog entrypoint exits non-zero naming CATALOG_PORT before binding', () => {
-  const catalogRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const catalogRoot = path.resolve(
+    path.dirname(fileURLToPath(import.meta.url)),
+    '..',
+  );
   let failed = false;
   try {
     execFileSync(process.execPath, ['src/index.ts'], {

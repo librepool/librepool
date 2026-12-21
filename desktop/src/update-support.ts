@@ -12,10 +12,17 @@ export type UpdateState =
   | { phase: 'downloading'; version: string; percent: number }
   | { phase: 'ready'; version: string }
   /** `during` says which step failed, so the UI can word it ("could not check" vs "could not install"). */
-  | { phase: 'error'; during: 'check' | 'download' | 'install'; message: string };
+  | {
+      phase: 'error';
+      during: 'check' | 'download' | 'install';
+      message: string;
+    };
 
 function isLoopbackHost(hostname: string): boolean {
-  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  const host = hostname
+    .toLowerCase()
+    .replace(/^\[|\]$/g, '')
+    .replace(/\.$/, '');
   if (host === 'localhost' || host === '::1') return true;
   const match = /^127\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
   return match !== null && match.slice(1).every((part) => Number(part) <= 255);
@@ -26,7 +33,10 @@ function isLoopbackHost(hostname: string): boolean {
  * ignore it entirely; unpackaged builds accept only https or loopback http
  * (the local test feeds). Returns the trimmed feed URL, or null when ignored.
  */
-export function updateFeedUrl(feed: string | undefined, isPackaged: boolean): string | null {
+export function updateFeedUrl(
+  feed: string | undefined,
+  isPackaged: boolean,
+): string | null {
   if (isPackaged || !feed) return null;
   const trimmed = feed.trim();
   if (!trimmed) return null;
@@ -53,24 +63,41 @@ export function updateFeedUrl(feed: string | undefined, isPackaged: boolean): st
  * signs, ships and installs every update (#1933).
  */
 export function updateSupport(
-  env: { isPackaged: boolean; platform: NodeJS.Platform; execPath: string; appImage?: string; feed?: string; productName: string; windowsStore?: boolean },
+  env: {
+    isPackaged: boolean;
+    platform: NodeJS.Platform;
+    execPath: string;
+    appImage?: string;
+    feed?: string;
+    productName: string;
+    windowsStore?: boolean;
+  },
   exists: (file: string) => boolean = fs.existsSync,
 ): UpdateState | null {
   if (env.windowsStore) return { phase: 'unsupported', reason: 'store' };
   if (!env.isPackaged) {
-    return updateFeedUrl(env.feed, false) ? null : { phase: 'unsupported', reason: 'dev' };
+    return updateFeedUrl(env.feed, false)
+      ? null
+      : { phase: 'unsupported', reason: 'dev' };
   }
   if (env.platform === 'darwin') {
-    return env.execPath.startsWith('/Volumes/') ? { phase: 'unsupported', reason: 'package' } : null;
+    return env.execPath.startsWith('/Volumes/')
+      ? { phase: 'unsupported', reason: 'package' }
+      : null;
   }
   if (env.platform === 'win32') {
-    const uninstaller = path.join(path.dirname(env.execPath), `Uninstall ${env.productName}.exe`);
-    return exists(uninstaller) ? null : { phase: 'unsupported', reason: 'package' };
+    const uninstaller = path.join(
+      path.dirname(env.execPath),
+      `Uninstall ${env.productName}.exe`,
+    );
+    return exists(uninstaller)
+      ? null
+      : { phase: 'unsupported', reason: 'package' };
   }
-  if (env.platform === 'linux') return env.appImage ? null : { phase: 'unsupported', reason: 'package' };
+  if (env.platform === 'linux')
+    return env.appImage ? null : { phase: 'unsupported', reason: 'package' };
   return { phase: 'unsupported', reason: 'package' };
 }
-
 
 /**
  * Turn the app's outbound proxy URL into what Electron's session.setProxy
@@ -90,7 +117,9 @@ function safeDecode(value: string): string {
   }
 }
 
-export function updaterProxy(url: string): { rules: string; username: string; password: string } | null {
+export function updaterProxy(
+  url: string,
+): { rules: string; username: string; password: string } | null {
   if (!url) return null;
   let parsed: URL;
   try {
@@ -100,10 +129,22 @@ export function updaterProxy(url: string): { rules: string; username: string; pa
   }
   // Chromium knows socks4/socks5 and always resolves names through a SOCKS
   // proxy, so the "a"/"h" (remote DNS) spellings map onto the plain ones.
-  const scheme = ({ 'socks5h:': 'socks5', 'socks:': 'socks5', 'socks4a:': 'socks4' } as Record<string, string>)[parsed.protocol]
-    ?? parsed.protocol.slice(0, -1);
-  if (!['http', 'https', 'socks4', 'socks5'].includes(scheme) || !parsed.hostname) return null;
-  const port = parsed.port || (scheme === 'https' ? '443' : scheme === 'http' ? '80' : '1080');
+  const scheme =
+    (
+      {
+        'socks5h:': 'socks5',
+        'socks:': 'socks5',
+        'socks4a:': 'socks4',
+      } as Record<string, string>
+    )[parsed.protocol] ?? parsed.protocol.slice(0, -1);
+  if (
+    !['http', 'https', 'socks4', 'socks5'].includes(scheme) ||
+    !parsed.hostname
+  )
+    return null;
+  const port =
+    parsed.port ||
+    (scheme === 'https' ? '443' : scheme === 'http' ? '80' : '1080');
   return {
     rules: `${scheme}://${parsed.host.replace(/:\d+$/, '')}:${port}`,
     username: safeDecode(parsed.username),

@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildPurchaseEmail, loadEmailConfig, sendPurchaseEmail } from './email.ts';
+import {
+  buildPurchaseEmail,
+  loadEmailConfig,
+  sendPurchaseEmail,
+} from './email.ts';
 
 test('buildPurchaseEmail shows the key exactly once, with plan, expiry, and paste instructions', () => {
   const key = 'lp_testkey_abc123';
@@ -32,7 +36,10 @@ test('loadEmailConfig defaults to the log transport; an unknown transport throws
   assert.equal(defaults.from, null);
   assert.equal(defaults.resendApiKey, null);
   assert.equal(defaults.resendApiUrl, 'https://api.resend.com/emails');
-  assert.throws(() => loadEmailConfig({ EMAIL_TRANSPORT: 'smtp' }), /Unknown EMAIL_TRANSPORT/);
+  assert.throws(
+    () => loadEmailConfig({ EMAIL_TRANSPORT: 'smtp' }),
+    /Unknown EMAIL_TRANSPORT/,
+  );
 });
 
 test('loadEmailConfig reads resend settings from env', () => {
@@ -53,11 +60,25 @@ test('loadEmailConfig reads resend settings from env', () => {
 test('sendPurchaseEmail with the log transport writes to stdout and never calls fetch', async () => {
   const lines: unknown[] = [];
   const result = await sendPurchaseEmail(
-    { transport: 'log', from: null, resendApiKey: null, resendApiUrl: 'https://api.resend.com/emails', replyTo: null },
-    { to: 'buyer@example.com', key: 'lp_key_once', expiresAt: '2027-11-07T00:00:00.000Z' },
     {
-      fetchFn: (async () => { throw new Error('fetch must not be called for the log transport'); }) as unknown as typeof fetch,
-      log: (...args) => { lines.push(...args); },
+      transport: 'log',
+      from: null,
+      resendApiKey: null,
+      resendApiUrl: 'https://api.resend.com/emails',
+      replyTo: null,
+    },
+    {
+      to: 'buyer@example.com',
+      key: 'lp_key_once',
+      expiresAt: '2027-11-07T00:00:00.000Z',
+    },
+    {
+      fetchFn: (async () => {
+        throw new Error('fetch must not be called for the log transport');
+      }) as unknown as typeof fetch,
+      log: (...args) => {
+        lines.push(...args);
+      },
     },
   );
   assert.equal(result.transport, 'log');
@@ -68,18 +89,35 @@ test('sendPurchaseEmail with the log transport writes to stdout and never calls 
 });
 
 test('sendPurchaseEmail with the resend transport posts one request and returns the message id', async () => {
-  const seen: Array<{ url: string; init: { method: string; headers: Record<string, string>; body: string } }> = [];
-  const fakeFetch = (async (url: string, init: { method: string; headers: Record<string, string>; body: string }) => {
+  const seen: Array<{
+    url: string;
+    init: { method: string; headers: Record<string, string>; body: string };
+  }> = [];
+  const fakeFetch = (async (
+    url: string,
+    init: { method: string; headers: Record<string, string>; body: string },
+  ) => {
     seen.push({ url, init });
     return {
-      ok: true, status: 200,
+      ok: true,
+      status: 200,
       json: async () => ({ id: 're_123' }),
       text: async () => '',
     };
   }) as unknown as typeof fetch;
   const result = await sendPurchaseEmail(
-    { transport: 'resend', from: 'LibrePool <billing@librepool.com>', resendApiKey: 're_test_key', resendApiUrl: 'https://api.resend.com/emails', replyTo: 'support@librepool.com' },
-    { to: 'buyer@example.com', key: 'lp_key_once', expiresAt: '2027-11-07T00:00:00.000Z' },
+    {
+      transport: 'resend',
+      from: 'LibrePool <billing@librepool.com>',
+      resendApiKey: 're_test_key',
+      resendApiUrl: 'https://api.resend.com/emails',
+      replyTo: 'support@librepool.com',
+    },
+    {
+      to: 'buyer@example.com',
+      key: 'lp_key_once',
+      expiresAt: '2027-11-07T00:00:00.000Z',
+    },
     { fetchFn: fakeFetch },
   );
   assert.equal(result.transport, 'resend');
@@ -98,19 +136,41 @@ test('sendPurchaseEmail with the resend transport posts one request and returns 
 });
 
 test('sendPurchaseEmail with the resend transport throws without RESEND_API_KEY or EMAIL_FROM', async () => {
-  const neverFetch = (async () => { throw new Error('fetch must not be called'); }) as unknown as typeof fetch;
+  const neverFetch = (async () => {
+    throw new Error('fetch must not be called');
+  }) as unknown as typeof fetch;
   await assert.rejects(
     sendPurchaseEmail(
-      { transport: 'resend', from: 'LibrePool <billing@librepool.com>', resendApiKey: null, resendApiUrl: 'https://api.resend.com/emails', replyTo: null },
-      { to: 'buyer@example.com', key: 'lp_key_once', expiresAt: '2027-11-07T00:00:00.000Z' },
+      {
+        transport: 'resend',
+        from: 'LibrePool <billing@librepool.com>',
+        resendApiKey: null,
+        resendApiUrl: 'https://api.resend.com/emails',
+        replyTo: null,
+      },
+      {
+        to: 'buyer@example.com',
+        key: 'lp_key_once',
+        expiresAt: '2027-11-07T00:00:00.000Z',
+      },
       { fetchFn: neverFetch },
     ),
     /RESEND_API_KEY/,
   );
   await assert.rejects(
     sendPurchaseEmail(
-      { transport: 'resend', from: null, resendApiKey: 're_test_key', resendApiUrl: 'https://api.resend.com/emails', replyTo: null },
-      { to: 'buyer@example.com', key: 'lp_key_once', expiresAt: '2027-11-07T00:00:00.000Z' },
+      {
+        transport: 'resend',
+        from: null,
+        resendApiKey: 're_test_key',
+        resendApiUrl: 'https://api.resend.com/emails',
+        replyTo: null,
+      },
+      {
+        to: 'buyer@example.com',
+        key: 'lp_key_once',
+        expiresAt: '2027-11-07T00:00:00.000Z',
+      },
       { fetchFn: neverFetch },
     ),
     /EMAIL_FROM/,
@@ -133,8 +193,18 @@ test('sendPurchaseEmail with the resend transport rejects when the provider hang
   const started = Date.now();
   await assert.rejects(
     sendPurchaseEmail(
-      { transport: 'resend', from: 'LibrePool <billing@librepool.com>', resendApiKey: 're_test_key', resendApiUrl: 'https://api.resend.com/emails', replyTo: null },
-      { to: 'buyer@example.com', key: 'lp_key_once', expiresAt: '2027-11-07T00:00:00.000Z' },
+      {
+        transport: 'resend',
+        from: 'LibrePool <billing@librepool.com>',
+        resendApiKey: 're_test_key',
+        resendApiUrl: 'https://api.resend.com/emails',
+        replyTo: null,
+      },
+      {
+        to: 'buyer@example.com',
+        key: 'lp_key_once',
+        expiresAt: '2027-11-07T00:00:00.000Z',
+      },
       { fetchFn: hangingFetch, timeoutMs: 20 },
     ),
     (err: unknown) => {
@@ -155,16 +225,27 @@ test('sendPurchaseEmail with the resend transport fails when the response body h
     return {
       ok: true,
       status: 200,
-      json: () => new Promise((_resolve, reject) => {
-        signal.addEventListener('abort', () => reject(signal.reason));
-      }),
+      json: () =>
+        new Promise((_resolve, reject) => {
+          signal.addEventListener('abort', () => reject(signal.reason));
+        }),
       text: async () => '',
     };
   }) as unknown as typeof fetch;
   await assert.rejects(
     sendPurchaseEmail(
-      { transport: 'resend', from: 'LibrePool <billing@librepool.com>', resendApiKey: 're_test_key', resendApiUrl: 'https://api.resend.com/emails', replyTo: null },
-      { to: 'buyer@example.com', key: 'lp_key_once', expiresAt: '2027-11-07T00:00:00.000Z' },
+      {
+        transport: 'resend',
+        from: 'LibrePool <billing@librepool.com>',
+        resendApiKey: 're_test_key',
+        resendApiUrl: 'https://api.resend.com/emails',
+        replyTo: null,
+      },
+      {
+        to: 'buyer@example.com',
+        key: 'lp_key_once',
+        expiresAt: '2027-11-07T00:00:00.000Z',
+      },
       { fetchFn: hangingBodyFetch, timeoutMs: 20 },
     ),
     (err: unknown) => {
@@ -176,14 +257,25 @@ test('sendPurchaseEmail with the resend transport fails when the response body h
 
 test('sendPurchaseEmail with the resend transport throws on a non-2xx response', async () => {
   const failingFetch = (async () => ({
-    ok: false, status: 401,
+    ok: false,
+    status: 401,
     json: async () => ({}),
     text: async () => 'invalid api key',
   })) as unknown as typeof fetch;
   await assert.rejects(
     sendPurchaseEmail(
-      { transport: 'resend', from: 'LibrePool <billing@librepool.com>', resendApiKey: 're_bad_key', resendApiUrl: 'https://api.resend.com/emails', replyTo: null },
-      { to: 'buyer@example.com', key: 'lp_key_once', expiresAt: '2027-11-07T00:00:00.000Z' },
+      {
+        transport: 'resend',
+        from: 'LibrePool <billing@librepool.com>',
+        resendApiKey: 're_bad_key',
+        resendApiUrl: 'https://api.resend.com/emails',
+        replyTo: null,
+      },
+      {
+        to: 'buyer@example.com',
+        key: 'lp_key_once',
+        expiresAt: '2027-11-07T00:00:00.000Z',
+      },
       { fetchFn: failingFetch },
     ),
     /HTTP 401.*invalid api key/,
@@ -197,16 +289,32 @@ test('sendPurchaseEmail caps an oversized error body and cancels the stream (#93
   const stream = new ReadableStream<Uint8Array>({
     pull(controller) {
       pulls += 1;
-      if (pulls > 20) { controller.close(); return; }
+      if (pulls > 20) {
+        controller.close();
+        return;
+      }
       controller.enqueue(chunk);
     },
-    cancel() { cancelled = true; },
+    cancel() {
+      cancelled = true;
+    },
   });
-  const failingFetch = (async () => new Response(stream, { status: 500 })) as unknown as typeof fetch;
+  const failingFetch = (async () =>
+    new Response(stream, { status: 500 })) as unknown as typeof fetch;
   await assert.rejects(
     sendPurchaseEmail(
-      { transport: 'resend', from: 'LibrePool <billing@librepool.com>', resendApiKey: 're_test_key', resendApiUrl: 'https://api.resend.com/emails', replyTo: null },
-      { to: 'buyer@example.com', key: 'lp_key_once', expiresAt: '2027-11-07T00:00:00.000Z' },
+      {
+        transport: 'resend',
+        from: 'LibrePool <billing@librepool.com>',
+        resendApiKey: 're_test_key',
+        resendApiUrl: 'https://api.resend.com/emails',
+        replyTo: null,
+      },
+      {
+        to: 'buyer@example.com',
+        key: 'lp_key_once',
+        expiresAt: '2027-11-07T00:00:00.000Z',
+      },
       { fetchFn: failingFetch, timeoutMs: 5_000 },
     ),
     (err: unknown) => {

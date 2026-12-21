@@ -62,7 +62,10 @@ function decayOneLevel(c: Confidence): Confidence {
   return c;
 }
 
-export function confidenceFor(inputs: BenchmarkInputs, sources: SourceKey[]): Confidence {
+export function confidenceFor(
+  inputs: BenchmarkInputs,
+  sources: SourceKey[],
+): Confidence {
   const has = (s: SourceKey): boolean => sources.includes(s);
   let c: Confidence;
   if (sources.length === 0) {
@@ -114,7 +117,11 @@ export function aggregateOne(
   if (sources.length === 0 || weightSum === 0) {
     return { score: null, confidence: 'Unranked', sources: [] };
   }
-  return { score: weighted / weightSum, confidence: confidenceFor(inputs, sources), sources };
+  return {
+    score: weighted / weightSum,
+    confidence: confidenceFor(inputs, sources),
+    sources,
+  };
 }
 
 /**
@@ -127,13 +134,30 @@ export function aggregateSnapshot(
   models: Array<{ key: string; benchmarks?: BenchmarkInputs }>,
 ): Map<string, AggregateResult> {
   const ranges: Record<SourceKey, { min: number; max: number } | null> = {
-    aa: minMax(models.map((m) => m.benchmarks?.aa).filter((v): v is number => typeof v === 'number')),
-    llmstats: minMax(models.map((m) => m.benchmarks?.llmstats).filter((v): v is number => typeof v === 'number')),
-    benchlm: minMax(models.map((m) => m.benchmarks?.benchlm).filter((v): v is number => typeof v === 'number')),
+    aa: minMax(
+      models
+        .map((m) => m.benchmarks?.aa)
+        .filter((v): v is number => typeof v === 'number'),
+    ),
+    llmstats: minMax(
+      models
+        .map((m) => m.benchmarks?.llmstats)
+        .filter((v): v is number => typeof v === 'number'),
+    ),
+    benchlm: minMax(
+      models
+        .map((m) => m.benchmarks?.benchlm)
+        .filter((v): v is number => typeof v === 'number'),
+    ),
   };
   const out = new Map<string, AggregateResult>();
   for (const m of models) {
-    out.set(m.key, m.benchmarks ? aggregateOne(m.benchmarks, ranges) : { score: null, confidence: 'Unranked', sources: [] });
+    out.set(
+      m.key,
+      m.benchmarks
+        ? aggregateOne(m.benchmarks, ranges)
+        : { score: null, confidence: 'Unranked', sources: [] },
+    );
   }
   return out;
 }
@@ -149,7 +173,12 @@ export function proxyFromSiblings(
   const scored = siblings.filter((s) => s.score !== null);
   if (scored.length === 0) return null;
   const lowest = scored.reduce((a, b) => (a.score! <= b.score! ? a : b));
-  return { score: lowest.score, confidence: 'Low', sources: [...lowest.sources], proxy: true };
+  return {
+    score: lowest.score,
+    confidence: 'Low',
+    sources: [...lowest.sources],
+    proxy: true,
+  };
 }
 
 /**
@@ -195,14 +224,20 @@ export function toIntelligenceRank(score: number): number {
 export function applyBenchmarkRanks(models: CatalogModel[]): CatalogModel[] {
   const chatModels = models.filter((m) => (m.modality ?? 'text') === 'text');
   const aggregates = aggregateSnapshot(
-    chatModels.map((m) => ({ key: `${m.platform}:${m.modelId}`, benchmarks: m.benchmarks })),
+    chatModels.map((m) => ({
+      key: `${m.platform}:${m.modelId}`,
+      benchmarks: m.benchmarks,
+    })),
   );
   // Within-provider rescale: best aggregate on the platform maps to 1.
   const bestByPlatform = new Map<string, number>();
   for (const m of chatModels) {
     const agg = aggregates.get(`${m.platform}:${m.modelId}`);
     if (agg?.score !== null && agg?.score !== undefined) {
-      bestByPlatform.set(m.platform, Math.max(bestByPlatform.get(m.platform) ?? -Infinity, agg.score));
+      bestByPlatform.set(
+        m.platform,
+        Math.max(bestByPlatform.get(m.platform) ?? -Infinity, agg.score),
+      );
     }
   }
   // Global aggregate order for tier bands: score desc, key asc tiebreak.
@@ -213,7 +248,9 @@ export function applyBenchmarkRanks(models: CatalogModel[]): CatalogModel[] {
       const d = aggregates.get(b)!.score! - aggregates.get(a)!.score!;
       return d !== 0 ? d : a < b ? -1 : 1;
     });
-  const tierByKey = new Map(scoredKeys.map((key, i) => [key, tierForRank(i + 1, scoredKeys.length)]));
+  const tierByKey = new Map(
+    scoredKeys.map((key, i) => [key, tierForRank(i + 1, scoredKeys.length)]),
+  );
   return models.map((m) => {
     const { benchmarks: _drop, ...rest } = m;
     if ((m.modality ?? 'text') !== 'text') return rest as CatalogModel;
@@ -222,6 +259,10 @@ export function applyBenchmarkRanks(models: CatalogModel[]): CatalogModel[] {
     if (!agg || agg.score === null) return rest as CatalogModel;
     const best = bestByPlatform.get(m.platform) ?? agg.score;
     const within = best > 0 ? agg.score / best : agg.score;
-    return { ...rest, intelligenceRank: toIntelligenceRank(within), sizeLabel: tierByKey.get(key) ?? rest.sizeLabel };
+    return {
+      ...rest,
+      intelligenceRank: toIntelligenceRank(within),
+      sizeLabel: tierByKey.get(key) ?? rest.sizeLabel,
+    };
   });
 }

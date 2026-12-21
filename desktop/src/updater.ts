@@ -15,7 +15,12 @@
 import { app, BrowserWindow, dialog, Notification, shell } from 'electron';
 import electronUpdater from 'electron-updater';
 import { dt, type NativeLocale } from './i18n.js';
-import { updateFeedUrl, updateSupport, updaterProxy, type UpdateState } from './update-support.js';
+import {
+  updateFeedUrl,
+  updateSupport,
+  updaterProxy,
+  type UpdateState,
+} from './update-support.js';
 
 export type { UpdateState };
 
@@ -41,15 +46,29 @@ export function _setCheckTimeoutMsForTests(ms: number): void {
 /** Reject with a timeout error after `ms`, leaving the underlying promise
  *  running (electron-updater cannot be cancelled from outside; its late
  *  events/result are ignored by the check-token guard below). */
-function withCheckTimeout<T>(p: Promise<T>, what: string, onTimeout?: () => void): Promise<T> {
+function withCheckTimeout<T>(
+  p: Promise<T>,
+  what: string,
+  onTimeout?: () => void,
+): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => {
       onTimeout?.();
-      reject(new Error(`${what} timed out after ${Math.round(CHECK_TIMEOUT_MS / 1000)}s`));
+      reject(
+        new Error(
+          `${what} timed out after ${Math.round(CHECK_TIMEOUT_MS / 1000)}s`,
+        ),
+      );
     }, CHECK_TIMEOUT_MS);
     p.then(
-      (v) => { clearTimeout(timer); resolve(v); },
-      (e) => { clearTimeout(timer); reject(e); },
+      (v) => {
+        clearTimeout(timer);
+        resolve(v);
+      },
+      (e) => {
+        clearTimeout(timer);
+        reject(e);
+      },
     );
   });
 }
@@ -108,7 +127,8 @@ export function getUpdateState(): UpdateState {
 function setState(next: UpdateState): void {
   state = next;
   for (const window of BrowserWindow.getAllWindows()) {
-    if (!window.isDestroyed()) window.webContents.send('librepool:update-state', state);
+    if (!window.isDestroyed())
+      window.webContents.send('librepool:update-state', state);
   }
   hooks?.onChange?.(state);
 }
@@ -120,11 +140,19 @@ async function useAppProxy(): Promise<void> {
   if (url === appliedProxy) return;
   const proxy = updaterProxy(url);
   try {
-    await autoUpdater.netSession.setProxy(proxy ? { proxyRules: proxy.rules } : { mode: 'system' });
-    proxyCredentials = { username: proxy?.username ?? '', password: proxy?.password ?? '' };
+    await autoUpdater.netSession.setProxy(
+      proxy ? { proxyRules: proxy.rules } : { mode: 'system' },
+    );
+    proxyCredentials = {
+      username: proxy?.username ?? '',
+      password: proxy?.password ?? '',
+    };
     appliedProxy = url;
   } catch (err) {
-    console.warn('[updater] could not apply the proxy to the update session:', err);
+    console.warn(
+      '[updater] could not apply the proxy to the update session:',
+      err,
+    );
   }
 }
 
@@ -140,7 +168,12 @@ export function message(err: unknown): string {
 
 // Only promise an install on quit where one will happen.
 function readyBody(locale: NativeLocale): string {
-  return dt(locale, autoUpdater.autoInstallOnAppQuit ? 'updateReadyBody' : 'updateReadyBodyRestartOnly');
+  return dt(
+    locale,
+    autoUpdater.autoInstallOnAppQuit
+      ? 'updateReadyBody'
+      : 'updateReadyBodyRestartOnly',
+  );
 }
 
 export function initUpdater(options: UpdaterHooks): void {
@@ -157,9 +190,13 @@ export function initUpdater(options: UpdaterHooks): void {
   const feed = updateFeedUrl(rawFeed, app.isPackaged);
   if (rawFeed) {
     if (app.isPackaged) {
-      console.warn('[updater] ignoring LIBREPOOL_UPDATE_FEED in a packaged build; updates use the release feed only.');
+      console.warn(
+        '[updater] ignoring LIBREPOOL_UPDATE_FEED in a packaged build; updates use the release feed only.',
+      );
     } else if (!feed) {
-      console.warn('[updater] ignoring LIBREPOOL_UPDATE_FEED: development feeds must use https or loopback http.');
+      console.warn(
+        '[updater] ignoring LIBREPOOL_UPDATE_FEED: development feeds must use https or loopback http.',
+      );
     }
   }
   const unsupported = updateSupport({
@@ -205,7 +242,11 @@ export function initUpdater(options: UpdaterHooks): void {
   });
   autoUpdater.on('download-progress', (progress) => {
     if (state.phase !== 'available' && state.phase !== 'downloading') return;
-    setState({ phase: 'downloading', version: state.version, percent: Math.floor(progress.percent) });
+    setState({
+      phase: 'downloading',
+      version: state.version,
+      percent: Math.floor(progress.percent),
+    });
   });
   autoUpdater.on('update-downloaded', (info) => {
     installing = false;
@@ -221,7 +262,8 @@ export function initUpdater(options: UpdaterHooks): void {
   // Chromium asks for proxy credentials here rather than reading them from
   // the proxy rules.
   autoUpdater.on('login', (authInfo, callback) => {
-    if (authInfo.isProxy && proxyCredentials.username) callback(proxyCredentials.username, proxyCredentials.password);
+    if (authInfo.isProxy && proxyCredentials.username)
+      callback(proxyCredentials.username, proxyCredentials.password);
     // No arguments cancels the challenge, which Chromium reports as a 407.
     else (callback as () => void)();
   });
@@ -235,14 +277,22 @@ export function initUpdater(options: UpdaterHooks): void {
   // A downloaded update also installs on an ordinary quit (autoInstallOnAppQuit);
   // that path must get the same backup the Restart button takes.
   app.on('before-quit', () => {
-    if (!autoUpdater.autoInstallOnAppQuit || state.phase !== 'ready' || backedUp) return;
+    if (
+      !autoUpdater.autoInstallOnAppQuit ||
+      state.phase !== 'ready' ||
+      backedUp
+    )
+      return;
     try {
       backup();
     } catch (err) {
       // Same rule as installUpdate(). electron-updater re-reads this flag in its
       // 'quit' handler. macOS never gets here: the flag starts off there.
       autoUpdater.autoInstallOnAppQuit = false;
-      console.warn('[updater] backup before the quit-time install failed; quit-time install turned off:', err);
+      console.warn(
+        '[updater] backup before the quit-time install failed; quit-time install turned off:',
+        err,
+      );
     }
   });
 
@@ -254,11 +304,17 @@ function runBackgroundCheck(): void {
   if (!hooks?.autoCheckEnabled()) return;
   if (state.phase === 'downloading' || state.phase === 'ready') return;
   backgroundCheck = true;
-  void checkForUpdates().finally(() => { backgroundCheck = false; });
+  void checkForUpdates().finally(() => {
+    backgroundCheck = false;
+  });
 }
 
 export function checkForUpdates(): Promise<UpdateState> {
-  if (state.phase === 'unsupported' || state.phase === 'downloading' || state.phase === 'ready') {
+  if (
+    state.phase === 'unsupported' ||
+    state.phase === 'downloading' ||
+    state.phase === 'ready'
+  ) {
     return Promise.resolve(state);
   }
   if (inFlight) return inFlight;
@@ -286,7 +342,10 @@ export function checkForUpdates(): Promise<UpdateState> {
           staleCheckTokens.delete(staleToken);
         }
       }
-      const settleRaw = () => { staleCheckTokens.delete(token); staleRawChecks.delete(token); };
+      const settleRaw = () => {
+        staleCheckTokens.delete(token);
+        staleRawChecks.delete(token);
+      };
       raw.then(settleRaw, settleRaw);
       return withCheckTimeout(raw, 'checking for updates', () => {
         if (activeCheckToken !== token) return;
@@ -299,8 +358,15 @@ export function checkForUpdates(): Promise<UpdateState> {
       // Every surface shows 'idle' and 'checking' as a spinner, so a settled
       // check must not leave the state there (#2168). electron-updater resolves
       // with null and no event at all when it counts itself inactive.
-      if (token === latestCheckToken && (state.phase === 'idle' || state.phase === 'checking')) {
-        setState({ phase: 'error', during: 'check', message: 'The update check ended without an answer' });
+      if (
+        token === latestCheckToken &&
+        (state.phase === 'idle' || state.phase === 'checking')
+      ) {
+        setState({
+          phase: 'error',
+          during: 'check',
+          message: 'The update check ended without an answer',
+        });
       }
       return state;
     })
@@ -338,7 +404,10 @@ function backup(): void {
   if (state.phase !== 'ready') return;
   const file = hooks?.backupBeforeUpdate();
   backedUp = true;
-  if (file) console.log(`[updater] backed up the database to ${file} before installing v${state.version}`);
+  if (file)
+    console.log(
+      `[updater] backed up the database to ${file} before installing v${state.version}`,
+    );
 }
 
 /** Back the database up, then quit, install and relaunch. */
@@ -351,7 +420,11 @@ export async function installUpdate(): Promise<UpdateState> {
     // A failed backup must not install over data it could not save, now or on
     // the next quit (before-quit skips the backup once the phase is 'error').
     autoUpdater.autoInstallOnAppQuit = false;
-    setState({ phase: 'error', during: 'install', message: `Backup before update failed: ${message(err)}` });
+    setState({
+      phase: 'error',
+      during: 'install',
+      message: `Backup before update failed: ${message(err)}`,
+    });
     return state;
   }
   installing = true;
@@ -365,7 +438,9 @@ export async function checkFromTray(): Promise<void> {
   const locale = hooks?.getLocale() ?? 'en';
   try {
     if (state.phase === 'unsupported') {
-      await shell.openExternal(state.reason === 'store' ? STORE_URL : RELEASES_URL);
+      await shell.openExternal(
+        state.reason === 'store' ? STORE_URL : RELEASES_URL,
+      );
       return;
     }
     if (state.phase === 'ready') {
@@ -374,19 +449,29 @@ export async function checkFromTray(): Promise<void> {
     }
     const result = await checkForUpdates();
     if (result.phase === 'current') {
-      await dialog.showMessageBox({ type: 'info', message: dt(locale, 'upToDate', { version: app.getVersion() }) });
+      await dialog.showMessageBox({
+        type: 'info',
+        message: dt(locale, 'upToDate', { version: app.getVersion() }),
+      });
     } else if (result.phase === 'available') {
       const { response } = await dialog.showMessageBox({
         type: 'info',
         message: dt(locale, 'updateAvailable', { version: result.version }),
-        detail: dt(locale, 'updateAvailableDetail', { current: app.getVersion() }),
-        buttons: [dt(locale, 'downloadUpdate'), dt(locale, 'releaseNotes'), dt(locale, 'later')],
+        detail: dt(locale, 'updateAvailableDetail', {
+          current: app.getVersion(),
+        }),
+        buttons: [
+          dt(locale, 'downloadUpdate'),
+          dt(locale, 'releaseNotes'),
+          dt(locale, 'later'),
+        ],
         defaultId: 0,
         cancelId: 2,
       });
       if (response === 0) {
         const downloaded = await downloadUpdate();
-        if (downloaded.phase === 'ready') await offerRestart(locale, downloaded.version);
+        if (downloaded.phase === 'ready')
+          await offerRestart(locale, downloaded.version);
       } else if (response === 1) {
         await shell.openExternal(RELEASES_URL);
       }
@@ -407,7 +492,10 @@ export async function checkFromTray(): Promise<void> {
   }
 }
 
-async function offerRestart(locale: NativeLocale, version: string): Promise<void> {
+async function offerRestart(
+  locale: NativeLocale,
+  version: string,
+): Promise<void> {
   const { response } = await dialog.showMessageBox({
     type: 'info',
     message: dt(locale, 'updateReadyTitle', { version }),

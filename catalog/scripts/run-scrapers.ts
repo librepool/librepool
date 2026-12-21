@@ -37,13 +37,25 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { applyScrapeToSeed, runScraper, ScraperStateStore, writeSeedAtomic } from '../src/scraper.ts';
+import {
+  applyScrapeToSeed,
+  runScraper,
+  ScraperStateStore,
+  writeSeedAtomic,
+} from '../src/scraper.ts';
 import type { ScrapeReport } from '../src/scraper.ts';
 import { loadSeed } from '../src/catalog-store.ts';
-import { REGISTRY, registeredPlatforms, seedPlatforms } from '../src/scrapers/index.ts';
+import {
+  REGISTRY,
+  registeredPlatforms,
+  seedPlatforms,
+} from '../src/scrapers/index.ts';
 import type { SeedCatalog } from '../src/types.ts';
 
-const CATALOG_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const CATALOG_DIR = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '..',
+);
 
 function arg(name: string): string | undefined {
   const i = process.argv.indexOf(`--${name}`);
@@ -76,7 +88,10 @@ against the real seed during development — use a temp copy.`);
 }
 
 function seedChatIds(seed: SeedCatalog, platform: string): string[] {
-  return seed.models.filter((m) => m.platform === platform).map((m) => m.modelId).sort();
+  return seed.models
+    .filter((m) => m.platform === platform)
+    .map((m) => m.modelId)
+    .sort();
 }
 
 async function main(): Promise<void> {
@@ -84,9 +99,15 @@ async function main(): Promise<void> {
     usage();
     return;
   }
-  const seedPath = path.resolve(arg('seed') ?? path.join(CATALOG_DIR, 'data/seed-catalog.json'));
-  const statePath = path.resolve(arg('state') ?? path.join(CATALOG_DIR, 'data/scraper-state.json'));
-  const outPath = path.resolve(arg('out') ?? path.join(CATALOG_DIR, 'data/scraper-changes.json'));
+  const seedPath = path.resolve(
+    arg('seed') ?? path.join(CATALOG_DIR, 'data/seed-catalog.json'),
+  );
+  const statePath = path.resolve(
+    arg('state') ?? path.join(CATALOG_DIR, 'data/scraper-state.json'),
+  );
+  const outPath = path.resolve(
+    arg('out') ?? path.join(CATALOG_DIR, 'data/scraper-changes.json'),
+  );
   const onlyPlatforms = argAll('platform');
   const apply = hasFlag('apply');
 
@@ -95,7 +116,9 @@ async function main(): Promise<void> {
   const nowMs = Date.now();
   const nowIso = new Date(nowMs).toISOString();
 
-  const platforms = (onlyPlatforms.length > 0 ? onlyPlatforms : registeredPlatforms()).sort();
+  const platforms = (
+    onlyPlatforms.length > 0 ? onlyPlatforms : registeredPlatforms()
+  ).sort();
   for (const p of platforms) {
     if (!REGISTRY[p]) {
       console.error(`unknown platform "${p}" — not in the registry`);
@@ -104,7 +127,9 @@ async function main(): Promise<void> {
   }
   const missing = seedPlatforms(seed).filter((p) => !REGISTRY[p]);
   if (missing.length > 0) {
-    console.error(`seed platforms with no registry entry: ${missing.join(', ')} — refusing to run`);
+    console.error(
+      `seed platforms with no registry entry: ${missing.join(', ')} — refusing to run`,
+    );
     process.exit(2);
   }
 
@@ -130,14 +155,24 @@ async function main(): Promise<void> {
     }
     const scraper = entry.create();
     const prior = store.get(platform);
-    const report = await runScraper(scraper, prior, seedChatIds(seed, platform), nowMs);
+    const report = await runScraper(
+      scraper,
+      prior,
+      seedChatIds(seed, platform),
+      nowMs,
+    );
     reports.push(report);
     // State: record the attempt's timestamp always; hash/ids only on a
     // successful poll (a skipped/errored run must not clobber the baseline).
     if (report.status === 'changed' || report.status === 'unchanged') {
       const ids =
         report.status === 'changed'
-          ? [...new Set([...(prior?.lastModelIds ?? seedChatIds(seed, platform)), ...report.addedModelIds])]
+          ? [
+              ...new Set([
+                ...(prior?.lastModelIds ?? seedChatIds(seed, platform)),
+                ...report.addedModelIds,
+              ]),
+            ]
               .filter((id) => !report.removedModelIds.includes(id))
               .sort()
           : (prior?.lastModelIds ?? seedChatIds(seed, platform));
@@ -149,12 +184,20 @@ async function main(): Promise<void> {
     } else if (prior) {
       store.set(platform, { ...prior, lastCheckedAt: nowIso });
     } else {
-      store.set(platform, { lastHash: null, lastCheckedAt: nowIso, lastModelIds: seedChatIds(seed, platform) });
+      store.set(platform, {
+        lastHash: null,
+        lastCheckedAt: nowIso,
+        lastModelIds: seedChatIds(seed, platform),
+      });
     }
   }
 
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
-  fs.writeFileSync(outPath, JSON.stringify({ generatedAt: nowIso, reports }, null, 2) + '\n', 'utf8');
+  fs.writeFileSync(
+    outPath,
+    JSON.stringify({ generatedAt: nowIso, reports }, null, 2) + '\n',
+    'utf8',
+  );
 
   // Summary.
   let changed = 0;
@@ -167,12 +210,15 @@ async function main(): Promise<void> {
       changed += 1;
       added += r.addedModelIds.length;
       removed += r.removedModelIds.length;
-      console.log(`changed   ${r.platform}: +${r.addedModelIds.length} -${r.removedModelIds.length} (hash ${(r.listHash ?? '').slice(0, 12)})`);
+      console.log(
+        `changed   ${r.platform}: +${r.addedModelIds.length} -${r.removedModelIds.length} (hash ${(r.listHash ?? '').slice(0, 12)})`,
+      );
       for (const id of r.addedModelIds) {
         const v = r.verification.find((x) => x.modelId === id);
         console.log(`          + ${id} [${v?.level ?? 'unverified'}]`);
       }
-      for (const id of r.removedModelIds) console.log(`          - ${id} (reported only, never auto-deleted)`);
+      for (const id of r.removedModelIds)
+        console.log(`          - ${id} (reported only, never auto-deleted)`);
       for (const n of r.notes ?? []) console.log(`          note: ${n}`);
     } else if (r.status === 'unchanged') {
       console.log(`unchanged ${r.platform}`);
@@ -184,25 +230,39 @@ async function main(): Promise<void> {
       console.log(`error     ${r.platform}: ${r.error ?? ''}`);
     }
   }
-  console.log(`\n${reports.length} platforms: ${changed} changed (+${added}/-${removed}), ${skipped} skipped, ${errored} errors. Report: ${outPath}`);
+  console.log(
+    `\n${reports.length} platforms: ${changed} changed (+${added}/-${removed}), ${skipped} skipped, ${errored} errors. Report: ${outPath}`,
+  );
 
   if (apply) {
     const result = applyScrapeToSeed(seed, reports, nowMs);
     if (result.added.length === 0) {
       console.log('--apply: nothing verified to add; seed unchanged.');
       if (result.removedReported.length > 0) {
-        console.log(`--apply: ${result.removedReported.length} removal(s) reported for operator review, none deleted.`);
+        console.log(
+          `--apply: ${result.removedReported.length} removal(s) reported for operator review, none deleted.`,
+        );
       }
     } else {
       const backupPath = `${seedPath}.bak`;
       fs.copyFileSync(seedPath, backupPath);
       writeSeedAtomic(seedPath, result.seed);
       console.log(`--apply: backup ${backupPath}`);
-      console.log(`--apply: added ${result.added.length} model(s), version → ${result.seed.version}:`);
-      for (const a of result.added) console.log(`          + ${a.platform}:${a.modelId} (premiumSince ${new Date(nowMs).toISOString().slice(0, 10)})`);
-      for (const s of result.skipped) console.log(`          skipped ${s.platform}:${s.modelId} — ${s.reason}`);
+      console.log(
+        `--apply: added ${result.added.length} model(s), version → ${result.seed.version}:`,
+      );
+      for (const a of result.added)
+        console.log(
+          `          + ${a.platform}:${a.modelId} (premiumSince ${new Date(nowMs).toISOString().slice(0, 10)})`,
+        );
+      for (const s of result.skipped)
+        console.log(
+          `          skipped ${s.platform}:${s.modelId} — ${s.reason}`,
+        );
       if (result.removedReported.length > 0) {
-        console.log(`--apply: ${result.removedReported.length} removal(s) reported for operator review, none deleted.`);
+        console.log(
+          `--apply: ${result.removedReported.length} removal(s) reported for operator review, none deleted.`,
+        );
       }
     }
   }
@@ -214,6 +274,8 @@ async function main(): Promise<void> {
 }
 
 main().catch((err) => {
-  console.error(`run-scrapers failed: ${err instanceof Error ? err.message : String(err)}`);
+  console.error(
+    `run-scrapers failed: ${err instanceof Error ? err.message : String(err)}`,
+  );
   process.exit(1);
 });

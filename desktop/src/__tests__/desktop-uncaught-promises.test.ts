@@ -20,7 +20,9 @@ const { state } = vi.hoisted(() => {
 vi.mock('electron', () => {
   class BrowserWindow {
     webContents = {};
-    constructor() { state.windows.push(this); }
+    constructor() {
+      state.windows.push(this);
+    }
     loadURL = vi.fn((...args: unknown[]) => state.loadURL(...args));
     on = vi.fn();
     show = vi.fn();
@@ -40,11 +42,13 @@ vi.mock('electron', () => {
   };
 });
 
-const tick = () => new Promise(resolve => setTimeout(resolve, 10));
+const tick = () => new Promise((resolve) => setTimeout(resolve, 10));
 
 async function expectNoUnhandledRejection(run: () => void) {
   const unhandled: unknown[] = [];
-  const onUnhandled = (reason: unknown) => { unhandled.push(reason); };
+  const onUnhandled = (reason: unknown) => {
+    unhandled.push(reason);
+  };
   process.on('unhandledRejection', onUnhandled);
   try {
     run();
@@ -61,7 +65,9 @@ beforeEach(() => {
   state.openPath = () => Promise.resolve('');
   state.destroyed = false;
   state.windows.length = 0;
-  state.userData = fs.mkdtempSync(path.join(os.tmpdir(), 'librepool-desktop-promises-'));
+  state.userData = fs.mkdtempSync(
+    path.join(os.tmpdir(), 'librepool-desktop-promises-'),
+  );
   vi.resetModules();
   vi.spyOn(console, 'warn').mockImplementation(() => {});
   vi.spyOn(console, 'log').mockImplementation(() => {});
@@ -75,17 +81,29 @@ afterEach(() => {
 describe('external-link handlers (#225)', () => {
   it('catches a shell.openExternal rejection on window-open and navigation', async () => {
     const { attachExternalLinkHandlers } = await import('../external-links.js');
-    let openHandler: ((details: { url: string }) => { action: 'deny' }) | undefined;
-    let navigateHandler: ((event: { preventDefault(): void }, url: string) => void) | undefined;
+    let openHandler:
+      ((details: { url: string }) => { action: 'deny' }) | undefined;
+    let navigateHandler:
+      ((event: { preventDefault(): void }, url: string) => void) | undefined;
     const contents = {
-      setWindowOpenHandler(fn: (details: { url: string }) => { action: 'deny' }) { openHandler = fn; },
-      on(event: string, fn: any) { if (event === 'will-navigate') navigateHandler = fn; },
+      setWindowOpenHandler(
+        fn: (details: { url: string }) => { action: 'deny' },
+      ) {
+        openHandler = fn;
+      },
+      on(event: string, fn: any) {
+        if (event === 'will-navigate') navigateHandler = fn;
+      },
     };
-    attachExternalLinkHandlers(contents as any, url => url.startsWith('https://'));
+    attachExternalLinkHandlers(contents as any, (url) =>
+      url.startsWith('https://'),
+    );
     state.openExternal = () => Promise.reject(new Error('no default browser'));
 
     await expectNoUnhandledRejection(() => {
-      expect(openHandler!({ url: 'https://example.com' })).toEqual({ action: 'deny' });
+      expect(openHandler!({ url: 'https://example.com' })).toEqual({
+        action: 'deny',
+      });
       const event = { preventDefault: vi.fn() };
       navigateHandler!(event, 'https://example.com');
       expect(event.preventDefault).toHaveBeenCalled();
@@ -95,17 +113,29 @@ describe('external-link handlers (#225)', () => {
 
   it('leaves non-external URLs alone', async () => {
     const { attachExternalLinkHandlers } = await import('../external-links.js');
-    let openHandler: ((details: { url: string }) => { action: 'deny' }) | undefined;
-    let navigateHandler: ((event: { preventDefault(): void }, url: string) => void) | undefined;
+    let openHandler:
+      ((details: { url: string }) => { action: 'deny' }) | undefined;
+    let navigateHandler:
+      ((event: { preventDefault(): void }, url: string) => void) | undefined;
     const contents = {
-      setWindowOpenHandler(fn: (details: { url: string }) => { action: 'deny' }) { openHandler = fn; },
-      on(event: string, fn: any) { if (event === 'will-navigate') navigateHandler = fn; },
+      setWindowOpenHandler(
+        fn: (details: { url: string }) => { action: 'deny' },
+      ) {
+        openHandler = fn;
+      },
+      on(event: string, fn: any) {
+        if (event === 'will-navigate') navigateHandler = fn;
+      },
     };
-    attachExternalLinkHandlers(contents as any, url => url.startsWith('https://'));
+    attachExternalLinkHandlers(contents as any, (url) =>
+      url.startsWith('https://'),
+    );
     const event = { preventDefault: vi.fn() };
     navigateHandler!(event, 'http://127.0.0.1:3001/');
     expect(event.preventDefault).not.toHaveBeenCalled();
-    expect(openHandler!({ url: 'http://127.0.0.1:3001/' })).toEqual({ action: 'deny' });
+    expect(openHandler!({ url: 'http://127.0.0.1:3001/' })).toEqual({
+      action: 'deny',
+    });
     const { shell } = await import('electron');
     expect(shell.openExternal).not.toHaveBeenCalled();
   });

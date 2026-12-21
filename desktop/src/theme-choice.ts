@@ -4,8 +4,12 @@
 // values. Anything else falls back to 'system'.
 export type ThemeChoice = 'dark' | 'light' | 'system';
 
-export function resolveBootThemeChoice(envRaw: unknown, configRaw: unknown): ThemeChoice {
-  if (envRaw === 'dark' || envRaw === 'light' || envRaw === 'system') return envRaw;
+export function resolveBootThemeChoice(
+  envRaw: unknown,
+  configRaw: unknown,
+): ThemeChoice {
+  if (envRaw === 'dark' || envRaw === 'light' || envRaw === 'system')
+    return envRaw;
   return configRaw === 'dark' || configRaw === 'light' || configRaw === 'system'
     ? configRaw
     : 'system';

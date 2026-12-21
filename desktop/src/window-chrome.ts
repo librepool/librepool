@@ -20,7 +20,9 @@ export interface PlatformChrome {
 /**
  * @param platform `process.platform` of the host the window is opening on.
  */
-export function platformChrome(platform: NodeJS.Platform | string): PlatformChrome {
+export function platformChrome(
+  platform: NodeJS.Platform | string,
+): PlatformChrome {
   if (platform === 'darwin') {
     // Traffic lights float over the app's own header (the client adds a drag
     // region + left padding when it detects the desktop shell), and the window

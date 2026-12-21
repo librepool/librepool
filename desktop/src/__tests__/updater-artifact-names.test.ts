@@ -12,7 +12,9 @@ import { describe, expect, it } from 'vitest';
 
 const yaml = createRequire(import.meta.url)('js-yaml');
 const desktopRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
-const config = yaml.load(readFileSync(join(desktopRoot, 'electron-builder.yml'), 'utf8')) as Record<string, any>;
+const config = yaml.load(
+  readFileSync(join(desktopRoot, 'electron-builder.yml'), 'utf8'),
+) as Record<string, any>;
 
 function expand(template: string, arch = 'x64', ext = 'exe'): string {
   return template
@@ -36,9 +38,14 @@ describe('updater artifact names', () => {
     expect(expand(config.nsis.artifactName)).toBe('LibrePool-Setup-1.2.3.exe');
   });
 
-  it.each(['arm64', 'x64'])('identifies macOS %s downloads by platform and architecture', (arch) => {
-    for (const ext of ['zip', 'dmg']) {
-      expect(expand(config.mac.artifactName, arch, ext)).toBe(`LibrePool-1.2.3-macos-${arch}.${ext}`);
-    }
-  });
+  it.each(['arm64', 'x64'])(
+    'identifies macOS %s downloads by platform and architecture',
+    (arch) => {
+      for (const ext of ['zip', 'dmg']) {
+        expect(expand(config.mac.artifactName, arch, ext)).toBe(
+          `LibrePool-1.2.3-macos-${arch}.${ext}`,
+        );
+      }
+    },
+  );
 });

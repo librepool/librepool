@@ -19,7 +19,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
 
-const assets = path.join(path.dirname(fileURLToPath(import.meta.url)), '../assets');
+const assets = path.join(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '../assets',
+);
 const SOURCE = path.join(assets, 'appicon_1024.png');
 // appicon_1024.png is a 824 px tile inset 100 px on every side; a tray slot is
 // tiny, so drop the transparent margin and let the tile fill it.
@@ -61,7 +64,8 @@ function dib(size, data) {
       xor[dst + 1] = data[src + 1];
       xor[dst + 2] = data[src];
       xor[dst + 3] = data[src + 3];
-      if (data[src + 3] === 0) and[row * maskStride + (x >> 3)] |= 0x80 >> (x & 7);
+      if (data[src + 3] === 0)
+        and[row * maskStride + (x >> 3)] |= 0x80 >> (x & 7);
     }
   }
   return Buffer.concat([header, xor, and]);
@@ -98,4 +102,6 @@ await sharp(SOURCE)
   .resize(LINUX_SIZE, LINUX_SIZE, { kernel: 'lanczos3' })
   .png({ compressionLevel: 9 })
   .toFile(path.join(assets, 'tray.png'));
-console.log(`wrote assets/tray.ico (${ICO_SIZES.join('/')} px) and assets/tray.png (${LINUX_SIZE} px)`);
+console.log(
+  `wrote assets/tray.ico (${ICO_SIZES.join('/')} px) and assets/tray.png (${LINUX_SIZE} px)`,
+);

@@ -21,7 +21,10 @@
  * that stays as balance; 100 req/day, 5–10 req/min (adapter comment).
  */
 import { OpenAICompatibleScraper } from './openai-compatible.ts';
-import type { ModelListEntry, OpenAICompatibleScraperOptions } from './openai-compatible.ts';
+import type {
+  ModelListEntry,
+  OpenAICompatibleScraperOptions,
+} from './openai-compatible.ts';
 
 export const AIHUBMIX_BASE_URL = 'https://aihubmix.com/v1';
 
@@ -35,7 +38,9 @@ export function isAihubmixFreeModelId(modelId: string): boolean {
 }
 
 export function isAihubmixScrapableModel(entry: ModelListEntry): boolean {
-  return isAihubmixFreeModelId(entry.id) && !AIHUBMIX_EXCLUDED_IDS.has(entry.id);
+  return (
+    isAihubmixFreeModelId(entry.id) && !AIHUBMIX_EXCLUDED_IDS.has(entry.id)
+  );
 }
 
 export class AihubmixScraper extends OpenAICompatibleScraper {

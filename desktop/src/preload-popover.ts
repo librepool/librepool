@@ -5,9 +5,11 @@ import { contextBridge, ipcRenderer } from 'electron';
 contextBridge.exposeInMainWorld('librepool', {
   snapshot: () => ipcRenderer.invoke('librepool:snapshot'),
   openDashboard: () => ipcRenderer.invoke('librepool:open-dashboard'),
-  copyBaseUrl: (kind: 'openai' | 'anthropic') => ipcRenderer.invoke('librepool:copy-base-url', kind),
+  copyBaseUrl: (kind: 'openai' | 'anthropic') =>
+    ipcRenderer.invoke('librepool:copy-base-url', kind),
   copyApiKey: () => ipcRenderer.invoke('librepool:copy-api-key'),
-  setLoginItem: (open: boolean) => ipcRenderer.invoke('librepool:set-login-item', open),
+  setLoginItem: (open: boolean) =>
+    ipcRenderer.invoke('librepool:set-login-item', open),
   quit: () => ipcRenderer.invoke('librepool:quit'),
   onRefresh: (cb: () => void) => ipcRenderer.on('librepool:refresh', cb),
 });

@@ -22,7 +22,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
-import { ensureLicenseStoreSchema, type LicenseRecord } from '../src/license-store.ts';
+import {
+  ensureLicenseStoreSchema,
+  type LicenseRecord,
+} from '../src/license-store.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CATALOG_ROOT = path.resolve(__dirname, '..');
@@ -37,10 +40,14 @@ function resolvePath(value: string): string {
 }
 
 const fromPath = resolvePath(arg('from') ?? './data/licenses.json');
-const toPath = resolvePath(arg('to') ?? process.env.CATALOG_LICENSE_DB_PATH ?? './data/licenses.db');
+const toPath = resolvePath(
+  arg('to') ?? process.env.CATALOG_LICENSE_DB_PATH ?? './data/licenses.db',
+);
 
 if (fromPath === toPath) {
-  console.error('error: --from and --to point at the same file; refusing to migrate a file into itself.');
+  console.error(
+    'error: --from and --to point at the same file; refusing to migrate a file into itself.',
+  );
   process.exit(1);
 }
 
@@ -51,15 +58,21 @@ if (!fs.existsSync(fromPath)) {
 
 const parsed: unknown = JSON.parse(fs.readFileSync(fromPath, 'utf8'));
 if (!Array.isArray(parsed)) {
-  console.error(`error: ${fromPath} is not a JSON array of license records; refusing to import.`);
+  console.error(
+    `error: ${fromPath} is not a JSON array of license records; refusing to import.`,
+  );
   process.exit(1);
 }
 
 function isRecord(value: unknown): value is LicenseRecord {
   if (!value || typeof value !== 'object') return false;
   const r = value as Partial<LicenseRecord>;
-  return typeof r.keyHash === 'string' && r.keyHash.length > 0
-    && typeof r.expiresAt === 'string' && r.expiresAt.length > 0;
+  return (
+    typeof r.keyHash === 'string' &&
+    r.keyHash.length > 0 &&
+    typeof r.expiresAt === 'string' &&
+    r.expiresAt.length > 0
+  );
 }
 
 fs.mkdirSync(path.dirname(toPath), { recursive: true });
@@ -80,8 +93,8 @@ try {
 
 const insert = db.prepare(
   'INSERT OR IGNORE INTO licenses ' +
-  '(key_hash, plan, status, expires_at, created_at, cancel_at_period_end, stripe_customer_id, stripe_subscription_id) ' +
-  'VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    '(key_hash, plan, status, expires_at, created_at, cancel_at_period_end, stripe_customer_id, stripe_subscription_id) ' +
+    'VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
 );
 const audit = db.prepare(
   "INSERT INTO license_events (key_hash, event, detail, created_at) VALUES (?, 'import', ?, ?)",
@@ -107,12 +120,20 @@ for (const entry of parsed as unknown[]) {
   );
   if (Number(result.changes) === 1) {
     imported += 1;
-    audit.run(entry.keyHash, 'migrated from legacy JSON store', new Date().toISOString());
+    audit.run(
+      entry.keyHash,
+      'migrated from legacy JSON store',
+      new Date().toISOString(),
+    );
   } else {
     skipped += 1;
   }
 }
 
 console.log(`Migrated ${imported} license(s) from ${fromPath} into ${toPath}.`);
-console.log(`Skipped ${skipped} already present, ignored ${invalid} malformed record(s).`);
-console.log(`The JSON file was not modified or deleted; it remains as a backup at ${fromPath}.`);
+console.log(
+  `Skipped ${skipped} already present, ignored ${invalid} malformed record(s).`,
+);
+console.log(
+  `The JSON file was not modified or deleted; it remains as a backup at ${fromPath}.`,
+);
