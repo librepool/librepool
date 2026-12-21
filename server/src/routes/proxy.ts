@@ -483,7 +483,13 @@ function buildCatalogEntries(filters: {
            (SELECT json_group_array(m2.context_window)
             FROM profile_models pm2
             JOIN models m2 ON m2.id = pm2.model_db_id AND m2.enabled = 1
-            WHERE pm2.profile_id = p.id AND pm2.enabled = 1) AS ctxs
+            WHERE pm2.profile_id = p.id AND pm2.enabled = 1
+              AND EXISTS (
+                SELECT 1 FROM api_keys k
+                WHERE k.platform = m2.platform AND k.enabled = 1
+                  AND k.status IN ('healthy', 'unknown')
+                  AND (m2.key_id IS NULL OR k.id = m2.key_id)
+              )) AS ctxs
     FROM profiles p
     WHERE p.type = 'custom'
     ORDER BY p.sort_order, p.id
@@ -580,7 +586,9 @@ function buildCatalogEntries(filters: {
     ...(chainReady(AUTO_MODEL_ID) ? [autoEntry, fusionEntry] : []),
     ...claudeFamilyEntries,
     ...profileRows.filter(p => chainReady(`auto:${p.name.toLowerCase()}`)).map(p => {
-      const ctx = advertisedContextWindow(servableContextWindow(JSON.parse(p.ctxs ?? '[]') as (number | null)[]));
+      const ctx = servableContextWindow(
+        (JSON.parse(p.ctxs ?? '[]') as (number | null)[]).map(advertisedContextWindow),
+      );
       return {
         id: `auto:${p.name.toLowerCase()}`,
         object: 'model',
