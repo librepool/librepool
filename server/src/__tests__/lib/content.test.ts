@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { contentToString, estimateInputTokens, flattenMessageContent, messageHasImage, normalizeOutboundContent, sanitizeResponse, stripImagesFromMessages } from '../../lib/content.js';
+import { contentToString, countMessageImages, estimateInputTokens, estimatePromptTokens, flattenMessageContent, IMAGE_TOKEN_ESTIMATE, messageHasImage, normalizeOutboundContent, sanitizeResponse, stripImagesFromMessages } from '../../lib/content.js';
 import type { ChatMessage } from '@librepool/shared/types.js';
 
 describe('contentToString', () => {
@@ -227,5 +227,27 @@ describe('estimateInputTokens', () => {
       tool_calls: [{ id: 'c1', type: 'function', function: { name: 'Write', arguments: 'a'.repeat(795) } }],
     } as ChatMessage];
     expect(estimateInputTokens(withCall)).toBe(100 + 200);
+  });
+
+  it('keeps estimateInputTokens text-only while estimatePromptTokens adds image tokens', () => {
+    const withImages: ChatMessage[] = [{ role: 'user', content: [
+      { type: 'text', text: 'x'.repeat(400) },
+      { type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' } },
+      { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'BBBB' } },
+    ] as any }];
+    expect(estimateInputTokens(withImages)).toBe(100);
+    expect(countMessageImages(withImages)).toBe(2);
+    expect(IMAGE_TOKEN_ESTIMATE).toBe(1000);
+    expect(estimatePromptTokens(withImages)).toBe(100 + 2 * 1000);
+  });
+
+  it('counts no images for text-only or null content', () => {
+    const messages: ChatMessage[] = [
+      { role: 'user', content: 'hello' },
+      { role: 'assistant', content: null },
+      { role: 'user', content: [{ type: 'text', text: 'hi' }] as any },
+    ];
+    expect(countMessageImages(messages)).toBe(0);
+    expect(estimatePromptTokens(messages)).toBe(estimateInputTokens(messages));
   });
 });

@@ -26,6 +26,15 @@ hosting options).
 | `POST` | `/v1/stripe/webhook` | Stripe webhook receiver. Signature verified with the Stripe SDK (`STRIPE_WEBHOOK_SECRET`); `checkout.session.completed` issues the license + sends the purchase email (idempotent per subscription), subscription events flip license status. `400` on a bad signature, `501` when Stripe is not configured. |
 | `GET` | `/healthz` | Liveness only (`{ok, version}`). |
 
+The public `POST` routes are rate limited in-process per client address and
+route class: `/v1/checkout` 5 requests/min, `/v1/portal` 10/min,
+`/v1/license/activate` 30/min and `/v1/license/check` 120/min (the desktop
+polls it). Excess requests get `429` with `Retry-After` seconds and
+`{"error":"rate_limited"}` before the request body is read or Stripe is
+called. The signature-verified `/v1/stripe/webhook` is exempt. The buckets
+live in the single feed process; a multi-instance deployment would need a
+shared store or an edge limiter.
+
 ## Signing
 
 - Ed25519 keypair. The production public key (generated on the feed host,

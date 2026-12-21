@@ -7,6 +7,7 @@ import {
   GPU_SANDBOX_CRASH_EXIT_CODE,
   aclGrantArgs,
   currentState,
+  icaclsPath,
   isGpuCrash,
   launchFlags,
   nextStepAfterCrash,
@@ -42,7 +43,7 @@ export function installGpuRecovery(): void {
   if (flags.repairAcl && app.isPackaged) {
     const dir = path.dirname(process.execPath);
     app.whenReady().then(() => {
-      execFile('icacls', aclGrantArgs(dir), { windowsHide: true, timeout: 120_000 }, (err, _out, stderr) => {
+      execFile(icaclsPath(), aclGrantArgs(dir), { windowsHide: true, timeout: 120_000 }, (err, _out, stderr) => {
         if (err) {
           console.warn(`[gpu] could not grant the GPU sandbox read access to ${dir}:`, stderr || err.message);
           persistStep('no-sandbox');

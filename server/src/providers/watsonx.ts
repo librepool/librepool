@@ -4,6 +4,7 @@ import { BaseProvider, providerHttpError, type CompletionOptions, type KeyValida
 import { contentToString } from '../lib/content.js';
 import { providerTimeoutMs } from '../lib/provider-timeout.js';
 import { resolveMaxTokens } from '../lib/sampling-params.js';
+import { readCappedText } from '../lib/capped-body.js';
 import { recordQuotaObservationsFromResponse, type QuotaObservationContext } from '../services/provider-quota.js';
 
 /** IBM Cloud IAM token endpoint: an IBM Cloud API key is exchanged for a
@@ -15,6 +16,8 @@ export const WATSONX_DEFAULT_BASE_URL = 'https://us-south.ml.cloud.ibm.com';
 export const WATSONX_BASE_URL_ENV = 'WATSONX_URL';
 /** Pinned watsonx.ai API version (?version=... on every call). */
 export const WATSONX_API_VERSION = '2024-10-07';
+/** Match the chat-adapter non-streaming response ceiling (#189). */
+const MAX_CHAT_RESPONSE_BYTES = 32 * 1024 * 1024;
 
 const upstreamError = (message: string) => Object.assign(new Error(`watsonx.ai ${message}`), { status: 502 });
 
@@ -248,7 +251,8 @@ export class WatsonxProvider extends BaseProvider {
   async chatCompletion(credential: string, messages: ChatMessage[], modelId: string,
     options?: CompletionOptions, quotaContext?: QuotaObservationContext): Promise<ChatCompletionResponse> {
     const res = await this.requestWithIamRetry(credential, messages, modelId, options, false, quotaContext);
-    const data = await res.json() as WatsonxChatResponse;
+    const text = await readCappedText(res, MAX_CHAT_RESPONSE_BYTES, () => upstreamError('returned an invalid or empty completion'));
+    const data = JSON.parse(text) as WatsonxChatResponse;
     const returnedModel = data?.model_id ?? data?.model;
     if (returnedModel !== modelId) throw upstreamError('returned a different or missing model identity');
     const choice = data?.choices?.[0];

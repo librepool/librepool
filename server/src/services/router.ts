@@ -36,7 +36,7 @@ import { checkMonthlyBudget, reserveMonthlyBudget } from './key-budget.js';
 import { cloudflareNeuronsAvailable } from './cloudflare-neurons.js';
 import { applyModelWeightOverride, getModelWeightOverrides } from './model-weight-overrides.js';
 import { modelsWithOverriddenField, retiredUpstreamSwitchedOffSql } from './model-state.js';
-import { usableKeyCountsByPlatform } from './key-counts.js';
+import { usableKeyCountsByPlatform, usableKeyCountsByEndpointScope } from './key-counts.js';
 import { parseBudget } from '../lib/budget.js';
 import { platformDropsResponseFormat } from '../lib/sampling-params.js';
 import { passesContextWindowFloor } from '../lib/min-context-window.js';
@@ -1390,6 +1390,17 @@ interface ScoredEntry {
 // floor after just one account's worth of tokens (#456). The shared helper in
 // services/key-counts.ts defines the usable-key filter for every surface (#88).
 
+function usableCountForEntry(
+  entry: Pick<ChainRow, 'platform' | 'endpoint_scope'>,
+  keyCounts: Map<string, number>,
+  endpointKeyCounts: Map<string, number>,
+): number {
+  if (entry.platform === 'custom' && entry.endpoint_scope) {
+    return endpointKeyCounts.get(entry.endpoint_scope) ?? 0;
+  }
+  return keyCounts.get(entry.platform) ?? 0;
+}
+
 function scoreChainEntry(
   entry: ChainRow,
   weights: RoutingWeights,
@@ -1397,6 +1408,7 @@ function scoreChainEntry(
   intelMax: number,
   sampled: boolean,
   keyCounts: Map<string, number>,
+  endpointKeyCounts: Map<string, number>,
   headroomCfg: HeadroomThresholds,
 ): ScoredEntry {
   const stats = statsCache?.get(modelStatsKey(entry.platform, entry.model_id, entry.endpoint_scope));
@@ -1423,7 +1435,7 @@ function scoreChainEntry(
   // Scale the per-key monthly budget by the usable key count for this platform,
   // matching the pooled `monthlyUsedTokens` aggregate (#456). Math.max(1, …) so a
   // model whose platform currently has no usable key isn't handed a 0 budget.
-  const budget = parseBudget(entry.monthly_token_budget) * Math.max(1, keyCounts.get(entry.platform) ?? 1);
+  const budget = parseBudget(entry.monthly_token_budget) * Math.max(1, usableCountForEntry(entry, keyCounts, endpointKeyCounts));
   // Tunable headroom thresholds (#899): persisted overrides for when demotion
   // starts and its floor; absent settings keep the scoring.ts defaults. Read
   // ONCE per chain by the caller, not per entry — getSetting is an uncached
@@ -1577,10 +1589,11 @@ function orderChain(chain: ChainRow[], strategy: RoutingStrategy, sampled = true
   const intelMin = composites.length ? Math.min(...composites) : 0;
   const intelMax = composites.length ? Math.max(...composites) : 0;
   const keyCounts = usableKeyCountsByPlatform(getDb());
+  const endpointKeyCounts = usableKeyCountsByEndpointScope(getDb());
   const headroomCfg = getHeadroomThresholds();
 
   return chain
-    .map(e => ({ e, s: scoreChainEntry(e, weights, intelMin, intelMax, sampled, keyCounts, headroomCfg).score }))
+    .map(e => ({ e, s: scoreChainEntry(e, weights, intelMin, intelMax, sampled, keyCounts, endpointKeyCounts, headroomCfg).score }))
     // Higher score first WITHIN a tier; manual priority breaks ties so the chain
     // still matters.
     .sort((a, b) => tier(a.e) - tier(b.e) || b.s - a.s || a.e.priority - b.e.priority)
@@ -2169,6 +2182,44 @@ export function hasUsableKeyForModel(modelDbId: number): boolean {
 }
 
 /**
+ * Whether this model has a key that permits it (scope and custom endpoint) but
+ * is stopped by a transient gate: cooldown, rate/token window, concurrency or
+ * monthly budget. Keys ruled out by scope or endpoint do not make a model
+ * "rate limited" — it simply has no key that may serve it.
+ */
+export function hasRateLimitedKeyForModel(modelDbId: number): boolean {
+  const db = getDb();
+  const m = db.prepare(`
+    SELECT platform, model_id, endpoint_scope, rpm_limit, rpd_limit, tpm_limit, tpd_limit
+      FROM models WHERE id = ?
+  `).get(modelDbId) as {
+    platform: string; model_id: string; endpoint_scope: string | null;
+    rpm_limit: number | null; rpd_limit: number | null; tpm_limit: number | null; tpd_limit: number | null;
+  } | undefined;
+  if (!m) return false;
+
+  const limits = { rpm: m.rpm_limit, rpd: m.rpd_limit, tpm: m.tpm_limit, tpd: m.tpd_limit };
+  const keys = db.prepare(
+    "SELECT id, base_url, model_scope_json FROM api_keys WHERE platform = ? AND enabled = 1 AND status IN ('healthy', 'unknown')"
+  ).all(m.platform) as { id: number; base_url: string | null; model_scope_json: string | null }[];
+
+  const endpointScope = m.platform === 'custom' ? endpointScopeForBaseUrl(m.endpoint_scope) : '';
+  for (const k of keys) {
+    if (m.platform === 'custom' && endpointScopeForBaseUrl(k.base_url) !== endpointScope) continue;
+    if (!scopeAllows(parseModelScope(k.model_scope_json), m.model_id)) continue;
+    if (isOnCooldown(m.platform, m.model_id, k.id)) return true;
+    if (!canUseProvider(m.platform, k.id)) return true;
+    if (!canUseProviderMinute(m.platform, k.id)) return true;
+    if (!canUseKeyConcurrency(m.platform, k.id)) return true;
+    if (!canMakeRequest(m.platform, m.model_id, k.id, limits)) return true;
+    if (!canUseTokens(m.platform, m.model_id, k.id, 1, limits)) return true;
+    if (!canUseProviderTokens(m.platform, k.id, m.model_id, 1)) return true;
+    if (!checkMonthlyBudget(k.id, 1).allowed) return true;
+  }
+  return false;
+}
+
+/**
  * Every key that can be ROUTED to this model: enabled + healthy/unknown, not
  * scoped away from the model (#657), and — for a custom model — belonging to
  * the model's own endpoint (#212, #619). Deliberately ignores the transient
@@ -2524,8 +2575,11 @@ export function getOrderedFusionChain(estimatedTokens: number, exactOutputReserv
       !isOnCooldown(e.platform, e.model_id, kid) &&
       canUseProvider(e.platform, kid) &&
       canUseProviderMinute(e.platform, kid) &&
+      canUseKeyConcurrency(e.platform, kid) &&
       canMakeRequest(e.platform, e.model_id, kid, limits) &&
-      canUseProviderTokens(e.platform, kid, e.model_id, estimatedTokens),
+      canUseTokens(e.platform, e.model_id, kid, estimatedTokens, limits) &&
+      canUseProviderTokens(e.platform, kid, e.model_id, estimatedTokens) &&
+      checkMonthlyBudget(kid, estimatedTokens).allowed,
     );
   });
   let servable = servableFilter(false);
@@ -2944,10 +2998,11 @@ export function getRoutingScores(): { strategy: RoutingStrategy; keySelectionStr
   const intelMin = composites.length ? Math.min(...composites) : 0;
   const intelMax = composites.length ? Math.max(...composites) : 0;
   const keyCounts = usableKeyCountsByPlatform(db);
+  const endpointKeyCounts = usableKeyCountsByEndpointScope(db);
   const headroomCfg = getHeadroomThresholds();
 
   const scores: RoutingScore[] = chain.map(entry => {
-    const scored = scoreChainEntry(entry, weights, intelMin, intelMax, false, keyCounts, headroomCfg);
+    const scored = scoreChainEntry(entry, weights, intelMin, intelMax, false, keyCounts, endpointKeyCounts, headroomCfg);
     const stats = statsCache?.get(modelStatsKey(entry.platform, entry.model_id, entry.endpoint_scope));
     return {
       modelDbId: entry.model_db_id,

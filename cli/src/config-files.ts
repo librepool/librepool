@@ -245,15 +245,33 @@ function mergeYaml(existing: string, generated: string): string {
 const USER_EXTENDED_TABLE = 'model_providers.librepool';
 
 // A header names the same table with or without padding, quotes or a comment.
-function tomlHeaderName(name: string | undefined): string | undefined {
-  return name?.replace(/\s*\.\s*/g, '.').replace(/["']([A-Za-z0-9_-]+)["']/g, '$1').trim();
+export function tomlHeaderName(name: string | undefined): string | undefined {
+  if (name === undefined) return undefined;
+  const segments: string[] = [];
+  let current = '';
+  let quote = '';
+  for (const ch of name) {
+    if (quote) {
+      if (ch === quote) quote = '';
+      else current += ch;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === '.') {
+      segments.push(current.trim());
+      current = '';
+    } else {
+      current += ch;
+    }
+  }
+  segments.push(current.trim());
+  return segments.join('.');
 }
 
-function tomlTableHeader(line: string): string | undefined {
+export function tomlTableHeader(line: string): string | undefined {
   return tomlHeaderName(line.match(/^\s*\[([^\]]+)\]\s*(?:#.*)?$/)?.[1]);
 }
 
-function tomlArrayHeader(line: string): string | undefined {
+export function tomlArrayHeader(line: string): string | undefined {
   return tomlHeaderName(line.match(/^\s*\[\[([^\]]+)\]\]\s*(?:#.*)?$/)?.[1]);
 }
 
@@ -274,7 +292,7 @@ function tomlEntryName(lines: string[]): string | undefined {
 
 // Marks the lines that continue a multi-line string, array or inline table:
 // whatever they look like, they are part of a value, not a header or a key.
-function tomlContinuations(lines: string[]): boolean[] {
+export function tomlContinuations(lines: string[]): boolean[] {
   const token = /#.*|"""|'''|"(?:\\.|[^"\\])*"|'[^']*'|[[{\]}]/g;
   const closing: Record<string, RegExp> = { '"""': /(?:\\.|[^\\])*?"""/y, "'''": /.*?'''/y };
   let quote = '';
@@ -304,7 +322,7 @@ function tomlContinuations(lines: string[]): boolean[] {
 
 // Splits a document into its root region and one block per header, each block
 // running up to the next header.
-function tomlBlocks(lines: string[]): string[][] {
+export function tomlBlocks(lines: string[]): string[][] {
   const continued = tomlContinuations(lines);
   const blocks: string[][] = [[]];
   lines.forEach((line, index) => {

@@ -8,12 +8,13 @@ import { AuthGate, ChangeCredentialsModal, type AuthStatus } from '@/components/
 import { CommandPalette } from '@/components/command-palette'
 import { openCommandPalette } from '@/components/command-palette-state'
 import { ErrorBoundary } from '@/components/error-boundary'
+import { loadLazy } from '@/lib/lazy-import'
 // Overlay dialogs are code-split like the pages: mounted on first open, so
 // their Dialog/Popover/Switch dependencies stay out of the entry chunk.
-const SettingsDialog = lazy(() => import('@/components/settings-dialog').then(m => ({ default: m.SettingsDialog })))
-const UpdatesDialog = lazy(() => import('@/components/updates-dialog').then(m => ({ default: m.UpdatesDialog })))
+const SettingsDialog = lazy(() => loadLazy(() => import('@/components/settings-dialog')).then(m => ({ default: m.SettingsDialog })))
+const UpdatesDialog = lazy(() => loadLazy(() => import('@/components/updates-dialog')).then(m => ({ default: m.UpdatesDialog })))
 // Navbar dropdowns load on first open, keeping @base-ui/react out of entry.
-const loadNavMenus = () => import('@/components/navbar-menus')
+const loadNavMenus = () => loadLazy(() => import('@/components/navbar-menus'))
 const SectionMenu = lazy(() => loadNavMenus().then(m => ({ default: m.SectionMenu })))
 const AccountMenu = lazy(() => loadNavMenus().then(m => ({ default: m.AccountMenu })))
 const MobileMenu = lazy(() => loadNavMenus().then(m => ({ default: m.MobileMenu })))
@@ -29,24 +30,24 @@ import { ThemeProvider } from '@/theme'
 
 // Route pages are code-split: each loads on first navigation instead of
 // shipping in the entry chunk. Shell, navbar and auth gate stay eager.
-const KeysPage = lazy(() => import('@/pages/KeysPage'))
-const PlaygroundPage = lazy(() => import('@/pages/PlaygroundPage'))
-const FallbackPage = lazy(() => import('@/pages/FallbackPage'))
-const ModelDetailPage = lazy(() => import('@/pages/ModelDetailPage'))
-const FusionPage = lazy(() => import('@/pages/FusionPage'))
-const EmbeddingsPage = lazy(() => import('@/pages/EmbeddingsPage'))
-const ImagePage = lazy(() => import('@/pages/ImagePage'))
-const VideoPage = lazy(() => import('@/pages/VideoPage'))
-const AudioPage = lazy(() => import('@/pages/AudioPage'))
-const SearchPage = lazy(() => import('@/pages/SearchPage'))
-const DecisionPage = lazy(() => import('@/pages/DecisionPage'))
-const MediaDetailPage = lazy(() => import('@/pages/MediaDetailPage'))
-const EmbeddingDetailPage = lazy(() => import('@/pages/EmbeddingDetailPage'))
-const AnalyticsPage = lazy(() => import('@/pages/AnalyticsPage'))
-const LogsPage = lazy(() => import('@/pages/LogsPage'))
-const PremiumPage = lazy(() => import('@/pages/PremiumPage'))
-const NotFoundPage = lazy(() => import('@/pages/NotFoundPage'))
-const AgentsPage = lazy(() => import('@/pages/AgentsPage'))
+const KeysPage = lazy(() => loadLazy(() => import('@/pages/KeysPage')))
+const PlaygroundPage = lazy(() => loadLazy(() => import('@/pages/PlaygroundPage')))
+const FallbackPage = lazy(() => loadLazy(() => import('@/pages/FallbackPage')))
+const ModelDetailPage = lazy(() => loadLazy(() => import('@/pages/ModelDetailPage')))
+const FusionPage = lazy(() => loadLazy(() => import('@/pages/FusionPage')))
+const EmbeddingsPage = lazy(() => loadLazy(() => import('@/pages/EmbeddingsPage')))
+const ImagePage = lazy(() => loadLazy(() => import('@/pages/ImagePage')))
+const VideoPage = lazy(() => loadLazy(() => import('@/pages/VideoPage')))
+const AudioPage = lazy(() => loadLazy(() => import('@/pages/AudioPage')))
+const SearchPage = lazy(() => loadLazy(() => import('@/pages/SearchPage')))
+const DecisionPage = lazy(() => loadLazy(() => import('@/pages/DecisionPage')))
+const MediaDetailPage = lazy(() => loadLazy(() => import('@/pages/MediaDetailPage')))
+const EmbeddingDetailPage = lazy(() => loadLazy(() => import('@/pages/EmbeddingDetailPage')))
+const AnalyticsPage = lazy(() => loadLazy(() => import('@/pages/AnalyticsPage')))
+const LogsPage = lazy(() => loadLazy(() => import('@/pages/LogsPage')))
+const PremiumPage = lazy(() => loadLazy(() => import('@/pages/PremiumPage')))
+const NotFoundPage = lazy(() => loadLazy(() => import('@/pages/NotFoundPage')))
+const AgentsPage = lazy(() => loadLazy(() => import('@/pages/AgentsPage')))
 
 // Every failed mutation surfaces as an error toast, so no action fails
 // silently. A page that already shows the failure inline can opt out with
@@ -203,7 +204,7 @@ export function Navbar() {
     queryFn: () => apiFetch('/api/auth/status'),
     staleTime: 30_000,
   })
-  const showLocalCredentials = authStatus?.hasLocalPassword !== false
+  const showLocalCredentials = authStatus !== undefined && authStatus.hasLocalPassword !== false
   const { data: premium, licensed, isLoading: premiumLoading, isError: premiumError } = usePremium()
   const showUpgrade = Boolean(premium) && !licensed && !premiumLoading && !premiumError
   const account: AccountMenuContentProps = {

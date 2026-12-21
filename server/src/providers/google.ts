@@ -427,10 +427,12 @@ async function imageUrlToInlineData(url: string): Promise<{ mimeType: string; da
     const mimeType = dataMatch[1] || 'application/octet-stream';
     const isBase64 = Boolean(dataMatch[2]);
     const payload = dataMatch[3] ?? '';
-    const data = isBase64
-      ? payload
-      : Buffer.from(decodeURIComponent(payload)).toString('base64');
-    return { mimeType, data };
+    if (isBase64) return { mimeType, data: payload };
+    try {
+      return { mimeType, data: Buffer.from(decodeURIComponent(payload)).toString('base64') };
+    } catch {
+      return null;
+    }
   }
   if (/^https?:\/\//i.test(url)) {
     try {

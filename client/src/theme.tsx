@@ -6,10 +6,11 @@ import {
   type ReactNode,
 } from 'react'
 import { ThemeContext, type Theme } from '@/theme-context'
+import { storageGet, storageSet } from '@/lib/safe-storage'
 
 function getStoredTheme(): Theme {
   if (typeof window === 'undefined') return 'system'
-  const stored = window.localStorage.getItem('theme')
+  const stored = storageGet('theme')
   return stored === 'light' || stored === 'dark' ? stored : 'system'
 }
 
@@ -32,7 +33,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   }, [])
 
   useEffect(() => {
-    window.localStorage.setItem('theme', theme)
+    storageSet('theme', theme)
     // The desktop preload mirrors this attribute to the Electron main process
     // so nativeTheme.themeSource can follow a 'system' choice for real.
     document.documentElement.dataset.themeChoice = theme

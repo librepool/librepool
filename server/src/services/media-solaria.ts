@@ -6,13 +6,16 @@ import { rimePcm, RimeMediaError as AudioError } from './media-rime.js';
 
 const host = 'oai.endpoints.kepler.ai.cloud.ovh.net';
 /** OVH exposes Solaria through Gladia Live, not the Whisper file endpoint. */
-export async function solariaTranscription(p: TranscriptionParams) {
+export async function solariaTranscription(p: TranscriptionParams, clientSignal?: AbortSignal) {
   if ((p.language && p.language !== 'en') || p.prompt || (p.temperature != null && p.temperature !== 0) || !['json', 'verbose_json', 'text'].includes(p.responseFormat)) {
     throw new AudioError('Solaria supports English WAV transcription without prompts or subtitles', 400);
   }
+  if (clientSignal?.aborted) throw new AudioError('client closed the request', 499);
   const pcm = rimePcm(p.file, 'Solaria'), duration = pcm.length / 32000;
+  const timeout = AbortSignal.timeout(20_000);
   const response = await proxyFetch('https://' + host + '/gladia/v2/live?region=eu-west', {
-    method: 'POST', redirect: 'error', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(20_000),
+    method: 'POST', redirect: 'error', headers: { 'Content-Type': 'application/json' },
+    signal: clientSignal ? AbortSignal.any([timeout, clientSignal]) : timeout,
     body: JSON.stringify({ model: 'solaria-3', encoding: 'wav/pcm', sample_rate: 16000, bit_depth: 16, channels: 1,
       language_config: { languages: ['en'] }, messages_config: { receive_partial_transcripts: false, receive_final_transcripts: true } }),
   }, 'ovh', 'transcription', 20_000);
@@ -32,13 +35,17 @@ export async function solariaTranscription(p: TranscriptionParams) {
   return new Promise<{ text: string; language: string; duration: number }>((resolve, reject) => {
     let done = false, ended = false, offset = 0, chars = 0, pump: ReturnType<typeof setTimeout> | undefined;
     const parts: string[] = [];
+    const onAbort = () => finish(new AudioError('client closed the request', 499));
     const finish = (error?: AudioError) => {
       if (done) return;
-      done = true; clearTimeout(timer); clearTimeout(pump); socket.close();
+      done = true; clearTimeout(timer); clearTimeout(pump);
+      clientSignal?.removeEventListener('abort', onAbort);
+      socket.close();
       if (error) reject(error); else resolve({ text: parts.join(' ').trim(), language: 'en', duration });
     };
     const fail = () => finish(new AudioError('Incomplete OVH transcription session', 502));
     const timer = setTimeout(() => finish(new AudioError('OVH transcription timed out', 504)), duration * 1000 + 30_000);
+    clientSignal?.addEventListener('abort', onAbort, { once: true });
     const send = () => {
       if (done) return;
       try {

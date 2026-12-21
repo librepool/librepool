@@ -125,3 +125,68 @@ describe('model lists in .env pastes (#382)', () => {
     ]);
   });
 });
+
+describe('export metadata and model kinds (#564)', () => {
+  it('parses negative capability flags and explicit model kinds', () => {
+    expect(parseModelList(
+      'llama3-NO-TOOLS,qwen3-NO-VISION,pixtral-NO-TOOLS-VISION,sdxl-IMAGE,tts-AUDIO,whisper-TRANSCRIPTION,bge-EMBEDDING',
+    )).toEqual([
+      { id: 'llama3', supportsTools: false },
+      { id: 'qwen3', supportsVision: false },
+      { id: 'pixtral', supportsTools: false, supportsVision: true },
+      { id: 'sdxl', kind: 'image' },
+      { id: 'tts', kind: 'audio' },
+      { id: 'whisper', kind: 'transcription' },
+      { id: 'bge', kind: 'embedding' },
+    ]);
+  });
+
+  it('attaches env metadata lines to their stem and consumes malformed ones', () => {
+    const env = [
+      'GROQ_KEY=sk-groq',
+      'GROQ_KEY_PROXY_URL="http://proxy.example.com:8080"',
+      'GROQ_KEY_MODEL_SCOPE=llama3, qwen3',
+      'GROQ_KEY_MONTHLY_REQUEST_CAP=50',
+      'GROQ_KEY_MONTHLY_TOKEN_CAP=not-a-number',
+      'ORPHAN_KEY_PROXY_URL=http://proxy.example.com:8080',
+    ].join('\n');
+    const result = parseKeysFromFile(env, 'keys.env');
+    expect(result.keys).toEqual([
+      expect.objectContaining({
+        rawKey: 'GROQ_KEY=sk-groq',
+        platform: 'groq',
+        proxyUrl: 'http://proxy.example.com:8080',
+        modelScope: ['llama3', 'qwen3'],
+        monthlyRequestCap: 50,
+      }),
+    ]);
+    // The malformed cap and the metadata-only ORPHAN line must never fall
+    // through as credentials.
+    expect(result.keys[0]!.monthlyTokenCap).toBeUndefined();
+    expect(result.keys).toHaveLength(1);
+    expect(result.skipped).toEqual([]);
+  });
+
+  it('parses the extended CSV columns while keeping old four-column files working', () => {
+    const csv = 'platform,key,label,base_url,proxy_url,model_scope,group_label,monthly_request_cap,monthly_token_cap,models\n' +
+      '"custom","sk-relay","Relay","http://relay.example/v1","http://proxy.example:8080","[""a"",""b""]","Team Alpha","10","1000","[{""id"":""sdxl-art"",""kind"":""image""}]"\n';
+    const result = parseKeysFromFile(csv, 'keys.csv');
+    expect(result.keys).toEqual([
+      expect.objectContaining({
+        platform: 'custom',
+        baseUrl: 'http://relay.example/v1',
+        proxyUrl: 'http://proxy.example:8080',
+        modelScope: ['a', 'b'],
+        groupLabel: 'Team Alpha',
+        monthlyRequestCap: 10,
+        monthlyTokenCap: 1000,
+        models: [{ id: 'sdxl-art', kind: 'image' }],
+      }),
+    ]);
+
+    const oldCsv = 'platform,key,label,base_url\n"custom","sk-relay","Relay","http://relay.example/v1"\n';
+    expect(parseKeysFromFile(oldCsv, 'keys.csv').keys).toEqual([
+      { rawKey: 'Relay=sk-relay', prefix: '', platform: 'custom', label: 'Relay', baseUrl: 'http://relay.example/v1' },
+    ]);
+  });
+});
