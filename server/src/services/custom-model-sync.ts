@@ -124,7 +124,9 @@ export async function runCustomModelSync(db: Db): Promise<CustomModelSyncResult>
       }
 
       if (fresh.length > 0) {
-        const registered = registerCustomModels(db, endpoint.baseUrl, undefined, undefined, endpoint.keyId, fresh);
+        // Adding model rows is not evidence about the credential's health: keep
+        // the recorded status/enabled untouched (#218).
+        const registered = registerCustomModels(db, endpoint.baseUrl, undefined, undefined, endpoint.keyId, fresh, { preserveHealth: true });
         result.added += registered.registered.filter(m => m.created).length;
       }
     } catch (err: any) {
