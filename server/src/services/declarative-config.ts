@@ -729,8 +729,11 @@ export async function activateConfiguredLicense(key: string): Promise<void> {
     }
     await storeActivatedLicense(trimmed, result);
     // Live-tier sync kicks off right away so the upgrade is visible within
-    // seconds; its own catch-all logs failures.
-    void syncCatalog(true);
+    // seconds; failures are logged here and never escape as an unhandled
+    // rejection.
+    void syncCatalog(true).catch((err) => {
+      console.warn(`[config] license catalog sync failed: ${err instanceof Error ? err.message : err}`);
+    });
     console.log('[config] license activated — live catalog sync started');
   } catch (err) {
     console.warn(`[config] license activation failed: ${err instanceof Error ? err.message : err}`);
