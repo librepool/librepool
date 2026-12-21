@@ -1319,7 +1319,19 @@
       "intro": "Ikonekta ang mga coding tool sa iisang free-model gateway gamit ang nabuong, backup-safe na configuration.",
       "all": "Mga Agent",
       "find": "Search",
-      "cursor": "The AI-first editor; it calls through Cursor's cloud, so it needs a public URL."
+      "cursor": "The AI-first editor; it calls through Cursor's cloud, so it needs a public URL.",
+      "surfaces": {
+        "editor": "Editor",
+        "api": "API",
+        "editorCli": "Editor / CLI",
+        "cliDesktop": "CLI / Desktop",
+        "desktopCli": "Desktop / CLI",
+        "agent": "Ahente",
+        "desktop": "Desktop",
+        "terminal": "Terminal"
+      },
+      "cursorSteps": "Mga Setting ng Cursor → Mga Modelo → I-override ang Base URL ng OpenAI",
+      "rooImport": "Mga Setting ng Roo → I-import"
     },
     "descriptions": {
       "claude": "Anthropic's terminal agent: it plans, edits files, and runs commands in your repo.",

@@ -1,10 +1,12 @@
 import { providerHttpError, type KeyValidationResult } from './base.js';
 import { OpenAICompatProvider } from './openai-compat.js';
 import { providerTimeoutMs } from '../lib/provider-timeout.js';
+import { readCappedText } from '../lib/capped-body.js';
 import { recordQuotaObservationsFromResponse, type QuotaObservationContext } from '../services/provider-quota.js';
 
 export const SPEKA_BASE_URL = 'https://speka.me/v1';
 const VALIDATION_MODEL = '__librepool_key_validation__';
+const MAX_VALIDATION_BODY_BYTES = 16 * 1024;
 
 /** OpenAI-compatible chat; model rows are delivered only by the signed catalog.
  * Free's $1/month is shared across chat and embeddings, not a per-model grant.
@@ -27,7 +29,13 @@ export class SpekaProvider extends OpenAICompatProvider {
     recordQuotaObservationsFromResponse(res, { ...quotaContext, platform: 'speka', endpoint: 'key-validation' });
     if ([401, 403].includes(res.status)) return this.validationResult(res);
     if (res.status === 400) {
-      const body = await res.clone().json().catch(() => null) as { error?: { type?: string } } | null;
+      let body: { error?: { type?: string } } | null = null;
+      try {
+        const text = await readCappedText(res, MAX_VALIDATION_BODY_BYTES, () => new Error('Speka validation response body too large'));
+        body = JSON.parse(text) as { error?: { type?: string } } | null;
+      } catch {
+        // Malformed or oversized: fall through to inconclusive.
+      }
       if (body?.error?.type === 'model_not_found') return true;
     }
     // Rate limits, exhausted allowances, malformed responses and outages are

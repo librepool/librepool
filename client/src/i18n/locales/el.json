@@ -1319,7 +1319,19 @@
       "intro": "Συνδέστε εργαλεία προγραμματισμού σε μία πύλη δωρεάν μοντέλων με παραγόμενη διαμόρφωση που προστατεύει τα αντίγραφα ασφαλείας.",
       "all": "Πράκτορες",
       "find": "Search",
-      "cursor": "The AI-first editor; it calls through Cursor's cloud, so it needs a public URL."
+      "cursor": "The AI-first editor; it calls through Cursor's cloud, so it needs a public URL.",
+      "surfaces": {
+        "editor": "Επεξεργαστής",
+        "api": "API",
+        "editorCli": "Επεξεργαστής / CLI",
+        "cliDesktop": "CLI / Επιφάνεια εργασίας",
+        "desktopCli": "Επιφάνεια εργασίας / CLI",
+        "agent": "Πράκτορας",
+        "desktop": "Επιφάνεια εργασίας",
+        "terminal": "Τερματικό"
+      },
+      "cursorSteps": "Ρυθμίσεις Cursor → Μοντέλα → Παράκαμψη βασικής διεύθυνσης URL OpenAI",
+      "rooImport": "Ρυθμίσεις Roo → Εισαγωγή"
     },
     "descriptions": {
       "claude": "Anthropic's terminal agent: it plans, edits files, and runs commands in your repo.",

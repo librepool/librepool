@@ -359,6 +359,52 @@ describe('playground conversations', () => {
       expect((await rawGet(app, `/api/conversations/attachments/${PNG_SHA}`, unifiedKey)).status).toBe(401);
     });
 
+    it('updating a conversation removes images dropped from its transcript (#182)', async () => {
+      const created = await create({ messages: [{ ...USER_TURN, images: [PNG_URI] }] });
+      expect(attachmentCount()).toBe(1);
+
+      const put = await request(app, 'PUT', `/api/conversations/${created.id}`, {
+        token: dashToken,
+        body: { messages: [USER_TURN] },
+      });
+      expect(put.status).toBe(200);
+      expect(put.body.messages).toEqual([USER_TURN]);
+      expect(attachmentCount()).toBe(0);
+      expect((await rawGet(app, `/api/conversations/attachments/${PNG_SHA}`, dashToken)).status).toBe(404);
+    });
+
+    it('updating a conversation keeps attachments still referenced by another conversation (#182)', async () => {
+      const a = await create({ messages: [{ ...USER_TURN, images: [PNG_URI, JPEG_URI] }] });
+      const b = await create({ messages: [{ ...USER_TURN, images: [PNG_URI] }] });
+      expect(attachmentCount()).toBe(2);
+
+      const putA = await request(app, 'PUT', `/api/conversations/${a.id}`, {
+        token: dashToken,
+        body: { messages: [USER_TURN] },
+      });
+      expect(putA.status).toBe(200);
+      // JPEG lived only in a, so it goes; PNG is still in b.
+      expect(getDb().prepare('SELECT sha256 FROM playground_attachments').all()).toEqual([{ sha256: PNG_SHA }]);
+
+      const putB = await request(app, 'PUT', `/api/conversations/${b.id}`, {
+        token: dashToken,
+        body: { messages: [USER_TURN] },
+      });
+      expect(putB.status).toBe(200);
+      expect(attachmentCount()).toBe(0);
+    });
+
+    it('a title-only update leaves attachments untouched (#182)', async () => {
+      const created = await create({ messages: [{ ...USER_TURN, images: [PNG_URI] }] });
+      const put = await request(app, 'PUT', `/api/conversations/${created.id}`, {
+        token: dashToken,
+        body: { title: 'renamed' },
+      });
+      expect(put.status).toBe(200);
+      expect(put.body.title).toBe('renamed');
+      expect(attachmentCount()).toBe(1);
+    });
+
     it('deleting a conversation removes images no other conversation uses', async () => {
       const a = await create({ messages: [{ ...USER_TURN, images: [PNG_URI, JPEG_URI] }] });
       const b = await create({ messages: [{ ...USER_TURN, images: [PNG_URI] }] });

@@ -1319,7 +1319,19 @@
       "intro": "Kodlash vositalarini yaratilgan, zaxira nusxa uchun xavfsiz konfiguratsiya bilan yagona bepul model shlyuziga ulang.",
       "all": "Agentlar",
       "find": "Search",
-      "cursor": "The AI-first editor; it calls through Cursor's cloud, so it needs a public URL."
+      "cursor": "The AI-first editor; it calls through Cursor's cloud, so it needs a public URL.",
+      "surfaces": {
+        "editor": "Muharrir",
+        "api": "API",
+        "editorCli": "Muharrir / CLI",
+        "cliDesktop": "CLI / Ish stoli",
+        "desktopCli": "Ish stoli / CLI",
+        "agent": "Agent",
+        "desktop": "Ish stoli",
+        "terminal": "Terminal"
+      },
+      "cursorSteps": "Cursor sozlamalari → Modellar → OpenAI asosiy URL manzilini almashtirish",
+      "rooImport": "Roo sozlamalari → Import qilish"
     },
     "descriptions": {
       "claude": "Anthropic's terminal agent: it plans, edits files, and runs commands in your repo.",
