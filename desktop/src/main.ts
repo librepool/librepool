@@ -335,7 +335,7 @@ if (!app.requestSingleInstanceLock()) {
           () => loadConfig().showInDock ?? true,
           toggleShowInDock,
           getUpdateState,
-          () => void checkFromTray(),
+          () => { void checkFromTray().catch(err => console.warn('[desktop] tray update check failed:', err)); },
         );
       } catch (err) {
         console.warn('[desktop] could not create the tray icon:', err);

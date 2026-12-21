@@ -283,34 +283,47 @@ export async function installUpdate(): Promise<UpdateState> {
 /** Tray → "Check for Updates…": the same lifecycle with native dialogs. */
 export async function checkFromTray(): Promise<void> {
   const locale = hooks?.getLocale() ?? 'en';
-  if (state.phase === 'unsupported') {
-    await shell.openExternal(state.reason === 'store' ? STORE_URL : RELEASES_URL);
-    return;
-  }
-  if (state.phase === 'ready') {
-    await offerRestart(locale, state.version);
-    return;
-  }
-  const result = await checkForUpdates();
-  if (result.phase === 'current') {
-    await dialog.showMessageBox({ type: 'info', message: dt(locale, 'upToDate', { version: app.getVersion() }) });
-  } else if (result.phase === 'available') {
-    const { response } = await dialog.showMessageBox({
-      type: 'info',
-      message: dt(locale, 'updateAvailable', { version: result.version }),
-      detail: dt(locale, 'updateAvailableDetail', { current: app.getVersion() }),
-      buttons: [dt(locale, 'downloadUpdate'), dt(locale, 'releaseNotes'), dt(locale, 'later')],
-      defaultId: 0,
-      cancelId: 2,
-    });
-    if (response === 0) {
-      const downloaded = await downloadUpdate();
-      if (downloaded.phase === 'ready') await offerRestart(locale, downloaded.version);
-    } else if (response === 1) {
-      await shell.openExternal(RELEASES_URL);
+  try {
+    if (state.phase === 'unsupported') {
+      await shell.openExternal(state.reason === 'store' ? STORE_URL : RELEASES_URL);
+      return;
     }
-  } else if (result.phase === 'error') {
-    dialog.showErrorBox(dt(locale, 'updateFailed'), result.message);
+    if (state.phase === 'ready') {
+      await offerRestart(locale, state.version);
+      return;
+    }
+    const result = await checkForUpdates();
+    if (result.phase === 'current') {
+      await dialog.showMessageBox({ type: 'info', message: dt(locale, 'upToDate', { version: app.getVersion() }) });
+    } else if (result.phase === 'available') {
+      const { response } = await dialog.showMessageBox({
+        type: 'info',
+        message: dt(locale, 'updateAvailable', { version: result.version }),
+        detail: dt(locale, 'updateAvailableDetail', { current: app.getVersion() }),
+        buttons: [dt(locale, 'downloadUpdate'), dt(locale, 'releaseNotes'), dt(locale, 'later')],
+        defaultId: 0,
+        cancelId: 2,
+      });
+      if (response === 0) {
+        const downloaded = await downloadUpdate();
+        if (downloaded.phase === 'ready') await offerRestart(locale, downloaded.version);
+      } else if (response === 1) {
+        await shell.openExternal(RELEASES_URL);
+      }
+    } else if (result.phase === 'error') {
+      dialog.showErrorBox(dt(locale, 'updateFailed'), result.message);
+    }
+  } catch (err) {
+    // A machine with no URL handler (openExternal) or a dialog torn down while
+    // quitting (showMessageBox) rejects these promises. Unhandled, the process
+    // safety net treats that as fatal and exits the desktop app; surface the
+    // failure the same way the check's error phase does instead.
+    console.warn('[updater] tray update action failed:', err);
+    try {
+      dialog.showErrorBox(dt(locale, 'updateFailed'), message(err));
+    } catch {
+      // The dialog itself may be unavailable during shutdown; the warning is enough.
+    }
   }
 }
 
