@@ -170,6 +170,11 @@ export function SearchEnginesView() {
         )}
 
         <SearchReadinessNotice {...readiness} onRetry={readiness.retry} />
+        {update.isError && (
+          <p role="alert" className="rounded-2xl border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+            {update.error.message}
+          </p>
+        )}
         {isLoading ? (
           <>
             <CardSkeleton />

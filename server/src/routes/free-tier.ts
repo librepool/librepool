@@ -3,8 +3,9 @@ import type { Request, Response } from 'express';
 import { getDb } from '../db/index.js';
 import { parseBudget } from '../lib/budget.js';
 import { getActiveProfileId } from '../services/profile-models.js';
-import { usableKeyCountsByPlatform } from '../services/key-counts.js';
+import { usableKeyCountsByPlatform, usableKeyCountsByEndpointScope } from '../services/key-counts.js';
 import { inferQuotaPoolKey, getQuotaStateForKeys } from '../services/provider-quota.js';
+import { endpointScopeForBaseUrl } from '../lib/endpoint-scope.js';
 import type { Platform, QuotaMetric } from '@librepool/shared/types.js';
 
 /**
@@ -113,9 +114,22 @@ freeTierRouter.get('/', (_req: Request, res: Response) => {
     (db.prepare('SELECT DISTINCT platform FROM api_keys WHERE enabled = 1').all() as { platform: string }[])
       .map(p => p.platform),
   );
-  // Usable keys per platform: a documented budget is per account, so two usable
-  // accounts really are twice the pool (fallback.ts uses the same filter).
+  // Usable keys per platform and per custom endpoint scope: a documented budget
+  // is per account, so two usable accounts really are twice the pool, and
+  // custom endpoints never pool across base_urls (#197).
   const keyCountMap = usableKeyCountsByPlatform(db);
+  const endpointKeyCountMap = usableKeyCountsByEndpointScope(db);
+
+  // Custom endpoints are separate allowances: only models whose endpoint has an
+  // enabled key are in play, matching /api/fallback/token-usage.
+  const enabledCustomScopes = new Set<string>();
+  for (const row of db.prepare(`
+    SELECT base_url FROM api_keys
+     WHERE platform = 'custom' AND enabled = 1 AND base_url IS NOT NULL
+  `).all() as { base_url: string }[]) {
+    const scope = endpointScopeForBaseUrl(row.base_url);
+    if (scope) enabledCustomScopes.add(scope);
+  }
 
   // Chain membership mirrors /token-usage: the active profile's chain when one
   // is active, the default fallback chain otherwise. `chain_enabled` is only a
@@ -133,12 +147,25 @@ freeTierRouter.get('/', (_req: Request, res: Response) => {
         FROM models m
         LEFT JOIN fallback_config fc ON fc.model_db_id = m.id
         WHERE m.enabled = 1
-      `).all()) as { platform: string; model_id: string; endpoint_scope: string; monthly_token_budget: string; chain_enabled: number }[];
+      `).all()) as {
+        platform: string; model_id: string; endpoint_scope: string | null;
+        monthly_token_budget: string; chain_enabled: number;
+      }[];
 
   const pools = new Map<string, PoolAgg>();
   for (const row of rows) {
-    if (!platformSet.has(row.platform)) continue;
-    const poolKey = inferQuotaPoolKey(row.platform as Platform, row.model_id, row.endpoint_scope);
+    const customScoped = row.platform === 'custom' && !!row.endpoint_scope;
+    if (customScoped) {
+      if (!enabledCustomScopes.has(row.endpoint_scope!)) continue;
+    } else if (!platformSet.has(row.platform)) {
+      continue;
+    }
+    const poolKey = customScoped
+      ? `custom:${row.endpoint_scope}::${row.model_id}`
+      : inferQuotaPoolKey(row.platform as Platform, row.model_id);
+    const keyCount = customScoped
+      ? (endpointKeyCountMap.get(row.endpoint_scope!) ?? 0)
+      : (keyCountMap.get(row.platform) ?? 0);
     const label = row.monthly_token_budget ?? '';
     const budget = parseBudget(label);
     let p = pools.get(poolKey);
@@ -149,7 +176,7 @@ freeTierRouter.get('/', (_req: Request, res: Response) => {
         memberModelIds: [],
         modelCount: 0,
         disabledModelCount: 0,
-        keyCount: keyCountMap.get(row.platform) ?? 0,
+        keyCount,
         documentedBudget: 0,
         bestLabel: label,
         kind: 'unpublished',
@@ -171,9 +198,30 @@ freeTierRouter.get('/', (_req: Request, res: Response) => {
   }
 
   // Quota observations grouped per pool, then reduced per pool (see above).
+  // Custom observation pool keys omit the endpoint (`custom::<model>`), so
+  // re-home them under the key's endpoint scope before grouping (#197).
+  const customScopeByKeyId = new Map<number, string>();
+  for (const row of db.prepare(
+    "SELECT id, base_url FROM api_keys WHERE platform = 'custom' AND base_url IS NOT NULL",
+  ).all() as { id: number; base_url: string }[]) {
+    const scope = endpointScopeForBaseUrl(row.base_url);
+    if (scope) customScopeByKeyId.set(row.id, scope);
+  }
   const quotaRows = new Map<string, ReturnType<typeof getQuotaStateForKeys>>();
   for (const q of getQuotaStateForKeys()) {
-    const key = q.quotaPoolKey || `${q.platform}::account`;
+    let key = q.quotaPoolKey || `${q.platform}::account`;
+    if (q.platform === 'custom' && q.keyId != null) {
+      const scope = customScopeByKeyId.get(q.keyId);
+      if (scope) {
+        let modelId = q.modelId ?? '';
+        if (!modelId && q.quotaPoolKey?.startsWith('custom::')) {
+          const raw = q.quotaPoolKey.slice('custom::'.length);
+          const at = raw.lastIndexOf('@');
+          modelId = at > 0 ? raw.slice(0, at) : raw;
+        }
+        key = `custom:${scope}::${modelId}`;
+      }
+    }
     const list = quotaRows.get(key);
     if (list) list.push(q);
     else quotaRows.set(key, [q]);

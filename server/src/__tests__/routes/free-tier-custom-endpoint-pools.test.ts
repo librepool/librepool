@@ -70,16 +70,17 @@ describe('free-tier pools for custom endpoints (#608)', () => {
     expect(status).toBe(200);
     const customPools = (body.pools as any[]).filter(pool => pool.platform === 'custom');
     const byKey = new Map(customPools.map(pool => [pool.poolKey, pool]));
-    expect(byKey.get(`custom::${SHARED_MODEL}@${SCOPE_A}`)).toMatchObject({
+    expect(byKey.get(`custom:${SCOPE_A}::${SHARED_MODEL}`)).toMatchObject({
       modelCount: 1,
       memberModelIds: [SHARED_MODEL],
       quota: { metric: 'requests', limit: 1000, remaining: 400 },
     });
-    expect(byKey.get(`custom::${SHARED_MODEL}@${SCOPE_B}`)).toMatchObject({
+    expect(byKey.get(`custom:${SCOPE_B}::${SHARED_MODEL}`)).toMatchObject({
       modelCount: 1,
       memberModelIds: [SHARED_MODEL],
       quota: { metric: 'requests', limit: 1000, remaining: 900 },
     });
+    expect(byKey.size).toBe(2);
     expect(byKey.has(`custom::${SHARED_MODEL}`)).toBe(false);
   });
 });

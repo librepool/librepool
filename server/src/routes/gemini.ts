@@ -319,6 +319,7 @@ async function handleGenerate(req: Request, res: Response, stream: boolean): Pro
     responseFormat: geminiResponseFormat(generation),
     reasoningEffort: effortFromGeminiThinking(generation),
     sessionId,
+    auth,
     endpoint: stream ? 'gemini/streamGenerateContent' : 'gemini/generateContent',
   }, streamWire(String(req.query.alt ?? '').toLowerCase() === 'sse'));
 }

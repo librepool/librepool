@@ -26,10 +26,17 @@ export default function MediaDetailPage({ modality }: { modality: 'image' | 'vid
     queryKey: ['media'],
     queryFn: () => apiFetch('/api/media'),
   })
-  const { data: keyData } = useQuery<{ apiKey: string }>({
+  const {
+    data: keyData,
+    isError: keyError,
+    error: keyErrorDetail,
+    refetch: refetchKey,
+    isFetching: keyFetching,
+  } = useQuery<{ apiKey: string }>({
     queryKey: ['unified-key'],
     queryFn: () => apiFetch('/api/settings/api-key'),
   })
+  const keyUnavailable = keyError && keyData === undefined
 
   const toggle = useMutation({
     mutationFn: (vars: { mediaId: number; enabled: boolean }) =>
@@ -118,7 +125,11 @@ export default function MediaDetailPage({ modality }: { modality: 'image' | 'vid
             </div>
 
             {/* Ways to use the API */}
-            <ApiUsageBlock snippet={snippet} />
+            {keyUnavailable ? (
+              <QueryError compact error={keyErrorDetail} onRetry={() => refetchKey()} retrying={keyFetching} />
+            ) : (
+              <ApiUsageBlock snippet={snippet} />
+            )}
           </>
         )}
       </div>

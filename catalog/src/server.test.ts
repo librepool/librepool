@@ -280,6 +280,8 @@ interface HttpFakeStripe {
   /** Mutable: webhook tests set the event constructEvent returns. */
   event: StripeEventLike | null;
   portalCreated: unknown[];
+  priceRetrieved: number;
+  checkoutSessionsCreated: number;
 }
 
 function makeHttpFakeStripe(opts: {
@@ -288,17 +290,28 @@ function makeHttpFakeStripe(opts: {
   const fake: HttpFakeStripe = {
     event: null,
     portalCreated: [],
+    priceRetrieved: 0,
+    checkoutSessionsCreated: 0,
     client: {
       prices: {
-        retrieve: async () => opts.price ?? { recurring: { interval: 'year', interval_count: 1 }, unit_amount: 1900, currency: 'usd' },
+        retrieve: async () => {
+          fake.priceRetrieved++;
+          return opts.price ?? { recurring: { interval: 'year', interval_count: 1 }, unit_amount: 1900, currency: 'usd' };
+        },
       },
       checkout: {
         sessions: {
-          create: async () => ({ id: 'cs_test_123', url: 'https://checkout.stripe.com/pay/cs_test_123' }),
+          create: async () => {
+            fake.checkoutSessionsCreated++;
+            return { id: 'cs_test_123', url: 'https://checkout.stripe.com/pay/cs_test_123' };
+          },
         },
       },
       subscriptions: {
         retrieve: async (id: string) => ({ id, customer: 'cus_http_2', status: 'active', items: { data: [{ current_period_end: 1893456000 }] }, cancel_at_period_end: false }),
+      },
+      customers: {
+        retrieve: async (id: string) => ({ id, email: 'buyer@example.com' }),
       },
       billingPortal: {
         sessions: {
@@ -336,6 +349,7 @@ async function startStripeServer(opts: {
   priceId?: string | null;
   webhookSecret?: string | null;
   secretKey?: string | null;
+  now?: () => number;
 } = {}): Promise<StripeRunning> {
   const store = new FakeLicenseStore();
   const { key } = store.issue({ stripeCustomerId: 'cus_http_1', stripeSubscriptionId: 'sub_http_1' });
@@ -360,6 +374,7 @@ async function startStripeServer(opts: {
     stripeConfig,
     stripeClient: fake.client,
     emailSender: async (input) => { emails.push(input); },
+    now: opts.now,
   }));
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const addr = server.address();
@@ -539,6 +554,7 @@ test('POST /v1/stripe/webhook checkout.session.completed issues a license and em
         customer: 'cus_http_2',
         customer_details: { email: 'buyer@example.com' },
         customer_email: null,
+        payment_status: 'paid',
       },
     },
   };
@@ -596,4 +612,59 @@ test('POST /v1/stripe/webhook customer.subscription.deleted cancels the license'
   assert.equal(status.valid, false);
   assert.equal(status.status, 'canceled');
   assert.equal(status.reason, 'canceled');
+});
+
+test('POST /v1/checkout is rate limited: burst past the limit gets 429 and never reaches Stripe', async (t) => {
+  let now = 1_000_000;
+  const s = await startStripeServer({ now: () => now });
+  t.after(s.close);
+  const postCheckout = (): Promise<Response> => fetch(`${s.base}/v1/checkout`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'burst@example.com' }),
+  });
+  const statuses: number[] = [];
+  for (let i = 0; i < 20; i++) statuses.push((await postCheckout()).status);
+  const okCount = statuses.filter((status) => status === 200).length;
+  assert.ok(okCount > 0, 'expected some checkout requests to succeed before the limit');
+  assert.ok(okCount < statuses.length, `expected the burst to be rate limited, got ${statuses.join(',')}`);
+  assert.ok(statuses.includes(429), `expected a 429 in ${statuses.join(',')}`);
+  // Every request past the limit stopped before calling the Stripe client.
+  assert.equal(s.fake.checkoutSessionsCreated, okCount);
+  assert.equal(s.fake.priceRetrieved, okCount);
+
+  const limited = await postCheckout();
+  assert.equal(limited.status, 429);
+  const retryAfter = Number(limited.headers.get('retry-after'));
+  assert.ok(Number.isInteger(retryAfter) && retryAfter > 0, `expected positive integer Retry-After, got ${limited.headers.get('retry-after')}`);
+  const body = await limited.json() as { error: string };
+  assert.equal(body.error, 'rate_limited');
+  assert.equal(s.fake.checkoutSessionsCreated, okCount);
+
+  // Advance the clock past the window: the limiter refills and Stripe is reachable again.
+  now += 120_000;
+  const afterRefill = await postCheckout();
+  assert.equal(afterRefill.status, 200);
+  assert.equal(s.fake.checkoutSessionsCreated, okCount + 1);
+});
+
+test('POST /v1/license/check stays available under a checkout burst (separate, looser route class)', async (t) => {
+  const s = await startStripeServer({ now: () => 2_000_000 });
+  t.after(s.close);
+  for (let i = 0; i < 20; i++) {
+    const res = await fetch(`${s.base}/v1/checkout`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
+    });
+    assert.ok(res.status === 200 || res.status === 429);
+  }
+  const limitedCheckout = await fetch(`${s.base}/v1/checkout`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
+  });
+  assert.equal(limitedCheckout.status, 429);
+  for (let i = 0; i < 20; i++) {
+    const res = await fetch(`${s.base}/v1/license/check`, {
+      method: 'POST', headers: { Authorization: `Bearer ${s.key}` },
+    });
+    assert.equal(res.status, 200, `license check ${i} should still succeed under a checkout burst`);
+    const body = await res.json() as { valid: boolean };
+    assert.equal(body.valid, true);
+  }
 });

@@ -22,6 +22,7 @@ import { ensureAllModelsInProfiles } from './profile-models.js';
 import { applyKeylessDefaults } from './keyless-defaults.js';
 import { resolveCatalogCapabilities } from '../lib/model-capabilities.js';
 import { pruneUnavailableSavedFusionConfig } from './fusion.js';
+import { proxyFetch } from '../lib/proxy.js';
 
 // Generative-media modalities are routed into the separate media_models table
 // (see services/media.ts), never into the chat `models` table.
@@ -129,22 +130,31 @@ function describeFetchError(err: unknown): string {
  * fails at the network level (not a timeout) and a fallback is registered,
  * retries once through it.
  */
+function isProxyRequiredError(err: unknown): boolean {
+  return Boolean(err && typeof err === 'object' && (err as { code?: unknown }).code === 'PROXY_REQUIRED_UNAVAILABLE');
+}
+
 export async function catalogFetch(input: string | URL, init?: RequestInit): Promise<Response> {
+  const url = typeof input === 'string' ? input : input.toString();
+  const send = () => proxyFetch(url, init, 'catalog');
   try {
-    return await fetch(input, init);
+    return await send();
   } catch (err) {
     if (init?.signal?.aborted) throw err;
     if (fallbackFetch) {
       console.warn(`[catalog-sync] ${describeFetchError(err)}; retrying through the desktop network stack`);
       return fallbackFetch(input, init);
     }
+    // A required proxy that is unavailable will not work on retry either; fail
+    // with the explicit proxy-required error instead of opening a direct socket.
+    if (isProxyRequiredError(err)) throw err;
     // Server and Docker installs: one short retry. A dropped keep-alive
     // socket or a brief network blip otherwise fails the license check right
     // after a successful activation, and the next poll is 12h away.
     console.warn(`[catalog-sync] ${describeFetchError(err)}; retrying once`);
     await new Promise((resolve) => setTimeout(resolve, NETWORK_RETRY_DELAY_MS));
     if (init?.signal?.aborted) throw err;
-    return fetch(input, init);
+    return send();
   }
 }
 
@@ -437,7 +447,27 @@ export function catalogShapeProblems(value: unknown): string[] {
       if (!str(m?.displayName)) return 'displayName is not a string';
       if (!bool(m?.enabled)) return 'enabled is not a boolean';
       if (!nulStr(m?.requestStyle)) return 'requestStyle is not a string';
-      if (!m?.limits || typeof m.limits !== 'object') return 'limits is missing';
+      // #199: validate every field applyCatalog binds into NOT NULL/numeric
+      // columns, so a malformed payload fails here with a path-labelled reason
+      // instead of a raw SQLite constraint or bind error.
+      const isFiniteNum = (v: unknown) => typeof v === 'number' && Number.isFinite(v);
+      const isWholeNum = (v: unknown) => isFiniteNum(v) && Number.isInteger(v);
+      if (!isWholeNum(m?.intelligenceRank)) return 'intelligenceRank is not a finite integer';
+      if (!isWholeNum(m?.speedRank)) return 'speedRank is not a finite integer';
+      if (!str(m?.sizeLabel)) return 'sizeLabel is not a string';
+      if (m?.contextWindow !== null && !isFiniteNum(m?.contextWindow)) return 'contextWindow is not a number or null';
+      if (m?.monthlyTokenBudget !== null && !str(m?.monthlyTokenBudget)) return 'monthlyTokenBudget is not a string or null';
+      // #2260: absent/null capability flags mean "unknown" and are filled from
+      // the documented table; any other non-boolean is still malformed.
+      if (m?.supportsVision !== undefined && m?.supportsVision !== null && !bool(m.supportsVision)) return 'supportsVision is not a boolean';
+      if (m?.supportsTools !== undefined && m?.supportsTools !== null && !bool(m.supportsTools)) return 'supportsTools is not a boolean';
+      if (!m?.limits || typeof m.limits !== 'object' || Array.isArray(m.limits)) return 'limits is missing';
+      for (const key of ['rpm', 'rpd', 'tpm', 'tpd'] as const) {
+        const value = m.limits[key];
+        if (value === undefined) return `limits.${key} is missing`;
+        if (value === null) continue;
+        if (!isWholeNum(value) || value < 0) return `limits.${key} is not a non-negative integer or null`;
+      }
       return null;
     });
   }

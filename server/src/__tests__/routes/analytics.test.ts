@@ -721,6 +721,33 @@ describe('Analytics API', () => {
       expect(b.body.rows[0].keyLabel).toBe('Relay B');
     });
 
+    it('filters by a custom endpoint providerId longer than 256 chars, while still rejecting absurd ids', async () => {
+      const longBaseUrl = 'https://relay-long.example.com/' + 'segment/'.repeat(40) + 'v1';
+      expect(`custom:${longBaseUrl}`.length).toBeGreaterThan(256);
+      insertCustomKey(3, longBaseUrl, 'Relay Long');
+      insertRaw({ platform: 'custom', keyId: 3, status: 'success', latencyMs: 100, createdAt: '2026-05-29 11:03:00' });
+
+      const long = await request(app, '/api/analytics/requests?range=24h&provider=' + encodeURIComponent(`custom:${longBaseUrl}`));
+      expect(long.status).toBe(200);
+      expect(long.body.total).toBe(1);
+      expect(long.body.rows[0].keyLabel).toBe('Relay Long');
+
+      // Junk with control characters or an absurd length is still rejected.
+      for (const bad of [
+        'custom:https://relay-long.example.com/v1\r\nX-Injected: 1',
+        'custom:https://relay-long.example.com/v1\n',
+        `custom:https://relay-long.example.com/${'a'.repeat(10_000)}`,
+      ]) {
+        const res = await request(app, '/api/analytics/requests?range=24h&provider=' + encodeURIComponent(bad));
+        expect(res.status).toBe(400);
+        expect(res.body.error).toBe('invalid provider filter');
+      }
+
+      // Legacy platform slug validation is unchanged.
+      expect((await request(app, '/api/analytics/requests?range=24h&platform=groq')).status).toBe(200);
+      expect((await request(app, '/api/analytics/requests?range=24h&platform=' + encodeURIComponent('a b;--'))).status).toBe(400);
+    });
+
     it('tells two endpoints on the same host apart', async () => {
       // One gateway, two tenants. Host alone is the same string for both, so a
       // host-only display name would show two identical rows the operator

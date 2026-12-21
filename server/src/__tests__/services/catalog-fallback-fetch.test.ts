@@ -1,5 +1,6 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { catalogFetch, setCatalogFallbackFetch, validateLicenseKey } from '../../services/catalog-sync.js';
+import { applyProxyEnabled } from '../../lib/proxy.js';
 
 // Node's fetch failing the TLS handshake surfaces as TypeError('fetch failed')
 // with the real reason on .cause — what Windows desktop users hit.
@@ -51,6 +52,23 @@ describe('catalogFetch', () => {
   it('rethrows without a fallback registered (server and Docker installs)', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => { throw tlsFailure(); }));
     await expect(catalogFetch('https://catalog.test/v1/latest')).rejects.toThrow('fetch failed');
+  });
+
+  it('routes through proxyFetch and never opens a direct socket when the catalog platform requires a proxy (#253)', async () => {
+    const fetchMock = vi.fn(async () => json({ ok: true }));
+    vi.stubGlobal('fetch', fetchMock);
+    applyProxyEnabled(false);
+    process.env.PROXY_REQUIRED_PLATFORMS = 'catalog';
+    try {
+      await expect(catalogFetch('https://catalog.test/v1/latest')).rejects.toMatchObject({
+        code: 'PROXY_REQUIRED_UNAVAILABLE',
+        message: expect.stringContaining('Outbound proxy required for catalog'),
+      });
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      delete process.env.PROXY_REQUIRED_PLATFORMS;
+      applyProxyEnabled(true);
+    }
   });
 
   it('does not retry a request that timed out', async () => {

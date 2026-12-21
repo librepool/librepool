@@ -50,9 +50,26 @@ function outputLimit(model: CatalogModel): number {
 }
 
 // The provider id of a profile: a named one sits beside the default, never on it.
+// Simple lowercase names keep their historical slug (`librepool-work-box`).
+// Anything else (uppercase, dots, underscores, repeated/trailing hyphens, or
+// invalid input) gets an escaped body after `librepool--`, so two distinct
+// validated profiles can never collapse onto one provider id (#243). The
+// result only contains [a-z0-9-], safe as a filename, JSON key and TOML key.
 export function providerSlug(profile: string): string {
   if (profile === 'default') return 'librepool';
-  return `librepool-${profile.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')}`;
+  if (/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(profile)) return `librepool-${profile}`;
+  let encoded = '';
+  for (const ch of profile) {
+    if (/^[a-z0-9-]$/.test(ch)) {
+      encoded += ch;
+      continue;
+    }
+    const cp = ch.codePointAt(0)!;
+    encoded += cp <= 0xff
+      ? `_${cp.toString(16).padStart(2, '0')}`
+      : `_u${cp.toString(16)}_`;
+  }
+  return `librepool--${encoded}`;
 }
 
 function yamlString(value: string): string {

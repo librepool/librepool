@@ -197,6 +197,7 @@ export function clearAllKeyHealthState(): void {
   transportFailures.clear();
   lastTransportErrorLog.clear();
   validationRateLimitedAt.clear();
+  lastHealthyStampedAt.clear();
 }
 
 /** Reset health failure streaks when an operator re-enables a key or replaces
@@ -205,6 +206,7 @@ export function clearKeyHealthFailures(keyId: number): void {
   failureCount.delete(keyId);
   transportFailures.delete(keyId);
   lastTransportErrorLog.delete(keyId);
+  lastHealthyStampedAt.delete(keyId);
 }
 
 /** Increment and apply the park rule. A 429 never reaches here — the caller
@@ -614,6 +616,11 @@ const LAST_HEALTHY_STAMP_INTERVAL_MS = 60_000;
 /** Test seam: drop the stamp throttle so a test can observe consecutive writes. */
 export function clearLastHealthyStampState(): void {
   lastHealthyStampedAt.clear();
+}
+
+/** Drop one key's stamp throttle entry when the key is deleted. */
+export function forgetLastHealthyStamp(keyId: number): void {
+  lastHealthyStampedAt.delete(keyId);
 }
 
 /**
