@@ -574,13 +574,12 @@ export function seedProfiles(db: any): void {
 
   const insertProfile = db.prepare('INSERT INTO profiles (name, emoji, color, type, sort_order) VALUES (?, ?, ?, ?, ?)');
   const insertModel = db.prepare('INSERT INTO profile_models (profile_id, model_db_id, priority, enabled) VALUES (?, ?, ?, ?)');
+  const models = db.prepare('SELECT id, LOWER(display_name) as name FROM models ORDER BY id ASC').all() as { id: number; name: string }[];
 
   const seed = db.transaction(() => {
     for (const builtin of builtins) {
       const result = insertProfile.run(builtin.name, builtin.emoji, builtin.color, builtin.profileType, -1);
       const profileId = result.lastInsertRowid as number;
-
-      const models = db.prepare('SELECT id, LOWER(display_name) as name FROM models ORDER BY id ASC').all() as { id: number; name: string }[];
 
       const scored = models.map(m => {
         let score = 0;

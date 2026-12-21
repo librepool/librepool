@@ -608,19 +608,51 @@ function coolDown(row: SearchEngineRow, keyId: number, e: SearchError): void {
 /** True when at least one enabled engine has a usable key, i.e. a search can
  *  be attempted. The agents' web_search integration keys off this. */
 export function searchAvailable(): boolean {
-  const db = getDb();
-  for (const row of orderedEngines()) {
-    if (row.enabled !== 1) continue;
+  const engines = orderedEngines().filter(row =>
+    row.enabled === 1 && (row.platform === 'custom' || ADAPTERS[row.platform]));
+  if (engines.length === 0) return false;
+  const keys = getDb().prepare(`
+    SELECT id, platform, base_url, enabled, status, model_scope_json
+      FROM api_keys
+  `).all() as Array<{
+    id: number;
+    platform: string;
+    base_url: string | null;
+    enabled: number;
+    status: string;
+    model_scope_json: string | null;
+  }>;
+  const baseUrlById = new Map(keys.map(k => [k.id, k.base_url]));
+  const scopesById = new Map<number, Set<string> | null>();
+  const scopesByPlatform = new Map<string, Array<Set<string> | null>>();
+  const scopesByCustomBaseUrl = new Map<string, Array<Set<string> | null>>();
+  const addScope = (map: Map<string, Array<Set<string> | null>>, key: string, scope: Set<string> | null) => {
+    const list = map.get(key);
+    if (list) list.push(scope);
+    else map.set(key, [scope]);
+  };
+  for (const key of keys) {
+    if (key.enabled !== 1 || (key.status !== 'healthy' && key.status !== 'unknown')) continue;
+    const scope = parseModelScope(key.model_scope_json);
+    scopesById.set(key.id, scope);
+    addScope(scopesByPlatform, key.platform, scope);
+    if (key.platform === 'custom' && key.base_url) addScope(scopesByCustomBaseUrl, key.base_url, scope);
+  }
+  for (const row of engines) {
     if (row.platform === 'custom') {
       if (row.key_id == null) continue;
-      const keys = customEndpointKeys(db, row.key_id).filter(k =>
-        k.enabled === 1 && (k.status === 'healthy' || k.status === 'unknown'));
-      if (keys.some(k => scopeAllows(parseModelScope(k.model_scope_json), row.model_id))) return true;
+      // A bound custom engine resolves to its endpoint's key pool: all custom
+      // keys sharing the bound key's base_url, or just the bound key itself
+      // when that row carries no base_url (matches customEndpointKeys()).
+      const baseUrl = baseUrlById.get(row.key_id);
+      const scopes = baseUrl
+        ? scopesByCustomBaseUrl.get(baseUrl) ?? []
+        : (scopesById.has(row.key_id) ? [scopesById.get(row.key_id)!] : []);
+      if (scopes.some(scope => scopeAllows(scope, row.model_id))) return true;
       continue;
     }
-    if (!ADAPTERS[row.platform]) continue;
-    const keys = db.prepare("SELECT model_scope_json FROM api_keys WHERE platform = ? AND enabled = 1 AND status IN ('healthy', 'unknown')").all(row.platform) as { model_scope_json: string | null }[];
-    if (keys.some(k => scopeAllows(parseModelScope(k.model_scope_json), row.model_id))) return true;
+    const scopes = scopesByPlatform.get(row.platform) ?? [];
+    if (scopes.some(scope => scopeAllows(scope, row.model_id))) return true;
   }
   return false;
 }
