@@ -327,4 +327,21 @@ describe('request analytics retention', () => {
     pruneRequestAnalytics({ db, force: true, now: new Date('2026-05-08T12:00:00Z') });
     expect((db.prepare('SELECT COUNT(*) AS n FROM decision_requests').get() as { n: number }).n).toBe(1);
   });
+
+  it('prunes budget_alerts_fired settings rows older than the current month', () => {
+    const db = getDb();
+    const set = db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)');
+    set.run('budget_alerts_fired:1:2026-04', '["requests:0.8:10"]'); // stale, live key
+    set.run('budget_alerts_fired:999:2026-04', '["requests:1:5"]'); // stale, key already deleted
+    set.run('budget_alerts_fired:1:2026-05', '["requests:0.8:10"]'); // current month
+    set.run('budget_alerts_fired:malformed', '[]'); // untouched unknown shape
+    set.run('unrelated_setting', 'keep');
+
+    pruneRequestAnalytics({ db, force: true, now: new Date('2026-05-31T00:00:00Z') });
+
+    const keys = (db.prepare("SELECT key FROM settings WHERE key LIKE 'budget_alerts_fired:%' ORDER BY key").all() as { key: string }[])
+      .map(row => row.key);
+    expect(keys).toEqual(['budget_alerts_fired:1:2026-05', 'budget_alerts_fired:malformed']);
+    expect(db.prepare("SELECT value FROM settings WHERE key = 'unrelated_setting'").get()).toEqual({ value: 'keep' });
+  });
 });

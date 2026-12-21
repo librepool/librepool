@@ -73,6 +73,7 @@ const MIGRATION_CHECKSUMS_FILENAME = '20261220_000001_migration_checksums.ts';
 const PROFILE_NAME_UNIQUENESS_FILENAME = '20261220_000002_profile_name_uniqueness.ts';
 const MODEL_MONTHLY_USAGE_SCOPE_FILENAME = '20261220_000003_model_monthly_usage_scope.ts';
 const CUSTOM_EMBEDDING_ENDPOINT_IDENTITY_FILENAME = '20261221_000001_custom_embedding_endpoint_identity.ts';
+const SESSIONS_EXPIRES_AT_INDEX_FILENAME = '20261221_000002_sessions_expires_at_index.ts';
 
 interface SchemaRow {
   type: string;
@@ -193,6 +194,7 @@ describe('migration round trip', () => {
         PROFILE_NAME_UNIQUENESS_FILENAME,
         MODEL_MONTHLY_USAGE_SCOPE_FILENAME,
         CUSTOM_EMBEDDING_ENDPOINT_IDENTITY_FILENAME,
+        SESSIONS_EXPIRES_AT_INDEX_FILENAME,
       ]);
     } finally {
       db.close();
