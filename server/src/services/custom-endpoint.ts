@@ -150,10 +150,12 @@ export function resolveCustomEndpointKey(
   providedKey: string | undefined,
   label: string | undefined,
   pinnedKeyId?: number,
+  options: { preserveHealth?: boolean } = {},
 ): ResolvedEndpointKey {
   const rows = endpointKeyRows(db, baseUrl);
   const stored = rows.map(row => ({ row, secret: plaintextOf(row) }));
   const safeLabel = sanitizeNullableLabel(label) ?? undefined;
+  const preserveHealth = options.preserveHealth === true;
 
   if (!providedKey) {
     const pinned = pinnedKeyId === undefined
@@ -161,13 +163,15 @@ export function resolveCustomEndpointKey(
       : stored.find(s => s.row.id === pinnedKeyId);
     const first = pinned ?? stored[0];
     if (!first) return insertKey(db, baseUrl, NO_KEY, safeLabel);
-    touch(db, first.row.id);
+    // An unattended pass (scheduled model sync) only needs the key identity and
+    // secret; touching the row would erase a recorded health verdict (#218).
+    if (!preserveHealth) touch(db, first.row.id);
     return { keyId: first.row.id, storedKey: first.secret ?? NO_KEY, created: false };
   }
 
   const same = stored.find(s => s.secret === providedKey);
   if (same) {
-    touch(db, same.row.id);
+    if (!preserveHealth) touch(db, same.row.id);
     return { keyId: same.row.id, storedKey: providedKey, created: false };
   }
 
@@ -178,8 +182,7 @@ export function resolveCustomEndpointKey(
     const { encrypted, iv, authTag } = encrypt(providedKey);
     db.prepare(`
       UPDATE api_keys
-         SET label = COALESCE(?, label), encrypted_key = ?, iv = ?, auth_tag = ?,
-             status = 'unknown', enabled = 1
+         SET label = COALESCE(?, label), encrypted_key = ?, iv = ?, auth_tag = ?${preserveHealth ? '' : ", status = 'unknown', enabled = 1"}
        WHERE id = ?
     `).run(safeLabel ?? null, encrypted, iv, authTag, target.id);
     return { keyId: target.id, storedKey: providedKey, created: false };
@@ -209,6 +212,46 @@ export function customEndpointKeyIds(db: Db, keyId: number): Set<number> {
   return new Set(siblings.map(s => s.id));
 }
 
+export interface CustomEndpointKeyRow {
+  id: number;
+  enabled: number;
+  status: string;
+  model_scope_json: string | null;
+}
+
+/** Every credential row of the custom endpoint pool `keyId` belongs to (all
+ * custom keys sharing its base_url, or just the key itself when it carries no
+ * base_url), including disabled ones so callers can report total vs healthy
+ * counts (#195). */
+export function customEndpointKeys(db: Db, keyId: number): CustomEndpointKeyRow[] {
+  const row = db.prepare("SELECT base_url FROM api_keys WHERE id = ?").get(keyId) as
+    { base_url: string | null } | undefined;
+  if (!row?.base_url) {
+    return db.prepare("SELECT id, enabled, status, model_scope_json FROM api_keys WHERE id = ?")
+      .all(keyId) as CustomEndpointKeyRow[];
+  }
+  return db.prepare("SELECT id, enabled, status, model_scope_json FROM api_keys WHERE platform = 'custom' AND base_url = ?")
+    .all(row.base_url) as CustomEndpointKeyRow[];
+}
+
+/**
+ * SQL predicate over `api_keys k` and `models m` selecting the credential pool
+ * of m (#195): same platform, limited to m.key_id when bound; for a custom
+ * model every custom key sharing the bound key's base_url is part of the pool,
+ * matching customEndpointKeyIds / reserveProviderCredential.
+ */
+export function keyBelongsToModelPoolSql(k = 'k', m = 'm'): string {
+  return `(${k}.platform = ${m}.platform AND (
+    ${m}.key_id IS NULL
+    OR ${k}.id = ${m}.key_id
+    OR (${m}.platform = 'custom' AND ${k}.platform = 'custom' AND ${k}.base_url IS NOT NULL
+      AND ${k}.base_url = (
+        SELECT bk.base_url FROM api_keys bk
+         WHERE bk.id = ${m}.key_id AND bk.platform = 'custom' AND bk.base_url IS NOT NULL
+      ))
+  ))`;
+}
+
 /**
  * The other key still serving this endpoint once `keyId` is gone, or null when
  * it was the last one. Used to re-home an endpoint's models instead of deleting
@@ -233,10 +276,11 @@ export interface CustomEndpointCredential {
 
 /**
  * Every ENABLED custom endpoint, one entry per distinct base_url, carrying its
- * first stored credential. Used by the scheduled model sync (#674/#663/#656)
- * to refresh model lists unattended: the manual route asks the operator for a
- * key mid-typing, but a scheduled pass can only use what the endpoint already
- * has on record.
+ * first decryptable stored credential (or the first row's id and null apiKey
+ * when none decrypt). Used by the scheduled model sync (#674/#663/#656) to
+ * refresh model lists unattended: the manual route asks the operator for a key
+ * mid-typing, but a scheduled pass can only use what the endpoint already has
+ * on record.
  *
  * Disabled keys are excluded: turning an endpoint off means "stop using this",
  * so an unattended pass must not keep polling it and registering new (enabled)
@@ -256,12 +300,18 @@ export function listCustomEndpoints(db: Db): CustomEndpointCredential[] {
     auth_tag: string;
   }>;
 
-  const seen = new Set<string>();
-  const out: CustomEndpointCredential[] = [];
+  const byBaseUrl = new Map<string, CustomEndpointCredential>();
   for (const row of rows) {
-    if (seen.has(row.base_url)) continue;
-    seen.add(row.base_url);
-    out.push({ keyId: row.id, baseUrl: row.base_url, apiKey: plaintextOf(row) });
+    const secret = plaintextOf(row);
+    const existing = byBaseUrl.get(row.base_url);
+    if (!existing) {
+      byBaseUrl.set(row.base_url, { keyId: row.id, baseUrl: row.base_url, apiKey: secret });
+    } else if (existing.apiKey === null && secret !== null) {
+      // A sibling credential on the same endpoint decrypts; use it for
+      // discovery and pin that row instead of the broken first one (#233).
+      existing.keyId = row.id;
+      existing.apiKey = secret;
+    }
   }
-  return out;
+  return [...byBaseUrl.values()];
 }

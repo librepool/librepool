@@ -2,6 +2,7 @@ import { getDb, getSetting, setSetting } from '../db/index.js';
 import { parseRetryAfterMs, parseStatedRetryMs } from '../providers/base.js';
 import { RetryHintTracker } from '../lib/retry-hint.js';
 import { getClientContext } from '../lib/client-context.js';
+import { logAuxRequest } from '../lib/request-log.js';
 import { proxyFetch } from '../lib/proxy.js';
 import { isSearchPlatform } from '../lib/search-platforms.js';
 import { TAVILY_BASE_URL } from '../providers/tavily.js';
@@ -24,6 +25,7 @@ import { isOnCooldown, setCooldown } from './ratelimit.js';
 import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
 import { readCappedText } from '../lib/capped-body.js';
 import { markKeyHealthyFromRequest } from './health.js';
+import { customEndpointKeyIds, customEndpointKeys } from './custom-endpoint.js';
 
 // Web search over the key pool (#1174).
 //
@@ -591,11 +593,12 @@ function logSearch(row: SearchEngineRow, keyId: number | null, status: 'ok' | 'e
   // (#1621/#1627). request_type='search' follows the rerank/embeddings
   // precedent; the dashboard's Search page keeps reading search_requests.
   try {
-    const client = getClientContext();
-    getDb().prepare(`
-      INSERT INTO requests (platform, model_id, key_id, status, input_tokens, output_tokens, latency_ms, error, request_type, client_ip, client_user_agent, client_agent)
-      VALUES (?, ?, ?, ?, ?, 0, ?, ?, 'search', ?, ?, ?)
-    `).run(row.platform, row.model_id, keyId, status === 'ok' ? 'success' : 'error', estimatedTokens, latencyMs, error, client.ip, client.userAgent, client.agent ?? clientAgent);
+    logAuxRequest({
+      platform: row.platform, modelId: row.model_id, keyId,
+      status: status === 'ok' ? 'success' : 'error',
+      inputTokens: estimatedTokens, outputTokens: 0, latencyMs, error,
+      requestType: 'search', clientAgent,
+    });
     // Soft budget alert (#1158 follow-on): the ledger trigger fired with this
     // row, so compare the caps once. No-op for uncapped keys.
     if (status === 'ok' && keyId != null) noteBudgetAlerts(keyId);
@@ -606,10 +609,6 @@ function logSearch(row: SearchEngineRow, keyId: number | null, status: 'ok' | 'e
 
 /** Bench this key for this engine according to what the upstream said. */
 function coolDown(row: SearchEngineRow, keyId: number, e: SearchError): void {
-  if (row.platform === 'custom') {
-    if (e.status === 429) setCooldown(row.platform, row.model_id, keyId, e.retryAfterMs ?? RATE_LIMIT_COOLDOWN_MS);
-    return;
-  }
   if (e.status === 401 || e.status === 403) {
     setCooldown(row.platform, row.model_id, keyId, BAD_KEY_COOLDOWN_MS);
   } else if (e.status === 402 || e.status === 432 || e.status === 433) {
@@ -629,8 +628,9 @@ export function searchAvailable(): boolean {
     if (row.enabled !== 1) continue;
     if (row.platform === 'custom') {
       if (row.key_id == null) continue;
-      const k = db.prepare("SELECT model_scope_json FROM api_keys WHERE id = ? AND enabled = 1 AND status IN ('healthy', 'unknown')").get(row.key_id) as { model_scope_json: string | null } | undefined;
-      if (k && scopeAllows(parseModelScope(k.model_scope_json), row.model_id)) return true;
+      const keys = customEndpointKeys(db, row.key_id).filter(k =>
+        k.enabled === 1 && (k.status === 'healthy' || k.status === 'unknown'));
+      if (keys.some(k => scopeAllows(parseModelScope(k.model_scope_json), row.model_id))) return true;
       continue;
     }
     if (!ADAPTERS[row.platform]) continue;
@@ -679,7 +679,9 @@ export function searchStatus(): SearchStatus {
     { id: number; platform: string; status: string; model_scope_json: string | null }[];
   const rows = orderedEngines().filter(r => ADAPTERS[r.platform]);
   const engines = rows.map(row => {
-    const own = (row.platform === 'custom' ? keys.filter(k => k.id === row.key_id) : keys.filter(k => k.platform === row.platform))
+    const own = (row.platform === 'custom'
+      ? (row.key_id == null ? [] : customEndpointKeys(db, row.key_id).filter(k => k.enabled === 1))
+      : keys.filter(k => k.platform === row.platform))
       .filter(k => scopeAllows(parseModelScope(k.model_scope_json), row.model_id));
     const usable = own.filter(k => k.status === 'healthy' || k.status === 'unknown');
     const state: SearchEngineState = row.enabled !== 1 ? 'disabled'
@@ -896,8 +898,9 @@ export function listSearchEngines(): SearchEngineView[] {
 
   return orderedEngines().map(row => {
     const meta = parseSearchMeta(row.meta_json);
+    const poolIds = row.platform === 'custom' && row.key_id != null ? customEndpointKeyIds(db, row.key_id) : null;
     const keys = row.platform === 'custom'
-      ? keyRows.filter(k => k.id === row.key_id)
+      ? (poolIds ? keyRows.filter(k => poolIds.has(k.id)) : [])
       : keyRows.filter(k => k.platform === row.platform);
     const premiumSince = typeof meta.premiumSince === 'string' ? meta.premiumSince : null;
     const premiumMs = premiumSince ? Date.parse(premiumSince) : NaN;

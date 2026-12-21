@@ -784,6 +784,7 @@ export default function PlaygroundPage() {
     baseMessages: ChatMessage[],
     start: number,
     save: (msgs: ChatMessage[]) => Promise<void>,
+    signal: AbortSignal,
   ) => {
     const reader = stream.getReader()
     const dec = new TextDecoder()
@@ -806,36 +807,44 @@ export default function PlaygroundPage() {
     }
     flush(true)
 
-    for (;;) {
-      const { done, value } = await reader.read()
-      if (done) break
-      buf += dec.decode(value, { stream: true })
-      const lines = buf.split('\n')
-      buf = lines.pop() ?? ''
-      for (const line of lines) {
-        const tl = line.trim()
-        if (!tl.startsWith('data:')) continue
-        const d = tl.slice(5).trim()
-        if (d === '[DONE]') continue
-        let obj: any
-        try { obj = JSON.parse(d) } catch { continue }
-        if (obj._fusion) {
-          if (obj._fusion.event === 'panel') {
-            panel.push({ platform: obj._fusion.platform, model: obj._fusion.model, status: obj._fusion.status, content: obj._fusion.content, error: obj._fusion.error })
-          } else if (obj._fusion.event === 'judge') {
-            judge = { platform: obj._fusion.platform, model: obj._fusion.model }
+    try {
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        buf += dec.decode(value, { stream: true })
+        const lines = buf.split('\n')
+        buf = lines.pop() ?? ''
+        for (const line of lines) {
+          const tl = line.trim()
+          if (!tl.startsWith('data:')) continue
+          const d = tl.slice(5).trim()
+          if (d === '[DONE]') continue
+          let obj: any
+          try { obj = JSON.parse(d) } catch { continue }
+          if (obj._fusion) {
+            if (obj._fusion.event === 'panel') {
+              panel.push({ platform: obj._fusion.platform, model: obj._fusion.model, status: obj._fusion.status, content: obj._fusion.content, error: obj._fusion.error })
+            } else if (obj._fusion.event === 'judge') {
+              judge = { platform: obj._fusion.platform, model: obj._fusion.model }
+            }
+            flush(true)
+          } else if (obj.error) {
+            // An error bubble, not a reply: it is shown and saved as one, and
+            // never replayed to the model on the next turn.
+            failure = String(obj.error.message ?? t('common.unknownError'))
+            flush(true)
+          } else if (obj.choices) {
+            const delta = obj.choices[0]?.delta?.content
+            if (delta) { finalContent += delta; flush(true) }
           }
-          flush(true)
-        } else if (obj.error) {
-          // An error bubble, not a reply: it is shown and saved as one, and
-          // never replayed to the model on the next turn.
-          failure = String(obj.error.message ?? t('common.unknownError'))
-          flush(true)
-        } else if (obj.choices) {
-          const delta = obj.choices[0]?.delta?.content
-          if (delta) { finalContent += delta; flush(true) }
         }
       }
+    } catch (err: any) {
+      // A deliberate clear/navigation abort is not a failure to keep (#220).
+      if (err?.name === 'AbortError' || signal.aborted) throw err
+      // A dropped connection mid-stream still leaves the panel entries and
+      // answer already received; keep them alongside the error (#220).
+      if (failure === null) failure = err?.message ?? String(err)
     }
     // The exchange is complete: one save, here, never per delta.
     await save(flush(false))
@@ -853,6 +862,7 @@ export default function PlaygroundPage() {
     routedVia: string | null,
     fallbackAttempts: string | null,
     save: (msgs: ChatMessage[]) => Promise<void>,
+    signal: AbortSignal,
     webSearchMeta?: WebSearchMeta,
   ) => {
     const via = routedVia
@@ -888,11 +898,19 @@ export default function PlaygroundPage() {
       return next
     }
 
-    await readChatStream(stream, {
-      onDelta: text => { content += text; flush(true) },
-      onReasoning: text => { reasoning += text; flush(true) },
-      onError: message => { failure = message; flush(true) },
-    })
+    try {
+      await readChatStream(stream, {
+        onDelta: text => { content += text; flush(true) },
+        onReasoning: text => { reasoning += text; flush(true) },
+        onError: message => { failure = message; flush(true) },
+      })
+    } catch (err: any) {
+      // A deliberate clear/navigation abort is not a failure to keep (#220).
+      if (err?.name === 'AbortError' || signal.aborted) throw err
+      // A dropped connection mid-stream still leaves the partial reply and
+      // reasoning already received; keep them alongside the error (#220).
+      if (failure === null) failure = err?.message ?? String(err)
+    }
     // The exchange is complete: one save, here, never per delta.
     await save(flush(false))
   }
@@ -1115,7 +1133,7 @@ export default function PlaygroundPage() {
       }
 
       if (isFusion && res.body) {
-        await streamFusion(res.body, newMessages, start, save)
+        await streamFusion(res.body, newMessages, start, save, controller.signal)
         return
       }
 
@@ -1124,7 +1142,7 @@ export default function PlaygroundPage() {
       // fall back to the buffered path rather than trusting that: a proxy in
       // front of us, or a future non-streaming route, can still hand back JSON.
       if (!isFusion && res.body && (res.headers.get('Content-Type') ?? '').includes('text/event-stream')) {
-        await streamChat(res.body, newMessages, start, routedVia, fallbackAttempts, save, webSearchMeta)
+        await streamChat(res.body, newMessages, start, routedVia, fallbackAttempts, save, controller.signal, webSearchMeta)
         return
       }
 

@@ -159,18 +159,28 @@ export async function runCooldownProbePass(opts: ProbePassOptions = {}): Promise
     const outcome = await probe(keyId);
 
     if (outcome === 'valid') {
-      for (const cooldown of cooldownsForKey) {
-        clearCooldownEarly(cooldown.platform, cooldown.modelId, cooldown.keyId);
-        clearedCooldowns++;
+      // A valid credential is evidence for every heuristic bench the key
+      // holds, including ones that are not ripe yet — re-read the current set
+      // rather than the ripe subset that triggered the probe (#251). The
+      // re-read also drops rows re-benched as authoritative/credit/tier while
+      // the probe was in flight, and clearCooldownEarly enforces the same
+      // heuristic-only guard atomically against the row.
+      const cleared: ProbeableCooldown[] = [];
+      for (const cooldown of getProbeableCooldowns(now)) {
+        if (cooldown.keyId !== keyId) continue;
+        if (clearCooldownEarly(cooldown.platform, cooldown.modelId, cooldown.keyId) > 0) {
+          cleared.push(cooldown);
+        }
       }
+      clearedCooldowns += cleared.length;
       keyState.delete(keyId);
       // Structured so the dashboard log viewer can filter recoveries by
       // provider; providerLog still writes the same line to stdout.
       providerLog(
         'info',
-        `[CooldownProbe] key ${keyId} validated — cleared ${cooldownsForKey.length} cooldown(s) early ` +
-        `(${cooldownsForKey.map(c => `${c.platform}/${c.modelId}`).join(', ')})`,
-        { provider: cooldownsForKey[0]?.platform, event: 'cooldown_recovered' },
+        `[CooldownProbe] key ${keyId} validated — cleared ${cleared.length} cooldown(s) early ` +
+        `(${cleared.map(c => `${c.platform}/${c.modelId}`).join(', ')})`,
+        { provider: cleared[0]?.platform ?? cooldownsForKey[0]?.platform, event: 'cooldown_recovered' },
       );
     } else {
       // Failed or inconclusive: the bench stays EXACTLY as it was — a probe

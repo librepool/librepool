@@ -254,6 +254,84 @@ describe('codex precedence', () => {
     expect(codexLayers({}, home)[0]?.value).toBe('http://localhost:3000/v1');
   });
 
+  it('reads a provider table header with a trailing comment', () => {
+    const home = tempHome();
+    writeCodexConfig(home, [
+      'model_provider = "librepool"',
+      '',
+      '[model_providers.librepool] # my gateway',
+      'base_url = "http://localhost:3000/v1"',
+    ].join('\n'));
+    expect(codexLayers({}, home)[0]?.value).toBe('http://localhost:3000/v1');
+  });
+
+  it('reads a quoted provider table and quoted provider id', () => {
+    const home = tempHome();
+    writeCodexConfig(home, [
+      'model_provider = "my-proxy"',
+      '',
+      '[model_providers."my-proxy"]',
+      'base_url = "http://localhost:4000/v1"',
+    ].join('\n'));
+    expect(codexLayers({}, home)[0]?.value).toBe('http://localhost:4000/v1');
+  });
+
+  it('reads spaced and quoted dotted base_url keys', () => {
+    const home = tempHome();
+    writeCodexConfig(home, [
+      'model_provider = "librepool"',
+      'model_providers . librepool . base_url = "http://localhost:3000/v1"',
+    ].join('\n'));
+    expect(codexLayers({}, home)[0]?.value).toBe('http://localhost:3000/v1');
+
+    const quoted = tempHome();
+    writeCodexConfig(quoted, [
+      'model_provider = "my-proxy"',
+      'model_providers."my-proxy".base_url = "http://localhost:4000/v1"',
+    ].join('\n'));
+    expect(codexLayers({}, quoted)[0]?.value).toBe('http://localhost:4000/v1');
+  });
+
+  it('keeps root keys after a multi-line array of arrays', () => {
+    const home = tempHome();
+    writeCodexConfig(home, [
+      'matrix = [',
+      '  [1, 2],',
+      ']',
+      'model_provider = "librepool"',
+      '',
+      '[model_providers.librepool]',
+      'base_url = "http://localhost:3000/v1"',
+    ].join('\n'));
+    expect(codexLayers({}, home)[0]?.value).toBe('http://localhost:3000/v1');
+  });
+
+  it('keeps root keys after a multi-line string whose body line starts with a bracket', () => {
+    const home = tempHome();
+    writeCodexConfig(home, [
+      'developer_instructions = """',
+      '[not a table]',
+      '"""',
+      'model_provider = "librepool"',
+      '',
+      '[model_providers.librepool]',
+      'base_url = "http://localhost:3000/v1"',
+    ].join('\n'));
+    expect(codexLayers({}, home)[0]?.value).toBe('http://localhost:3000/v1');
+  });
+
+  it('ignores a profile-scoped model_provider even after a header with a comment', () => {
+    const home = tempHome();
+    writeCodexConfig(home, [
+      '[profiles.work] # profile',
+      'model_provider = "librepool"',
+      '',
+      '[model_providers.librepool]',
+      'base_url = "http://localhost:3000/v1"',
+    ].join('\n'));
+    expect(codexLayers({}, home)).toEqual([]);
+  });
+
   it('records a selected provider that names no base_url instead of skipping it', () => {
     const home = tempHome();
     writeCodexConfig(home, 'model_provider = "librepool"\n');

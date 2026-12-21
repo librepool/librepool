@@ -5,6 +5,7 @@ import type { Request, Response } from 'express';
 import { getSetting } from '../db/index.js';
 import { getAppVersion } from '../lib/app-version.js';
 import { truncateUnits } from '../lib/truncate.js';
+import { proxyFetch } from '../lib/proxy.js';
 
 const execFileAsync = promisify(nodeExecFile);
 
@@ -260,10 +261,10 @@ function safeCodePoint(code: number, entity: string): string {
 }
 
 /**
- * Read a response body with a hard byte ceiling, so an oversized feed is refused
- * on the way in rather than after it is already resident. Checking `.length`
- * after `await response.text()` — as this used to — is a cap that never bounds
- * anything.
+ * Read a response body with a hard byte ceiling, so an oversized response is
+ * refused on the way in rather than after it is already resident. Checking
+ * `.length` after `await response.text()` — as this used to — is a cap that
+ * never bounds anything.
  */
 async function readCapped(
   response: FetchResponse,
@@ -353,7 +354,10 @@ function parseAtomFallback(
 export function createUpdateRouter(options: UpdateRouterOptions = {}): Router {
   const router = Router();
   const env = options.env ?? process.env;
-  const fetchImpl = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
+  const fetchImpl = options.fetch ?? ((input: string | URL | Request, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    return proxyFetch(url, init, 'github');
+  });
   const execFile: ExecFile = options.execFile ?? ((file, args, execOptions) => (
     execFileAsync(file, args, execOptions)
   ));
@@ -481,7 +485,9 @@ export function createUpdateRouter(options: UpdateRouterOptions = {}): Router {
       throw new Error(`GitHub compare request returned HTTP ${response.status}`);
     }
 
-    const body: unknown = JSON.parse(await readCapped(response, MAX_GITHUB_JSON_BYTES, 'GitHub compare response is too large'));
+    const body: unknown = JSON.parse(
+      await readCapped(response, MAX_GITHUB_JSON_BYTES, 'GitHub compare response is too large'),
+    );
     if (!isRecord(body)) throw new Error('GitHub compare response is not an object');
     const upstreamStatus = compareStatus(body.status);
     if (!upstreamStatus) throw new Error('GitHub compare response has an invalid status');
@@ -535,7 +541,9 @@ export function createUpdateRouter(options: UpdateRouterOptions = {}): Router {
       throw new Error(`GitHub latest-release request returned HTTP ${response.status}`);
     }
 
-    const body: unknown = JSON.parse(await readCapped(response, MAX_GITHUB_JSON_BYTES, 'GitHub latest-release response is too large'));
+    const body: unknown = JSON.parse(
+      await readCapped(response, MAX_GITHUB_JSON_BYTES, 'GitHub latest-release response is too large'),
+    );
     if (!isRecord(body)) throw new Error('GitHub latest-release response is not an object');
     if (typeof body.tag_name !== 'string' || body.tag_name.trim().length === 0) {
       throw new Error('GitHub latest-release response has no tag');

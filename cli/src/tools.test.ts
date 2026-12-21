@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { tools } from './tools.js';
+import { providerSlug, tools } from './tools.js';
 import { applyGeneratedFiles, renderFile } from './config-files.js';
 import type { GenerateContext } from './types.js';
 
@@ -529,7 +529,7 @@ describe('tool generators', () => {
     const dsh = tools.find(tool => tool.id === 'dsh')!;
     const value = dsh.generate({ ...context, profile: 'Work Laptop' }).files[0].value as Record<string, unknown>;
     const providers = (value['llm-pi-ai'] as { providers: Record<string, unknown> }).providers;
-    expect(Object.keys(providers)).toEqual(['librepool-work-laptop']);
+    expect(Object.keys(providers)).toEqual(['librepool--_57ork_20_4captop']);
     expect(value['agent-default-model']).toBeUndefined();
   });
 
@@ -610,7 +610,7 @@ describe('tool generators', () => {
     const generation = tools.find(tool => tool.id === 'openclaw')!.generate({ ...context, profile: 'Work Box' });
     const value = generation.files[0].value as { agents?: unknown; models: { providers: Record<string, unknown> } };
     expect(value.agents).toBeUndefined();
-    expect(Object.keys(value.models.providers)).toEqual(['librepool-work-box']);
+    expect(Object.keys(value.models.providers)).toEqual(['librepool--_57ork_20_42ox']);
   });
 
   it('honours OPENCLAW_CONFIG_PATH and OPENCLAW_STATE_DIR the way OpenClaw does', () => {
@@ -708,8 +708,8 @@ describe('tool generators', () => {
     expect(files).toHaveLength(1);
     expect(asPosix(files[0].path)).toBe('/srv/pi/models.json');
     const providers = (files[0].value as { providers: Record<string, { name: string }> }).providers;
-    expect(Object.keys(providers)).toEqual(['librepool-work-box']);
-    expect(providers['librepool-work-box'].name).toBe('LibrePool (Work Box)');
+    expect(Object.keys(providers)).toEqual(['librepool--_57ork_20_42ox']);
+    expect(providers['librepool--_57ork_20_42ox'].name).toBe('LibrePool (Work Box)');
   });
 
   it('writes Reasonix as a [[providers]] entry plus its key in the Reasonix .env', () => {
@@ -756,7 +756,7 @@ describe('tool generators', () => {
     expect(asPosix(env.path)).toBe('/srv/reasonix/.env');
     expect(config.content).not.toContain('default_model');
     expect(config.content!.split('\n')[0]).toBe('[[providers]]');
-    expect(config.content).toContain('name = "librepool-work-box"');
+    expect(config.content).toContain('name = "librepool--_57ork_20_42ox"');
     expect(config.content).toContain('display_name = "LibrePool (Work Box)"');
   });
 
@@ -809,7 +809,7 @@ describe('tool generators', () => {
     const [config] = tools.find(tool => tool.id === 'zcode')!.generate({ ...context, profile: 'Work Box' }).files;
     const value = config.value as { config: { providerConfigRules: { providerRules: { providerId: string; providerName: string }[] } } };
     const [provider] = value.config.providerConfigRules.providerRules;
-    expect(provider.providerId).toBe('librepool-work-box');
+    expect(provider.providerId).toBe('librepool--_57ork_20_42ox');
     expect(provider.providerName).toBe('LibrePool (Work Box)');
   });
 
@@ -856,7 +856,7 @@ describe('tool generators', () => {
     }
     const value = config.value as { activeProvider?: string; providers: { name: string; description: string }[] };
     expect(value.activeProvider).toBeUndefined();
-    expect(value.providers[0].name).toBe('librepool-work-box');
+    expect(value.providers[0].name).toBe('librepool--_57ork_20_42ox');
     expect(value.providers[0].description).toBe('LibrePool (Work Box)');
   });
 
@@ -942,6 +942,56 @@ describe('tool generators', () => {
     ));
     expect(packageMetadata).toEqual(expected);
     expect(dashboardMetadata).toEqual(expected);
+  });
+});
+
+describe('providerSlug is injective over profile names (#243)', () => {
+  it('keeps simple lowercase names and the default unchanged', () => {
+    expect(providerSlug('default')).toBe('librepool');
+    expect(providerSlug('work')).toBe('librepool-work');
+    expect(providerSlug('work-box')).toBe('librepool-work-box');
+  });
+
+  it.each([
+    ['team.one', 'team-one'],
+    ['Team', 'team'],
+    ['a_b', 'a-b'],
+    ['Work', 'work'],
+    ['a.b', 'a_b'],
+    ['a-', 'a'],
+    ['a--b', 'a-b'],
+  ])('keeps %s and %s distinct', (a, b) => {
+    expect(providerSlug(a)).not.toBe(providerSlug(b));
+  });
+
+  it('stays a safe lowercase filename, JSON and TOML key', () => {
+    for (const profile of ['default', 'work', 'Work Box', 'team.one', 'Team', 'a_b', 'A.B_C-d']) {
+      expect(providerSlug(profile)).toMatch(/^[a-z0-9_-]+$/);
+    }
+  });
+
+  it('lets two profiles that used to collide write separate Goose provider files', () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'librepool-slug-'));
+    try {
+      vi.stubEnv('GOOSE_PATH_ROOT', home);
+      const goose = tools.find(tool => tool.id === 'goose')!;
+      for (const profile of ['team.one', 'team-one']) {
+        applyGeneratedFiles(goose.generate({
+          ...context,
+          homeDir: home,
+          profile,
+          apiKey: `${profile}-key`,
+        }).files, false);
+      }
+      const files = fs.readdirSync(path.join(home, 'config', 'custom_providers')).sort();
+      expect(files).toEqual([
+        `${providerSlug('team-one')}.json`,
+        `${providerSlug('team.one')}.json`,
+      ].sort());
+      expect(files).toHaveLength(2);
+    } finally {
+      fs.rmSync(home, { recursive: true, force: true });
+    }
   });
 });
 
