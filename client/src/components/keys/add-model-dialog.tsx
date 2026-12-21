@@ -14,7 +14,7 @@ import { QueryError } from '@/components/query-error'
 import { useI18n } from '@/i18n'
 import { toast } from '@/lib/toast'
 import type { ApiKey } from '@librepool/shared/types'
-import { LISTED_PLATFORMS, CUSTOM_GROUP } from '@/components/keys/shared'
+import { LISTED_PLATFORMS, CUSTOM_GROUP } from '@/components/keys/shared-data'
 
 export interface AddModelDialogProps {
   open: boolean

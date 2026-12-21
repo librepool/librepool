@@ -7,6 +7,7 @@ import { useI18n } from '@/i18n'
 import { CopyButton } from '@/components/copy-button'
 import { Switch } from '@/components/ui/switch'
 import { Tooltip } from '@/components/tooltip'
+import { DragDots } from '@/components/drag-dots'
 import { SortableHeader } from '@/components/sortable-header'
 import type { SortState } from '@/lib/table-sort'
 import type { ModelSortColumn } from '@/lib/model-sort'
@@ -313,16 +314,6 @@ export function RowContent({
   )
 }
 
-// Shared drag-handle glyph (also used by the Embeddings provider list, so the
-// two reorder surfaces look identical).
-export const dragDots = (
-  <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
-    <circle cx="9" cy="6" r="1.5" /><circle cx="15" cy="6" r="1.5" />
-    <circle cx="9" cy="12" r="1.5" /><circle cx="15" cy="12" r="1.5" />
-    <circle cx="9" cy="18" r="1.5" /><circle cx="15" cy="18" r="1.5" />
-  </svg>
-)
-
 // The rank cell, editable in manual mode (#1317). Dragging a model from rank
 // 140 to rank 3 across a long chain is dozens of rows of pointer travel; an
 // operator with a target rank in mind should just type it. The number is a
@@ -535,7 +526,7 @@ export function SortableGroupRow({ group, rank, editableRank, onMoveRank, onTogg
       className="cursor-grab active:cursor-grabbing text-muted-foreground/50 hover:text-foreground transition-colors"
       aria-label={t('models.dragToReorderGroup')}
     >
-      {dragDots}
+      <DragDots />
     </button>
   )
   return (

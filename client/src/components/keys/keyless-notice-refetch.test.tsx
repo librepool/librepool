@@ -101,7 +101,7 @@ describe('key mutations refresh the no-key notice (#385)', () => {
   // must APPEAR (not just shrink), so the delete path needs its own pin.
   it('deleting the last key of a no-key provider refetches the keyless list and hides the notice', async () => {
     let fetchCount = 0
-    vi.mocked(apiFetch).mockImplementation(async (path: string, _init?: RequestInit) => {
+    vi.mocked(apiFetch).mockImplementation(async (path: string) => {
       if (path === '/api/keys/keyless-available') {
         fetchCount++
         // First call returns the provider, second call (after invalidation) returns empty

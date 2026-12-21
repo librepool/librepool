@@ -9,20 +9,19 @@ import { Input } from '@/components/ui/input'
 import { FieldError } from '@/components/ui/field-error'
 import { QueryError } from '@/components/query-error'
 import { useI18n } from '@/i18n'
-import { apiFetch, apiFetchBlob, type ApiError } from '@/lib/api'
+import { apiFetch, type ApiError } from '@/lib/api'
 import { toast } from '@/lib/toast'
 import type { AuthStatus } from '@/components/auth-gate'
 import type { ApiKey } from '../../../../shared/types'
-
-type ExportFormat = 'json' | 'env' | 'csv'
+import { downloadExport, type ExportFormat } from './export-download'
 
 // Two-step flow: choose what to export, then re-authenticate to actually get it.
 type Step = 'options' | 'password'
 
-const FORMAT_OPTIONS: { value: ExportFormat; label: string; ext: string }[] = [
-  { value: 'json', label: 'JSON', ext: 'json' },
-  { value: 'env', label: '.env', ext: 'env' },
-  { value: 'csv', label: 'CSV', ext: 'csv' },
+const FORMAT_OPTIONS: { value: ExportFormat; label: string }[] = [
+  { value: 'json', label: 'JSON' },
+  { value: 'env', label: '.env' },
+  { value: 'csv', label: 'CSV' },
 ]
 
 
@@ -32,22 +31,6 @@ const FORMAT_OPTIONS: { value: ExportFormat; label: string; ext: string }[] = [
 // server over LAN still walks through the step, and the server still checks it.
 const isDesktopApp = typeof window !== 'undefined'
   && (window as Window & { __LIBREPOOL_DESKTOP__?: boolean }).__LIBREPOOL_DESKTOP__ === true
-
-export async function downloadExport(format: ExportFormat, healthyOnly: boolean, password: string) {
-  const params = new URLSearchParams({ format })
-  if (healthyOnly) params.set('healthy', 'true')
-  const headers: Record<string, string> = {}
-  if (password) headers['x-reauth-password'] = password
-  const blob = await apiFetchBlob(`/api/keys/export?${params}`, { headers })
-  const ext = FORMAT_OPTIONS.find(f => f.value === format)?.ext ?? format
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = `librepool-keys.${ext}`
-  a.click()
-  // Defer revocation so lazily-resolving browsers don't cancel the download.
-  setTimeout(() => URL.revokeObjectURL(url), 1000)
-}
 
 export function ExportKeysDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const { t } = useI18n()

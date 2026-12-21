@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { apiFetch } from '@/lib/api'
 import { Button } from '@/components/ui/button'
@@ -10,7 +10,7 @@ import { Globe } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { useI18n } from '@/i18n'
 import { QueryError } from '@/components/query-error'
-import { PLATFORMS, CUSTOM_GROUP } from './shared'
+import { PLATFORMS, CUSTOM_GROUP } from './shared-data'
 import type { ApiKey } from '../../../../shared/types'
 import type { ProxyMode } from '../../../../shared/types'
 import { proxyHost } from '@/lib/model-egress'
@@ -97,12 +97,13 @@ export function ProxySettingsSection() {
 
   // Sync from server when the query refetches; keep the user's typed value
   // in between (controlled input).
-  useEffect(() => {
-    if (data) {
-      setProxyUrl(storedUrl(data))
-      setProxyMode(data.proxyMode)
-    }
-  }, [data?.proxyUrl, data?.storedProxyUrl, data?.proxyMode])
+  const [syncedProxy, setSyncedProxy] = useState<string | null>(null)
+  const proxySyncKey = data ? `${storedUrl(data)}\u0000${data.proxyMode}` : null
+  if (data && proxySyncKey !== syncedProxy) {
+    setSyncedProxy(proxySyncKey)
+    setProxyUrl(storedUrl(data))
+    setProxyMode(data.proxyMode)
+  }
 
   const saveProxy = useMutation({
     meta: { silenceToast: true },

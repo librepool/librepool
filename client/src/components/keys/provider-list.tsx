@@ -34,12 +34,12 @@ import {
   customModelDeletePath,
   statusDot,
   statusLabelKey,
-} from './shared'
+  type HealthData,
+} from './shared-data'
 import { balanceByKey } from './quota-balance'
 import { ApinexCheckinNotice } from './apinex-checkin-notice'
 import { KeyCheckNotice } from './key-check-notice'
 import { noAutoCheckHintKey } from './key-check-hint'
-import type { HealthData } from './shared'
 import { DiscoverModelsDialog } from './discover-models-dialog'
 import { AddEndpointKeyDialog } from './add-endpoint-key-dialog'
 import { CopyKeyDialog } from './copy-key-dialog'

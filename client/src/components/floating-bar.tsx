@@ -4,12 +4,14 @@ import { useEffect, useState, type ReactNode } from 'react'
 // vanishing — slides back down before unmounting (kept in the tree for the
 // duration of the exit animation).
 export function FloatingBar({ show, children }: { show: boolean; children: ReactNode }) {
+  const [prevShow, setPrevShow] = useState(show)
   const [render, setRender] = useState(show)
+  if (show !== prevShow) {
+    setPrevShow(show)
+    if (show) setRender(true)
+  }
   useEffect(() => {
-    if (show) {
-      setRender(true)
-      return
-    }
+    if (show) return
     const t = setTimeout(() => setRender(false), 300) // match animation duration
     return () => clearTimeout(t)
   }, [show])

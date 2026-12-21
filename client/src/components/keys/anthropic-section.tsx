@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { apiFetch } from '@/lib/api'
 import { Button } from '@/components/ui/button'
@@ -50,7 +50,11 @@ export function AnthropicSection() {
     || (modelsError && modelsData === undefined)
 
   const [draft, setDraft] = useState<AnthropicMap | null>(null)
-  useEffect(() => { if (mapData?.map) setDraft(mapData.map) }, [mapData])
+  const [prevMap, setPrevMap] = useState(mapData?.map)
+  if (mapData?.map !== prevMap) {
+    setPrevMap(mapData?.map)
+    if (mapData?.map) setDraft(mapData.map)
+  }
 
   const save = useMutation({
     mutationFn: (map: AnthropicMap) => apiFetch('/api/settings/anthropic-map', { method: 'PUT', body: JSON.stringify(map) }),

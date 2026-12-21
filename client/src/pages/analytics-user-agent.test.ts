@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { shortUserAgent } from './AnalyticsPage'
+import { shortUserAgent } from './analytics-user-agent'
 
 describe('shortUserAgent', () => {
   it('does not split an emoji at the 32-code-unit cap (#502)', () => {

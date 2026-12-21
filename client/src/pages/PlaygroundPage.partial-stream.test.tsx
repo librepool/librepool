@@ -50,7 +50,7 @@ function erroringStream(frames: string[], error = new Error('connection dropped 
 }
 
 async function renderPlayground(model: string, stream: ReadableStream<Uint8Array>) {
-  const puts: Array<Record<string, any>> = []
+  const puts: Array<Record<string, unknown>> = []
   localStorage.setItem('playground.model', model)
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
