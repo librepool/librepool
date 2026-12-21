@@ -210,7 +210,12 @@ async function callProvider(
     MAX_MODERATION_RESPONSE_BYTES,
     () => new ModerationError('moderation response body too large', 502),
   );
-  const json = JSON.parse(text) as Record<string, unknown>;
+  let json: Record<string, unknown>;
+  try {
+    json = JSON.parse(text) as Record<string, unknown>;
+  } catch {
+    throw new ModerationError(`moderation provider ${row.platform} returned a non-JSON response`, 502);
+  }
   if (!json.results || !Array.isArray(json.results)) {
     throw new ModerationError('upstream returned malformed moderation response', 502);
   }

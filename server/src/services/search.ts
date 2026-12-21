@@ -243,7 +243,11 @@ async function readSearchJson(res: Response, platform: string): Promise<unknown>
     MAX_SEARCH_RESPONSE_BYTES,
     () => new SearchError(`${platform} search response body is too large`, 502),
   );
-  return JSON.parse(text);
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new SearchError(`${platform} returned a non-JSON search response`, 502);
+  }
 }
 
 async function upstream(url: string, platform: string, init: RequestInit, signal?: AbortSignal): Promise<unknown> {
@@ -255,16 +259,20 @@ async function upstream(url: string, platform: string, init: RequestInit, signal
       MAX_SEARCH_RESPONSE_BYTES,
       () => new SearchError(`${platform} search response body is too large`, 502),
     );
-    return lastSseJson(text);
+    return lastSseJson(text, platform);
   }
   return readSearchJson(res, platform);
 }
 
 /** The JSON payload of the last `data:` event in an SSE body. */
-function lastSseJson(body: string): unknown {
+function lastSseJson(body: string, platform: string): unknown {
   const data = body.split('\n').filter(l => l.startsWith('data:')).map(l => l.slice(5).trim()).filter(Boolean);
   if (data.length === 0) throw new SearchError('upstream sent an empty event stream', 502);
-  return JSON.parse(data[data.length - 1]!);
+  try {
+    return JSON.parse(data[data.length - 1]!);
+  } catch {
+    throw new SearchError(`${platform} returned a non-JSON search event stream`, 502);
+  }
 }
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');

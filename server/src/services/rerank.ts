@@ -145,7 +145,12 @@ async function callProvider(cand: RerankCandidate, model: string | undefined, qu
   if (!res.ok) throw await upstreamError(res);
   const text = await readCappedText(res, MAX_RERANK_RESPONSE_BYTES, () =>
     new RerankError('upstream rerank response body too large', 502));
-  const body = JSON.parse(text) as { results?: { index?: number; relevance_score?: number; document?: { text?: string } | string }[] };
+  let body: { results?: { index?: number; relevance_score?: number; document?: { text?: string } | string }[] };
+  try {
+    body = JSON.parse(text) as typeof body;
+  } catch {
+    throw new RerankError(`${cand.platform} returned a non-JSON rerank response`, 502);
+  }
   if (!Array.isArray(body.results)) throw new RerankError('upstream returned malformed rerank results', 502);
   const results = body.results.map(r => ({
     index: r.index ?? -1,

@@ -6,6 +6,7 @@ import { getProvider } from '../../providers/index.js';
 import { AUTH_JSON_PROVIDER_MAP, detectPlatform, parseKeysFromFile } from '../../lib/key-parser.js';
 import { BUILTIN_DISCOVERY_PLATFORMS } from '../../services/builtin-model-discovery.js';
 import { isAutoDiscoveryEligible } from '../../services/builtin-model-discovery.js';
+import { isRetryableError } from '../../lib/error-classify.js';
 
 const projectId = '11111111-2222-3333-4444-555555555555';
 const apiKey = 'ibm-api-key-test-not-a-real-key';
@@ -178,6 +179,35 @@ describe('IBM watsonx.ai provider', () => {
     });
     expect(cancelled).toBe(true);
     expect(pulls).toBeLessThan(40);
+  });
+
+  it.each([
+    ['HTML', '<!DOCTYPE html><html><body>gateway error</body></html>'],
+    ['truncated JSON', '{"id":"watsonx-test","choices":[{"message":'],
+  ])('classifies a non-JSON 200 chat response (%s) as a retryable 502 naming watsonx.ai (#85)', async (_kind, body) => {
+    vi.spyOn(global, 'fetch')
+      .mockResolvedValueOnce(iam())
+      .mockResolvedValueOnce(new Response(body, { status: 200, headers: { 'content-type': 'text/html' } }));
+    const err = await new WatsonxProvider().chatCompletion(credential, [], model).catch(e => e);
+    expect(err).not.toBeInstanceOf(SyntaxError);
+    expect(err).toMatchObject({ status: 502 });
+    expect((err as Error).message).toMatch(/watsonx\.ai/i);
+    expect((err as Error).message).toMatch(/non-JSON/i);
+    expect((err as Error).message).not.toMatch(/Unexpected token|Unexpected end of JSON|JSON at position/);
+    expect(isRetryableError(err)).toBe(true);
+  });
+
+  it('leaves an aborted 200 body read classified as the abort error (#85)', async () => {
+    const abortError = new DOMException('The operation was aborted.', 'AbortError');
+    vi.spyOn(global, 'fetch')
+      .mockResolvedValueOnce(iam())
+      .mockResolvedValueOnce(new Response(new ReadableStream<Uint8Array>({
+        start(controller) { controller.error(abortError); },
+      }), { status: 200 }));
+    const err = await new WatsonxProvider().chatCompletion(credential, [], model).catch(e => e);
+    expect(err).toMatchObject({ name: 'AbortError' });
+    expect((err as Error).message).toMatch(/aborted/i);
+    expect((err as Error).message).not.toMatch(/non-JSON/);
   });
 
   it('streams via chat_stream, normalizing model_id and reasoning deltas', async () => {

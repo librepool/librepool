@@ -188,3 +188,37 @@ describe('runRerank error body cap (#93)', () => {
     expect(pulls).toBeLessThan(5);
   });
 });
+
+// #85: non-JSON 200 bodies from a rerank provider become a typed 502 naming the
+// provider instead of surfacing the JSON parser's message.
+describe('runRerank non-JSON 200 responses (#85)', () => {
+  const defaultRows = [
+    { id: 1, platform: 'cohere', base_url: null, encrypted_key: 'e', iv: 'i', auth_tag: 'a' },
+    { id: 2, platform: 'custom', base_url: 'https://relay.example/v1', encrypted_key: 'e', iv: 'i', auth_tag: 'a' },
+    { id: 3, platform: 'custom', base_url: null, encrypted_key: 'e', iv: 'i', auth_tag: 'a' },
+  ];
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    stubPublicDns('93.184.216.34');
+    mockRows = [{ id: 31, platform: 'cohere', base_url: null, encrypted_key: 'e', iv: 'i', auth_tag: 'a' }];
+  });
+  afterEach(() => { mockRows = defaultRows; });
+
+  it.each([
+    ['HTML', '<!DOCTYPE html><html><body>gateway error</body></html>'],
+    ['truncated JSON', '{"results":[{"index":0'],
+  ])('classifies a non-JSON %s rerank 200 as a typed 502 naming the provider', async (_kind, body) => {
+    vi.spyOn(global, 'fetch').mockResolvedValue(new Response(body, {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    }));
+
+    const err = await runRerank(undefined, 'q', ['a']).catch(e => e);
+
+    expect(err).toBeInstanceOf(RerankError);
+    expect(err).toMatchObject({ status: 502 });
+    expect(err.message).toMatch(/cohere/i);
+    expect(err.message).toMatch(/non-JSON/i);
+    expect(err.message).not.toMatch(/Unexpected token|Unexpected end of JSON|JSON at position/);
+  });
+});

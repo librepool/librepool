@@ -1,5 +1,5 @@
 import type { ChatCompletionChunk, ChatCompletionResponse, ChatMessage, ChatToolCall, Platform } from '@librepool/shared/types.js';
-import { BaseProvider, providerHttpError, type CompletionOptions, type KeyValidationResult } from './base.js';
+import { BaseProvider, providerHttpError, readSuccessJson, type CompletionOptions, type KeyValidationResult } from './base.js';
 import { truncateUnits } from '../lib/truncate.js';
 import { contentToString } from '../lib/content.js';
 import { providerTimeoutMs } from '../lib/provider-timeout.js';
@@ -118,7 +118,7 @@ export class AclideProvider extends BaseProvider {
     if ([401, 403].includes(res.status)) return this.validationResult(res);
     if (!res.ok) throw providerHttpError(res, 'ACLIDE key validation is temporarily inconclusive');
     const text = await readCappedText(res, 2 * 1024 * 1024, () => upstreamError('returned an invalid model roster'));
-    const roster = JSON.parse(text) as { data?: unknown };
+    const roster = await readSuccessJson<{ data?: unknown }>(text, this.name);
     if (!Array.isArray(roster.data)) throw upstreamError('returned an invalid model roster');
     return true;
   }
@@ -138,7 +138,7 @@ export class AclideProvider extends BaseProvider {
       // failover classifier reads; without it a 400 ended the whole chain.
       throw providerHttpError(res, `ACLIDE API error ${res.status}: ${truncateUnits(body, 500)}`, detail);
     }
-    const response = await res.json() as AclideResponse;
+    const response = await readSuccessJson<AclideResponse>(res, this.name);
     if (response.model !== modelId) throw upstreamError('returned a different or missing model identity');
     if (!['completed', 'incomplete'].includes(response.status ?? '') || response.error) {
       throw upstreamError(`response failed: ${response.error?.message ?? response.status ?? 'missing status'}`);

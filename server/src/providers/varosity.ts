@@ -1,5 +1,5 @@
 import type { ChatCompletionChunk, ChatCompletionResponse } from '@librepool/shared/types.js';
-import { BaseProvider, providerHttpError, type KeyValidationResult } from './base.js';
+import { BaseProvider, providerHttpError, readSuccessJson, type KeyValidationResult } from './base.js';
 import { readCappedText } from '../lib/capped-body.js';
 
 export const VAROSITY_BASE_URL = 'https://varosity.ai/api';
@@ -25,7 +25,7 @@ export class VarosityProvider extends BaseProvider {
     if (!response.ok) throw providerHttpError(response, 'Varosity key validation is inconclusive');
     const text = await readCappedText(response, MAX_VALIDATION_BODY_BYTES, () =>
       new Error('Varosity balance response exceeded the byte cap; key validity is unknown'));
-    const body = JSON.parse(text) as { ok?: unknown; balance_cents?: unknown } | null;
+    const body = await readSuccessJson<{ ok?: unknown; balance_cents?: unknown } | null>(text, this.name);
     if (body?.ok !== true || typeof body.balance_cents !== 'number' || !Number.isFinite(body.balance_cents)) {
       throw new Error('Varosity returned an invalid balance response; key validity is unknown');
     }

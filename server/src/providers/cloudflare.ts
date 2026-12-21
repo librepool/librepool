@@ -3,7 +3,7 @@ import type {
   ChatCompletionResponse,
   ChatCompletionChunk,
 } from '@librepool/shared/types.js';
-import { BaseProvider, providerHttpError, type CompletionOptions, type KeyValidationResult, type KeyValidationFailure } from './base.js';
+import { BaseProvider, providerHttpError, readSuccessJson, type CompletionOptions, type KeyValidationResult, type KeyValidationFailure } from './base.js';
 import { extendedBodyParams, resolveMaxTokens } from '../lib/sampling-params.js';
 import { contentToString, contentHasImage } from '../lib/content.js';
 import { extractThinkFromMessage } from '../lib/think-tags.js';
@@ -266,7 +266,7 @@ export class CloudflareProvider extends BaseProvider {
     if (!res.ok) return { result: true }; // unexpected non-2xx that isn't auth — don't disable
     const text = await readCappedText(res, 16 * 1024, () =>
       new Error(`${this.name} token-verify response exceeded the byte cap`));
-    const data = JSON.parse(text) as any;
+    const data = await readSuccessJson<any>(text, this.name);
     if (data.success === true && data.result?.status === 'active') return { result: true };
     const reason = data.result?.status
       ? `token status is "${data.result.status}"`

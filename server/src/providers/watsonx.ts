@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { ChatCompletionChunk, ChatCompletionResponse, ChatMessage, Platform } from '@librepool/shared/types.js';
-import { BaseProvider, providerHttpError, type CompletionOptions, type KeyValidationResult } from './base.js';
+import { BaseProvider, providerHttpError, readSuccessJson, type CompletionOptions, type KeyValidationResult } from './base.js';
 import { contentToString } from '../lib/content.js';
 import { providerTimeoutMs } from '../lib/provider-timeout.js';
 import { resolveMaxTokens } from '../lib/sampling-params.js';
@@ -258,7 +258,7 @@ export class WatsonxProvider extends BaseProvider {
     options?: CompletionOptions, quotaContext?: QuotaObservationContext): Promise<ChatCompletionResponse> {
     const res = await this.requestWithIamRetry(credential, messages, modelId, options, false, quotaContext);
     const text = await readCappedText(res, MAX_CHAT_RESPONSE_BYTES, () => upstreamError('returned an invalid or empty completion'));
-    const data = JSON.parse(text) as WatsonxChatResponse;
+    const data = await readSuccessJson<WatsonxChatResponse>(text, this.name);
     const returnedModel = data?.model_id ?? data?.model;
     if (returnedModel !== modelId) throw upstreamError('returned a different or missing model identity');
     const choice = data?.choices?.[0];

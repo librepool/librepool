@@ -255,13 +255,17 @@ const MAX_EMBEDDING_RESPONSE_BYTES =
   MAX_EMBEDDING_INPUTS * MAX_EMBEDDING_DIMENSIONS * EMBEDDING_JSON_SCALAR_BYTES
   + EMBEDDING_RESPONSE_ENVELOPE_BYTES;
 
-async function readEmbeddingsJson<T>(res: Response): Promise<T> {
+async function readEmbeddingsJson<T>(res: Response, label: string): Promise<T> {
   const text = await readCappedText(
     res,
     MAX_EMBEDDING_RESPONSE_BYTES,
     () => new EmbeddingsError('upstream embeddings response body is too large', 502),
   );
-  return JSON.parse(text) as T;
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    throw new EmbeddingsError(`${label} returned a non-JSON embeddings response`, 502);
+  }
 }
 
 async function readEmbeddingsJsonOrNull<T>(res: Response): Promise<T | null> {
@@ -359,7 +363,7 @@ async function openAiStyleEmbed(
     model?: string;
     data?: { index?: number; embedding: number[] }[];
     usage?: { prompt_tokens?: number; total_tokens?: number };
-  }>(r);
+  }>(r, platform);
   const data = [...(Array.isArray(j?.data) ? j.data : [])].sort((a, b) => (a?.index ?? 0) - (b?.index ?? 0));
   if (['electronhub', 'inferbase', 'llmtr', 'jamai', 'silvr', 'gonka', 'meganova', 'voidai', 'munito'].includes(platform) && (
     j?.model !== modelId || data.length !== inputs.length ||
@@ -425,7 +429,7 @@ async function cloudflareEmbeddingGemma2(row: EmbeddingModelRow, accountId: stri
   const json = await readEmbeddingsJson<{
     success?: boolean; errors?: unknown[];
     result?: { model?: string; data?: { index?: number; embedding?: number[] }[]; usage?: { prompt_tokens?: number } };
-  }>(r);
+  }>(r, 'cloudflare');
   const data = json.result?.data;
   if (json.success === false || json.errors?.length || json.result?.model !== row.model_id || !Array.isArray(data) || data.length !== inputs.length ||
       data.some(d => !d || !Number.isInteger(d.index))) {
@@ -787,7 +791,7 @@ async function callProvider(row: EmbeddingModelRow, credential: ProviderCredenti
         row.platform, 'embedding', FETCH_TIMEOUT_MS,
       );
       if (!r.ok) throw await upstreamEmbeddingsError(r);
-      const j = await readEmbeddingsJson<number[][] | number[]>(r);
+      const j = await readEmbeddingsJson<number[][] | number[]>(r, row.platform);
       const vectors = Array.isArray(j[0]) ? (j as number[][]) : [j as number[]];
       return { vectors, inputTokens: null };
     }
@@ -804,7 +808,7 @@ async function callProvider(row: EmbeddingModelRow, credential: ProviderCredenti
         signal: fetchSignal(FETCH_TIMEOUT_MS, clientSignal),
       }, row.platform, 'embedding', FETCH_TIMEOUT_MS);
       if (!r.ok) throw await upstreamEmbeddingsError(r);
-      const j = await readEmbeddingsJson<{ embeddings?: { float?: number[][] }; meta?: { billed_units?: { input_tokens?: number } } }>(r);
+      const j = await readEmbeddingsJson<{ embeddings?: { float?: number[][] }; meta?: { billed_units?: { input_tokens?: number } } }>(r, row.platform);
       return { vectors: j.embeddings?.float ?? [], inputTokens: j.meta?.billed_units?.input_tokens ?? null };
     }
     default:
