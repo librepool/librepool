@@ -66,12 +66,68 @@ const RATE_LIMITED_ROUTES: Record<string, RateLimitClass> = {
   '/v1/license/check': 'licenseCheck',
 };
 
-function readBody(req: http.IncomingMessage): Promise<Buffer> {
+/** Hard ceiling on any request body the feed service will buffer. The largest
+ *  legitimate body is a Stripe webhook (kilobytes); 1 MiB leaves headroom while
+ *  bounding memory against a client that streams forever (#102). */
+export const MAX_REQUEST_BODY_BYTES = 1024 * 1024;
+
+/** Bound slow/malformed HTTP clients in startFeedService (#102). */
+export const FEED_HEADERS_TIMEOUT_MS = 10_000;
+export const FEED_REQUEST_TIMEOUT_MS = 30_000;
+
+export class RequestBodyTooLargeError extends Error {
+  readonly limit: number;
+
+  constructor(limit: number = MAX_REQUEST_BODY_BYTES) {
+    super(`Request body exceeds ${limit} bytes`);
+    this.name = 'RequestBodyTooLargeError';
+    this.limit = limit;
+  }
+}
+
+function readBody(req: http.IncomingMessage, maxBytes = MAX_REQUEST_BODY_BYTES): Promise<Buffer> {
+  const declared = Number(req.headers['content-length'] ?? '');
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    return Promise.reject(new RequestBodyTooLargeError(maxBytes));
+  }
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
-    req.on('data', (c: Buffer) => chunks.push(c));
-    req.on('end', () => resolve(Buffer.concat(chunks)));
-    req.on('error', reject);
+    let total = 0;
+    let settled = false;
+    const cleanup = (): void => {
+      req.off('data', onData);
+      req.off('end', onEnd);
+      req.off('error', onError);
+      req.off('aborted', onAborted);
+    };
+    const fail = (err: Error): void => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(err);
+    };
+    const onData = (chunk: Buffer | string): void => {
+      if (settled) return;
+      const bytes = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
+      total += bytes.byteLength;
+      if (total > maxBytes) {
+        fail(new RequestBodyTooLargeError(maxBytes));
+        return;
+      }
+      chunks.push(bytes);
+    };
+    const onEnd = (): void => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(Buffer.concat(chunks));
+    };
+    const onError = (err: Error): void => fail(err);
+    const onAborted = (): void => fail(new Error('request aborted'));
+    req.on('data', onData);
+    req.on('end', onEnd);
+    req.on('error', onError);
+    req.on('aborted', onAborted);
   });
 }
 
@@ -252,6 +308,25 @@ export function createFeedHandler(deps: FeedServiceDeps): (req: http.IncomingMes
 
       sendJson(404, { error: 'not_found' });
     } catch (err) {
+      if (err instanceof RequestBodyTooLargeError) {
+        // readBody already detached its listeners: discard the remainder
+        // instead of buffering it, answer 413, then close once the client has
+        // finished sending (or after a short grace period) so an early close
+        // does not turn into a TCP reset that loses the response.
+        req.resume();
+        sendJson(413, { error: 'payload_too_large' });
+        const close = (): void => {
+          clearTimeout(timer);
+          req.destroy();
+        };
+        const timer = setTimeout(close, 250);
+        req.once('end', () => {
+          clearTimeout(timer);
+          if (res.writableFinished) req.destroy();
+          else res.once('finish', () => req.destroy());
+        });
+        return;
+      }
       console.error(`[catalog] ${req.method} ${url.pathname}:`, err instanceof Error ? err.message : err);
       if (!res.headersSent) sendJson(500, { error: 'internal_error' });
       else res.end();
@@ -282,6 +357,8 @@ export function startFeedService(deps: FeedServiceDeps, port: number, host: stri
         }
       });
   });
+  server.headersTimeout = FEED_HEADERS_TIMEOUT_MS;
+  server.requestTimeout = FEED_REQUEST_TIMEOUT_MS;
   server.listen(port, host, () => {
     console.log(`[catalog] LibrePool feed service listening on http://${host}:${port} (catalog v${deps.catalogStore.version})`);
   });

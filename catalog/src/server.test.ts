@@ -10,7 +10,7 @@ import { CatalogStore } from './catalog-store.ts';
 import type { PurchaseEmailInput } from './email.ts';
 import type { LicenseRecord } from './license-store.ts';
 import { LicenseStore } from './license-store.ts';
-import { createFeedHandler } from './server.ts';
+import { createFeedHandler, startFeedService } from './server.ts';
 import { generateKeypair, publicKeyPem, verifyBytes } from './signing.ts';
 import type { StripeClient, StripeConfig, StripeEventLike } from './stripe.ts';
 import type { LicenseActivation, LicenseStatus, LicenseStatusValue, SeedCatalog } from './types.ts';
@@ -771,5 +771,112 @@ test('POST /v1/license/check stays available under a checkout burst (separate, l
     assert.equal(res.status, 200, `license check ${i} should still succeed under a checkout burst`);
     const body = await res.json() as { valid: boolean };
     assert.equal(body.valid, true);
+  }
+});
+
+
+// #102: every POST route reads its body through readBody, so a client that
+// declares or streams more than the cap must be rejected without the handler
+// buffering the whole body or running the route.
+const OVERSIZE_REQUEST_BYTES = 1024 * 1024 + 1;
+
+test('POST routes reject a body over the declared size cap with 413 (#102)', async (t) => {
+  const s = await startServer();
+  t.after(s.close);
+  const routes = [
+    '/v1/license/activate',
+    '/v1/checkout',
+    '/v1/portal',
+    '/v1/stripe/webhook',
+  ];
+  const body = 'x'.repeat(OVERSIZE_REQUEST_BYTES);
+  for (const route of routes) {
+    const res = await fetch(`${s.base}${route}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body,
+    });
+    assert.equal(res.status, 413, `${route} should reject an oversized body`);
+    const payload = await res.json() as { error?: string };
+    assert.equal(payload.error, 'payload_too_large');
+  }
+  // The server still serves normal requests afterwards.
+  const activate = await fetch(`${s.base}/v1/license/activate`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ key: s.key }),
+  });
+  assert.equal(activate.status, 200);
+});
+
+test('streaming a chunked body past the cap is rejected without waiting for the end (#102)', async (t) => {
+  const s = await startServer();
+  t.after(s.close);
+  const port = Number(new URL(s.base).port);
+  for (const route of ['/v1/license/activate', '/v1/checkout', '/v1/portal', '/v1/stripe/webhook']) {
+    const raw = await new Promise<string>((resolve, reject) => {
+      const socket = net.connect(port, '127.0.0.1', () => {
+        socket.write(`POST ${route} HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n`);
+        const chunk = 'a'.repeat(64 * 1024);
+        const frame = `${chunk.length.toString(16)}\r\n${chunk}\r\n`;
+        // 17 × 64 KiB = 1.0625 MiB, just past the 1 MiB cap, then stop without
+        // the terminating zero-length chunk: a server that waits for 'end'
+        // would hang here.
+        for (let i = 0; i < 17; i++) socket.write(frame);
+      });
+      let data = '';
+      let settled = false;
+      const finish = (): void => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(data);
+      };
+      const timer = setTimeout(() => {
+        socket.destroy();
+        reject(new Error(`timed out waiting for oversize rejection on ${route}`));
+      }, 2000);
+      socket.on('data', (c) => {
+        data += c.toString('utf8');
+        if (data.includes('payload_too_large')) finish();
+      });
+      socket.on('end', finish);
+      socket.on('close', finish);
+      socket.on('error', (err: NodeJS.ErrnoException) => {
+        clearTimeout(timer);
+        // Closing the connection while the client is still writing surfaces as
+        // EPIPE/ECONNRESET; the issue allows 413 or a closed connection.
+        if (err.code === 'ECONNRESET' || err.code === 'EPIPE') resolve(data);
+        else reject(err);
+      });
+    });
+    if (raw.trim().length > 0) {
+      assert.match(raw, /^HTTP\/1\.1 413 /, `${route} must only answer 413, never run the route handler`);
+      assert.match(raw, /payload_too_large/);
+    }
+    const health = await fetch(`${s.base}/healthz`);
+    assert.equal(health.status, 200, `${route} overflow must leave the server alive`);
+  }
+});
+
+test('startFeedService sets bounded header and request timeouts (#102)', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'librepool-feed-'));
+  const licenseStore = new LicenseStore(path.join(dir, 'licenses.json'));
+  const kp = generateKeypair();
+  const privateKey = crypto.createPrivateKey({ key: kp.privatePem, format: 'pem' });
+  const log = console.log;
+  console.log = () => {};
+  const server = startFeedService({
+    catalogStore: new CatalogStore(seed()),
+    licenseStore,
+    privateKey,
+  }, 0, '127.0.0.1');
+  try {
+    await new Promise<void>((resolve) => server.once('listening', resolve));
+    assert.equal(server.headersTimeout, 10_000);
+    assert.equal(server.requestTimeout, 30_000);
+  } finally {
+    console.log = log;
+    await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
