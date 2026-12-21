@@ -15,32 +15,51 @@ export class NodeScheduler implements Scheduler {
     this.stops.clear();
   }
 
-  private runJob(fn: () => void | Promise<void>): void {
+  private reportFailure(err: unknown, name?: string): void {
+    const scope = name ? `[scheduler:${name}]` : '[scheduler]';
+    console.error(`${scope} background job failed${this.stopping ? ' during shutdown' : ''}:`, err);
+  }
+
+  private runJob(
+    fn: () => void | Promise<void>,
+    name: string | undefined,
+    onSettled: () => void,
+  ): void {
+    let settled = false;
+    const settle = () => {
+      if (settled) return;
+      settled = true;
+      onSettled();
+    };
     try {
       const result = fn();
-      if (result && typeof (result as Promise<void>).catch === 'function') {
-        (result as Promise<void>).catch((err) => {
-          if (this.stopping) {
-            // A pass racing a shutdown may fail on a closed DB; suppress only
-            // during teardown. Otherwise let the rejection surface like before.
-            console.error('[scheduler] background job failed during shutdown:', err);
-            return;
-          }
-          throw err;
-        });
+      if (result && typeof (result as Promise<void>).then === 'function') {
+        Promise.resolve(result).then(
+          () => { settle(); },
+          (err) => {
+            settle();
+            this.reportFailure(err, name);
+          },
+        );
+      } else {
+        settle();
       }
     } catch (err) {
-      if (this.stopping) {
-        console.error('[scheduler] background job failed during shutdown:', err);
-        return;
-      }
-      throw err;
+      settle();
+      this.reportFailure(err, name);
     }
   }
 
-  every(ms: number, fn: () => void | Promise<void>, _opts?: { name?: string }): () => void {
+  every(ms: number, fn: () => void | Promise<void>, opts?: { name?: string }): () => void {
     if (this.stopping) return () => {};
-    const id = setInterval(() => { this.runJob(fn); }, ms);
+    let running = false;
+    const id = setInterval(() => {
+      // A pass that outlives the interval owns the job until it settles; the
+      // missed tick is skipped rather than queued.
+      if (running) return;
+      running = true;
+      this.runJob(fn, opts?.name, () => { running = false; });
+    }, ms);
     const stop = () => { clearInterval(id); this.stops.delete(stop); };
     this.stops.add(stop);
     return stop;
@@ -48,7 +67,10 @@ export class NodeScheduler implements Scheduler {
 
   after(ms: number, fn: () => void | Promise<void>): () => void {
     if (this.stopping) return () => {};
-    const id = setTimeout(() => { this.stops.delete(stop); this.runJob(fn); }, ms);
+    const id = setTimeout(() => {
+      this.stops.delete(stop);
+      this.runJob(fn, undefined, () => {});
+    }, ms);
     const stop = () => { clearTimeout(id); this.stops.delete(stop); };
     this.stops.add(stop);
     return stop;
