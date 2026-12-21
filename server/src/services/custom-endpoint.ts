@@ -3,6 +3,7 @@ import { decryptProxyUrl } from '../lib/key-proxy.js';
 import { sanitizeNullableLabel } from '../lib/label.js';
 import type { Db } from '../db/types.js';
 import { clearCooldownsForKey } from './ratelimit.js';
+import { forgetDecryptedKey } from './decrypt-cache.js';
 
 // ── Custom OpenAI-compatible endpoints: keys per endpoint ────────────────────
 // A custom endpoint is identified by its base_url and can hold SEVERAL
@@ -190,6 +191,7 @@ export function resolveCustomEndpointKey(
              last_healthy_at = NULL, verification_basis = NULL`}
        WHERE id = ?
     `).run(safeLabel ?? null, encrypted, iv, authTag, target.id);
+    forgetDecryptedKey(target.id);
     // The placeholder's cooldown belongs to the anonymous endpoint, not this
     // freshly keyed credential (#458).
     if (!preserveHealth) clearCooldownsForKey(target.id);

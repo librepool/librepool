@@ -59,6 +59,7 @@ import { isLoopbackRequest } from '../lib/loopback.js';
 import { availableKeylessProviders, dismissAvailableKeylessProviders, enableAvailableKeylessProviders } from '../services/keyless-defaults.js';
 import { sanitizeLabel } from '../lib/label.js';
 import { forgetLearnedOutputCap } from '../lib/output-cap.js';
+import { forgetDecryptedKey } from '../services/decrypt-cache.js';
 
 export const keysRouter = Router();
 
@@ -1268,6 +1269,7 @@ keysRouter.post('/', (req: Request, res: Response) => {
         values.push(proxy.encrypted, proxy.iv, proxy.authTag);
       }
       db.prepare(`UPDATE api_keys SET ${updates.join(', ')} WHERE id = ?`).run(...values, sentinel.id);
+      forgetDecryptedKey(sentinel.id);
       clearCooldownsForKey(sentinel.id);
       respond(sentinel.id, maskKey(rawKey));
       return;
@@ -2378,6 +2380,7 @@ keysRouter.delete('/:id', (req: Request, res: Response) => {
     repairDefaultEmbeddingFamily();
   });
   remove();
+  forgetDecryptedKey(id);
   for (const m of doomedCaps) forgetLearnedOutputCap(m.platform, m.model_id, m.endpoint_scope);
   // Registry pruning (#193): per-key caches keyed by id must not survive a
   // delete (a reused id would inherit the old verdict/stamp/timer), and
@@ -2616,6 +2619,7 @@ keysRouter.patch('/:id', (req: Request, res: Response) => {
   // the cooldown path using a stale loopback verdict (#193).
   forgetKeyLocality(id);
   if (changedKey !== undefined) {
+    forgetDecryptedKey(id);
     clearCooldownsForKey(id);
     clearKeyHealthFailures(id);
     if (previousCloudflareAccount) {

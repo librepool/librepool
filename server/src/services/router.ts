@@ -1,8 +1,9 @@
 import { getDb, getSetting as dbGetSetting, setSetting as dbSetSetting } from '../db/index.js';
 import type { ModelEgress } from '../lib/proxy.js';
 import { getModelEgress } from './model-egress.js';
+import { cachedDecrypt } from './decrypt-cache.js';
+export { forgetDecryptedKey } from './decrypt-cache.js';
 import { getProvider, hasProvider, resolveProvider } from '../providers/index.js';
-import { decrypt } from '../lib/crypto.js';
 import { decryptProxyUrl } from '../lib/key-proxy.js';
 import {
   canMakeRequest,
@@ -1908,20 +1909,6 @@ function orderKeysByRemainingQuota(entry: ChainRow, ordered: KeyRow[]): KeyRow[]
  * Request-level filters (vision/tools/context window) stay in the caller; this
  * only does key selection + accounting pre-checks.
  */
-// Key decryption cache: AES-GCM decrypt of every candidate key used to run on
-// each routing pass. Keyed by ciphertext — a rotated/updated key changes its
-// encrypted_key, so stale entries can never be served and there is no hook to
-// wire. ponytail: unbounded Map; a keys page refresh prunes nothing, but one
-// entry is ~64 bytes and key counts are human-scale.
-const decryptCache = new Map<number, { ct: string; plain: string }>();
-function cachedDecrypt(keyId: number, ct: string, iv: string, authTag: string): string {
-  const hit = decryptCache.get(keyId);
-  if (hit && hit.ct === ct) return hit.plain;
-  const plain = decrypt(ct, iv, authTag);
-  decryptCache.set(keyId, { ct, plain });
-  return plain;
-}
-
 function selectKeyForModel(entry: ChainRow, estimatedTokens: number, skipKeys?: Set<string>, diag?: string[]): RouteResult | null {
   const db = getDb();
   const label = `${entry.platform}/${entry.model_id}`;
