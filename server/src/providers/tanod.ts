@@ -29,7 +29,11 @@ async function call(path: string, payload: unknown, kind: 'chat' | 'decision' | 
   }
   const text = await readCappedText(response, MAX_TANOD_RESPONSE_BYTES, () =>
     error('Tanod free endpoint returned an oversized response'));
-  return JSON.parse(text) as WireResponse;
+  try {
+    return JSON.parse(text) as WireResponse;
+  } catch {
+    throw error('Tanod returned a non-JSON response', 502);
+  }
 }
 
 export async function tanodEmbed(model: string, inputs: string[], dims: number, signal?: AbortSignal) {

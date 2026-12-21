@@ -41,6 +41,37 @@ describe('Nutrient and Tanod catalog support', () => {
     vi.stubGlobal('fetch',vi.fn(async()=>Response.json({model:{source:'cross-encoder/nli-deberta-v3-xsmall'},labels:[{label:'red',score:1},{label:'red',score:0}]})));
     await expect(tanodLabels('flag',['red','blue'],'')).rejects.toThrow(/Malformed/);
   });
+  it.each([
+    ['HTML', '<html>gateway error page</html>'],
+    ['truncated JSON', '{"model":{"source":"intfloat/multilingual-e5-small"'],
+  ])('classifies a 200 non-JSON body from Tanod as a 502 (%s)', async (_label, body) => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(body, { status: 200 })));
+    const runs: Array<() => Promise<unknown>> = [
+      () => tanodEmbed('multilingual', ['hello'], 384),
+      () => tanodLabels('flag', ['red', 'blue'], ''),
+      () => tanodTranslate('chat', 'fr', 'en'),
+    ];
+    for (const run of runs) {
+      const err = await run().catch(e => e);
+      expect(err).not.toBeInstanceOf(SyntaxError);
+      expect(err).toMatchObject({ status: 502 });
+      expect((err as Error).message).toBe('Tanod returned a non-JSON response');
+    }
+  });
+
+  it('leaves abort errors from the Tanod request classified as aborts', async () => {
+    const controller = new AbortController();
+    const abortError = new DOMException('The operation was aborted.', 'AbortError');
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      controller.abort(abortError);
+      throw abortError;
+    }));
+    const err = await tanodEmbed('multilingual', ['hello'], 384, controller.signal).catch(e => e);
+    expect(err).toMatchObject({ name: 'AbortError' });
+    expect(err.message).toMatch(/aborted/);
+    expect(err.message).not.toMatch(/Tanod returned a non-JSON response/);
+  });
+
   it('only suggests keyless setup when the applied feed exposes Tanod',()=>{
     expect(keylessPlatformsInCatalog({})).not.toContain('tanod');
     expect(keylessPlatformsInCatalog({specialistTextModels:[{platform:'tanod',enabled:false}]})).not.toContain('tanod');
