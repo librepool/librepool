@@ -10,6 +10,7 @@ import {
   learnLimitFromError, learnContextWindowFromError,
 } from './ratelimit.js';
 import { logRequest } from '../lib/request-log.js';
+import { observeServedModel } from '../lib/served-model.js';
 import {
   applyCooldownForError, newFallbackState, recordAuthFailure,
   emptyCompletionSkipBench, resetEmptyCompletionStreak,
@@ -467,6 +468,8 @@ export async function runModelCall(
         pending = guard.race(pending);
       }
       const result = await pending;
+      // Raw upstream-reported model, captured before the contract exposes the routed id (#160).
+      const upstreamModel = typeof result.model === 'string' ? result.model : null;
       const choice = result.choices?.[0];
       const text = contentToString(choice?.message?.content ?? '');
       const toolCalls = choice?.message?.tool_calls;
@@ -519,7 +522,8 @@ export async function runModelCall(
       recordTokens(route.platform, route.modelId, route.keyId, totalTokens);
       recordSuccess(route.modelDbId);
       resetEmptyCompletionStreak(route);
-      logRequest(route.platform, route.modelId, route.keyId, 'success', promptTokens, completionTokens, Date.now() - startedAt, null, null, FUSION_TAG, null, 'http');
+      logRequest(route.platform, route.modelId, route.keyId, 'success', promptTokens, completionTokens, Date.now() - startedAt, null, null, FUSION_TAG,
+        observeServedModel({ platform: route.platform, requestedModel: route.modelId, servedModel: upstreamModel }), 'http');
       return {
         ok: true,
         route,
@@ -606,6 +610,7 @@ function recordJudgeStreamSuccess(
   estimatedTokens: number,
   startedAt: number,
   finishReason: string | null = null,
+  upstreamModel: string | null = null,
 ): CallOutcome {
   const out = Math.ceil(text.length / 4);
   const usage: TokenUsage = { prompt_tokens: estimatedTokens, completion_tokens: out, total_tokens: estimatedTokens + out };
@@ -613,7 +618,8 @@ function recordJudgeStreamSuccess(
   recordTokens(route.platform, route.modelId, route.keyId, usage.total_tokens);
   recordSuccess(route.modelDbId);
   resetEmptyCompletionStreak(route);
-  logRequest(route.platform, route.modelId, route.keyId, 'success', estimatedTokens, out, Date.now() - startedAt, null, null, FUSION_TAG, null, 'http');
+  logRequest(route.platform, route.modelId, route.keyId, 'success', estimatedTokens, out, Date.now() - startedAt, null, null, FUSION_TAG,
+    observeServedModel({ platform: route.platform, requestedModel: route.modelId, servedModel: upstreamModel }), 'http');
   return { ok: true, route, text, usage, finishReason };
 }
 
@@ -668,6 +674,7 @@ async function runJudgeStreaming(
 
     const startedAt = Date.now();
     const guard = newJudgeAttemptGuard(options.signal);
+    let upstreamModel: string | null = null;
     let text = '';
     let started = false;
     let iterator: AsyncIterator<unknown> | undefined;
@@ -693,6 +700,10 @@ async function runJudgeStreaming(
         while (true) {
           const step = await guard.race(iterator.next());
           if (step.done) { finished = true; break; }
+          const chunkModel = (step.value as any)?.model;
+          if (upstreamModel == null && typeof chunkModel === 'string' && chunkModel.length > 0) {
+            upstreamModel = chunkModel;
+          }
           const choice = (step.value as any)?.choices?.[0];
           const delta = choice?.delta?.content;
           if (typeof choice?.finish_reason === 'string') finishReason = choice.finish_reason;
@@ -730,7 +741,7 @@ async function runJudgeStreaming(
           cb.onStart?.({ platform: route.platform, model: route.modelId });
           cb.onDelta?.(text);
         }
-        return recordJudgeStreamSuccess(route, text, estimatedTokens, startedAt, finishReason);
+        return recordJudgeStreamSuccess(route, text, estimatedTokens, startedAt, finishReason, upstreamModel);
       }));
       if ('emptyAttempt' in outcome) continue;
       return outcome;
@@ -750,7 +761,7 @@ async function runJudgeStreaming(
       // it is, instead of logging a zero-token error row.
       if (started && text) {
         if (authFailure) recordAuthFailure(route, state);
-        return recordJudgeStreamSuccess(route, text, estimatedTokens, startedAt);
+        return recordJudgeStreamSuccess(route, text, estimatedTokens, startedAt, undefined, upstreamModel);
       }
       logRequest(route.platform, route.modelId, route.keyId, 'error', 0, 0, Date.now() - startedAt, safe, null, FUSION_TAG, null, 'http', attribution);
       if (authFailure) {

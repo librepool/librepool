@@ -42,6 +42,7 @@ import { applyTokenBudget, tokenBudgetMessage } from '../lib/guardrails.js';
 import { samplingParamSchemaFields, pickSamplingParams, type ResponseFormat } from '../lib/sampling-params.js';
 import { enforceJsonContent } from '../lib/structured-output.js';
 import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
+import { observeServedModel } from '../lib/served-model.js';
 import { isClientAbortError, newClientAbortError, newHedgeAbortError, isUpstreamClassificationOutput } from '../lib/error-classify.js';
 import { StreamCeiling, withStreamCeiling } from '../lib/stream-ceiling.js';
 import { inferQuotaPoolKey, type QuotaObservationContext } from '../services/provider-quota.js';
@@ -1473,6 +1474,8 @@ export async function handleResponses(req: Request, res: Response): Promise<void
         const inline = new InlineToolCallStream(completionOpts, !!completionOpts.response_format);
         let upstreamFinish: string | null = null;
         let upstreamUsage: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number; completion_tokens_details?: { reasoning_tokens?: number } } | undefined;
+        // Raw upstream-reported model, captured from the first chunk (#160).
+        let upstreamModel: string | null = null;
 
         // Commit point: headers + the response.created/in_progress skeleton go
         // out only when the first MEANINGFUL output item is about to be emitted
@@ -1553,6 +1556,9 @@ export async function handleResponses(req: Request, res: Response): Promise<void
             // below: pre-commit it fails over, post-commit it surfaces
             // response.failed.
             const anyChunk = chunk as Record<string, any>;
+            if (upstreamModel == null && typeof anyChunk.model === 'string' && anyChunk.model.length > 0) {
+              upstreamModel = anyChunk.model;
+            }
             if (anyChunk.error && !anyChunk.choices) {
               throw new Error(`in-band provider error from ${route.displayName}: ${anyChunk.error.message ?? 'provider error'}`);
             }
@@ -1758,7 +1764,8 @@ export async function handleResponses(req: Request, res: Response): Promise<void
             inputTokens,
             outputTokens,
           });
-          logRequest(route.platform, route.modelId, route.keyId, 'success', inputTokens, outputTokens, Date.now() - start, null, ttfbMs, null, null, 'http');
+          logRequest(route.platform, route.modelId, route.keyId, 'success', inputTokens, outputTokens, Date.now() - start, null, ttfbMs, null,
+            observeServedModel({ platform: route.platform, requestedModel: route.modelId, servedModel: upstreamModel }), 'http');
           return 'done';
         } catch (streamErr: any) {
           // Client abort mid-stream: the pump's own `if (clientGone) break`
@@ -1782,7 +1789,8 @@ export async function handleResponses(req: Request, res: Response): Promise<void
               latencyMs: Date.now() - start,
               error: safe,
             });
-            logRequest(route.platform, route.modelId, route.keyId, 'error', estimatedInputTokens, 0, Date.now() - start, safe, ttfbMs, null, null, 'http', failureAttributionFor(streamErr));
+            logRequest(route.platform, route.modelId, route.keyId, 'error', estimatedInputTokens, 0, Date.now() - start, safe, ttfbMs, null,
+              observeServedModel({ platform: route.platform, requestedModel: route.modelId, servedModel: upstreamModel }), 'http', failureAttributionFor(streamErr));
             try { sse('response.failed', { response: { id: responseId, object: 'response', status: 'failed', error: { message: `Provider error (${route.displayName}): stream interrupted`, type: 'stream_error' } } }); } catch { /* socket gone */ }
             try { if (!res.writableEnded) res.end(); } catch { /* socket gone */ }
             return 'committed';
@@ -1800,6 +1808,8 @@ export async function handleResponses(req: Request, res: Response): Promise<void
         routeOpts,
         quotaContextForRoute(route, 'responses'),
       );
+      // Raw upstream-reported model, captured before the contract exposes the routed id (#160).
+      const upstreamModel = typeof result.model === 'string' ? result.model : null;
 
       const msg = result.choices[0]?.message;
       let text = contentToString(msg?.content ?? '');
@@ -1908,7 +1918,8 @@ export async function handleResponses(req: Request, res: Response): Promise<void
         inputTokens: promptTokens,
         outputTokens: completionTokens,
       });
-      logRequest(route.platform, route.modelId, route.keyId, 'success', promptTokens, completionTokens, Date.now() - start, null, null, null, null, 'http');
+      logRequest(route.platform, route.modelId, route.keyId, 'success', promptTokens, completionTokens, Date.now() - start, null, null, null,
+        observeServedModel({ platform: route.platform, requestedModel: route.modelId, servedModel: upstreamModel }), 'http');
       return 'done';
     },
     logFailure: (route, err, attempt) => {

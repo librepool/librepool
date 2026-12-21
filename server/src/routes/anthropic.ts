@@ -24,6 +24,7 @@ import { stringifyJsonSafe as safeJsonStringify } from '../lib/deep-json.js';
 import { InlineToolCallStream, rescueInlineToolCalls } from '../lib/tool-call-rescue.js';
 import { ToolCallAccumulator, type ToolCallAcc } from '../lib/tool-call-accumulator.js';
 import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
+import { observeServedModel } from '../lib/served-model.js';
 import { convertDocumentBlock, documentRejectionMessage } from '../lib/anthropic-documents.js';
 import { isClientAbortError, newClientAbortError, newHedgeAbortError, isUpstreamClassificationOutput } from '../lib/error-classify.js';
 import { StreamCeiling, withStreamCeiling } from '../lib/stream-ceiling.js';
@@ -1102,6 +1103,8 @@ export async function handleMessages(req: Request, res: Response): Promise<void>
       }
 
       const result = await route.provider.chatCompletion(route.apiKey, messages, route.modelId, routeOptions);
+      // Raw upstream-reported model, captured before the contract exposes the routed id (#160).
+      const upstreamModel = typeof result.model === 'string' ? result.model : null;
       const respMsg = result.choices?.[0]?.message;
       const respText = contentToString(respMsg?.content ?? '');
       let respToolCalls = respMsg?.tool_calls ?? [];
@@ -1191,7 +1194,8 @@ export async function handleMessages(req: Request, res: Response): Promise<void>
 
       res.setHeader('X-Routed-Via', routedViaValue(route.platform, route.modelId));
       setFallbackHeaders(res, attempt, attemptLog);
-      logRequest(route.platform, route.modelId, route.keyId, 'success', promptTokens, completionTokens, Date.now() - start, null, null, pinnedModelId, null, 'http');
+      logRequest(route.platform, route.modelId, route.keyId, 'success', promptTokens, completionTokens, Date.now() - start, null, null, pinnedModelId,
+        observeServedModel({ platform: route.platform, requestedModel: route.modelId, servedModel: upstreamModel }), 'http');
       if (idemKeyHash && idemFingerprint && result.choices?.[0]?.finish_reason !== 'length') {
         storeIdempotencyResult(idemKeyHash, idemFingerprint, 200, anthropicResponse);
       }
@@ -1475,6 +1479,8 @@ async function streamCompletion(
   let nextIndex = 0;
   let outputChars = 0;
   let upstreamFinish: string | null = null;
+  // Raw upstream-reported model from the first chunk (#160).
+  let upstreamModel: string | null = null;
   let upstreamUsage: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number } | undefined;
   // #1589: classifier results arriving on a stream chunk, carried to
   // message_delta.delta verbatim (#2011 moved them into `delta`).
@@ -1555,6 +1561,9 @@ async function streamCompletion(
     for await (const chunk of withStreamCeiling(gen, ceiling)) {
       if (ctx.clientGone()) break; // client hung up: stop pulling; reader.cancel() aborts upstream
       const anyChunk = chunk as Record<string, any>;
+      if (upstreamModel == null && typeof anyChunk.model === 'string' && anyChunk.model.length > 0) {
+        upstreamModel = anyChunk.model;
+      }
       // #1589: a chunk may carry the upstream's classifier results top-level.
       if (anyChunk.safeguard_results !== undefined) {
         upstreamSafeguardResults = anyChunk.safeguard_results;
@@ -1569,7 +1578,8 @@ async function streamCompletion(
         if (!messageStarted) throw new Error(`in-band provider error from ${route.displayName}: ${msg}`);
         writeSse(res, 'error', { type: 'error', error: { type: 'api_error', message: `Provider error (${route.displayName}): ${sanitizeProviderErrorMessage(String(msg))}` } });
         res.end();
-        logRequest(route.platform, route.modelId, route.keyId, 'error', ctx.estimatedInputTokens, outputChars, Date.now() - ctx.start, `in-band error frame: ${sanitizeProviderErrorMessage(String(msg))}`, ttfbMs, ctx.pinnedModelId, null, 'http', failureAttributionFor({ message: String(msg) }));
+        logRequest(route.platform, route.modelId, route.keyId, 'error', ctx.estimatedInputTokens, outputChars, Date.now() - ctx.start, `in-band error frame: ${sanitizeProviderErrorMessage(String(msg))}`, ttfbMs, ctx.pinnedModelId,
+        observeServedModel({ platform: route.platform, requestedModel: route.modelId, servedModel: upstreamModel }), 'http', failureAttributionFor({ message: String(msg) }));
         throw new StreamAlreadyStarted();
       }
 
@@ -1739,7 +1749,8 @@ async function streamCompletion(
 
     recordUpstreamSuccess(route, upstreamUsage?.total_tokens ?? inputTokens + outputTokens, ctx.state);
     if (!ctx.pinned || ctx.stickyScope) setStickyModel(ctx.auth, ctx.sessionMessages, route.modelDbId, ctx.sessionId, ctx.stickyScope ?? ctx.strategyKey);
-    logRequest(route.platform, route.modelId, route.keyId, 'success', inputTokens, outputTokens, Date.now() - ctx.start, null, ttfbMs, ctx.pinnedModelId, null, 'http');
+    logRequest(route.platform, route.modelId, route.keyId, 'success', inputTokens, outputTokens, Date.now() - ctx.start, null, ttfbMs, ctx.pinnedModelId,
+      observeServedModel({ platform: route.platform, requestedModel: route.modelId, servedModel: upstreamModel }), 'http');
   } catch (err: any) {
     if (err instanceof StreamAlreadyStarted) throw err;
     // Client abort mid-stream: the pump's own `if (ctx.clientGone()) break`
@@ -1756,7 +1767,8 @@ async function streamCompletion(
       // honestly instead of leaving Claude Code hanging, and stop the retry loop.
       writeSse(res, 'error', { type: 'error', error: { type: 'api_error', message: `Provider error (${route.displayName}): stream interrupted` } });
       try { res.end(); } catch { /* socket gone */ }
-      logRequest(route.platform, route.modelId, route.keyId, 'error', ctx.estimatedInputTokens, outputChars, Date.now() - ctx.start, sanitizeProviderErrorMessage(err.message), ttfbMs, ctx.pinnedModelId, null, 'http', failureAttributionFor(err));
+      logRequest(route.platform, route.modelId, route.keyId, 'error', ctx.estimatedInputTokens, outputChars, Date.now() - ctx.start, sanitizeProviderErrorMessage(err.message), ttfbMs, ctx.pinnedModelId,
+        observeServedModel({ platform: route.platform, requestedModel: route.modelId, servedModel: upstreamModel }), 'http', failureAttributionFor(err));
       throw new StreamAlreadyStarted();
     }
     // No message_start sent yet — bubble to the outer loop for failover.
