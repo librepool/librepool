@@ -20,6 +20,7 @@ import {
   type GeminiInboundRequest,
 } from '../lib/gemini-wire.js';
 import { resolveGeminiModel } from '../services/gemini-map.js';
+import { safeDecodeURIComponent } from '../lib/safe-decode.js';
 
 export const geminiRouter = Router();
 
@@ -130,7 +131,7 @@ geminiRouter.get('/models', (req, res) => {
 
 geminiRouter.get(/^\/models\/(.+)$/, (req, res) => {
   if (!authenticate(req, res)) return;
-  const requested = decodeURIComponent(req.params[0]).replace(/^models\//, '');
+  const requested = safeDecodeURIComponent(req.params[0]).replace(/^models\//, '');
   const { models, autoContextWindow } = buildModelListing();
   if (requested === 'auto') {
     res.json(modelShape(null, autoContextWindow));
@@ -159,7 +160,7 @@ function parseGenerateBody(req: Request, res: Response): GeminiInboundRequest | 
 
 function actionModel(req: Request, suffix: string): string {
   const encoded = req.path.slice('/models/'.length, -suffix.length);
-  return decodeURIComponent(encoded).replace(/^models\//, '');
+  return safeDecodeURIComponent(encoded).replace(/^models\//, '');
 }
 
 const CANONICAL_GEMINI_STATUSES = new Set([

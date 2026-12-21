@@ -376,6 +376,11 @@ describe('parseHuggingFaceTarget', () => {
       .toBe('https://huggingface.co/api/spaces/acme/app/commit/main');
   });
 
+  it('keeps malformed percent escapes in the path literal instead of throwing (#185)', () => {
+    expect(parseHuggingFaceTarget('https://huggingface.co/datasets/acme/state/resolve/main/100%.db')?.filePath).toBe('100%.db');
+    expect(parseHuggingFaceTarget('https://huggingface.co/datasets/acme/state/resolve/main/my%20backup.db')?.filePath).toBe('my backup.db');
+  });
+
   it('leaves every other target alone', () => {
     expect(parseHuggingFaceTarget('https://example.com/acme/state/resolve/main/librepool.db.enc')).toBeNull();
     // A HF URL that is not a /resolve/ download has no commit route to derive.

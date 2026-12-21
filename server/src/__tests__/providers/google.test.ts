@@ -69,6 +69,30 @@ describe('GoogleProvider', () => {
     expect(parts).toContainEqual({ inlineData: { mimeType: 'image/png', data: 'iVBORw0KGgo=' } });
   });
 
+  it('skips a malformed percent-encoded data URL image and keeps sibling parts (#185)', async () => {
+    const fetchSpy = vi.spyOn(global, 'fetch').mockResolvedValueOnce({
+      ok: true,
+      json: () => Promise.resolve({
+        candidates: [{ content: { parts: [{ text: 'a cat' }] }, finishReason: 'STOP' }],
+        usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1, totalTokenCount: 2 },
+      }),
+    } as any);
+
+    await provider.chatCompletion('test-key', [
+      { role: 'user', content: [
+        { type: 'text', text: 'what is this?' },
+        { type: 'image_url', image_url: { url: 'data:image/png,%E0%A4%A' } },
+        { type: 'image_url', image_url: { url: 'data:image/png,ok' } },
+      ] as any },
+    ], 'gemini-2.5-flash');
+
+    const body = JSON.parse((fetchSpy.mock.calls[0][1] as any).body);
+    const parts = body.contents[0].parts;
+    expect(parts).toContainEqual({ text: 'what is this?' });
+    expect(parts).toContainEqual({ inlineData: { mimeType: 'image/png', data: Buffer.from('ok').toString('base64') } });
+    expect(parts.filter((part: any) => part.inlineData)).toHaveLength(1);
+  });
+
   // #1881: caller-supplied image URLs get the custom-provider address policy,
   // on the first URL and on every redirect hop.
   describe('image URL fetches (#1881)', () => {

@@ -19,7 +19,7 @@ import type { MediaModel } from '@/components/media-models'
 export default function MediaDetailPage({ modality }: { modality: 'image' | 'video' | 'audio' | 'transcription' }) {
   const { t } = useI18n()
   const { id } = useParams<{ id: string }>()
-  const label = id ? decodeURIComponent(id) : ''
+  const label = id ?? ''
   const queryClient = useQueryClient()
 
   const { data, isLoading, isError, error, refetch, isFetching } = useQuery<{ models: MediaModel[] }>({
