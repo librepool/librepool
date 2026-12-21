@@ -1468,7 +1468,9 @@ export async function handleResponses(req: Request, res: Response): Promise<void
         // a null speed for every /v1/responses turn.
         let ttfbMs: number | null = null;
 
-        const inline = new InlineToolCallStream(completionOpts);
+        // Structured output must remain uncommitted until JSON validation,
+        // same as /v1/chat/completions (#548, #933).
+        const inline = new InlineToolCallStream(completionOpts, !!completionOpts.response_format);
         let upstreamFinish: string | null = null;
         let upstreamUsage: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number; completion_tokens_details?: { reasoning_tokens?: number } } | undefined;
 
@@ -1651,7 +1653,24 @@ export async function handleResponses(req: Request, res: Response): Promise<void
                 });
               }
             } else {
-              emitText(heldText);
+              let finalText = heldText;
+              // Structured-output enforcement for streams (#548): hold the
+              // whole answer in json mode, then check/heal/fail over before any
+              // bytes of a prose answer are committed, mirroring /v1/chat/completions.
+              if (completionOpts.response_format && toolAcc.size === 0) {
+                const enforced = enforceJsonContent(finalText);
+                if (!enforced.ok) {
+                  const truncated = upstreamFinish === 'length';
+                  throw Object.assign(
+                    new Error(truncated
+                      ? `truncated JSON from ${route.displayName} (finish_reason=length — raise max_tokens for this ${completionOpts.response_format.type} request)`
+                      : `${route.displayName} ignored response_format (returned non-JSON despite ${completionOpts.response_format.type})`),
+                    { skipBench: true, skipModelForRequest: true },
+                  );
+                }
+                if (enforced.healed) finalText = enforced.content;
+              }
+              emitText(finalText);
             }
           }
 
