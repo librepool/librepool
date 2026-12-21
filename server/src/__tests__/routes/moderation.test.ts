@@ -5,6 +5,7 @@ import { initDb, getDb, getUnifiedApiKey } from '../../db/index.js';
 import { encrypt } from '../../lib/crypto.js';
 import { listModerationModels, resolveModel } from '../../services/moderation.js';
 import { clearLastHealthyStampState } from '../../services/health.js';
+import { clearAllCooldowns, getCooldownSource, isOnCooldown, setCooldown } from '../../services/ratelimit.js';
 
 // POST /v1/moderations (#…): OpenAI-compatible content-moderation shim that
 // routes to the first enabled OpenAI/OpenRouter/NVIDIA key and fails over
@@ -27,7 +28,7 @@ async function postModeration(body: unknown, token?: string) {
   });
   const json = await res.json().catch(() => null);
   server.close();
-  return { status: res.status, body: json as any };
+  return { status: res.status, headers: res.headers, body: json as any };
 }
 
 function insertKey(platform: string, modelScopeJson?: string, secret = 'sk-test'): number {
@@ -43,7 +44,7 @@ function insertKey(platform: string, modelScopeJson?: string, secret = 'sk-test'
  *  Failover walks several platforms, so a single mock must answer all of
  *  them (each mockModeration() call would otherwise replace the previous spy). */
 function mockModeration(
-  handlers: Array<{ platform: string; response: Record<string, unknown>; status?: number }>,
+  handlers: Array<{ platform: string; response: Record<string, unknown>; status?: number; headers?: Record<string, string> }>,
 ) {
   const urlPatterns: Record<string, string> = {
     openai: 'https://api.openai.com/v1/moderations',
@@ -61,7 +62,7 @@ function mockModeration(
       calls.push(handler.platform);
       return new Response(JSON.stringify({ id: 'modr-test', model: 'omni-moderation-latest', ...handler.response }), {
         status: handler.status ?? 200,
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', ...(handler.headers ?? {}) },
       });
     }
     throw new Error(`unexpected URL in moderation test: ${urlStr}`);
@@ -342,5 +343,94 @@ describe('POST /v1/moderations route', () => {
     expect(Number(res.headers.get('retry-after'))).toBeGreaterThan(0);
     // The capped key must never be called.
     expect(calls).toEqual([]);
+  });
+});
+
+describe('moderation cooldowns (#157)', () => {
+  beforeAll(() => {
+    process.env.ENCRYPTION_KEY = '0'.repeat(64);
+    initDb(':memory:');
+    app = createApp();
+  });
+
+  beforeEach(() => {
+    getDb().prepare('DELETE FROM api_keys').run();
+    clearAllCooldowns();
+  });
+
+  afterEach(restoreFetch);
+
+  it('listModerationModels skips keys whose moderation model is on cooldown', () => {
+    const first = insertKey('openai');
+    const second = insertKey('openai');
+    setCooldown('openai', 'omni-moderation-latest', first, 60_000);
+    expect(listModerationModels().map(m => m.keyId)).toEqual([second]);
+  });
+
+  it('benches a 429 moderation key with the upstream Retry-After and skips it next time', async () => {
+    const key = insertKey('openai');
+    const calls = mockModeration([
+      { platform: 'openai', response: {}, status: 429, headers: { 'retry-after': '120' } },
+    ]);
+    const first = await postModeration({ input: 'x' }, getUnifiedApiKey());
+    expect(first.status).toBe(429);
+    expect(first.headers.get('retry-after')).toBe('120');
+    expect(isOnCooldown('openai', 'omni-moderation-latest', key)).toBe(true);
+
+    const second = await postModeration({ input: 'x' }, getUnifiedApiKey());
+    expect(second.status).toBe(429);
+    expect(second.headers.get('retry-after')).toBeTruthy();
+    expect(Number(second.headers.get('retry-after'))).toBeGreaterThan(0);
+    expect(calls).toEqual(['openai']);
+  });
+
+  it('benches a 401/403 moderation key so the next request skips it', async () => {
+    const key = insertKey('openai');
+    const calls = mockModeration([
+      { platform: 'openai', response: {}, status: 401 },
+    ]);
+    const first = await postModeration({ input: 'x' }, getUnifiedApiKey());
+    expect(first.status).toBe(502);
+    expect(isOnCooldown('openai', 'omni-moderation-latest', key)).toBe(true);
+
+    const second = await postModeration({ input: 'x' }, getUnifiedApiKey());
+    expect(second.status).toBe(429);
+    expect(calls).toEqual(['openai']);
+  });
+
+  it('benches a 402 moderation key as a credit cooldown', async () => {
+    const key = insertKey('openai');
+    mockModeration([{ platform: 'openai', response: {}, status: 402 }]);
+    const res = await postModeration({ input: 'x' }, getUnifiedApiKey());
+    expect(res.status).toBe(502);
+    expect(isOnCooldown('openai', 'omni-moderation-latest', key)).toBe(true);
+    expect(getCooldownSource('openai', 'omni-moderation-latest', key)).toBe('credit');
+  });
+
+  it('skips a cooling platform on the next request and uses a healthy sibling', async () => {
+    insertKey('openai');
+    insertKey('openrouter');
+    const calls = mockModeration([
+      { platform: 'openai', response: {}, status: 429, headers: { 'retry-after': '120' } },
+      { platform: 'openrouter', response: { results: [{ flagged: false }] }, status: 200 },
+    ]);
+    const first = await postModeration({ input: 'x' }, getUnifiedApiKey());
+    expect(first.status).toBe(200);
+    expect(calls).toEqual(['openai', 'openrouter']);
+    const second = await postModeration({ input: 'x' }, getUnifiedApiKey());
+    expect(second.status).toBe(200);
+    expect(calls).toEqual(['openai', 'openrouter', 'openrouter']);
+  });
+
+  it('does not promise Retry-After when a 429 is followed by a non-429 failure', async () => {
+    insertKey('openai');
+    insertKey('openrouter');
+    mockModeration([
+      { platform: 'openai', response: {}, status: 429, headers: { 'retry-after': '120' } },
+      { platform: 'openrouter', response: {}, status: 500 },
+    ]);
+    const res = await postModeration({ input: 'x' }, getUnifiedApiKey());
+    expect(res.status).toBe(502);
+    expect(res.headers.get('retry-after')).toBeNull();
   });
 });
