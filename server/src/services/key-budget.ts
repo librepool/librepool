@@ -128,6 +128,65 @@ export function checkMonthlyBudget(
   return { allowed: true };
 }
 
+/**
+ * Batch form of checkMonthlyBudget: one caps query and one usage query for a
+ * set of keys instead of two SELECTs per key. Used by the batch gate scan so
+ * /v1/providers (and any other fan-out caller) evaluates each key's monthly
+ * budget once. Returns allowed=true for ids with no cap row, matching
+ * getMonthlyBudgetCaps' 0/0 default.
+ */
+export function checkMonthlyBudgets(
+  keyIds: readonly number[],
+  estimatedTokens: number,
+  now = Date.now(),
+): Map<number, boolean> {
+  const ids = [...new Set(keyIds)];
+  const result = new Map<number, boolean>();
+  if (ids.length === 0) return result;
+  const db = getDb();
+  const placeholders = ids.map(() => '?').join(',');
+  const capsRows = db.prepare(
+    `SELECT id, monthly_request_cap, monthly_token_cap FROM api_keys WHERE id IN (${placeholders})`,
+  ).all(...ids) as Array<{ id: number; monthly_request_cap: number; monthly_token_cap: number }>;
+  const capsById = new Map(capsRows.map(r => [r.id, r]));
+
+  const month = new Date(now).toISOString().slice(0, 7);
+  const usageRows = db.prepare(`
+    SELECT key_id, requests, tokens FROM key_monthly_usage
+     WHERE key_id IN (${placeholders}) AND month = ?
+  `).all(...ids, month) as Array<{ key_id: number; requests: number; tokens: number }>;
+  const usageByKey = new Map(usageRows.map(r => [r.key_id, { requests: Number(r.requests), tokens: Number(r.tokens) }]));
+
+  // Reservations are this-process in-flight requests; tally them once.
+  const reserved = new Map<number, { requests: number; tokens: number }>();
+  for (const reservation of activeReservations()) {
+    if (!ids.includes(reservation.keyId)) continue;
+    const entry = reserved.get(reservation.keyId) ?? { requests: 0, tokens: 0 };
+    entry.requests++;
+    entry.tokens += reservation.tokens;
+    reserved.set(reservation.keyId, entry);
+  }
+
+  for (const id of ids) {
+    const caps = capsById.get(id);
+    const requestCap = caps?.monthly_request_cap ?? 0;
+    const tokenCap = caps?.monthly_token_cap ?? 0;
+    if (requestCap <= 0 && tokenCap <= 0) {
+      result.set(id, true);
+      continue;
+    }
+    const usage = usageByKey.get(id) ?? { requests: 0, tokens: 0 };
+    const extra = reserved.get(id);
+    const requests = usage.requests + (extra?.requests ?? 0);
+    const tokens = usage.tokens + (extra?.tokens ?? 0);
+    const allowed =
+      !(requestCap > 0 && requests >= requestCap) &&
+      !(tokenCap > 0 && (tokens >= tokenCap || tokens + Math.max(0, estimatedTokens) > tokenCap));
+    result.set(id, allowed);
+  }
+  return result;
+}
+
 /** Check and reserve synchronously before dispatch; release on every terminal path. */
 export function reserveMonthlyBudget(
   keyId: number,
