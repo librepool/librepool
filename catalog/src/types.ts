@@ -28,8 +28,10 @@ export interface CatalogModel {
   monthlyTokenBudget: string | null;
   contextWindow: number | null;
   enabled: boolean;
-  supportsVision: boolean;
-  supportsTools: boolean;
+  /** Per platform+model; null means unchecked (the router fills it from the
+   *  vendor-documented table). An explicit boolean always wins. */
+  supportsVision: boolean | null;
+  supportsTools: boolean | null;
   modality?: string;
   mediaNote?: string;
   requestStyle?: string | null;

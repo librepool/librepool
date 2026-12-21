@@ -25,7 +25,7 @@ const relevanceEngine: CompressionEngine = {
     const maxChars = typeof config.maxChars === 'number' ? config.maxChars : 18_000;
     let lastUserIndex = -1;
     for (let index = messages.length - 1; index >= 0; index -= 1) {
-      if (messages[index].role === 'user' && typeof messages[index].content === 'string') {
+      if (messages[index].role === 'user' && textContent(messages[index]) != null) {
         lastUserIndex = index;
         break;
       }

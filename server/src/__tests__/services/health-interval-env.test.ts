@@ -54,6 +54,15 @@ describe('HEALTH_CHECK_INTERVAL_MS env (#1593)', () => {
     const m = await loadHealth();
     expect(m.HEALTH_CHECK_INTERVAL_MS).toBe(DEFAULT_MS);
   });
+
+  it('ignores values above the 32-bit timer ceiling (#183)', async () => {
+    vi.stubEnv('HEALTH_CHECK_INTERVAL_MS', '3000000000');
+    const m = await loadHealth();
+    expect(m.HEALTH_CHECK_INTERVAL_MS).toBe(DEFAULT_MS);
+    vi.stubEnv('HEALTH_CHECK_INTERVAL_MS_CHURN', '3000000000');
+    const m2 = await loadHealth();
+    expect(m2.HEALTH_CHECK_INTERVAL_MS_CHURN).toBe(2 * 60 * 1000);
+  });
 });
 
 // Phase A live-signal routing: the 16 churn-prone platforms get a faster

@@ -2182,6 +2182,44 @@ export function hasUsableKeyForModel(modelDbId: number): boolean {
 }
 
 /**
+ * Whether this model has a key that permits it (scope and custom endpoint) but
+ * is stopped by a transient gate: cooldown, rate/token window, concurrency or
+ * monthly budget. Keys ruled out by scope or endpoint do not make a model
+ * "rate limited" — it simply has no key that may serve it.
+ */
+export function hasRateLimitedKeyForModel(modelDbId: number): boolean {
+  const db = getDb();
+  const m = db.prepare(`
+    SELECT platform, model_id, endpoint_scope, rpm_limit, rpd_limit, tpm_limit, tpd_limit
+      FROM models WHERE id = ?
+  `).get(modelDbId) as {
+    platform: string; model_id: string; endpoint_scope: string | null;
+    rpm_limit: number | null; rpd_limit: number | null; tpm_limit: number | null; tpd_limit: number | null;
+  } | undefined;
+  if (!m) return false;
+
+  const limits = { rpm: m.rpm_limit, rpd: m.rpd_limit, tpm: m.tpm_limit, tpd: m.tpd_limit };
+  const keys = db.prepare(
+    "SELECT id, base_url, model_scope_json FROM api_keys WHERE platform = ? AND enabled = 1 AND status IN ('healthy', 'unknown')"
+  ).all(m.platform) as { id: number; base_url: string | null; model_scope_json: string | null }[];
+
+  const endpointScope = m.platform === 'custom' ? endpointScopeForBaseUrl(m.endpoint_scope) : '';
+  for (const k of keys) {
+    if (m.platform === 'custom' && endpointScopeForBaseUrl(k.base_url) !== endpointScope) continue;
+    if (!scopeAllows(parseModelScope(k.model_scope_json), m.model_id)) continue;
+    if (isOnCooldown(m.platform, m.model_id, k.id)) return true;
+    if (!canUseProvider(m.platform, k.id)) return true;
+    if (!canUseProviderMinute(m.platform, k.id)) return true;
+    if (!canUseKeyConcurrency(m.platform, k.id)) return true;
+    if (!canMakeRequest(m.platform, m.model_id, k.id, limits)) return true;
+    if (!canUseTokens(m.platform, m.model_id, k.id, 1, limits)) return true;
+    if (!canUseProviderTokens(m.platform, k.id, m.model_id, 1)) return true;
+    if (!checkMonthlyBudget(k.id, 1).allowed) return true;
+  }
+  return false;
+}
+
+/**
  * Every key that can be ROUTED to this model: enabled + healthy/unknown, not
  * scoped away from the model (#657), and — for a custom model — belonging to
  * the model's own endpoint (#212, #619). Deliberately ignores the transient
@@ -2537,8 +2575,11 @@ export function getOrderedFusionChain(estimatedTokens: number, exactOutputReserv
       !isOnCooldown(e.platform, e.model_id, kid) &&
       canUseProvider(e.platform, kid) &&
       canUseProviderMinute(e.platform, kid) &&
+      canUseKeyConcurrency(e.platform, kid) &&
       canMakeRequest(e.platform, e.model_id, kid, limits) &&
-      canUseProviderTokens(e.platform, kid, e.model_id, estimatedTokens),
+      canUseTokens(e.platform, e.model_id, kid, estimatedTokens, limits) &&
+      canUseProviderTokens(e.platform, kid, e.model_id, estimatedTokens) &&
+      checkMonthlyBudget(kid, estimatedTokens).allowed,
     );
   });
   let servable = servableFilter(false);

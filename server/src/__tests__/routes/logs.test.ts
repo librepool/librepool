@@ -233,6 +233,58 @@ describe('server log viewer', () => {
     expect(reloaded.map(e => e.level)).toEqual(['warn', 'error']);
   });
 
+  it('keeps buffered boot lines and retries when the seed query fails (#394)', () => {
+    const db = getDb();
+    const originalPrepare = db.prepare.bind(db);
+    db.prepare('DELETE FROM server_logs').run();
+    db.prepare(`
+      INSERT INTO server_logs (id, level, message, created_at_ms)
+      VALUES (5000, 'warn', 'persisted row above the clock floor', ?)
+    `).run(Date.now());
+    // New process with a clock floor (0) far below the persisted row.
+    resetServerLogsForTest(0);
+
+    let dbReady = false;
+    let failMaxOnce = false;
+    db.prepare = ((sql: string) => {
+      if (!dbReady && sql.includes('sqlite_master')) {
+        throw new Error('SQLITE_BUSY: database is locked');
+      }
+      if (failMaxOnce && sql.includes('SELECT MAX(id)')) {
+        failMaxOnce = false;
+        throw new Error('SQLITE_BUSY: database is locked');
+      }
+      return originalPrepare(sql);
+    }) as typeof db.prepare;
+
+    try {
+      // Logged before the database is ready: buffered in the ring only.
+      recordLogEntry({ level: 'info', message: 'boot line before db ready' });
+      expect(ringSnapshot().map(e => e.message)).toEqual(['boot line before db ready']);
+
+      // The database appears, but the seed's MAX(id) query fails once.
+      dbReady = true;
+      failMaxOnce = true;
+      recordLogEntry({ level: 'info', message: 'line during failed seed' });
+      // The buffered boot line must survive the failed seed for a later retry.
+      expect(ringSnapshot().map(e => e.message)).toContain('boot line before db ready');
+
+      // The next line retries the seed, which preloads the persisted row and
+      // re-stamps both pending lines above the persisted maximum.
+      const after = recordLogEntry({ level: 'info', message: 'after recovery' })!;
+      expect(ringSnapshot().map(e => e.message)).toEqual([
+        'persisted row above the clock floor',
+        'boot line before db ready',
+        'line during failed seed',
+        'after recovery',
+      ]);
+      expect(ringSnapshot().map(e => e.id)).toEqual([5000, 5001, 5002, 5003]);
+      expect(after.id).toBe(5003);
+    } finally {
+      db.prepare = originalPrepare;
+    }
+  });
+
   it('keeps ids strictly increasing across a simulated restart', () => {
     recordLogEntry({ level: 'warn', message: 'before the restart' });
     const beforeMax = currentMaxId();

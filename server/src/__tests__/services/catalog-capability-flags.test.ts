@@ -52,6 +52,32 @@ describe('catalog capability flags (#2260)', () => {
     initDb(':memory:');
   });
 
+  it('keeps baseline google Gemini vision when the catalog leaves it unset, explicit false still wins (#367)', () => {
+    const db = getDb();
+    const googleFlags = () => db.prepare(
+      "SELECT supports_vision v, supports_tools t FROM models WHERE platform = 'google' AND model_id = 'gemini-2.5-flash'",
+    ).get() as { v: number; t: number };
+    expect(googleFlags()).toEqual({ v: 1, t: 1 });
+    version++;
+    applyCatalog(db, {
+      version: `2099.01.${String(version).padStart(2, '0')}`,
+      generatedAt: new Date().toISOString(),
+      tier: 'live',
+      models: [row('gemini-2.5-flash', { platform: 'google', supportsVision: null, supportsTools: null })],
+      quirks: [],
+    });
+    expect(googleFlags()).toEqual({ v: 1, t: 1 });
+    version++;
+    applyCatalog(db, {
+      version: `2099.01.${String(version).padStart(2, '0')}`,
+      generatedAt: new Date().toISOString(),
+      tier: 'live',
+      models: [row('gemini-2.5-flash', { platform: 'google', supportsVision: false, supportsTools: null })],
+      quirks: [],
+    });
+    expect(googleFlags()).toEqual({ v: 0, t: 1 });
+  });
+
   it('fills unset flags from vendor documentation on insert', () => {
     apply([
       row('anthropic/claude-haiku-4.5'),

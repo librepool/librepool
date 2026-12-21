@@ -756,7 +756,65 @@ export function socksHostnameLookup(
   callback(null, hostname, 4);
 }
 
-function socksFetch(
+function socksUnsupportedBodyError(): Error & { code: string } {
+  return Object.assign(
+    new TypeError('SOCKS proxy requests do not support streaming request bodies; pass a buffered BodyInit'),
+    { code: 'SOCKS_UNSUPPORTED_BODY' },
+  );
+}
+
+/**
+ * Normalize a fetch `BodyInit` into bytes plus any Content-Type that fetch
+ * would have generated (FormData boundary, URLSearchParams form encoding,
+ * Blob type, string text/plain). Streaming bodies are rejected with a typed
+ * error rather than passed to ClientRequest.write().
+ */
+async function normalizeSocksRequestBody(
+  body: RequestInit['body'],
+): Promise<{ buffer: Buffer | undefined; generatedContentType: string | null; forceContentType: boolean }> {
+  if (body === undefined || body === null) {
+    return { buffer: undefined, generatedContentType: null, forceContentType: false };
+  }
+  if (typeof body === 'string') {
+    const serialized = new Response(body);
+    return {
+      buffer: Buffer.from(await serialized.arrayBuffer()),
+      generatedContentType: serialized.headers.get('content-type'),
+      forceContentType: false,
+    };
+  }
+  if (body instanceof FormData) {
+    // A caller-provided Content-Type cannot know the generated boundary, so
+    // always use the serialized response's multipart Content-Type.
+    const serialized = new Response(body);
+    return {
+      buffer: Buffer.from(await serialized.arrayBuffer()),
+      generatedContentType: serialized.headers.get('content-type'),
+      forceContentType: true,
+    };
+  }
+  if (body instanceof URLSearchParams || body instanceof Blob) {
+    const serialized = new Response(body);
+    return {
+      buffer: Buffer.from(await serialized.arrayBuffer()),
+      generatedContentType: serialized.headers.get('content-type'),
+      forceContentType: false,
+    };
+  }
+  if (body instanceof ArrayBuffer) {
+    return { buffer: Buffer.from(body), generatedContentType: null, forceContentType: false };
+  }
+  if (ArrayBuffer.isView(body)) {
+    return {
+      buffer: Buffer.from(body.buffer, body.byteOffset, body.byteLength),
+      generatedContentType: null,
+      forceContentType: false,
+    };
+  }
+  throw socksUnsupportedBodyError();
+}
+
+async function socksFetch(
   urlStr: string,
   init: RequestInit | undefined,
   agent: http.Agent | undefined,
@@ -770,10 +828,12 @@ function socksFetch(
   const port = url.port || (isTls ? 443 : 80);
   const method = init?.method ?? 'GET';
   const headers: Record<string, string> = {};
-  if (init?.headers) {
-    for (const [k, v] of Object.entries(init.headers as Record<string, string>)) {
-      headers[k.toLowerCase()] = v;
-    }
+  for (const [k, v] of new Headers(init?.headers)) {
+    headers[k.toLowerCase()] = v;
+  }
+  const normalizedBody = await normalizeSocksRequestBody(init?.body);
+  if (normalizedBody.generatedContentType && (normalizedBody.forceContentType || !headers['content-type'])) {
+    headers['content-type'] = normalizedBody.generatedContentType;
   }
 
   const signal = init?.signal;
@@ -876,8 +936,8 @@ function socksFetch(
       }, { once: true });
     }
 
-    if (init?.body) {
-      req.write(init.body as string);
+    if (normalizedBody.buffer) {
+      req.write(normalizedBody.buffer);
     }
     req.end();
   });
@@ -1230,6 +1290,11 @@ export function isProxyActive(): boolean {
 export function flushProxyCache(): void {
   // Outbound-proxy dispatcher (only in play when a proxy URL is configured).
   cached = null;
+  // Per-key and model-egress proxy dispatchers share this cache; successful
+  // entries never expire, so they must be dropped on wake alongside `cached`.
+  perKeyCached.clear();
+  // The *.localhost loopback Agent keeps its own pooled sockets.
+  _localhostDispatcher = null;
   // The default no-proxy path is bare fetch() on Node's GLOBAL undici
   // dispatcher — exactly the pool the headline laptop-lid scenario rides — so
   // nulling the proxy cache alone left the flush a no-op for most

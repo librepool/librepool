@@ -29,16 +29,19 @@ import type { ChatMessage } from '@librepool/shared/types.js';
 
 // ── Config (read per call so tests can flip it live) ──
 
-function envNum(name: string, fallback: number): number {
+// Keep a fat-fingered TTL from stretching replay and claim retention for years (#260).
+const MAX_IDEMPOTENCY_TTL_MS = 365 * 24 * 60 * 60 * 1000;
+
+function envNum(name: string, fallback: number, max = Infinity): number {
   const raw = process.env[name];
   if (raw === undefined || raw.trim() === '') return fallback;
   const n = Number(raw);
-  return Number.isFinite(n) && n >= 0 ? n : fallback;
+  return Number.isFinite(n) && n >= 0 && n <= max ? n : fallback;
 }
 
 /** Replay window for completed idempotent responses (default 24h). */
 export function idempotencyTtlMs(): number {
-  return envNum('IDEMPOTENCY_TTL_MS', 24 * 60 * 60 * 1000);
+  return envNum('IDEMPOTENCY_TTL_MS', 24 * 60 * 60 * 1000, MAX_IDEMPOTENCY_TTL_MS);
 }
 
 // ── Key / fingerprint helpers ──

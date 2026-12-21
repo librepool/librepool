@@ -631,6 +631,30 @@ describe('response cache', () => {
     const rowCount = (): number =>
       (getDb().prepare('SELECT COUNT(*) AS n FROM response_cache').get() as { n: number }).n;
 
+    it('skips a JSON body above the per-entry byte cap in memory and SQLite (#176)', () => {
+      const overhead = JSON.stringify(sampleBody('')).length;
+      const over = 'x'.repeat(STREAM_CACHE_MAX_BYTES - overhead + 1);
+      expect(JSON.stringify(sampleBody(over)).length).toBe(STREAM_CACHE_MAX_BYTES + 1);
+      const key = computeCacheKey({ callerScope: 'unified', model: 'auto', messages: [msg('user', 'json-over')] });
+      store(key, over);
+      __flushPersistenceForTests();
+      expect(getCachedResponse(key)).toBeNull();
+      expect(getCacheStats().entries).toBe(0);
+      expect(rowCount()).toBe(0);
+    });
+
+    it('accepts a JSON body exactly at the per-entry byte cap (#176)', () => {
+      const overhead = JSON.stringify(sampleBody('')).length;
+      const exact = 'x'.repeat(STREAM_CACHE_MAX_BYTES - overhead);
+      expect(JSON.stringify(sampleBody(exact)).length).toBe(STREAM_CACHE_MAX_BYTES);
+      const key = computeCacheKey({ callerScope: 'unified', model: 'auto', messages: [msg('user', 'json-cap')] });
+      store(key, exact);
+      __flushPersistenceForTests();
+      expect(getCachedResponse(key)).not.toBeNull();
+      expect(getCacheStats().entries).toBe(1);
+      expect(rowCount()).toBe(1);
+    });
+
     it('survives a restart: store -> reload from DB -> hit', () => {
       const key = computeCacheKey({ callerScope: 'unified', model: 'auto', messages: [msg('user', 'persisted')] });
       store(key, 'persisted answer');
@@ -712,6 +736,44 @@ describe('response cache', () => {
       expect(getCacheStats().entries).toBe(2);
       expect(getCachedResponse(keys[0]!, base + 10)).toBeNull();
       expect(getCachedResponse(keys[2]!, base + 10)).not.toBeNull();
+    });
+
+    it('keeps recently-hit older entries over never-hit newer ones when reloading under the cap (#591)', () => {
+      const base = 1_700_000_000_000;
+      const hotOld = computeCacheKey({ callerScope: 'unified', model: 'auto', messages: [msg('user', 'hot-old')] });
+      const coldNew = computeCacheKey({ callerScope: 'unified', model: 'auto', messages: [msg('user', 'cold-new')] });
+      process.env.RESPONSE_CACHE_MAX_ENTRIES = '10';
+      store(hotOld, 'hot answer', base);
+      store(coldNew, 'cold answer', base + 10);
+      __flushPersistenceForTests();
+      // The older row was used more recently than the newer row was created.
+      getDb().prepare('UPDATE response_cache SET last_hit_at_ms = ? WHERE cache_key = ?').run(base + 20, hotOld);
+      process.env.RESPONSE_CACHE_MAX_ENTRIES = '1';
+
+      __resetMemoryForTests();
+      loadCacheFromDb(base + 30);
+      expect(getCacheStats().entries).toBe(1);
+      expect(getCachedResponse(hotOld, base + 30)).not.toBeNull();
+      expect(getCachedResponse(coldNew, base + 30)).toBeNull();
+    });
+
+    it('restores LRU order by last use so a cold newer entry is evicted first (#591)', () => {
+      const base = 1_700_000_000_000;
+      const hotOld = computeCacheKey({ callerScope: 'unified', model: 'auto', messages: [msg('user', 'lru-hot-old')] });
+      const coldNew = computeCacheKey({ callerScope: 'unified', model: 'auto', messages: [msg('user', 'lru-cold-new')] });
+      const fresh = computeCacheKey({ callerScope: 'unified', model: 'auto', messages: [msg('user', 'lru-fresh')] });
+      process.env.RESPONSE_CACHE_MAX_ENTRIES = '2';
+      store(hotOld, 'hot answer', base);
+      store(coldNew, 'cold answer', base + 10);
+      __flushPersistenceForTests();
+      getDb().prepare('UPDATE response_cache SET last_hit_at_ms = ? WHERE cache_key = ?').run(base + 20, hotOld);
+
+      __resetMemoryForTests();
+      loadCacheFromDb(base + 30);
+      store(fresh, 'fresh answer', base + 40);
+      expect(getCachedResponse(hotOld, base + 40)).not.toBeNull();
+      expect(getCachedResponse(fresh, base + 40)).not.toBeNull();
+      expect(getCachedResponse(coldNew, base + 40)).toBeNull();
     });
 
     it('drops the row when the LRU evicts the entry', () => {

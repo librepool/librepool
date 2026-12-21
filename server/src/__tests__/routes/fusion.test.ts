@@ -858,7 +858,9 @@ describe('fusion route (/v1/chat/completions, model: "fusion")', () => {
 
     const target = getOrderedFusionChain(1).find(c => c.platform === 'groq');
     expect(target).toBeDefined();
-    db.prepare('UPDATE models SET context_window = NULL WHERE platform = ? AND model_id = ?')
+    // Clear the per-model token windows so this test isolates the context
+    // window gate (#570 makes tpm/tpd an exclusion reason too).
+    db.prepare('UPDATE models SET context_window = NULL, tpm_limit = NULL, tpd_limit = NULL WHERE platform = ? AND model_id = ?')
       .run('groq', target!.modelId);
 
     // An unspecified window must never itself exclude a model, at any size:

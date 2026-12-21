@@ -262,6 +262,34 @@ describe('search service', () => {
       await expect(brave.validateKey('validation')).rejects.toThrow(/inconclusive/);
     });
 
+    it('caps the validation body and keeps status-based verdicts on overflow (#189)', async () => {
+      const brave = new BraveProvider();
+      const oversized = (status: number) => {
+        const state = { pulls: 0, cancelled: false };
+        const chunk = new Uint8Array(8 * 1024).fill(120);
+        const stream = new ReadableStream<Uint8Array>({
+          pull(controller) {
+            if (state.pulls >= 20) { controller.close(); return; }
+            state.pulls += 1;
+            controller.enqueue(chunk);
+          },
+          cancel() { state.cancelled = true; },
+        });
+        mockFetch(() => new Response(stream, { status }));
+        return state;
+      };
+
+      const bad = oversized(401);
+      expect(await brave.validateKey('k')).toMatchObject({ valid: false });
+      expect(bad.cancelled).toBe(true);
+      expect(bad.pulls).toBeLessThan(10);
+
+      const ok = oversized(200);
+      await expect(brave.validateKey('k')).rejects.toThrow(/inconclusive/);
+      expect(ok.cancelled).toBe(true);
+      expect(ok.pulls).toBeLessThan(10);
+    });
+
     it('rejects Answers, Autosuggest and Spellcheck keys that 200 without web or mixed, or with another plan limit (#2324)', async () => {
       const brave = new BraveProvider();
       const otherPlan = { type: 'search', query: { original: 'weather today' } };

@@ -525,6 +525,23 @@ export function clearModelFailureWindows(): number {
 // skipBench exemption still holds. Called exactly once per retryable failure,
 // from recordRetryableFailure; the loop reuses its returned decision for the
 // breaker so the two consumers can never disagree.
+/**
+ * Empty-completion bench decision for surfaces (fusion) that do not run
+ * recordRetryableFailure: call once per failed empty attempt with the upstream
+ * finish_reason. Returns true while the reasoning-truncation skipBench
+ * exemption holds (no cooldown/penalty); false once the streak limit is reached
+ * or the empty completion was not a `length` truncation (which also resets the
+ * streak, matching a normally-penalized failure).
+ */
+export function emptyCompletionSkipBench(route: RouteResult, finishReason: string | null | undefined): boolean {
+  return consumeSkipBenchExemption(route, finishReason === 'length' ? { skipBench: true } : {});
+}
+
+/** Reset the empty-completion streak after a successful call on this route. */
+export function resetEmptyCompletionStreak(route: RouteResult): void {
+  emptyCompletionStreaks.delete(`${route.platform}:${route.modelId}:${route.keyId}`);
+}
+
 function consumeSkipBenchExemption(route: RouteResult, err: any): boolean {
   const key = `${route.platform}:${route.modelId}:${route.keyId}`;
   if (err?.skipBench !== true) {
