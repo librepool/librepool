@@ -147,6 +147,10 @@ it('stops itself at the recording length limit, warns, and still transcribes cap
 
   await act(async () => {
     recorder.emit(LIMIT_BYTES)
+    // stop() must not run synchronously inside the data event.
+    expect(recorder.stopCalls).toBe(0)
+    expect(recorder.state).toBe('recording')
+    await new Promise(resolve => setTimeout(resolve, 0))
   })
   expect(recorder.stopCalls).toBe(1)
   expect(recorder.state).toBe('inactive')

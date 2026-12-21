@@ -94,7 +94,10 @@ export function DictationButton({ onUnavailable, model, apiKey, disabled, onText
         if (recordedBytesRef.current < DICTATION_MAX_RECORDING_BYTES || limitReachedRef.current) return
         limitReachedRef.current = true
         if (mountedRef.current) toast.info(t('playground.dictationLimitReached'))
-        stop()
+        // Stop on the next task: calling stop() synchronously inside
+        // ondataavailable can violate MediaRecorder's state machine while it
+        // is still delivering the data event.
+        setTimeout(stop, 0)
       }
       recorder.onstop = () => {
         recorder.stream.getTracks().forEach(track => track.stop())
