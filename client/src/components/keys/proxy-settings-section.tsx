@@ -9,6 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Globe } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { useI18n } from '@/i18n'
+import { QueryError } from '@/components/query-error'
 import { PLATFORMS, CUSTOM_GROUP } from './shared'
 import type { ApiKey } from '../../../../shared/types'
 import type { ProxyMode } from '../../../../shared/types'
@@ -60,17 +61,33 @@ export function ProxySettingsSection() {
   // the same bypass list here as visible switches, one per platform that has
   // keys — custom endpoints included, so they get a per-endpoint-style toggle
   // instead of being lumped into a group.
-  const { data: keys = [] } = useQuery<ApiKey[]>({
+  const {
+    data: keysData,
+    isError: keysError,
+    error: keysErrorDetail,
+    refetch: refetchKeys,
+    isFetching: keysFetching,
+  } = useQuery<ApiKey[]>({
     queryKey: ['keys'],
     queryFn: () => apiFetch('/api/keys'),
   })
+  const keys = keysData ?? []
+  const keysUnavailable = keysData === undefined && keysError
 
   // Models with their own network route (#1947), so every per-model override
   // can be seen and reset in one place next to the proxy it bypasses or uses.
-  const { data: catalog = [] } = useQuery<FallbackEntry[]>({
+  const {
+    data: catalogData,
+    isError: catalogError,
+    error: catalogErrorDetail,
+    refetch: refetchCatalog,
+    isFetching: catalogFetching,
+  } = useQuery<FallbackEntry[]>({
     queryKey: ['fallback'],
     queryFn: () => apiFetch('/api/fallback'),
   })
+  const catalog = catalogData ?? []
+  const catalogUnavailable = catalogData === undefined && catalogError
   const routedModels = catalog.filter(row => row.egress)
   const resetRoutes = useMutation({
     mutationFn: (modelDbIds: number[]) => Promise.all(modelDbIds.map(id =>
@@ -272,10 +289,21 @@ export function ProxySettingsSection() {
         <p className="text-destructive text-xs mt-2">{(saveProxy.error as Error).message}</p>
       )}
 
+      {!isError && keysUnavailable && (
+        <div className="mt-4 border-t pt-3">
+          <QueryError
+            compact
+            error={keysErrorDetail}
+            onRetry={() => refetchKeys()}
+            retrying={keysFetching}
+          />
+        </div>
+      )}
+
       {/* #825: visible per-platform route-via-proxy switches, one per platform
           that has keys. checked = routed through the proxy (not in the bypass
           list), matching the semantic of the old Providers-tab dropdown item. */}
-      {!isError && enabled && keys.length > 0 && (
+      {!isError && !keysUnavailable && enabled && keys.length > 0 && (
         <div className="mt-4 border-t pt-3">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <p className="text-xs font-medium">{t('keys.routeViaProxy')}</p>
@@ -325,7 +353,18 @@ export function ProxySettingsSection() {
         </div>
       )}
 
-      {!isError && routedModels.length > 0 && (
+      {!isError && catalogUnavailable && (
+        <div className="mt-4 border-t pt-3">
+          <QueryError
+            compact
+            error={catalogErrorDetail}
+            onRetry={() => refetchCatalog()}
+            retrying={catalogFetching}
+          />
+        </div>
+      )}
+
+      {!isError && !catalogUnavailable && routedModels.length > 0 && (
         <div className="mt-4 border-t pt-3">
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
             <div>
