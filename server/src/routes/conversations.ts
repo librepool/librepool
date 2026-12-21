@@ -6,6 +6,7 @@ import { getDb } from '../db/index.js';
 import {
   AttachmentError,
   deleteOrphanAttachments,
+  deleteRemovedAttachments,
   externaliseImages,
   getAttachment,
   isSha256,
@@ -326,6 +327,12 @@ conversationsRouter.put('/:id', (req: Request, res: Response) => {
       Date.now(),
       id,
     );
+    // A transcript save can drop image references the conversation used to
+    // hold; only the removed shas are checked, and a title-only update leaves
+    // the stored transcript (and its attachments) untouched.
+    if (messages !== undefined) {
+      deleteRemovedAttachments(db, row.messages_json, messagesJson);
+    }
     return true;
   }));
   if (written === null) return;
