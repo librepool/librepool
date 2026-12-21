@@ -16,13 +16,20 @@ const SERVER_ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const PRELOAD = `
 import net from 'node:net';
 globalThis.fetch = async () => { throw new Error('no network in this test'); };
-if (process.env.TEST_NO_IPV6) {
+if (process.env.TEST_NO_IPV6 || process.env.TEST_FAIL_IPV4) {
   const listen = net.Server.prototype.listen;
   net.Server.prototype.listen = function (...args) {
-    if (args[1] !== '::') return listen.apply(this, args);
-    const error = Object.assign(new Error('listen EAFNOSUPPORT'), { code: 'EAFNOSUPPORT' });
-    process.nextTick(() => this.emit('error', error));
-    return this;
+    if (process.env.TEST_NO_IPV6 && args[1] === '::') {
+      const error = Object.assign(new Error('listen EAFNOSUPPORT'), { code: 'EAFNOSUPPORT' });
+      process.nextTick(() => this.emit('error', error));
+      return this;
+    }
+    if (process.env.TEST_FAIL_IPV4 && args[1] === '0.0.0.0') {
+      const error = Object.assign(new Error('listen EADDRINUSE: address already in use 0.0.0.0'), { code: 'EADDRINUSE' });
+      process.nextTick(() => this.emit('error', error));
+      return this;
+    }
+    return listen.apply(this, args);
   };
 }
 `;
@@ -72,6 +79,16 @@ describe('server start when listening fails', () => {
     expect(server.output()).toContain('EADDRINUSE');
     expect(server.output()).not.toContain('Server running');
     expect(server.output()).not.toContain('[Health]');
+  }, 60_000);
+
+  it('logs the failure and exits non-zero when the IPv4 fallback bind fails (#139)', async () => {
+    const server = runServer({ PORT: '3001', TEST_NO_IPV6: '1', TEST_FAIL_IPV4: '1' });
+    const [code] = await once(server.process, 'close');
+
+    expect(code).toBe(1);
+    expect(server.output()).toContain('Failed to start');
+    expect(server.output()).toContain('EADDRINUSE');
+    expect(server.output()).not.toContain('Server running');
   }, 60_000);
 
   // The start-up jobs are started from the same callback that prints this line,
