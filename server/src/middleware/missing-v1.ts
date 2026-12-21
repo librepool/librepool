@@ -2,7 +2,29 @@ import type { Request, Response, NextFunction } from 'express';
 
 // OpenAI wire paths a client builds as `<base URL>/<path>`. POSTs to these at
 // the server root have no other meaning: the dashboard only answers GETs.
-const ROOT_POST_PATHS = /^\/(?:chat\/completions|completions|embeddings|responses|moderations)\/?(?:\?|$)/;
+// Keep this list aligned with every POST route the /v1 surface owns.
+const ROOT_POST_PATHS = new RegExp(
+  '^/(?:'
+  + [
+    'audio/speech',
+    'audio/transcriptions',
+    'chat/completions',
+    'completions',
+    'decisions',
+    'embeddings',
+    'images/generations',
+    'messages',
+    'messages/count_tokens',
+    'moderations',
+    'rerank',
+    'responses',
+    'search',
+    'systemone',
+    'text/[^/?#]+',
+    'videos/generations',
+  ].join('|')
+  + ')/?(?:\\?|$)',
+);
 // `GET /models` is also a dashboard page, so it is only rewritten for a call
 // that carries an API credential and is not a browser page navigation.
 const ROOT_MODELS_PATH = /^\/models(?:\/[^?]*)?(?:\?|$)/;
