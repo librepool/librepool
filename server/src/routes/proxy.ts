@@ -46,8 +46,7 @@ import { routedViaValue, safeHeaderValue } from '../lib/header-value.js';
 import { applyTokenBudget, tokenBudgetMessage } from '../lib/guardrails.js';
 import { samplingParamSchemaFields, pickSamplingParams, supportedParametersForPlatforms } from '../lib/sampling-params.js';
 import { enforceJsonContent } from '../lib/structured-output.js';
-import type { Platform } from '@librepool/shared/types.js';
-import { inferQuotaPoolKey, type QuotaObservationContext } from '../services/provider-quota.js';
+import { quotaContextForRoute } from '../services/provider-quota.js';
 import { isUnifyEnabled, getModelGroups, resolveRequestedIdForDispatch } from '../services/model-groups.js';
 import { advertisedContextWindow, autoMaxContextWindow, buildModelListing, readyNowFilter, servableContextWindow, wantsReadyOnlyListing, type NormalizedModel } from '../services/model-listing.js';
 import { keyBelongsToModelPoolSql } from '../services/custom-endpoint.js';
@@ -106,17 +105,6 @@ export function extractApiToken(req: Request): string | undefined {
   const googleHeader = req.headers['x-goog-api-key'];
   const googleKey = Array.isArray(googleHeader) ? googleHeader[0] : googleHeader;
   return googleKey?.trim() || undefined;
-}
-
-function quotaContextForRoute(route: RouteResult, endpoint: string): QuotaObservationContext {
-  return {
-    platform: route.platform as Platform,
-    keyId: route.keyId,
-    modelId: route.modelId,
-    quotaPoolKey: inferQuotaPoolKey(route.platform as Platform, route.modelId, route.endpointScope),
-    endpoint,
-    origin: 'proxy',
-  };
 }
 
 export function getRequestGroupId(req: Request): string {

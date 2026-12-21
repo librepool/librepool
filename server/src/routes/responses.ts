@@ -7,9 +7,8 @@ import type {
   ChatToolCall,
   ChatToolDefinition,
   ChatToolChoice,
-  Platform,
 } from '@librepool/shared/types.js';
-import { routeRequest, hasEnabledToolsModel, resolveStickyPreference, routingReserveTokens, resolveModelGroupCandidates, resolveRoutingChain, failureAttributionFor, type RouteResult, type ResolvedChain, type ChainRow } from '../services/router.js';
+import { routeRequest, hasEnabledToolsModel, resolveStickyPreference, routingReserveTokens, resolveModelGroupCandidates, resolveRoutingChain, failureAttributionFor, type ResolvedChain, type ChainRow } from '../services/router.js';
 import { getDb } from '../db/index.js';
 import { resolveAuth, prependSystemPrompt, invalidApiKeyMessage } from '../lib/system-prompt.js';
 import { maybeInjectSystemDate } from '../lib/system-date.js';
@@ -46,7 +45,7 @@ import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
 import { observeServedModel } from '../lib/served-model.js';
 import { isClientAbortError, newClientAbortError, newHedgeAbortError, isUpstreamClassificationOutput } from '../lib/error-classify.js';
 import { StreamCeiling, withStreamCeiling } from '../lib/stream-ceiling.js';
-import { inferQuotaPoolKey, type QuotaObservationContext } from '../services/provider-quota.js';
+import { quotaContextForRoute } from '../services/provider-quota.js';
 import { compressRequest, formatCompressionHeader } from '../services/compression/pipeline.js';
 import { maybeServeResponsesWebSearch, webSearchCallToText } from '../lib/responses-web-search.js';
 import {
@@ -712,17 +711,6 @@ function enforceFusionResponseFormat(result: FusionResult, responseFormat: Respo
     throw new Error(`fusion produced non-JSON output despite response_format=${responseFormat.type} — retry, or pin a structured-output-capable model instead of "fusion"`);
   }
   if (enforced.healed) message.content = enforced.content;
-}
-
-function quotaContextForRoute(route: RouteResult, endpoint: string): QuotaObservationContext {
-  return {
-    platform: route.platform as Platform,
-    keyId: route.keyId,
-    modelId: route.modelId,
-    quotaPoolKey: inferQuotaPoolKey(route.platform as Platform, route.modelId, route.endpointScope),
-    endpoint,
-    origin: 'responses',
-  };
 }
 
 // A `web_search` tool is served through the search loop
@@ -1547,7 +1535,7 @@ export async function handleResponses(req: Request, res: Response): Promise<void
             messages,
             route.modelId,
             streamOpts,
-            quotaContextForRoute(route, 'responses'),
+            quotaContextForRoute(route, 'responses', 'responses'),
           );
 
           for await (const chunk of withStreamCeiling(gen, ceiling)) {
@@ -1807,7 +1795,7 @@ export async function handleResponses(req: Request, res: Response): Promise<void
         messages,
         route.modelId,
         routeOpts,
-        quotaContextForRoute(route, 'responses'),
+        quotaContextForRoute(route, 'responses', 'responses'),
       );
       // Raw upstream-reported model, captured before the contract exposes the routed id (#160).
       const upstreamModel = typeof result.model === 'string' ? result.model : null;

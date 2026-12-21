@@ -57,6 +57,7 @@ import type { ResolvedAuth } from './system-prompt.js';
 import type { CompletionOptions } from '../providers/base.js';
 import { ToolCallAccumulator, type ToolCallAcc } from './tool-call-accumulator.js';
 import { enforceJsonContent } from './structured-output.js';
+import { quotaContextForRoute } from '../services/provider-quota.js';
 
 /** #368: once a stream has committed, the retained text/reasoning copy kept
  * for the final result is bounded to this prefix in characters. The client
@@ -363,6 +364,7 @@ export async function runInboundChat(
           input.messages,
           route.modelId,
           { ...options, contextBudget: routeOutputBudget(route, estimatedInputTokens), openrouterAuto: route.openrouterAuto },
+          quotaContextForRoute(route, input.endpoint),
         );
         // Raw upstream-reported model, captured before the contract exposes the routed id (#160).
         const upstreamModel = typeof result.model === 'string' ? result.model : null;
@@ -536,6 +538,7 @@ export async function runInboundChat(
           input.messages,
           route.modelId,
           { ...options, signal: AbortSignal.any([clientAbort.signal, ceiling.signal]), contextBudget: routeOutputBudget(route, estimatedInputTokens), openrouterAuto: route.openrouterAuto },
+          quotaContextForRoute(route, input.endpoint),
         );
         for await (const chunk of withStreamCeiling(stream, ceiling)) {
           if (clientGone) break;

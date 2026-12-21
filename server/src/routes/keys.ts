@@ -35,6 +35,7 @@ import { registerCustomModels, registerCustomChatModels } from '../services/cust
 import { registerCustomMediaModel } from '../services/custom-media-register.js';
 import { isSearchPlatform } from '../lib/search-platforms.js';
 import { discoverEndpointModels, probeEndpointModel, classifyModelId, ModelDiscoveryError, type DiscoveredModelKind } from '../services/model-discovery.js';
+import { quotaContextForRoute } from '../services/provider-quota.js';
 import { getModelEgress } from '../services/model-egress.js';
 import { probeEmbeddingDimensions, registerCustomEmbeddingModel, repairDefaultEmbeddingFamily } from '../services/embeddings.js';
 import { endpointScopeForBaseUrl, normalizeBaseUrl } from '../lib/endpoint-scope.js';
@@ -1577,7 +1578,18 @@ keysRouter.post('/custom/discover-models', async (req: Request, res: Response) =
   const apiKey = parsed.data.apiKey?.trim() || endpoint.storedKey || 'no-key';
 
   try {
-    const discovered = await discoverEndpointModels(endpoint.baseUrl, apiKey, { proxyUrl: endpoint.proxyUrl });
+    const quotaContext = endpoint.keyId != null
+      ? quotaContextForRoute({
+          platform: 'custom',
+          keyId: endpoint.keyId,
+          modelId: null,
+          endpointScope: endpointScopeForBaseUrl(endpoint.baseUrl),
+        }, 'models', 'manual')
+      : undefined;
+    const discovered = await discoverEndpointModels(endpoint.baseUrl, apiKey, {
+      proxyUrl: endpoint.proxyUrl,
+      quotaContext,
+    });
 
     // "Already registered" means bound to THIS endpoint — any key of the pool
     // counts, since they all serve the same model list (#619).
@@ -1787,9 +1799,18 @@ keysRouter.post('/custom/probe', async (req: Request, res: Response) => {
     // #562: probe through the key's own proxy, and through the registered
     // model's egress route when it has one, exactly like real traffic.
     const egress = registeredModelDbId != null ? getModelEgress(getDb(), registeredModelDbId) : undefined;
+    const quotaContext = probedKeyId != null
+      ? quotaContextForRoute({
+          platform: 'custom',
+          keyId: probedKeyId,
+          modelId: registeredModelId,
+          endpointScope: endpointScopeForBaseUrl(endpoint.baseUrl),
+        }, 'chat', 'probe')
+      : undefined;
     const probe = await probeEndpointModel(endpoint.baseUrl, apiKey, registeredModelId, {
       proxyUrl: endpoint.proxyUrl,
       egress,
+      quotaContext,
     });
 
     // Only a successful probe records a sample. #620: use the same

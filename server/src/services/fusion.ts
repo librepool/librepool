@@ -27,6 +27,7 @@ import { withKeyProxy, withModelEgress } from '../lib/proxy.js';
 import { getSetting, setSetting } from '../db/index.js';
 import type { CompletionOptions } from '../providers/base.js';
 import { routeOutputBudget } from '../lib/output-cap.js';
+import { quotaContextForRoute } from './provider-quota.js';
 
 // The virtual model id that triggers multi-model synthesis. Mirrors how
 // `auto` is a virtual id the router intercepts (see routes/proxy.ts).
@@ -461,7 +462,10 @@ export async function runModelCall(
       // #653: the model's own network route rides the same AsyncLocalStorage
       // the shared fallback loop sets (proxyFetch reads it); without it fusion
       // sent every panel slot through the global proxy or direct path.
-      let pending = withKeyProxy(route.proxyUrl, () => withModelEgress(route.egress, () => route.provider.chatCompletion(route.apiKey, messages, route.modelId, guard ? { ...routeOpts, signal: guard.signal } : routeOpts)));
+      let pending = withKeyProxy(route.proxyUrl, () => withModelEgress(route.egress, () => route.provider.chatCompletion(
+        route.apiKey, messages, route.modelId, guard ? { ...routeOpts, signal: guard.signal } : routeOpts,
+        quotaContextForRoute(route, 'chat/completions'),
+      )));
       if (guard && judge) {
         const waitMs = Math.min(judge.attemptMs, judge.deadlineAt - Date.now());
         guard.arm(waitMs, `fusion judge ${route.displayName}: no answer within ${Math.max(1, waitMs)}ms (judge timeout)`);
@@ -696,7 +700,10 @@ async function runJudgeStreaming(
       // #653: an async generator resumes in the context of the .next() call, so
       // the whole stream lifecycle must run inside the route's ALS scope.
       const outcome = await withKeyProxy(route.proxyUrl, () => withModelEgress(route.egress, async (): Promise<CallOutcome | { emptyAttempt: true }> => {
-        iterator = route.provider.streamChatCompletion(route.apiKey, messages, route.modelId, routeOpts)[Symbol.asyncIterator]();
+        iterator = route.provider.streamChatCompletion(
+          route.apiKey, messages, route.modelId, routeOpts,
+          quotaContextForRoute(route, 'chat/completions'),
+        )[Symbol.asyncIterator]();
         while (true) {
           const step = await guard.race(iterator.next());
           if (step.done) { finished = true; break; }

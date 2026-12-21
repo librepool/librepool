@@ -5,6 +5,7 @@
 import { initDb, getDb } from '../db/index.js';
 import { decrypt } from '../lib/crypto.js';
 import { getProvider } from '../providers/index.js';
+import { quotaContextForRoute } from '../services/provider-quota.js';
 
 initDb();
 const db = getDb();
@@ -16,6 +17,7 @@ interface Row {
   display_name: string;
 }
 interface Key {
+  id: number;
   encrypted_key: string;
   iv: string;
   auth_tag: string;
@@ -30,7 +32,7 @@ const models = db.prepare(`
 `).all() as Row[];
 
 const keyStmt = db.prepare(`
-  SELECT encrypted_key, iv, auth_tag FROM api_keys
+  SELECT id, encrypted_key, iv, auth_tag FROM api_keys
    WHERE platform = ? AND enabled = 1 ORDER BY id LIMIT 1
 `);
 
@@ -47,7 +49,18 @@ for (const row of models) {
   try {
     // 120s: NVIDIA NIM cold starts regularly take 15-60s and frontier reasoning
     // models longer — at the default 15s they false-flag as broken (V23 audit).
-    const res = await provider.chatCompletion(apiKey, [{ role: 'user', content: 'hi' }], row.model_id, { max_tokens: 5, timeoutMs: 120000 });
+    const res = await provider.chatCompletion(
+      apiKey,
+      [{ role: 'user', content: 'hi' }],
+      row.model_id,
+      { max_tokens: 5, timeoutMs: 120000 },
+      quotaContextForRoute({
+        platform: row.platform,
+        keyId: keyRow.id,
+        modelId: row.model_id,
+        endpointScope: '',
+      }, 'chat', 'probe'),
+    );
     const raw = res.choices?.[0]?.message?.content;
     const reply = typeof raw === 'string' ? raw.slice(0, 40) : '';
     results.push({ row, ok: true, ms: Date.now() - start, reply });
