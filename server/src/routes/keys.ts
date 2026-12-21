@@ -25,7 +25,7 @@ import {
 import { getActiveCooldownsForKeys, clearCooldownsForKey, clearApinexCheckinCooldownsForKey, recordRequest, recordTokens, forgetKeyLocality } from '../services/ratelimit.js';
 import { logRequest } from '../lib/request-log.js';
 import { markKeyHealthyFromRequest } from '../services/health.js';
-import { getMonthlyBudgetCaps, getMonthlyUsage, nextMonthResetAt } from '../services/key-budget.js';
+import { nextMonthResetAt } from '../services/key-budget.js';
 import { visibleHealthError, clearKeyHealthFailures, forgetLastHealthyStamp } from '../services/health.js';
 import { forgetCloudflareRemoteCheck } from '../services/cloudflare-neurons.js';
 import { cloudflareAccountId } from '../services/cloudflare-daily-quota.js';
@@ -682,7 +682,26 @@ keysRouter.get('/providers', (_req: Request, res: Response) => {
 // List all keys (masked)
 keysRouter.get('/', (_req: Request, res: Response) => {
   const db = getDb();
-  const rows = db.prepare('SELECT * FROM api_keys ORDER BY created_at DESC').all() as any[];
+  const rows = db.prepare(`
+    SELECT id, platform, label, encrypted_key, iv, auth_tag, base_url, group_label,
+           monthly_request_cap, monthly_token_cap, status, enabled,
+           last_checked_at, last_health_error, last_healthy_at, verification_basis,
+           model_scope_json, created_at,
+           proxy_encrypted, proxy_iv, proxy_auth_tag
+      FROM api_keys
+     ORDER BY created_at DESC
+  `).all() as any[];
+  const usageMonth = new Date().toISOString().slice(0, 7);
+  const monthlyUsageByKeyId = new Map<number, { requests: number; tokens: number }>();
+  const usageRows = db.prepare(
+    'SELECT key_id, requests, tokens FROM key_monthly_usage WHERE month = ?',
+  ).all(usageMonth) as { key_id: number; requests: number; tokens: number }[];
+  for (const usage of usageRows) {
+    monthlyUsageByKeyId.set(Number(usage.key_id), {
+      requests: Number(usage.requests ?? 0),
+      tokens: Number(usage.tokens ?? 0),
+    });
+  }
   const modelCounts = new Map<string, number>();
   const modelCountFor = (platform: string): number => {
     if (!modelCounts.has(platform)) modelCounts.set(platform, enabledModelCount(platform));
@@ -761,11 +780,14 @@ keysRouter.get('/', (_req: Request, res: Response) => {
     }
     const cooldowns = cooldownsByKeyId.get(Number(row.id)) ?? [];
     const scope = parseModelScope(row.model_scope_json);
-    const budgetCaps = getMonthlyBudgetCaps(Number(row.id));
+    const budgetCaps = {
+      requestCap: row.monthly_request_cap,
+      tokenCap: row.monthly_token_cap,
+    };
     // Usage alongside the caps so the dashboard can show "342 of 1,000 this
     // month" instead of only the cap (OpenRouter's GET /api/v1/key returns
     // limit_remaining for the same reason).
-    const monthlyUsage = getMonthlyUsage(Number(row.id));
+    const monthlyUsage = monthlyUsageByKeyId.get(Number(row.id)) ?? { requests: 0, tokens: 0 };
     const provider = resolveProvider(row.platform);
     const apiUrl = row.platform === 'custom'
       ? (row.base_url ?? null)
