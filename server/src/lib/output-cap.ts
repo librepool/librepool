@@ -21,6 +21,11 @@
 // the model behind ONE relay, and sibling relays do not share it.
 import { modelStatsKey } from './endpoint-scope.js';
 
+// Backstop cap for the learned map, matching the other per-endpoint registries
+// (tool-capability, sticky sessions). Oldest-inserted entries are evicted first
+// so a long-lived server that churns custom relays cannot grow without bound.
+export const MAX_LEARNED_OUTPUT_CAPS = 1000;
+
 const learned = new Map<string, number>();
 
 // "max[_ ]tokens": Cohere/Septor spell it with a space ("max tokens must be
@@ -71,8 +76,21 @@ export function learnOutputCapFromError(route: { platform: string; modelId: stri
   if (ceiling == null || ceiling < MIN_LEARNED_OUTPUT_CAP) return null;
   const key = capKey(route.platform, route.modelId, route.endpointScope);
   const current = learned.get(key);
-  learned.set(key, current == null ? ceiling : Math.min(current, ceiling));
+  if (current != null) {
+    learned.set(key, Math.min(current, ceiling));
+    return ceiling;
+  }
+  if (learned.size >= MAX_LEARNED_OUTPUT_CAPS) {
+    const oldest = learned.keys().next().value as string | undefined;
+    if (oldest !== undefined) learned.delete(oldest);
+  }
+  learned.set(key, ceiling);
   return ceiling;
+}
+
+/** Drop a learned ceiling when its model row or endpoint is deleted. */
+export function forgetLearnedOutputCap(platform: string, modelId: string, endpointScope?: string | null): void {
+  learned.delete(capKey(platform, modelId, endpointScope));
 }
 
 export function learnedOutputCap(platform: string, modelId: string, endpointScope?: string | null): number | undefined {

@@ -58,6 +58,7 @@ import { KEY_PROXY_URL_ERROR, KEY_PROXY_URL_MAX, decryptProxyUrl, encryptProxyUr
 import { isLoopbackRequest } from '../lib/loopback.js';
 import { availableKeylessProviders, dismissAvailableKeylessProviders, enableAvailableKeylessProviders } from '../services/keyless-defaults.js';
 import { sanitizeLabel } from '../lib/label.js';
+import { forgetLearnedOutputCap } from '../lib/output-cap.js';
 
 export const keysRouter = Router();
 
@@ -2325,6 +2326,9 @@ keysRouter.delete('/:id', (req: Request, res: Response) => {
   // Another credential for the SAME endpoint keeps it alive — the models move
   // over to it instead of being cascaded away with this key (#619).
   const sibling = row.platform === 'custom' ? siblingEndpointKeyId(db, id, row.base_url) : null;
+  const doomedCaps = sibling == null
+    ? db.prepare('SELECT platform, model_id, endpoint_scope FROM models WHERE key_id = ?').all(id) as Array<{ platform: string; model_id: string; endpoint_scope: string }>
+    : [];
 
   const remove = db.transaction(() => {
     if (sibling != null) {
@@ -2372,6 +2376,7 @@ keysRouter.delete('/:id', (req: Request, res: Response) => {
     repairDefaultEmbeddingFamily();
   });
   remove();
+  for (const m of doomedCaps) forgetLearnedOutputCap(m.platform, m.model_id, m.endpoint_scope);
   // Registry pruning (#193): per-key caches keyed by id must not survive a
   // delete (a reused id would inherit the old verdict/stamp/timer), and
   // specialist usage rows keyed by an account hash must not outlive their key.
