@@ -1,12 +1,15 @@
 import { describe, it, expect, beforeAll, afterEach, vi } from 'vitest';
-import { initDb, getSetting } from '../../db/index.js';
+import { initDb, getSetting, setSetting } from '../../db/index.js';
 import {
   SETTING_LICENSE_KEY,
+  SETTING_LICENSE_STATUS,
   catalogFetch,
   getCachedLicenseStatus,
+  refreshLicenseStatus,
   startCatalogSync,
   stopCatalogSync,
   storeActivatedLicense,
+  validateLicenseKey,
 } from '../../services/catalog-sync.js';
 import type { Scheduler } from '../../lib/scheduler.js';
 
@@ -56,6 +59,119 @@ describe('storeActivatedLicense', () => {
     })));
     await storeActivatedLicense('fla_TESTKEY', { valid: true, plan: 'annual', status: 'active', expiresAt: null });
     expect(getCachedLicenseStatus()).toMatchObject({ cancelAtPeriodEnd: true, expiresAt: '2027-11-24T00:14:00.000Z' });
+  });
+});
+
+describe('license service body classification and caps (#112)', () => {
+  const badBodies = [
+    ['HTML', '<!DOCTYPE html><html><body>gateway error secret-page</body></html>'],
+    ['truncated JSON', '{"valid":true,"plan":"ann'],
+  ] as const;
+
+  it.each(badBodies)('activation reports a non-JSON 200 (%s) as a malformed body, not unreachable', async (_kind, body) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(body, { status: 200, headers: { 'Content-Type': 'text/html' } })));
+
+    await expect(validateLicenseKey('fla_TESTKEY')).resolves.toBeNull();
+    const logs = warn.mock.calls.map(c => String(c[0])).join('\n');
+    expect(logs).toMatch(/license activation returned a non-JSON response/i);
+    expect(logs).not.toMatch(/unreachable/i);
+    expect(logs).not.toContain('secret-page');
+  });
+
+  it('activation keeps an aborted body read classified as unreachable, not non-JSON', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const abort = new DOMException('The operation was aborted.', 'AbortError');
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) { controller.error(abort); },
+    });
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(stream, { status: 200 })));
+
+    await expect(validateLicenseKey('fla_TESTKEY')).resolves.toBeNull();
+    const logs = warn.mock.calls.map(c => String(c[0])).join('\n');
+    expect(logs).toMatch(/license activation unreachable/i);
+    expect(logs).not.toMatch(/non-JSON/i);
+  });
+
+  it('activation caps an oversized 200 body without buffering the whole stream', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let pulls = 0;
+    let cancelled = false;
+    const chunk = new Uint8Array(512 * 1024).fill(97);
+    const stream = new ReadableStream<Uint8Array>({
+      pull(c) { pulls++; c.enqueue(chunk); if (pulls >= 12) c.close(); },
+      cancel() { cancelled = true; },
+    });
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(stream, { status: 200 })));
+
+    await expect(validateLicenseKey('fla_TESTKEY')).resolves.toBeNull();
+    expect(cancelled).toBe(true);
+    expect(pulls).toBeLessThanOrEqual(2);
+    const logs = warn.mock.calls.map(c => String(c[0])).join('\n');
+    expect(logs).toMatch(/license activation .*(too large|non-JSON)/i);
+    expect(logs).not.toMatch(/unreachable/i);
+  });
+
+  it.each(badBodies)('license check reports a non-JSON 200 (%s) without overwriting the cached status', async (_kind, body) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const cached = { valid: true, plan: 'annual', status: 'active', expiresAt: '2027-11-24T00:14:00.000Z', checkedAtMs: 123 };
+    setSetting(SETTING_LICENSE_KEY, 'fla_TESTKEY');
+    setSetting(SETTING_LICENSE_STATUS, JSON.stringify(cached));
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(body, { status: 200, headers: { 'Content-Type': 'text/html' } })));
+
+    await expect(refreshLicenseStatus()).resolves.toEqual(cached);
+    expect(getCachedLicenseStatus()).toEqual(cached);
+    const logs = warn.mock.calls.map(c => String(c[0])).join('\n');
+    expect(logs).toMatch(/license check returned a non-JSON response/i);
+    expect(logs).not.toMatch(/unreachable/i);
+    expect(logs).not.toContain('secret-page');
+  });
+
+  it('license check rejects a valid-JSON body without a boolean valid field and keeps the cache', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const cached = { valid: true, plan: 'annual', status: 'active', expiresAt: null, checkedAtMs: 123 };
+    setSetting(SETTING_LICENSE_KEY, 'fla_TESTKEY');
+    setSetting(SETTING_LICENSE_STATUS, JSON.stringify(cached));
+    vi.stubGlobal('fetch', vi.fn(async () => json({ valid: 'yes', plan: 'lifetime', status: 7, injected: true })));
+
+    await expect(refreshLicenseStatus()).resolves.toEqual(cached);
+    expect(getCachedLicenseStatus()).toEqual(cached);
+    const logs = warn.mock.calls.map(c => String(c[0])).join('\n');
+    expect(logs).toMatch(/license check .*unexpected body/i);
+  });
+
+  it('license check normalizes/caches only known status fields from a garbage-shaped JSON body', async () => {
+    setSetting(SETTING_LICENSE_KEY, 'fla_TESTKEY');
+    vi.stubGlobal('fetch', vi.fn(async () => json({
+      valid: true, plan: 'lifetime', status: 'active', expiresAt: '2027-11-24T00:14:00.000Z', injected: 'nope',
+    })));
+
+    const status = await refreshLicenseStatus();
+    expect(status).toMatchObject({ valid: true, plan: null, status: 'active', expiresAt: '2027-11-24T00:14:00.000Z' });
+    expect(status).not.toHaveProperty('injected');
+    expect(getCachedLicenseStatus()).not.toHaveProperty('injected');
+  });
+
+  it('license check caps an oversized 200 body and falls back to the cache', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const cached = { valid: true, plan: 'annual', status: 'active', expiresAt: null, checkedAtMs: 123 };
+    setSetting(SETTING_LICENSE_KEY, 'fla_TESTKEY');
+    setSetting(SETTING_LICENSE_STATUS, JSON.stringify(cached));
+    let pulls = 0;
+    let cancelled = false;
+    const chunk = new Uint8Array(512 * 1024).fill(97);
+    const stream = new ReadableStream<Uint8Array>({
+      pull(c) { pulls++; c.enqueue(chunk); if (pulls >= 12) c.close(); },
+      cancel() { cancelled = true; },
+    });
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(stream, { status: 200 })));
+
+    await expect(refreshLicenseStatus()).resolves.toEqual(cached);
+    expect(cancelled).toBe(true);
+    expect(pulls).toBeLessThanOrEqual(2);
+    const logs = warn.mock.calls.map(c => String(c[0])).join('\n');
+    expect(logs).toMatch(/license check .*(too large|non-JSON)/i);
+    expect(logs).not.toMatch(/unreachable/i);
   });
 });
 

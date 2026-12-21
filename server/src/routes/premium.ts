@@ -3,12 +3,14 @@ import type { Request, Response } from 'express';
 import { getSetting, getDb } from '../db/index.js';
 import { maskKey } from '../lib/crypto.js';
 import {
+  CatalogBodyError,
   SETTING_LICENSE_KEY,
   SETTING_LICENSE_STATUS,
   catalogBaseUrl,
   catalogFetch,
   getCachedLicenseStatus,
   getSyncState,
+  readLicenseResponseJson,
   refreshLicenseStatus,
   storeActivatedLicense,
   syncCatalog,
@@ -107,7 +109,22 @@ premiumRouter.post('/portal', async (_req: Request, res: Response) => {
       body: JSON.stringify({ key }),
       signal: AbortSignal.timeout(15000),
     });
-    const body = (await r.json()) as { url?: string; error?: string };
+    let body: { url?: string; error?: string };
+    try {
+      const parsed = await readLicenseResponseJson<{ url?: string; error?: string } | null>(r, 'billing portal');
+      body = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    } catch (err) {
+      if (err instanceof CatalogBodyError) {
+        console.warn(`[premium] ${err.message}`);
+        res.status(502).json({
+          error: err.kind === 'too_large'
+            ? 'The billing service returned a response that was too large. Try again shortly.'
+            : 'The billing service returned a non-JSON response. Try again shortly.',
+        });
+        return;
+      }
+      throw err;
+    }
     if (!r.ok || !body.url) {
       res.status(502).json({ error: body.error ?? 'Could not open the billing portal.' });
       return;
