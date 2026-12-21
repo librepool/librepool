@@ -206,6 +206,18 @@ describe('custom endpoint credential-pool availability and counts (#195)', () =>
     expect(decisionsAvailable()).toBe(false);
   });
 
+  it('answers decisionsAvailable for a custom row bound to a key with no base_url', () => {
+    const bound = insertKey('custom', { status: 'healthy', scope: ['local-decider'] });
+    const rowId = insertMediaModel('custom', 'local-decider', 'decision', bound);
+    expect(decisionsAvailable()).toBe(true);
+
+    // Scoping the bound key away from the row makes it unavailable.
+    getDb().prepare('UPDATE api_keys SET model_scope_json = ? WHERE id = ?')
+      .run(JSON.stringify(['other-model']), bound);
+    expect(decisionsAvailable()).toBe(false);
+    expect(rowId).toBeGreaterThan(0);
+  });
+
   it('counts healthy sibling keys in /api/embeddings and /api/media for custom endpoint models', async () => {
     const embedUrl = 'https://embed-pool.example/v1';
     const embedBound = insertKey('custom', { baseUrl: embedUrl, enabled: 0, status: 'healthy' });

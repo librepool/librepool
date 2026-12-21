@@ -939,7 +939,7 @@ export function decisionsAvailable(): boolean {
     model_scope_json: string | null;
   }>;
   const baseUrlById = new Map(keys.map(k => [k.id, k.base_url]));
-  const scopesById = new Map<number, Set<string> | null>();
+  const scopesById = new Map<number, Array<Set<string> | null>>();
   const scopesByPlatform = new Map<string, Array<Set<string> | null>>();
   const scopesByCustomBaseUrl = new Map<string, Array<Set<string> | null>>();
   const addScope = (map: Map<string, Array<Set<string> | null>>, key: string, scope: Set<string> | null) => {
@@ -950,7 +950,7 @@ export function decisionsAvailable(): boolean {
   for (const key of keys) {
     if (key.enabled !== 1 || (key.status !== 'healthy' && key.status !== 'unknown')) continue;
     const scope = parseModelScope(key.model_scope_json);
-    scopesById.set(key.id, scope);
+    scopesById.set(key.id, [scope]);
     addScope(scopesByPlatform, key.platform, scope);
     if (key.platform === 'custom' && key.base_url) addScope(scopesByCustomBaseUrl, key.base_url, scope);
   }
@@ -958,9 +958,9 @@ export function decisionsAvailable(): boolean {
     if (row.platform === 'custom') {
       if (row.key_id == null) continue;
       const baseUrl = baseUrlById.get(row.key_id);
-      const scopes = baseUrl
+      const scopes: Array<Set<string> | null> = baseUrl
         ? scopesByCustomBaseUrl.get(baseUrl) ?? []
-        : (scopesById.has(row.key_id) ? [scopesById.get(row.key_id)!] : []);
+        : scopesById.get(row.key_id) ?? [];
       if (scopes.some(scope => scopeAllows(scope, row.model_id))) return true;
       continue;
     }
