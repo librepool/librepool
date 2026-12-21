@@ -37,6 +37,20 @@ export const modelsRouter = Router();
 // Throttle map for model test endpoint: modelDbId -> lastTestTimestamp
 const modelTestCooldowns = new Map<number, number>();
 const MODEL_TEST_THROTTLE_MS = 5000;
+// Backstop bound so a long-lived process never sweeps an unbounded map on each
+// test call; delete paths also forget their entry immediately (#193).
+const MODEL_TEST_COOLDOWN_MAX_ENTRIES = 1000;
+
+/** Drop one model's test throttle entry when the model is deleted (#193). */
+export function forgetModelTestCooldown(modelDbId: number): void {
+  modelTestCooldowns.delete(modelDbId);
+}
+
+function pruneModelTestCooldowns(now: number): void {
+  for (const [modelId, testedAt] of modelTestCooldowns) {
+    if (now - testedAt >= MODEL_TEST_THROTTLE_MS) modelTestCooldowns.delete(modelId);
+  }
+}
 // Fits ~30 s free providers; PROVIDER_TIMEOUT_<PLATFORM> overrides it like the gateway budget.
 const MODEL_TEST_TIMEOUT_MS = 45_000;
 
@@ -280,6 +294,7 @@ modelsRouter.delete('/custom/:id', (req: Request, res: Response) => {
     pruneUnavailableSavedFusionConfig();
   });
   remove();
+  forgetModelTestCooldown(id);
   res.json({ success: true });
 });
 
@@ -426,6 +441,7 @@ modelsRouter.delete('/:id', (req: Request, res: Response) => {
     pruneUnavailableSavedFusionConfig();
   });
   remove();
+  forgetModelTestCooldown(id);
 
   res.json({ success: true, tombstoned: isCatalogManagedModel(row) });
 });
@@ -515,15 +531,17 @@ modelsRouter.post('/:id/test', async (req: Request, res: Response) => {
   }
 
   const now = Date.now();
-  for (const [modelId, testedAt] of modelTestCooldowns) {
-    if (now - testedAt >= MODEL_TEST_THROTTLE_MS) modelTestCooldowns.delete(modelId);
-  }
+  pruneModelTestCooldowns(now);
   const lastTest = modelTestCooldowns.get(id);
   if (lastTest != null) {
     const waitSec = Math.ceil((MODEL_TEST_THROTTLE_MS - (now - lastTest)) / 1000);
     res.setHeader('Retry-After', String(waitSec));
     res.status(429).json({ error: { message: `Model test is throttled. Please wait ${waitSec}s before testing again.` } });
     return;
+  }
+  if (!modelTestCooldowns.has(id) && modelTestCooldowns.size >= MODEL_TEST_COOLDOWN_MAX_ENTRIES) {
+    const oldest = modelTestCooldowns.keys().next().value;
+    if (oldest !== undefined) modelTestCooldowns.delete(oldest);
   }
   modelTestCooldowns.set(id, now);
 

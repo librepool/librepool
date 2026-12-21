@@ -1122,11 +1122,11 @@ export interface CooldownDecision {
 // cooldown-probe recovery job may clear even that early.
 export const LOCAL_ENDPOINT_COOLDOWN_MS = 5_000;
 
-// base_url is immutable per key id (routes/keys.ts matches custom rows ON
-// base_url — a new endpoint gets a new row, #212), so the verdict can be
-// cached for the life of the process. Built-in platforms have base_url NULL
-// → non-local. A DB that isn't ready yet is NOT cached, so a later call can
-// still decide properly.
+// The loopback/private verdict is cached per key id. Built-in platforms have
+// base_url NULL → non-local. Key deletion and update paths call
+// forgetKeyLocality so a reused id or an edited row cannot keep a stale
+// verdict; a DB that isn't ready yet is NOT cached, so a later call can still
+// decide properly.
 const keyLocality = new Map<number, boolean>(); // keyId -> is local endpoint
 
 export function isLocalEndpointKey(keyId: number): boolean {
@@ -1143,8 +1143,13 @@ export function isLocalEndpointKey(keyId: number): boolean {
   return local;
 }
 
-/** Test hook: the locality verdict is cached per key id for the process
- *  lifetime (see above); tests that rewrite api_keys rows need a reset. */
+/** Drop one key's cached locality verdict (key delete/update paths). */
+export function forgetKeyLocality(keyId: number): void {
+  keyLocality.delete(keyId);
+}
+
+/** Test hook: drop all locality verdicts; tests that rewrite api_keys rows
+ *  directly need a reset. */
 export function resetKeyLocalityCache(): void {
   keyLocality.clear();
 }

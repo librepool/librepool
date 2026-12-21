@@ -430,6 +430,11 @@ function remoteAnalyticsEnabled(): boolean {
 
 function maybeRefreshRemote(apiKey: string, account: string, now: number): void {
   if (!remoteAnalyticsEnabled() || remoteInFlight.has(account)) return;
+  // Expired timers are dead weight; drop them so accounts whose keys are gone
+  // do not accumulate for the process lifetime (#193).
+  for (const [acct, next] of remoteNextCheck) {
+    if (next <= now) remoteNextCheck.delete(acct);
+  }
   if ((remoteNextCheck.get(account) ?? 0) > now) return;
   remoteNextCheck.set(account, now + REMOTE_REFRESH_MS);
   remoteInFlight.add(account);
@@ -480,6 +485,11 @@ export async function refreshRemoteNeurons(apiKey: string, now = Date.now()): Pr
     remoteNextCheck.set(account, now + REMOTE_REFRESH_MS);
     return null;
   }
+}
+
+/** Drop one account's remote-analytics timer (key deletion path, #193). */
+export function forgetCloudflareRemoteCheck(account: string): void {
+  remoteNextCheck.delete(account.toLowerCase());
 }
 
 /** Test hook: forget remote-check timers. */
