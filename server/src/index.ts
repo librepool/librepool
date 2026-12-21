@@ -164,6 +164,10 @@ async function main() {
     },
     closeDb: () => getDb().close?.(),
   });
+  const failToStart = (err: NodeJS.ErrnoException) => {
+    console.error('\n[server] Failed to start:\n  ' + (err?.message ?? err) + '\n');
+    process.exit(1);
+  };
   server.on('error', (err: NodeJS.ErrnoException) => {
     // The default '::' bind fails where IPv6 is disabled (kernel
     // ipv6.disable=1 and the like) — retry IPv4-only rather than dying.
@@ -174,10 +178,13 @@ async function main() {
       const fallback = app.listen(PORT, '0.0.0.0', onReady('0.0.0.0'));
       tuneKeepAlive(fallback);
       servers.push(fallback);
+      // Express 5 also hands a failed listen to the listen callback, but
+      // onReady ignores that error; without this handler a failed fallback
+      // bind is silent and the process exits 0 (#139).
+      fallback.on('error', failToStart);
       return;
     }
-    console.error('\n[server] Failed to start:\n  ' + (err?.message ?? err) + '\n');
-    process.exit(1);
+    failToStart(err);
   });
 }
 
