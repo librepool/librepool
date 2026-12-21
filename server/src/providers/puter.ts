@@ -107,6 +107,13 @@ const pinned: Record<string,string> = {
 };
 const origin = 'https://api.puter.com';
 interface NativeResult {error?:unknown;usageDetails?:{fallbackModel?:unknown};message?:{content?:string|{text?:string}[]};finish_reason?:string;usage?:{prompt_tokens?:number;completion_tokens?:number}}
+interface PuterStreamFrame {error?:unknown;type?:string;text?:string;usageDetails?:{fallbackModel?:unknown};finish_reason?:string;usage?:{prompt_tokens?:number;completion_tokens?:number}}
+/** A malformed per-line frame is a retryable upstream 502, not a status-less
+ *  SyntaxError, so a first-line failure stays eligible for failover (#101). */
+function parsePuterStreamFrame(line:string):PuterStreamFrame{
+  try{return JSON.parse(line) as PuterStreamFrame;}
+  catch{throw Object.assign(new Error('Puter returned a non-JSON stream frame'),{status:502,providerRejection:'upstream' as const});}
+}
 function usage(raw?: {prompt_tokens?:number; completion_tokens?:number}) {
   const count=(v:unknown)=>typeof v==='number' && Number.isSafeInteger(v) && v>=0 ? v : 0;
   const p=count(raw?.prompt_tokens), c=count(raw?.completion_tokens);
@@ -164,7 +171,7 @@ export class PuterProvider extends BaseProvider {
         for(const raw of lines){
           const line=raw.trim();if(!line)continue;
           if(line.length>2_000_000)throw new Error('Oversized Puter stream frame');
-          const e=JSON.parse(line);
+          const e=parsePuterStreamFrame(line);
           if(e.error||e.type==='error'||e.type==='refusal_fallback'||e.usageDetails?.fallbackModel)throw new Error('Puter returned an error or substituted stream');
           if(e.type==='text'&&typeof e.text==='string' && e.text){sawText=true;yield {id,created,object:'chat.completion.chunk',model,choices:[{index:0,delta:{content:e.text},finish_reason:null}]};}
           else if(e.type==='reasoning'&&typeof e.text==='string'){yield {id,created,object:'chat.completion.chunk',model,choices:[{index:0,delta:{reasoning_content:e.text},finish_reason:null}]};}
