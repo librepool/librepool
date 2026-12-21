@@ -39,7 +39,7 @@ import { logger } from '../lib/logger.js';
 import { formatLogArgs } from '../lib/server-logs.js';
 import { observeServedModel } from '../lib/served-model.js';
 import { parseCacheDirective, cacheActive, isCacheableTemperature, computeCacheKey, getCachedResponse, storeCachedResponse, getCachedStreamResponse, storeCachedStreamResponse, STREAM_CACHE_MAX_BYTES } from '../services/cache.js';
-import { normalizeIdempotencyKey, hashIdempotencyKey, computeIdempotencyFingerprint, lookupIdempotencyReplay, storeIdempotencyResult } from '../services/idempotency.js';
+import { normalizeIdempotencyKey, hashScopedIdempotencyKey, computeIdempotencyFingerprint, lookupIdempotencyReplay, storeIdempotencyResult } from '../services/idempotency.js';
 import { runFallbackLoop, newFallbackState, fallbackRoutingTokens, recordUpstreamSuccess, exhaustedRetryError, setFallbackHeaders, exhaustionErrorPayload, setExhaustionHeaders, type AttemptRecord, REASONING_HOLD_MAX_MS } from '../lib/fallback-loop.js';
 import { routedViaValue, safeHeaderValue } from '../lib/header-value.js';
 import { applyTokenBudget, tokenBudgetMessage } from '../lib/guardrails.js';
@@ -2422,8 +2422,9 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
         })
       : null;
     let fusionIdemPending: { fingerprint: string; settled: Promise<void>; release: () => void } | null = null;
+    const fusionIdemCallerScope = auth.kind === 'profile' ? `profile:${auth.profileId}` : 'unified';
     const fusionIdemKeyHash = fusionIdemKey && fusionIdemFingerprint
-      ? hashIdempotencyKey(fusionIdemKey)
+      ? hashScopedIdempotencyKey('chat-completions', fusionIdemCallerScope, fusionIdemKey)
       : null;
     if (fusionIdemKeyHash && fusionIdemFingerprint) {
       const keyHash = fusionIdemKeyHash;
@@ -2510,12 +2511,12 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
       const fusionResponse: Record<string, unknown> = { ...response };
       delete fusionResponse.execution_id;
       if (
-        fusionIdemKey
+        fusionIdemKeyHash
         && fusionIdemFingerprint
         && response.choices?.[0]?.finish_reason !== 'length'
       ) {
         storeIdempotencyResult(
-          hashIdempotencyKey(fusionIdemKey),
+          fusionIdemKeyHash,
           fusionIdemFingerprint,
           200,
           fusionResponse,
@@ -2652,9 +2653,16 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
         generationOptions: { stop, parallel_tool_calls, ...samplingParams },
       })
     : null;
-  if (idemKey && idemFingerprint) {
-    const keyHash = hashIdempotencyKey(idemKey);
-    const claim = lookupIdempotencyReplay(keyHash, idemFingerprint);
+  // Claims are bound to the authenticated principal and route surface (same
+  // callerScope split as the response cache and the /v1/responses, /v1/messages
+  // paths): a shared Idempotency-Key value must never replay or 409-wedge
+  // another caller's request. Kado stays in idempotency, covered by this
+  // caller binding rather than excluded, so a sponsored answer replays only to
+  // the principal that received it.
+  const idemCallerScope = auth.kind === 'profile' ? `profile:${auth.profileId}` : 'unified';
+  const idemKeyHash = idemKey ? hashScopedIdempotencyKey('chat-completions', idemCallerScope, idemKey) : null;
+  if (idemKeyHash && idemFingerprint) {
+    const claim = lookupIdempotencyReplay(idemKeyHash, idemFingerprint);
     if (claim.kind === 'replay') {
       // Replay consumes NO provider quota — same zero-cost rationale as a
       // cache hit, so request/usage bookkeeping is skipped here too.
@@ -3559,12 +3567,12 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
         // (finish_reason 'length') is NOT stored — replaying a cut-off answer
         // would be worse than regenerating, matching the cache policy below.
         if (
-          idemKey
+          idemKeyHash
           && idemFingerprint
           && result.choices?.[0]?.finish_reason !== 'length'
         ) {
           storeIdempotencyResult(
-            hashIdempotencyKey(idemKey),
+            idemKeyHash,
             idemFingerprint,
             200,
             outboundBody,
