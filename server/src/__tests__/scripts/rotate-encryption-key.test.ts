@@ -23,6 +23,10 @@ function seedRows() {
   const profileEnc = encryptWith(OLD_KEY, 'cp-secret');
   db.prepare('INSERT INTO client_profiles (name, token_hash, encrypted_key, iv, auth_tag, enabled) VALUES (?,?,?,?,?,?)')
     .run('claude', 'hash1', profileEnc.encrypted, profileEnc.iv, profileEnc.authTag, 1);
+  const model = db.prepare('SELECT id FROM models ORDER BY id LIMIT 1').get() as { id: number };
+  const egressEnc = encryptWith(OLD_KEY, 'socks5://u:p@egress.internal:1080');
+  db.prepare("INSERT INTO model_egress (model_db_id, mode, proxy_encrypted, proxy_iv, proxy_auth_tag) VALUES (?, 'proxy', ?, ?, ?)")
+    .run(model.id, egressEnc.encrypted, egressEnc.iv, egressEnc.authTag);
 }
 
 describe('rotate-encryption-key: key rotation round-trip', () => {
@@ -35,7 +39,7 @@ describe('rotate-encryption-key: key rotation round-trip', () => {
   it('re-encrypts every stored secret so the new key can decrypt it', () => {
     const result = rotateSecrets(getDb(), OLD_KEY, NEW_KEY);
     expect(result.error).toBeUndefined();
-    expect(result.rows).toHaveLength(3);
+    expect(result.rows).toHaveLength(4);
 
     applyRotation(getDb(), result.rows);
 
@@ -47,6 +51,9 @@ describe('rotate-encryption-key: key rotation round-trip', () => {
 
     const cp = getDb().prepare('SELECT encrypted_key, iv, auth_tag FROM client_profiles').get() as { encrypted_key: string; iv: string; auth_tag: string };
     expect(decryptWith(NEW_KEY, cp.encrypted_key, cp.iv, cp.auth_tag)).toBe('cp-secret');
+
+    const egress = getDb().prepare('SELECT proxy_encrypted, proxy_iv, proxy_auth_tag FROM model_egress').get() as { proxy_encrypted: string; proxy_iv: string; proxy_auth_tag: string };
+    expect(decryptWith(NEW_KEY, egress.proxy_encrypted, egress.proxy_iv, egress.proxy_auth_tag)).toBe('socks5://u:p@egress.internal:1080');
   });
 });
 
@@ -80,5 +87,25 @@ describe('rotate-encryption-key: aes-256-gcm parity with crypto.ts', () => {
     // And its own ciphertext decrypts under the server module with that key.
     const scriptEnc = encryptWith(key, 'script-parity');
     expect(decrypt(scriptEnc.encrypted, scriptEnc.iv, scriptEnc.authTag)).toBe('script-parity');
+  });
+});
+describe('rotate-encryption-key: corrupt model egress aborts whole rotation', () => {
+  beforeAll(() => {
+    process.env.ENCRYPTION_KEY = '0'.repeat(64);
+    initDb(':memory:');
+    seedRows();
+    // Corrupt the egress ciphertext (encrypted under a different key).
+    const wrong = encryptWith(Buffer.from('c'.repeat(64), 'hex'), 'corrupt');
+    getDb().prepare('UPDATE model_egress SET proxy_encrypted = ?, proxy_iv = ?, proxy_auth_tag = ?')
+      .run(wrong.encrypted, wrong.iv, wrong.authTag);
+  });
+
+  it('reports the egress row and leaves every secret unrotated', () => {
+    const before = getDb().prepare('SELECT encrypted_key, iv, auth_tag FROM api_keys').get();
+    const result = rotateSecrets(getDb(), OLD_KEY, NEW_KEY);
+    expect(result.rows).toHaveLength(0);
+    expect(result.error).toMatch(/model egress proxy override/);
+    expect(result.error).toMatch(/cannot decrypt/);
+    expect(getDb().prepare('SELECT encrypted_key, iv, auth_tag FROM api_keys').get()).toEqual(before);
   });
 });
