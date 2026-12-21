@@ -49,6 +49,10 @@ function effectiveModel(cand: Pick<RerankCandidate, 'platform'>, model?: string)
 const FETCH_TIMEOUT_MS = 30_000;
 const MAX_DOCUMENTS = 100;
 
+function throwIfClientGone(signal?: AbortSignal): void {
+  if (signal?.aborted) throw new RerankError('client closed the request', 499);
+}
+
 function candidates(model?: string): RerankCandidate[] {
   // MegaNova is explicit-only and must be present in this client's signed catalog.
   const predicate = model === megaRankId
@@ -97,7 +101,7 @@ function logRerankRequest(cand: { platform: string }, keyId: number, modelId: st
 }
 
 async function callProvider(cand: RerankCandidate, model: string | undefined, query: string,
-  documents: string[], topN: number): Promise<{ modelId: string; results: RerankResult['results'] }> {
+  documents: string[], topN: number, clientSignal?: AbortSignal): Promise<{ modelId: string; results: RerankResult['results'] }> {
   // Never send a built-in provider credential to a custom base URL.
   const url = cand.platform === 'cohere'
     ? 'https://api.cohere.com/v2/rerank'
@@ -112,7 +116,9 @@ async function callProvider(cand: RerankCandidate, model: string | undefined, qu
     method: 'POST', ...(cand.platform === 'meganova' ? {redirect:'error' as const} : {}),
     headers: { Authorization: `Bearer ${cand.key}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ model: modelId, query, documents, top_n: topN }),
-    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    signal: clientSignal
+      ? AbortSignal.any([AbortSignal.timeout(FETCH_TIMEOUT_MS), clientSignal])
+      : AbortSignal.timeout(FETCH_TIMEOUT_MS),
   }, cand.platform, 'unknown', FETCH_TIMEOUT_MS);
   if (cand.platform === 'meganova') {
     if (!res.ok) {await res.body?.cancel(); throw new RerankError('MegaNova rerank HTTP '+res.status,res.status);}
@@ -135,7 +141,7 @@ async function callProvider(cand: RerankCandidate, model: string | undefined, qu
 }
 
 export async function runRerank(model: string | undefined, query: string, documents: string[],
-  topN?: number): Promise<RerankResult> {
+  topN?: number, signal?: AbortSignal): Promise<RerankResult> {
   if (documents.length > MAX_DOCUMENTS) {
     throw new RerankError(`Too many documents: ${documents.length} (max ${MAX_DOCUMENTS})`, 400);
   }
@@ -158,6 +164,7 @@ export async function runRerank(model: string | undefined, query: string, docume
   let budgetBlocked = false;
   let lastError: RerankError | null = null;
   for (const cand of chain) {
+    throwIfClientGone(signal);
     // Check-and-reserve (the search/embeddings semantics): an in-flight rerank
     // holds its estimate so two concurrent reranks can't both pass the gate on
     // a nearly-spent cap. Released the moment the attempt settles.
@@ -165,7 +172,7 @@ export async function runRerank(model: string | undefined, query: string, docume
     if (!reservation.allowed) { budgetBlocked = true; continue; }
     const started = Date.now();
     try {
-      const out = await callProvider(cand, model, query, documents, n);
+      const out = await callProvider(cand, model, query, documents, n, signal);
       // A served rerank is evidence the key works, the same as a served chat
       // request (#1493) or a served search (#1612). Rerank candidates come
       // from the same 'healthy'/'unknown' pool, so a key that only ever
@@ -174,6 +181,7 @@ export async function runRerank(model: string | undefined, query: string, docume
       logRerankRequest(cand, cand.id, out.modelId, 'success', estTokens, Date.now() - started, null);
       return { platform: cand.platform, modelId: out.modelId, results: out.results };
     } catch (err: any) {
+      throwIfClientGone(signal);
       lastError = err instanceof RerankError ? err : new RerankError(String(err?.message ?? err), 502);
       logRerankRequest(cand, cand.id, model ?? (cand.platform === 'cohere' ? 'rerank-v3.5' : 'rerank'),
         'error', 0, Date.now() - started, sanitizeProviderErrorMessage(lastError.message).slice(0, 300));
