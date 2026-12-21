@@ -54,3 +54,11 @@ test('CI runs catalog and desktop suites on Node 22 and 24', () => {
     assert.equal(actual[2], expected[2], `${name} pins ${action} to the same version comment`);
   }
 });
+
+test('CI workflow pins GITHUB_TOKEN to contents: read', () => {
+  const topLevel = workflow.split(/^jobs:\s*$/m)[0] ?? '';
+  const match = topLevel.match(/^permissions:\s*\n((?:  [^\n]*\n?)+)/m);
+  assert.ok(match, 'ci.yml has a top-level permissions block');
+  assert.match(match[1], /^\s+contents:\s*read\s*(?:#.*)?$/m, 'ci.yml grants contents: read');
+  assert.equal((match[1].match(/^\s+\S/mg) ?? []).length, 1, 'ci.yml grants no extra token scopes');
+});
