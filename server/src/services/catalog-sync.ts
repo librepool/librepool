@@ -22,6 +22,7 @@ import { ensureAllModelsInProfiles } from './profile-models.js';
 import { applyKeylessDefaults } from './keyless-defaults.js';
 import { resolveCatalogCapabilities } from '../lib/model-capabilities.js';
 import { pruneUnavailableSavedFusionConfig } from './fusion.js';
+import { proxyFetch } from '../lib/proxy.js';
 
 // Generative-media modalities are routed into the separate media_models table
 // (see services/media.ts), never into the chat `models` table.
@@ -129,22 +130,31 @@ function describeFetchError(err: unknown): string {
  * fails at the network level (not a timeout) and a fallback is registered,
  * retries once through it.
  */
+function isProxyRequiredError(err: unknown): boolean {
+  return Boolean(err && typeof err === 'object' && (err as { code?: unknown }).code === 'PROXY_REQUIRED_UNAVAILABLE');
+}
+
 export async function catalogFetch(input: string | URL, init?: RequestInit): Promise<Response> {
+  const url = typeof input === 'string' ? input : input.toString();
+  const send = () => proxyFetch(url, init, 'catalog');
   try {
-    return await fetch(input, init);
+    return await send();
   } catch (err) {
     if (init?.signal?.aborted) throw err;
     if (fallbackFetch) {
       console.warn(`[catalog-sync] ${describeFetchError(err)}; retrying through the desktop network stack`);
       return fallbackFetch(input, init);
     }
+    // A required proxy that is unavailable will not work on retry either; fail
+    // with the explicit proxy-required error instead of opening a direct socket.
+    if (isProxyRequiredError(err)) throw err;
     // Server and Docker installs: one short retry. A dropped keep-alive
     // socket or a brief network blip otherwise fails the license check right
     // after a successful activation, and the next poll is 12h away.
     console.warn(`[catalog-sync] ${describeFetchError(err)}; retrying once`);
     await new Promise((resolve) => setTimeout(resolve, NETWORK_RETRY_DELAY_MS));
     if (init?.signal?.aborted) throw err;
-    return fetch(input, init);
+    return send();
   }
 }
 

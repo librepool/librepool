@@ -5,6 +5,7 @@ import { FALLBACK_INPUT_PER_M, FALLBACK_OUTPUT_PER_M } from '../db/model-pricing
 import { providerIdFor, providerDisplayName } from '../lib/provider-identity.js';
 import { normalizeBaseUrl } from '../lib/endpoint-scope.js';
 import { searchAnalytics, type SearchAnalyticsRange } from '../services/search.js';
+import { proxyFetch } from '../lib/proxy.js';
 
 import { randomUUID } from 'node:crypto';
 import { getAppVersion } from '../lib/app-version.js';
@@ -1054,12 +1055,12 @@ analyticsRouter.post('/wrapped/video', async (req: Request, res: Response) => {
   }
   let upstream: globalThis.Response;
   try {
-    upstream = await fetch(`${wrappedServiceBase()}/v1/wrapped`, {
+    upstream = await proxyFetch(`${wrappedServiceBase()}/v1/wrapped`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'User-Agent': `LibrePool/${payload.appVersion ?? 'dev'}` },
       body: JSON.stringify(payload),
       signal: AbortSignal.timeout(20_000),
-    });
+    }, 'wrapped', 'video', 20_000);
   } catch {
     res.status(502).json({ error: 'unreachable' });
     return;
@@ -1103,10 +1104,10 @@ analyticsRouter.get('/wrapped/video/status', async (_req: Request, res: Response
     return;
   }
   try {
-    const upstream = await fetch(`${wrappedServiceBase()}/v1/wrapped/${v.id}`, {
+    const upstream = await proxyFetch(`${wrappedServiceBase()}/v1/wrapped/${v.id}`, {
       headers: { Authorization: `Bearer ${v.ownerKey}` },
       signal: AbortSignal.timeout(10_000),
-    });
+    }, 'wrapped', 'video', 10_000);
     if (upstream.status === 404 || upstream.status === 410) {
       res.json({ video: publicVideo(v), status: 'gone' });
       return;

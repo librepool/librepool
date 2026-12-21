@@ -5,6 +5,7 @@ import { getDb, initDb } from '../../db/index.js';
 import { nodeSqliteFactory } from '../../db/node-sqlite.js';
 import { mintDashboardToken } from '../helpers/auth.js';
 import { buildWrappedVideoPayload, wrappedAvailability } from '../../lib/wrapped-video.js';
+import { applyProxyEnabled } from '../../lib/proxy.js';
 
 const SERVICE = 'https://wrapped.test';
 let dashToken = '';
@@ -206,6 +207,24 @@ describe('Wrapped year video routes', () => {
     expect((await call(app, '/api/analytics/wrapped/status')).body).toEqual({ active: true, reason: 'active' });
     process.env.WRAPPED_ENABLED = 'false';
     expect((await call(app, '/api/analytics/wrapped/status')).body).toEqual({ active: false, reason: 'disabled' });
+  });
+
+  it('routes wrapped service calls through proxyFetch and never opens a direct socket when wrapped requires a proxy (#253)', async () => {
+    insertRequest('groq', 'llama-3.3-70b', '2026-06-01 10:00:00');
+    serviceCalls = [];
+    applyProxyEnabled(false);
+    process.env.PROXY_REQUIRED_PLATFORMS = 'wrapped';
+    try {
+      const result = await call(app, '/api/analytics/wrapped/video', {
+        method: 'POST',
+        body: JSON.stringify({ locale: 'en' }),
+      });
+      expect(result.status).toBe(502);
+      expect(serviceCalls).toHaveLength(0);
+    } finally {
+      delete process.env.PROXY_REQUIRED_PLATFORMS;
+      applyProxyEnabled(true);
+    }
   });
 
   it('refuses with no data and when Wrapped is off', async () => {

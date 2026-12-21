@@ -5,6 +5,7 @@ import type { Request, Response } from 'express';
 import { getSetting } from '../db/index.js';
 import { getAppVersion } from '../lib/app-version.js';
 import { truncateUnits } from '../lib/truncate.js';
+import { proxyFetch } from '../lib/proxy.js';
 
 const execFileAsync = promisify(nodeExecFile);
 
@@ -347,7 +348,10 @@ function parseAtomFallback(
 export function createUpdateRouter(options: UpdateRouterOptions = {}): Router {
   const router = Router();
   const env = options.env ?? process.env;
-  const fetchImpl = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
+  const fetchImpl = options.fetch ?? ((input: string | URL | Request, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    return proxyFetch(url, init, 'github');
+  });
   const execFile: ExecFile = options.execFile ?? ((file, args, execOptions) => (
     execFileAsync(file, args, execOptions)
   ));
