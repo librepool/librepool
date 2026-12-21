@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, beforeEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import type { Express } from 'express';
 import { createApp } from '../../app.js';
 import { initDb, getDb } from '../../db/index.js';
@@ -21,17 +21,18 @@ function insertKey(
     enabled?: number;
     status?: string;
     scope?: string[];
+    baseUrl?: string;
     monthlyRequestCap?: number;
     monthlyTokenCap?: number;
   } = {},
 ): number {
-  const secret = encrypt(`${platform}-test-key`);
+  const secret = encrypt(`${platform}-test-key-${opts.baseUrl ?? ''}`);
   return Number(getDb().prepare(`
-    INSERT INTO api_keys (platform, label, encrypted_key, iv, auth_tag, status, enabled, model_scope_json,
+    INSERT INTO api_keys (platform, label, base_url, encrypted_key, iv, auth_tag, status, enabled, model_scope_json,
                           monthly_request_cap, monthly_token_cap)
-    VALUES (?, 'test', ?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES (?, 'test', ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
-    platform, secret.encrypted, secret.iv, secret.authTag, opts.status ?? 'healthy', opts.enabled ?? 1,
+    platform, opts.baseUrl ?? null, secret.encrypted, secret.iv, secret.authTag, opts.status ?? 'healthy', opts.enabled ?? 1,
     opts.scope ? JSON.stringify(opts.scope) : null,
     opts.monthlyRequestCap ?? 0, opts.monthlyTokenCap ?? 0,
   ).lastInsertRowid);
@@ -40,25 +41,39 @@ function insertKey(
 function insertModel(
   platform: string,
   modelId: string,
-  opts: { enabled?: number; rpm?: number; rpd?: number; tpm?: number; tpd?: number } = {},
+  opts: {
+    enabled?: number;
+    rpm?: number;
+    rpd?: number;
+    tpm?: number;
+    tpd?: number;
+    endpointScope?: string;
+  } = {},
 ): void {
   getDb().prepare(`
     INSERT INTO models (platform, model_id, display_name, intelligence_rank, speed_rank, context_window, enabled,
-                        rpm_limit, rpd_limit, tpm_limit, tpd_limit)
-    VALUES (?, ?, ?, 50, 50, 32000, ?, ?, ?, ?, ?)
+                        rpm_limit, rpd_limit, tpm_limit, tpd_limit, endpoint_scope)
+    VALUES (?, ?, ?, 50, 50, 32000, ?, ?, ?, ?, ?, ?)
   `).run(
     platform, modelId, modelId, opts.enabled ?? 1,
     opts.rpm ?? null, opts.rpd ?? null, opts.tpm ?? null, opts.tpd ?? null,
+    opts.endpointScope ?? '',
   );
 }
 
 describe('GET /readyz reflects router serviceability (#254)', () => {
   let app: Express;
+  const previousEncryptionKey = process.env.ENCRYPTION_KEY;
 
   beforeAll(() => {
     process.env.ENCRYPTION_KEY = '0'.repeat(64);
     initDb(':memory:');
     app = createApp();
+  });
+
+  afterAll(() => {
+    if (previousEncryptionKey === undefined) delete process.env.ENCRYPTION_KEY;
+    else process.env.ENCRYPTION_KEY = previousEncryptionKey;
   });
 
   beforeEach(() => {
@@ -122,6 +137,33 @@ describe('GET /readyz reflects router serviceability (#254)', () => {
     const { status, body } = await readyz(app);
     expect(status).toBe(503);
     expect(body).toEqual({ status: 'unavailable', reason: 'all_upstreams_unhealthy' });
+  });
+
+  it('does not call the model rate-limited when no key permits both its scope and endpoint', async () => {
+    const endpointA = 'https://a.example/v1';
+    const endpointB = 'https://b.example/v1';
+    // Endpoint A's key is scoped away from this model, while an unscoped key on
+    // endpoint B has spent its rpm window. Neither key can serve this model on
+    // its own endpoint, so the reason is unhealthy, not rate-limited.
+    insertKey('custom', { baseUrl: endpointA, scope: ['some-other-model'] });
+    const keyB = insertKey('custom', { baseUrl: endpointB });
+    insertModel('custom', 'model-a', { endpointScope: endpointA, rpm: 1 });
+    recordRequest('custom', 'model-a', keyB);
+
+    const { status, body } = await readyz(app);
+    expect(status).toBe(503);
+    expect(body).toEqual({ status: 'unavailable', reason: 'all_upstreams_unhealthy' });
+  });
+
+  it('returns all_upstreams_rate_limited when a key permitting the custom model endpoint is throttled', async () => {
+    const endpoint = 'https://relay.example/v1';
+    const keyId = insertKey('custom', { baseUrl: endpoint });
+    insertModel('custom', 'model-a', { endpointScope: endpoint, rpm: 1 });
+    recordRequest('custom', 'model-a', keyId);
+
+    const { status, body } = await readyz(app);
+    expect(status).toBe(503);
+    expect(body).toEqual({ status: 'unavailable', reason: 'all_upstreams_rate_limited' });
   });
 
   it('keeps 503 no_upstreams_configured when the only key is disabled', async () => {

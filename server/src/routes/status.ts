@@ -5,7 +5,7 @@ import { getDb, getUnifiedApiKey, isKeyStoreDecryptable } from '../db/index.js';
 import { isEncryptionKeyInitialized } from '../lib/crypto.js';
 import { extractApiToken, timingSafeStringEqual } from './proxy.js';
 import { getProvider } from '../providers/index.js';
-import { hasUsableKeyForModel, routableKeyIdsForModel } from '../services/router.js';
+import { hasRateLimitedKeyForModel, hasUsableKeyForModel, routableKeyIdsForModel } from '../services/router.js';
 import { getSoonestCooldownExpiry } from '../services/ratelimit.js';
 import { getQuotaStateForKeys } from '../services/provider-quota.js';
 import { visibleHealthError } from '../services/health.js';
@@ -122,9 +122,10 @@ statusRouter.get('/readyz', (_req: Request, res: Response) => {
     if (readyPlatforms.has(m.platform)) continue;
     if (hasUsableKeyForModel(m.id)) {
       readyPlatforms.add(m.platform);
-    } else if (!blockedByRateLimit && routableKeyIdsForModel(m.id).length > 0) {
-      // A routable key exists, so only the router's transient gates
-      // (cooldown, rate/token window, monthly cap) are blocking this model.
+    } else if (!blockedByRateLimit && hasRateLimitedKeyForModel(m.id)) {
+      // A key that permits this model (scope and endpoint) exists, so only the
+      // router's transient gates (cooldown, rate/token window, monthly cap)
+      // are blocking it.
       blockedByRateLimit = true;
     }
   }
