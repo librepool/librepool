@@ -5,7 +5,7 @@ import type {
   ChatCompletionChunk,
   Platform,
 } from '@librepool/shared/types.js';
-import { BaseProvider, providerHttpError, type CompletionOptions, type KeyValidationResult } from './base.js';
+import { BaseProvider, providerHttpError, readSuccessJson, type CompletionOptions, type KeyValidationResult } from './base.js';
 import { recordQuotaObservationsFromResponse, type QuotaObservationContext } from '../services/provider-quota.js';
 import { providerTimeoutMs } from '../lib/provider-timeout.js';
 import { resolveMaxTokens } from '../lib/sampling-params.js';
@@ -164,7 +164,7 @@ export class AIHordeProvider extends BaseProvider {
       throw providerHttpError(res, `${this.name} API error ${res.status}: ${this.parseError(err, res.status, res.statusText)}`, err);
     }
 
-    const data = await res.json() as ChatCompletionResponse;
+    const data = await readSuccessJson<ChatCompletionResponse>(res, this.name);
     this.synthesizeUsage(messages, data);
     data._routed_via = { platform: this.platform, model: modelId };
     return data;

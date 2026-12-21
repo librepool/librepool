@@ -7,7 +7,7 @@ import type {
   ChatToolDefinition,
   TokenUsage,
 } from '@librepool/shared/types.js';
-import { BaseProvider, providerHttpError, type CompletionOptions, type KeyValidationResult } from './base.js';
+import { BaseProvider, providerHttpError, readSuccessJson, type CompletionOptions, type KeyValidationResult } from './base.js';
 import { contentToString } from '../lib/content.js';
 import { truncateUnits } from '../lib/truncate.js';
 import { proxyFetch } from '../lib/proxy.js';
@@ -712,7 +712,7 @@ export class GoogleProvider extends BaseProvider {
       throw googleHttpError(res, err);
     }
 
-    const data = await res.json() as GeminiResponse;
+    const data = await readSuccessJson<GeminiResponse>(res, this.name);
     const candidate = data.candidates?.[0];
     const parts = candidate?.content?.parts;
     const toolCalls = extractToolCalls(parts);

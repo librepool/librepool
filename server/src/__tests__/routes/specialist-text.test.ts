@@ -194,3 +194,69 @@ describe('specialist text success body caps (#187)', () => {
     });
   }
 });
+
+// #75: specialist success bodies that are not JSON must classify as a 502
+// naming the platform instead of leaking a SyntaxError into the log/response.
+describe('specialist text non-JSON 200 bodies (#75)', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const cat = { version: '2099.01.01', generatedAt: new Date().toISOString(), tier: 'live' as const, models: [], quirks: [] };
+  async function setup(platform: string, modelId: string) {
+    process.env.ENCRYPTION_KEY = '0'.repeat(64); initDb(':memory:');
+    applyCatalog(getDb(), { ...cat, specialistTextModels: [{ platform, modelId, displayName: modelId, enabled: true, task: 'translation' }] });
+    const app = createApp().listen(0, '127.0.0.1'); await once(app, 'listening');
+    const root = 'http://127.0.0.1:' + (app.address() as AddressInfo).port + '/v1/text/';
+    const real = globalThis.fetch;
+    const http = (p: string, data: unknown) => real(root + p, { method: 'POST', headers: { Authorization: 'Bearer ' + getUnifiedApiKey(), 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+    return { app, http };
+  }
+  const addKey = (platform: string, key: string) => {
+    const { encrypted, iv, authTag } = encrypt(key);
+    return Number(getDb().prepare("INSERT INTO api_keys (platform,label,encrypted_key,iv,auth_tag,status,enabled) VALUES (?,'t',?,?,?,'healthy',1)").run(platform, encrypted, iv, authTag).lastInsertRowid);
+  };
+  const lastError = () => (getDb().prepare('SELECT error, status FROM requests ORDER BY id DESC LIMIT 1').get() as { error: string; status: string } | undefined);
+
+  for (const [platform, modelId] of [
+    ['cohere', 'command-a-translate-08-2025'],
+    ['blaze', 'free/hunyuan-mt-7b'],
+  ] as const) {
+    it.each([
+      ['HTML', '<!DOCTYPE html><html><body>gateway error</body></html>', 'text/html'],
+      ['truncated JSON', '{"choices":[{"message":', 'application/json'],
+    ])(`${platform} classifies 200 %s as a 502 naming the platform`, async (_kind, body, contentType) => {
+      const { app, http } = await setup(platform, modelId);
+      addKey(platform, platform === 'cohere' ? 'sk-cohere' : 'sk-blaze');
+      const real = globalThis.fetch;
+      vi.stubGlobal('fetch', vi.fn(async (input: unknown, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : String((input as Request).url ?? '');
+        if (url.startsWith('http://127.0.0.1:')) return real(input as never, init);
+        return new Response(body, { status: 200, headers: { 'content-type': contentType } });
+      }));
+      try {
+        expect((await http('translate', { model: modelId, input: 'Hello', source_language: 'en', target_language: 'fr' })).status).toBe(502);
+        const row = lastError();
+        expect(row).toMatchObject({ status: 'error' });
+        expect(row?.error).toContain(platform);
+        expect(row?.error).not.toMatch(/Unexpected token|Unexpected end of JSON/);
+      } finally { app.close(); getDb().close(); }
+    });
+
+    it(`${platform} keeps an aborted success body read classified as an abort`, async () => {
+      const { app, http } = await setup(platform, modelId);
+      addKey(platform, platform === 'cohere' ? 'sk-cohere' : 'sk-blaze');
+      const real = globalThis.fetch;
+      vi.stubGlobal('fetch', vi.fn(async (input: unknown, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : String((input as Request).url ?? '');
+        if (url.startsWith('http://127.0.0.1:')) return real(input as never, init);
+        return new Response(new ReadableStream<Uint8Array>({
+          start(controller) { controller.error(new DOMException('The operation was aborted.', 'AbortError')); },
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }));
+      try {
+        expect((await http('translate', { model: modelId, input: 'Hello', source_language: 'en', target_language: 'fr' })).status).toBe(502);
+        const row = lastError();
+        expect(row?.error).toMatch(/aborted/i);
+        expect(row?.error).not.toMatch(/non-JSON/);
+      } finally { app.close(); getDb().close(); }
+    });
+  }
+});

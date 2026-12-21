@@ -7,7 +7,7 @@ import { logAuxRequest } from '../lib/request-log.js';
 import { noteBudgetAlerts } from './budget-alerts.js';
 import { markKeyHealthyFromRequest } from './health.js';
 import { setCooldown } from './ratelimit.js';
-import { parseRetryAfterMs } from '../providers/base.js';
+import { parseRetryAfterMs, readSuccessJson } from '../providers/base.js';
 import { tanodTranslate, tanodStatus } from '../providers/tanod.js';
 import { BLAZE_BASE_URL } from '../providers/blaze.js';
 import { cohereTranslationModels } from '../lib/specialist-ids.js';
@@ -119,7 +119,7 @@ export async function serveSpecialist(task:'translation'|'summarization',req:Req
             return;
           }
           const cohereText=await readCappedText(r,MAX_SPECIALIST_RESPONSE_BYTES,()=>Error('Cohere translation response body too large'));
-          const j=JSON.parse(cohereText) as {model?:string;message?:{content?:{type?:string;text?:string}[]}};
+          const j=await readSuccessJson<{model?:string;message?:{content?:{type?:string;text?:string}[]}}>(cohereText,row.platform);
           const output=j.message?.content?.filter(x=>x.type==='text').map(x=>x.text).join('').trim();
           if(!output || (j.model!=null && j.model!==model))throw Error('Invalid Cohere translation');
           done(output);return;
@@ -137,7 +137,7 @@ export async function serveSpecialist(task:'translation'|'summarization',req:Req
             throw Object.assign(new Error('Translation unavailable: HTTP '+r.status),{status:r.status,retryAfterMs});
           }
           const bodyText=await readCappedText(r,MAX_SPECIALIST_RESPONSE_BYTES,()=>Error('Translation response body too large'));
-          return JSON.parse(bodyText) as {success?:boolean;result?:{translations?:string[];translated_text?:string};model?:string;choices?:{message?:{content?:string}}[]};
+          return readSuccessJson<{success?:boolean;result?:{translations?:string[];translated_text?:string};model?:string;choices?:{message?:{content?:string}}[]}>(bodyText,row.platform);
         };
         const j=cf?await meterCloudflare(credential.key,model,{inputTokens:roughTokens(input)},request,()=>({inputTokens:roughTokens(input)}),e=>e):await request();
         const output=cf?(j?.success&&(indic?j.result?.translations?.[0]:j.result?.translated_text)):(j?.model===model&&j.choices?.[0]?.message?.content);

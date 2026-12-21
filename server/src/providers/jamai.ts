@@ -1,5 +1,5 @@
 import type { ChatCompletionChunk, ChatCompletionResponse, ChatMessage, Platform } from '@librepool/shared/types.js';
-import { BaseProvider, providerHttpError, type CompletionOptions, type KeyValidationResult } from './base.js';
+import { BaseProvider, providerHttpError, readSuccessJson, type CompletionOptions, type KeyValidationResult } from './base.js';
 import { resolveMaxTokens } from '../lib/sampling-params.js';
 import { providerTimeoutMs } from '../lib/provider-timeout.js';
 import { recordQuotaObservationsFromResponse, type QuotaObservationContext } from '../services/provider-quota.js';
@@ -60,7 +60,7 @@ export class JamaiProvider extends BaseProvider {
     if ([401, 403].includes(res.status)) return { valid: false, error: 'JamAI rejected the PAT or its access to this project' };
     if (!res.ok) throw providerHttpError(res, 'JamAI key validation is temporarily inconclusive');
     const text = await readCappedText(res, 2 * 1024 * 1024, () => upstreamError('returned an invalid model roster'));
-    const roster = JSON.parse(text) as { data?: unknown };
+    const roster = await readSuccessJson<{ data?: unknown }>(text, this.name);
     if (!Array.isArray(roster.data) || !roster.data.every(row => typeof row?.id === 'string')) throw upstreamError('returned an invalid model roster');
     return true;
   }
@@ -82,7 +82,7 @@ export class JamaiProvider extends BaseProvider {
   async chatCompletion(credential: string, messages: ChatMessage[], modelId: string,
     options?: CompletionOptions, quotaContext?: QuotaObservationContext): Promise<ChatCompletionResponse> {
     const res = await this.request(credential, messages, modelId, options, false, quotaContext);
-    const data = await res.json() as ChatCompletionResponse;
+    const data = await readSuccessJson<ChatCompletionResponse>(res, this.name);
     checkModel(modelId, data?.model);
     if (!data.choices?.length) throw upstreamError('returned no completion choices');
     for (const choice of data.choices) {
