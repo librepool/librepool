@@ -22,6 +22,7 @@ import { ensureAllModelsInProfiles } from './profile-models.js';
 import { applyKeylessDefaults } from './keyless-defaults.js';
 import { resolveCatalogCapabilities } from '../lib/model-capabilities.js';
 import { pruneUnavailableSavedFusionConfig } from './fusion.js';
+import { readCappedText } from '../lib/capped-body.js';
 import { proxyFetch } from '../lib/proxy.js';
 import { forgetLearnedOutputCap } from '../lib/output-cap.js';
 import { forgetToolCapability, toolCapabilityKey } from '../lib/tool-capability.js';
@@ -1440,6 +1441,65 @@ export interface LicenseActivation {
  * be warned about instead of reported as a bad key. Shared by the dashboard's
  * POST /api/premium/key and declarative `license` config.
  */
+/** License activation/check and billing-portal payloads are a few hundred
+ *  bytes; 16 KiB is generous without letting a misbehaving host stream an
+ *  unbounded body into memory. */
+export const MAX_LICENSE_RESPONSE_BYTES = 16 * 1024;
+
+export type CatalogBodyErrorKind = 'non_json' | 'too_large';
+
+/** A license/portal response body was malformed or oversized — distinct from a
+ *  transport failure, so users are not told to check connectivity when the
+ *  service answered garbage (#112). Never includes response content. */
+export class CatalogBodyError extends Error {
+  readonly kind: CatalogBodyErrorKind;
+
+  constructor(message: string, kind: CatalogBodyErrorKind) {
+    super(message);
+    this.name = 'CatalogBodyError';
+    this.kind = kind;
+  }
+}
+
+/** Read and parse a catalog license/portal response under the shared cap.
+ *  Oversized and non-JSON bodies throw CatalogBodyError; transport and abort
+ *  errors from the fetch/body reader propagate untouched. */
+export async function readLicenseResponseJson<T>(res: Response, label: string): Promise<T> {
+  const text = await readCappedText(
+    res,
+    MAX_LICENSE_RESPONSE_BYTES,
+    () => new CatalogBodyError(`${label} response was too large`, 'too_large'),
+  );
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    throw new CatalogBodyError(`${label} returned a non-JSON response`, 'non_json');
+  }
+}
+
+/** Shape check + normalization for a license check response before it is
+ *  spread into the cached LicenseStatus, mirroring storeActivatedLicense. */
+function parseLicenseStatusBody(body: unknown): Omit<LicenseStatus, 'checkedAtMs'> | null {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return null;
+  const raw = body as Record<string, unknown>;
+  if (raw.valid !== undefined && typeof raw.valid !== 'boolean') return null;
+  if (raw.status !== undefined && raw.status !== null && typeof raw.status !== 'string') return null;
+  if (raw.expiresAt !== undefined && raw.expiresAt !== null && typeof raw.expiresAt !== 'string') return null;
+  if (raw.reason !== undefined && raw.reason !== null && typeof raw.reason !== 'string') return null;
+  if (raw.cancelAtPeriodEnd !== undefined && typeof raw.cancelAtPeriodEnd !== 'boolean') return null;
+  const parsed: Omit<LicenseStatus, 'checkedAtMs'> = {
+    // Older check responses may omit `valid`; fail closed rather than cache a
+    // status whose entitlement flag is missing.
+    valid: raw.valid === true,
+    plan: raw.plan === 'annual' ? 'annual' : null,
+    status: typeof raw.status === 'string' ? raw.status : null,
+    expiresAt: typeof raw.expiresAt === 'string' ? raw.expiresAt : null,
+  };
+  if (typeof raw.cancelAtPeriodEnd === 'boolean') parsed.cancelAtPeriodEnd = raw.cancelAtPeriodEnd;
+  if (typeof raw.reason === 'string') parsed.reason = raw.reason;
+  return parsed;
+}
+
 export async function validateLicenseKey(key: string, timeoutMs = FETCH_TIMEOUT_MS): Promise<LicenseActivation | null> {
   try {
     const res = await catalogFetch(`${catalogBaseUrl()}/v1/license/activate`, {
@@ -1448,21 +1508,31 @@ export async function validateLicenseKey(key: string, timeoutMs = FETCH_TIMEOUT_
       body: JSON.stringify({ key }),
       signal: AbortSignal.timeout(timeoutMs),
     });
-    const body = await res.json() as Partial<LicenseActivation>;
+    let body: Partial<LicenseActivation> | null;
+    try {
+      body = await readLicenseResponseJson<Partial<LicenseActivation> | null>(res, 'license activation');
+    } catch (err) {
+      if (err instanceof CatalogBodyError) {
+        console.warn(`[catalog-sync] ${err.message}`);
+        return null;
+      }
+      throw err;
+    }
+    const activation = body && typeof body === 'object' && !Array.isArray(body) ? body : null;
     // The catalog answers 200 { valid, ... } for a verdict and 400
     // { valid:false, reason:'missing_key' } for an empty key; any other non-2xx
     // (500, 404, proxy 502) is an outage, not a judgement. It resolves as
     // unreachable (null) so the key is not reported as rejected (#411).
-    const documentedRejection = res.status === 400 && typeof body.valid === 'boolean';
+    const documentedRejection = res.status === 400 && typeof activation?.valid === 'boolean';
     if (!res.ok && !documentedRejection) {
       console.warn(`[catalog-sync] license activation failed: HTTP ${res.status}`);
       return null;
     }
-    if (typeof body.valid !== 'boolean') {
+    if (!activation || typeof activation.valid !== 'boolean') {
       console.warn('[catalog-sync] license activation returned an unexpected body');
       return null;
     }
-    return body as LicenseActivation;
+    return activation as LicenseActivation;
   } catch (err) {
     console.warn(`[catalog-sync] license activation unreachable: ${describeFetchError(err)}`);
     return null;
@@ -1502,8 +1572,22 @@ export async function refreshLicenseStatus(): Promise<LicenseStatus | null> {
         signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
       });
       if (!res.ok && res.status !== 401) throw new Error(`HTTP ${res.status}`);
-      const body = (await res.json()) as Omit<LicenseStatus, 'checkedAtMs'>;
-      const status: LicenseStatus = { ...body, checkedAtMs: Date.now() };
+      let body: unknown;
+      try {
+        body = await readLicenseResponseJson<unknown>(res, 'license check');
+      } catch (err) {
+        if (err instanceof CatalogBodyError) {
+          console.warn(`[catalog-sync] ${err.message}`);
+          return getCachedLicenseStatus();
+        }
+        throw err;
+      }
+      const parsed = parseLicenseStatusBody(body);
+      if (!parsed) {
+        console.warn('[catalog-sync] license check returned an unexpected body');
+        return getCachedLicenseStatus();
+      }
+      const status: LicenseStatus = { ...parsed, checkedAtMs: Date.now() };
       setSetting(SETTING_LICENSE_STATUS, JSON.stringify(status));
       return status;
     } catch (err) {
