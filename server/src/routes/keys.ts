@@ -277,6 +277,23 @@ function splitRawKey(rawKey: string) {
   };
 }
 
+function catalogImportIdentity(platform: string, keyValue: string): string {
+  return `${platform}\u0000${keyValue.trim()}`;
+}
+
+function existingCatalogImportKeys(db: ReturnType<typeof getDb>): Set<string> {
+  const rows = db.prepare('SELECT platform, encrypted_key, iv, auth_tag FROM api_keys').all() as Array<{
+    platform: string; encrypted_key: string; iv: string; auth_tag: string;
+  }>;
+  const keys = new Set<string>();
+  for (const row of rows) {
+    try {
+      keys.add(catalogImportIdentity(row.platform, decrypt(row.encrypted_key, row.iv, row.auth_tag)));
+    } catch { /* skip undecryptable rows */ }
+  }
+  return keys;
+}
+
 function insertImportedKey(platform: (typeof PLATFORMS)[number], keyName: string, keyValue: string) {
   if (platform === 'custom') {
     throw new Error('Custom providers must be added with a base URL');
@@ -290,7 +307,7 @@ function insertImportedKey(platform: (typeof PLATFORMS)[number], keyName: string
   db.prepare(`
     INSERT INTO api_keys (platform, label, encrypted_key, iv, auth_tag, status, enabled)
     VALUES (?, ?, ?, ?, ?, 'unknown', 1)
-  `).run(platform, keyName, encrypted, iv, authTag);
+  `).run(platform, sanitizeLabel(keyName), encrypted, iv, authTag);
 }
 
 // Count enabled catalog models for a platform. Used to warn when a key is
@@ -1731,9 +1748,12 @@ keysRouter.post('/import', (req: Request, res: Response, next: NextFunction) => 
       // One SSRF verdict per endpoint, not per key: a pooled endpoint (#619)
       // brings several keys to the same URL and each check costs a DNS lookup.
       const urlVerdicts = new Map<string, { allowed: boolean; reason?: string }>();
+      const db = getDb();
+      const existingKeys = existingCatalogImportKeys(db);
 
       for (const parsedKey of result.keys) {
-        const { keyName, keyValue } = splitParsedKey(parsedKey);
+        const { keyName: rawKeyName, keyValue } = splitParsedKey(parsedKey);
+        const keyName = sanitizeLabel(rawKeyName);
         if (!parsedKey.platform) {
           skipped.push(keyName);
           continue;
@@ -1769,7 +1789,6 @@ keysRouter.post('/import', (req: Request, res: Response, next: NextFunction) => 
             // the resolver as "no key submitted" so it stores the sentinel once
             // instead of treating 'no-key' as a real secret.
             const secret = keyValue.trim() === 'no-key' ? undefined : keyValue.trim() || undefined;
-            const db = getDb();
             const resolved = resolveCustomEndpointKey(db, baseUrl, secret, keyName);
             imported.push({ keyName, platform: 'custom' });
             if (parsedKey.models?.length) {
@@ -1788,9 +1807,16 @@ keysRouter.post('/import', (req: Request, res: Response, next: NextFunction) => 
           continue;
         }
 
+        const identity = catalogImportIdentity(platformParse.data, keyValue);
+        if (existingKeys.has(identity)) {
+          errors.push({ key: keyName, error: 'Duplicate key — already exists' });
+          continue;
+        }
+
         try {
           insertImportedKey(platformParse.data, keyName, keyValue);
           imported.push({ keyName, platform: platformParse.data });
+          existingKeys.add(identity);
         } catch (insertErr) {
           errors.push({ key: keyName, error: (insertErr as Error).message });
         }
@@ -1880,15 +1906,9 @@ keysRouter.post('/import-selected', async (req: Request, res: Response) => {
   let modelsRegistered = 0;
   const errors: Array<{ key: string; error: string }> = [];
 
-  // Build a set of existing decrypted key values for duplicate detection
+  // Existing catalog identities for duplicate detection (#244).
   const db = getDb();
-  const existingRows = db.prepare('SELECT encrypted_key, iv, auth_tag FROM api_keys').all() as any[];
-  const existingKeys = new Set<string>();
-  for (const row of existingRows) {
-    try {
-      existingKeys.add(decrypt(row.encrypted_key, row.iv, row.auth_tag));
-    } catch { /* skip undecryptable rows */ }
-  }
+  const existingKeys = existingCatalogImportKeys(db);
 
   // One SSRF verdict per endpoint, not per key — same reasoning as /import: a
   // pooled endpoint brings several keys to one URL and each check costs a DNS
@@ -1896,7 +1916,7 @@ keysRouter.post('/import-selected', async (req: Request, res: Response) => {
   const urlVerdicts = new Map<string, { allowed: boolean; reason?: string }>();
 
   for (const key of parsed.data.keys) {
-    const keyName = key.keyName?.trim() || key.platform;
+    const keyName = sanitizeLabel(key.keyName?.trim() || key.platform) || key.platform;
     // This is the route the dashboard actually uses (preview → import-selected),
     // so a custom endpoint could not be restored from its own export file until
     // it handled one — /import alone was never reachable from the UI (#687).
@@ -1937,7 +1957,8 @@ keysRouter.post('/import-selected', async (req: Request, res: Response) => {
       continue;
     }
 
-    if (existingKeys.has(key.keyValue.trim())) {
+    const identity = catalogImportIdentity(key.platform, key.keyValue);
+    if (existingKeys.has(identity)) {
       errors.push({ key: keyName, error: 'Duplicate key — already exists' });
       continue;
     }
@@ -1945,7 +1966,7 @@ keysRouter.post('/import-selected', async (req: Request, res: Response) => {
     try {
       insertImportedKey(key.platform, keyName, key.keyValue);
       imported++;
-      existingKeys.add(key.keyValue.trim());
+      existingKeys.add(identity);
     } catch (err) {
       errors.push({ key: keyName, error: (err as Error).message });
     }
