@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { app } from 'electron';
@@ -38,19 +39,54 @@ function configPath(): string {
   return path.join(app.getPath('userData'), 'config.json');
 }
 
+function isValidPort(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 65535;
+}
+
 export function loadConfig(): DesktopConfig {
   try {
-    return JSON.parse(fs.readFileSync(configPath(), 'utf8')) as DesktopConfig;
+    const parsed: unknown = JSON.parse(fs.readFileSync(configPath(), 'utf8'));
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const cfg = { ...(parsed as Record<string, unknown>) } as DesktopConfig;
+    // A hand-edited or damaged port would otherwise become a Unix socket path
+    // ("abc") or an out-of-range scan start; drop it so callers fall back to
+    // DEFAULT_PORT. Other fields keep their existing best-effort behaviour.
+    if (cfg.port !== undefined && !isValidPort(cfg.port)) delete cfg.port;
+    return cfg;
   } catch {
     return {};
   }
 }
 
 export function saveConfig(cfg: DesktopConfig): void {
+  const target = configPath();
+  const dir = path.dirname(target);
+  let tmp: string | null = null;
   try {
-    fs.mkdirSync(app.getPath('userData'), { recursive: true });
-    fs.writeFileSync(configPath(), JSON.stringify(cfg, null, 2));
+    fs.mkdirSync(dir, { recursive: true });
+    // Write beside the target and rename into place: a crash or full disk
+    // mid-write leaves the last good config intact instead of truncated JSON.
+    tmp = path.join(dir, `.${path.basename(target)}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`);
+    const fd = fs.openSync(tmp, 'wx', 0o600);
+    try {
+      fs.writeFileSync(fd, JSON.stringify(cfg, null, 2));
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+    fs.renameSync(tmp, target);
+    tmp = null;
+    // Persist the rename itself on POSIX; Windows cannot open a directory this way.
+    if (process.platform !== 'win32') {
+      try {
+        const dirFd = fs.openSync(dir, 'r');
+        try { fs.fsyncSync(dirFd); } finally { fs.closeSync(dirFd); }
+      } catch { /* best effort */ }
+    }
   } catch (err) {
+    if (tmp) {
+      try { fs.rmSync(tmp, { force: true }); } catch { /* best effort */ }
+    }
     console.warn('[desktop] could not persist config:', err);
   }
 }
