@@ -71,6 +71,24 @@ describe('Speka provider', () => {
     await expect(getProvider('speka')!.validateKey('test-key')).rejects.toMatchObject({ status, retryAfterMs: 17_000 });
   });
 
+  it('caps the 400 validation body and treats overflow as inconclusive (#189)', async () => {
+    let pulls = 0;
+    let cancelled = false;
+    const chunk = new Uint8Array(8 * 1024).fill(120);
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (pulls >= 20) { controller.close(); return; }
+        pulls += 1;
+        controller.enqueue(chunk);
+      },
+      cancel() { cancelled = true; },
+    });
+    vi.spyOn(global, 'fetch').mockResolvedValue(new Response(stream, { status: 400 }));
+    await expect(getProvider('speka')!.validateKey('test-key')).rejects.toMatchObject({ status: 400 });
+    expect(cancelled).toBe(true);
+    expect(pulls).toBeLessThan(10);
+  });
+
   it('does not accept a malformed validation response', async () => {
     vi.spyOn(global, 'fetch').mockResolvedValue(new Response('not JSON', { status: 400 }));
     await expect(getProvider('speka')!.validateKey('test-key')).rejects.toMatchObject({ status: 400 });
