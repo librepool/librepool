@@ -51,7 +51,7 @@ function Files({ files }: { files: SetupFile[] }) {
   </li>)}</ul>
 }
 
-interface CardState { panel: Panel; saved?: SetupFile[]; paths?: SetupFile[]; error?: SetupError; launched?: boolean }
+interface CardState { panel: Panel; saved?: SetupFile[]; paths?: SetupFile[]; error?: SetupError; launched?: boolean; warning?: string }
 function AgentCard({ tool, bridge, state, update, active, activate, seen }: {
   active: boolean; activate: () => void; seen: boolean
   tool: Tool; bridge: AgentSetupBridge; state: CardState; update: (values: Partial<CardState>) => void
@@ -71,11 +71,11 @@ function AgentCard({ tool, bridge, state, update, active, activate, seen }: {
     setBusy(true)
     try {
       const result = await bridge[action](id)
-      if (!result.ok) { update({ error: result.error }); return }
+      if (!result.ok) { update({ error: result.error, warning: undefined }); return }
       if (action === 'details') update({ panel: 'details', paths: result.files, error: undefined })
-      else if (action === 'connect') update({ panel: tool.configType === 'guide' ? 'guide' : 'saved', saved: tool.configType === 'guide' ? undefined : result.files, error: undefined })
+      else if (action === 'connect') update({ panel: tool.configType === 'guide' ? 'guide' : 'saved', saved: tool.configType === 'guide' ? undefined : result.files, error: undefined, warning: result.credentialSync?.note })
       else update({ launched: true, error: undefined })
-    } catch { update({ error: action === 'launch' ? 'terminal' : 'config' }) }
+    } catch { update({ error: action === 'launch' ? 'terminal' : 'config', warning: undefined }) }
     finally { setBusy(false) }
   }
   function connect() {
@@ -128,6 +128,7 @@ function AgentCard({ tool, bridge, state, update, active, activate, seen }: {
       </>}
       {panel === 'saved' && saved && <>
         <h4>{t('agents.connect.saved')}</h4>
+        {state.warning && <div role="alert">{state.warning}</div>}
         {terminal ? <>
           <button className="subbutton mt-2" disabled={busy} onClick={() => void perform('launch')}><Terminal /> {t('agents.connect.launch')}</button>
           {state.launched && !error && <span className="minor">{t('common.success')}</span>}
