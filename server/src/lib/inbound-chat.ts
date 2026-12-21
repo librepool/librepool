@@ -46,6 +46,7 @@ import { repairToolArguments, toolSchemaMap } from './tool-args.js';
 import { invalidToolArgumentsError, invalidToolCallReasons, isToolArgumentValidationEnabled } from './tool-validate.js';
 import { InlineToolCallStream, rescueInlineToolCalls } from './tool-call-rescue.js';
 import { sanitizeProviderErrorMessage } from './error-redaction.js';
+import { observeServedModel } from './served-model.js';
 import { newClientAbortError, isUpstreamClassificationOutput } from './error-classify.js';
 import { logRequest } from './request-log.js';
 import { startStreamKeepalive, streamKeepaliveMs } from './stream-keepalive.js';
@@ -362,6 +363,8 @@ export async function runInboundChat(
           route.modelId,
           { ...options, contextBudget: routeOutputBudget(route, estimatedInputTokens), openrouterAuto: route.openrouterAuto },
         );
+        // Raw upstream-reported model, captured before the contract exposes the routed id (#160).
+        const upstreamModel = typeof result.model === 'string' ? result.model : null;
         const message = result.choices?.[0]?.message;
         let text = contentToString(message?.content ?? '');
         const reasoning = message?.reasoning_content ?? '';
@@ -465,7 +468,7 @@ export async function runInboundChat(
           null,
           null,
           pin.pinnedLabel,
-          null,
+          observeServedModel({ platform: route.platform, requestedModel: route.modelId, servedModel: upstreamModel }),
           'http',
         );
         wire.sendNonStream(res, normalized);
@@ -479,6 +482,8 @@ export async function runInboundChat(
       let finishReason: string | null = null;
       let outputTokens = 0;
       let upstreamUsage: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number } | undefined;
+      // Raw upstream-reported model from the first chunk (#160).
+      let upstreamModel: string | null = null;
       // #2241: ToolCallAccumulator, not `index ?? 0`, so a delta that packs
       // several complete calls without a valid index stays several calls.
       const toolCallAcc = new ToolCallAccumulator();
@@ -534,6 +539,9 @@ export async function runInboundChat(
         for await (const chunk of withStreamCeiling(stream, ceiling)) {
           if (clientGone) break;
           const anyChunk = chunk as Record<string, any>;
+          if (upstreamModel == null && typeof anyChunk.model === 'string' && anyChunk.model.length > 0) {
+            upstreamModel = anyChunk.model;
+          }
           if (anyChunk.error && !anyChunk.choices) {
             throw new Error(anyChunk.error.message ?? `in-band provider error from ${route.displayName}`);
           }
@@ -701,7 +709,7 @@ export async function runInboundChat(
           null,
           attemptTtfbMs,
           pin.pinnedLabel,
-          null,
+          observeServedModel({ platform: route.platform, requestedModel: route.modelId, servedModel: upstreamModel }),
           'http',
         );
         return 'done';
@@ -720,7 +728,7 @@ export async function runInboundChat(
           sanitizeProviderErrorMessage(error.message),
           attemptTtfbMs,
           pin.pinnedLabel,
-          null,
+          observeServedModel({ platform: route.platform, requestedModel: route.modelId, servedModel: upstreamModel }),
           'http',
         );
         return 'committed';
