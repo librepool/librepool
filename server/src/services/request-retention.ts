@@ -366,6 +366,33 @@ export function pruneExpiredClaims(
   return pruneExpiredClaimsSweep(db, nowMs, createPruneBudget(budgetMs)).deleted;
 }
 
+/**
+ * Delete `budget_alerts_fired:<keyId>:<YYYY-MM>` settings rows once their month
+ * has rolled over. Budget alerts re-arm by month and write one row per capped
+ * key per month, but nothing ever removed old months — including rows for keys
+ * that have since been deleted. Small, but unbounded across the life of an
+ * install. The month suffix is the only timestamp these rows carry, so compare
+ * it against the current UTC month (the same month budget-alerts.ts uses).
+ * Malformed keys are left alone.
+ */
+function pruneBudgetAlertSettings(db: RetentionDb, nowMs: number): number {
+  const hasSettings = !!db
+    .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='settings'")
+    .get();
+  if (!hasSettings) return 0;
+  const currentMonth = new Date(nowMs).toISOString().slice(0, 7);
+  const rows = db
+    .prepare("SELECT key FROM settings WHERE key LIKE 'budget_alerts_fired:%'")
+    .all() as { key: string }[];
+  const del = db.prepare('DELETE FROM settings WHERE key = ?');
+  let deleted = 0;
+  for (const { key } of rows) {
+    const match = /^budget_alerts_fired:\d+:(\d{4}-\d{2})$/.exec(key);
+    if (match && match[1] < currentMonth) deleted += del.run(key).changes;
+  }
+  return deleted;
+}
+
 function pruneSearchLogsSweep(
   db: RetentionDb,
   nowMs: number,
@@ -556,6 +583,7 @@ export function pruneRequestAnalytics(options: {
     pruneRequests,
     () => pruneServerLogsSweep(db, nowMs, budget),
     () => pruneExpiredClaimsSweep(db, nowMs, budget),
+    () => ({ deleted: pruneBudgetAlertSettings(db, nowMs), done: true }),
     () => pruneSearchLogsSweep(db, nowMs, budget),
     () => pruneDecisionLogsSweep(db, nowMs, budget),
   ];

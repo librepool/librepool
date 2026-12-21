@@ -17,6 +17,7 @@ import { installGpuRecovery } from './gpu-recovery-host.js';
 import { initUpdater, getUpdateState, checkForUpdates, downloadUpdate, installUpdate, checkFromTray } from './updater.js';
 import { gatewayBaseUrl, parseBaseUrlKind } from './base-urls.js';
 import { attachExternalLinkHandlers } from './external-links.js';
+import { resolveSessionToken } from './session-token.js';
 
 // Deprecated FreeLLMAPI-era names for the desktop-only variables, accepted
 // for one release (new LIBREPOOL_* name wins when both are set).
@@ -178,12 +179,13 @@ if (!app.requestSingleInstanceLock()) {
   ipcMain.handle('librepool:update-check', () => checkForUpdates());
   ipcMain.handle('librepool:update-download', () => downloadUpdate());
   ipcMain.handle('librepool:update-install', () => installUpdate());
-  // Dashboard → a fresh session for the hidden machine account (preload
+  // Dashboard → the session for the hidden machine account (preload
   // __LIBREPOOL_SESSION__). The window never shows a login form: its account has
   // a random password nobody knows, so when the boot-time session is gone the
-  // only sane answer is a new one. Later windows reuse it too.
+  // only sane answer is a new one. Later windows reuse the cached token instead
+  // of minting another permanent sessions row (#151).
   ipcMain.handle('librepool:session-token', () => {
-    sessionToken = ensureSessionToken();
+    sessionToken = resolveSessionToken(sessionToken, ensureSessionToken);
     return sessionToken;
   });
 
