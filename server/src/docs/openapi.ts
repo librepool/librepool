@@ -12,13 +12,17 @@
 // `routes/proxy.ts`, `routes/responses.ts`, and `routes/anthropic.ts` — the
 // docs route test asserts every path here resolves to a real route.
 
+import { getAppVersion } from '../lib/app-version.js';
+
 // A relative server URL keeps the docs correct on any host or port (localhost,
 // LAN, container) and avoids baking an address into the repo.
 export const openapiSpec = {
   openapi: '3.0.3',
   info: {
     title: 'LibrePool',
-    version: '0.4.1',
+    // Report the running release (desktop/package.json or LIBREPOOL_VERSION),
+    // falling back to the hand-written literal only when no version is known.
+    version: getAppVersion() ?? '0.4.1',
     description:
       'OpenAI-compatible proxy that aggregates free LLM provider tiers behind a single /v1 endpoint. ' +
       'A router picks an available model per request and fails over when a provider is rate-limited. ' +
@@ -37,6 +41,11 @@ export const openapiSpec = {
     { name: 'Media', description: 'Image generation and text-to-speech' },
     { name: 'Search', description: 'Web search over Parallel and Keenable (keyless) and your Tavily, Exa, Firecrawl and Linkup keys' },
     { name: 'Decisions', description: 'Decision models (choice, yes/no, score) over your Cloudflare and OpenRouter keys' },
+    { name: 'Moderation', description: 'OpenAI Moderation API shim' },
+    { name: 'Rerank', description: 'Document reranking over configured rerank providers' },
+    { name: 'Text', description: 'Fixed-task translation and summarization specialists' },
+    { name: 'Status', description: 'Operational probes, upstream status, and quota headroom' },
+    { name: 'MCP', description: 'Model Context Protocol introspection server' },
     { name: 'Responses', description: 'OpenAI Responses API (Codex CLI wire format)' },
     { name: 'Anthropic', description: 'Anthropic Messages API (Claude Code and the Anthropic SDKs)' },
     { name: 'Models', description: 'Model discovery' },
@@ -773,6 +782,545 @@ export const openapiSpec = {
         responses: {
           '200': { description: 'Heuristic token count.' },
           '401': { $ref: '#/components/responses/Unauthorized' },
+        },
+      },
+    },
+    '/v1/moderations': {
+      post: {
+        tags: ['Moderation'],
+        operationId: 'createModeration',
+        summary: 'Moderate text (OpenAI Moderation API)',
+        description:
+          'OpenAI Moderation API shim backed by the configured moderation models. ' +
+          'Accepts a single string or an array of strings and returns OpenAI-shaped moderation results.',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['input'],
+                properties: {
+                  model: { type: 'string', description: 'A moderation model id, or `auto`.' },
+                  input: {
+                    oneOf: [
+                      { type: 'string' },
+                      { type: 'array', items: { type: 'string' }, minItems: 1 },
+                    ],
+                  },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          '200': {
+            description: 'Moderation results.',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    id: { type: 'string' },
+                    model: { type: 'string' },
+                    results: { type: 'array', items: { type: 'object' } },
+                    _provider: { type: 'string' },
+                  },
+                },
+              },
+            },
+          },
+          '400': { $ref: '#/components/responses/BadRequest' },
+          '401': { $ref: '#/components/responses/Unauthorized' },
+          '429': { $ref: '#/components/responses/RateLimited' },
+          '502': { $ref: '#/components/responses/UpstreamError' },
+        },
+      },
+    },
+    '/v1/rerank': {
+      post: {
+        tags: ['Rerank'],
+        operationId: 'rerankDocuments',
+        summary: 'Rerank documents by relevance to a query',
+        description:
+          'Cross-encoder reranking routed through the configured rerank providers. Omit `model` ' +
+          '(or set `auto`) to fail over across providers with a usable key.',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['query', 'documents'],
+                properties: {
+                  model: { type: 'string', description: 'A rerank model id, or `auto`.' },
+                  query: { type: 'string' },
+                  documents: { type: 'array', items: { type: 'string' }, minItems: 1 },
+                  top_n: { type: 'integer', minimum: 1 },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          '200': {
+            description: 'Documents ordered by relevance.',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    results: {
+                      type: 'array',
+                      items: {
+                        type: 'object',
+                        properties: {
+                          index: { type: 'integer' },
+                          relevance_score: { type: 'number' },
+                          document: {
+                            type: 'object',
+                            properties: { text: { type: 'string' } },
+                          },
+                        },
+                      },
+                    },
+                    model: { type: 'string' },
+                    provider: { type: 'string' },
+                  },
+                },
+              },
+            },
+          },
+          '400': { $ref: '#/components/responses/BadRequest' },
+          '401': { $ref: '#/components/responses/Unauthorized' },
+          '429': { $ref: '#/components/responses/RateLimited' },
+          '502': { $ref: '#/components/responses/UpstreamError' },
+        },
+      },
+    },
+    '/v1/systemone': {
+      post: {
+        tags: ['Decisions'],
+        operationId: 'askSystemOne',
+        summary: 'Ask a decision model (alias of POST /v1/decisions)',
+        description: 'Alias for `POST /v1/decisions`; same request and response shapes.',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['state', 'questions'],
+                properties: {
+                  model: { type: 'string', description: 'A model id from GET /v1/decisions/models, or `auto`.' },
+                  state: { description: 'The text or structured data to decide about.' },
+                  questions: { type: 'object', additionalProperties: { type: 'object' } },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          '200': {
+            description: 'Answers from the first decision model that responded (same shape as POST /v1/decisions).',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    object: { type: 'string', example: 'decision' },
+                    model: { type: 'string' },
+                    provider: { type: 'string' },
+                    answers: { type: 'object', additionalProperties: { type: 'object' } },
+                    usage: {
+                      type: 'object',
+                      properties: { input_tokens: { type: 'integer' }, output_tokens: { type: 'integer' } },
+                    },
+                  },
+                },
+              },
+            },
+          },
+          '400': { $ref: '#/components/responses/BadRequest' },
+          '401': { $ref: '#/components/responses/Unauthorized' },
+          '429': { $ref: '#/components/responses/RateLimited' },
+          '502': { $ref: '#/components/responses/UpstreamError' },
+        },
+      },
+    },
+    '/v1/codex/models': {
+      get: {
+        tags: ['Models'],
+        operationId: 'listCodexModels',
+        summary: 'List models in Codex CLI catalog format',
+        description:
+          'Catalog in the shape Codex CLI reads from `model_catalog_url` or `model_catalog_json`, ' +
+          'listing only models that can serve a request right now.',
+        responses: {
+          '200': {
+            description: 'Codex model catalog.',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: { models: { type: 'array', items: { type: 'object' } } },
+                },
+              },
+            },
+          },
+          '401': { $ref: '#/components/responses/Unauthorized' },
+        },
+      },
+    },
+    '/v1/text/models': {
+      get: {
+        tags: ['Text'],
+        operationId: 'listSpecialistTextModels',
+        summary: 'List fixed-task text specialists',
+        description: 'Enabled translation and summarization specialist models.',
+        responses: {
+          '200': {
+            description: 'Specialist model list.',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    object: { type: 'string', example: 'list' },
+                    data: {
+                      type: 'array',
+                      items: {
+                        type: 'object',
+                        properties: {
+                          id: { type: 'string' },
+                          platform: { type: 'string' },
+                          task: { type: 'string', enum: ['translation', 'summarization'] },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+          '401': { $ref: '#/components/responses/Unauthorized' },
+        },
+      },
+    },
+    '/v1/text/translate': {
+      post: {
+        tags: ['Text'],
+        operationId: 'translateText',
+        summary: 'Translate text with a fixed-task specialist',
+        description: 'Translate `input` between `source_language` and `target_language` using an enabled translation specialist.',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['model', 'input', 'source_language', 'target_language'],
+                properties: {
+                  model: { type: 'string', description: 'A translation model id from GET /v1/text/models.' },
+                  input: { type: 'string' },
+                  source_language: { type: 'string', example: 'en' },
+                  target_language: { type: 'string', example: 'fr' },
+                  stream: { type: 'boolean', default: false },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          '200': {
+            description: 'Translated text.',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    model: { type: 'string' },
+                    task: { type: 'string', example: 'translation' },
+                    output: { type: 'string' },
+                  },
+                },
+              },
+            },
+          },
+          '400': { $ref: '#/components/responses/BadRequest' },
+          '401': { $ref: '#/components/responses/Unauthorized' },
+          '403': { description: 'The active profile requires a system prompt, which fixed-task specialists cannot apply.' },
+          '404': { description: 'No enabled translation specialist matches this model.' },
+          '429': { $ref: '#/components/responses/RateLimited' },
+          '502': { $ref: '#/components/responses/UpstreamError' },
+        },
+      },
+    },
+    '/v1/text/summarize': {
+      post: {
+        tags: ['Text'],
+        operationId: 'summarizeText',
+        summary: 'Summarize text with a fixed-task specialist',
+        description: 'Summarize `input` using an enabled summarization specialist.',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['model', 'input'],
+                properties: {
+                  model: { type: 'string', description: 'A summarization model id from GET /v1/text/models.' },
+                  input: { type: 'string' },
+                  stream: { type: 'boolean', default: false },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          '200': {
+            description: 'Summarized text.',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    model: { type: 'string' },
+                    task: { type: 'string', example: 'summarization' },
+                    output: { type: 'string' },
+                  },
+                },
+              },
+            },
+          },
+          '400': { $ref: '#/components/responses/BadRequest' },
+          '401': { $ref: '#/components/responses/Unauthorized' },
+          '403': { description: 'The active profile requires a system prompt, which fixed-task specialists cannot apply.' },
+          '404': { description: 'No enabled summarization specialist matches this model.' },
+          '429': { $ref: '#/components/responses/RateLimited' },
+          '502': { $ref: '#/components/responses/UpstreamError' },
+        },
+      },
+    },
+    '/v1/providers': {
+      get: {
+        tags: ['Status'],
+        operationId: 'listProviderStatus',
+        summary: 'Per-upstream status for meta-gateways',
+        description:
+          'Aggregate per-upstream health, key counts, cooldown resume time, and remaining quota headroom, ' +
+          'with no key material or PII. Unified API key only.',
+        responses: {
+          '200': {
+            description: 'Provider status roll-up.',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    providers: {
+                      type: 'array',
+                      items: {
+                        type: 'object',
+                        properties: {
+                          platform: { type: 'string' },
+                          provider_id: { type: 'string' },
+                          name: { type: 'string' },
+                          status: { type: 'string', enum: ['healthy', 'rate_limited', 'invalid', 'unknown'] },
+                          keys: { type: 'integer' },
+                          endpoint: { type: 'string' },
+                          resume_at: { type: 'string', format: 'date-time' },
+                          cooling_routes: { type: 'integer' },
+                          last_error: { type: 'string' },
+                          requests_remaining_pct: { type: 'integer' },
+                        },
+                      },
+                    },
+                    counts: {
+                      type: 'object',
+                      properties: {
+                        healthy: { type: 'integer' },
+                        rate_limited: { type: 'integer' },
+                        invalid: { type: 'integer' },
+                        unknown: { type: 'integer' },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+          '401': { $ref: '#/components/responses/Unauthorized' },
+        },
+      },
+    },
+    '/v1/quota-forecast': {
+      get: {
+        tags: ['Status'],
+        operationId: 'getQuotaForecast',
+        summary: 'Per-pool quota headroom and low-balance warning',
+        description:
+          'Machine-readable sibling of GET /v1/providers: daily headroom per quota pool, low-balance thresholds, ' +
+          'and seconds until each window resets. Unified API key only.',
+        responses: {
+          '200': {
+            description: 'Quota forecast.',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    generated_at: { type: 'string', format: 'date-time' },
+                    low_balance_threshold: {
+                      type: 'object',
+                      properties: {
+                        pct: { type: 'number' },
+                        absolute: { type: 'number' },
+                        absolute_min_limit: { type: 'number' },
+                      },
+                    },
+                    pools: { type: 'array', items: { type: 'object' } },
+                  },
+                },
+              },
+            },
+          },
+          '401': { $ref: '#/components/responses/Unauthorized' },
+        },
+      },
+    },
+    '/livez': {
+      get: {
+        tags: ['Status'],
+        operationId: 'livez',
+        summary: 'Liveness probe',
+        description:
+          'Unauthenticated process liveness: 200 when the database answers and the encryption key is loaded, ' +
+          '503 otherwise. Reports the running app version.',
+        security: [],
+        responses: {
+          '200': {
+            description: 'Process is live.',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    status: { type: 'string', enum: ['ok'] },
+                    version: { type: 'string' },
+                    uptime_s: { type: 'integer' },
+                    stored_keys_decryptable: { type: 'boolean' },
+                  },
+                },
+              },
+            },
+          },
+          '503': {
+            description: 'Process is not serviceable.',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    status: { type: 'string', enum: ['unavailable'] },
+                    version: { type: 'string' },
+                    uptime_s: { type: 'integer' },
+                    checks: {
+                      type: 'object',
+                      properties: {
+                        db: { type: 'boolean' },
+                        encryption_key: { type: 'boolean' },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    '/readyz': {
+      get: {
+        tags: ['Status'],
+        operationId: 'readyz',
+        summary: 'Readiness probe',
+        description:
+          'Unauthenticated readiness: 200 when at least one enabled platform has an enabled model the router can ' +
+          'serve right now; 503 with a machine-readable reason otherwise.',
+        security: [],
+        responses: {
+          '200': {
+            description: 'At least one upstream is ready.',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    status: { type: 'string', enum: ['ok'] },
+                    ready_upstreams: { type: 'integer' },
+                  },
+                },
+              },
+            },
+          },
+          '503': {
+            description: 'No upstream can serve right now.',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    status: { type: 'string', enum: ['unavailable'] },
+                    reason: {
+                      type: 'string',
+                      enum: [
+                        'db_unreachable',
+                        'no_upstreams_configured',
+                        'all_upstreams_rate_limited',
+                        'all_upstreams_unhealthy',
+                      ],
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    '/mcp': {
+      post: {
+        tags: ['MCP'],
+        operationId: 'mcpRpc',
+        summary: 'Model Context Protocol JSON-RPC endpoint',
+        description:
+          'Stateless Streamable HTTP MCP server exposing gateway introspection tools to MCP-speaking agents. ' +
+          'Authenticated with the unified API key and gated by the MCP server setting.',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['jsonrpc', 'method'],
+                properties: {
+                  jsonrpc: { type: 'string', example: '2.0' },
+                  id: { oneOf: [{ type: 'string' }, { type: 'integer' }] },
+                  method: { type: 'string' },
+                  params: { type: 'object' },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          '200': { description: 'JSON-RPC response.' },
+          '202': { description: 'Notification accepted; no response body.' },
+          '400': { $ref: '#/components/responses/BadRequest' },
+          '401': { $ref: '#/components/responses/Unauthorized' },
+          '403': { description: 'MCP server is disabled in settings.' },
         },
       },
     },

@@ -3,6 +3,147 @@ import type { Express } from 'express';
 import { createApp } from '../../app.js';
 import { initDb } from '../../db/index.js';
 import { openapiSpec } from '../../docs/openapi.js';
+import { getAppVersion } from '../../lib/app-version.js';
+import { analyticsRouter } from '../../routes/analytics.js';
+import { anthropicRouter } from '../../routes/anthropic.js';
+import { authRouter } from '../../routes/auth.js';
+import { backupsRouter } from '../../routes/backups.js';
+import { cacheRouter } from '../../routes/cache.js';
+import { clientProfilesRouter } from '../../routes/client-profiles.js';
+import { compressionRouter } from '../../routes/compression.js';
+import { conversationsRouter } from '../../routes/conversations.js';
+import { decisionsRouter } from '../../routes/decisions.js';
+import { docsRouter } from '../../routes/docs.js';
+import { embeddingsRouter } from '../../routes/embeddings.js';
+import { fallbackRouter } from '../../routes/fallback.js';
+import { freeTierRouter } from '../../routes/free-tier.js';
+import { geminiRouter } from '../../routes/gemini.js';
+import { healthRouter } from '../../routes/health.js';
+import { keysRouter } from '../../routes/keys.js';
+import { logsRouter } from '../../routes/logs.js';
+import { mcpRouter } from '../../routes/mcp.js';
+import { mediaRouter } from '../../routes/media.js';
+import { modelsRouter } from '../../routes/models.js';
+import { moderationRouter } from '../../routes/moderation.js';
+import { ollamaRouter } from '../../routes/ollama.js';
+import { premiumRouter } from '../../routes/premium.js';
+import { profilesRouter } from '../../routes/profiles.js';
+import { proxyRouter } from '../../routes/proxy.js';
+import { responsesRouter } from '../../routes/responses.js';
+import { searchRouter } from '../../routes/search.js';
+import { settingsRouter } from '../../routes/settings.js';
+import { providersRouter, statusRouter } from '../../routes/status.js';
+import { updateRouter } from '../../routes/update.js';
+import { urlTokenRouter } from '../../routes/url-tokens.js';
+
+// Mount paths for every router app.ts registers. Anything not classified here
+// fails the reverse-coverage test below, so a new router cannot silently miss
+// the spec.
+const ROUTER_MOUNTS = new Map<unknown, string>([
+  [authRouter, '/api/auth'],
+  [keysRouter, '/api/keys'],
+  [clientProfilesRouter, '/api/client-profiles'],
+  [conversationsRouter, '/api/conversations'],
+  [logsRouter, '/api/logs'],
+  [modelsRouter, '/api/models'],
+  [profilesRouter, '/api/profiles'],
+  [fallbackRouter, '/api/fallback'],
+  [embeddingsRouter, '/api/embeddings'],
+  [mediaRouter, '/api/media'],
+  [searchRouter, '/api/search'],
+  [decisionsRouter, '/api/decisions'],
+  [analyticsRouter, '/api/analytics'],
+  [healthRouter, '/api/health'],
+  [freeTierRouter, '/api/free-tier'],
+  [settingsRouter, '/api/settings'],
+  [premiumRouter, '/api/premium'],
+  [backupsRouter, '/api/backups'],
+  [cacheRouter, '/api/cache'],
+  [compressionRouter, '/api/compression'],
+  [updateRouter, '/api/update'],
+  [docsRouter, '/v1'],
+  [providersRouter, '/v1'],
+  [urlTokenRouter, '/v1/t/:token'],
+  [anthropicRouter, '/v1'],
+  [proxyRouter, '/v1'],
+  [moderationRouter, '/v1'],
+  [responsesRouter, '/v1'],
+  [geminiRouter, '/v1beta'],
+  [mcpRouter, '/mcp'],
+  [statusRouter, ''],
+  [ollamaRouter, ''],
+]);
+
+// Live routes intentionally outside the public OpenAPI spec.
+const UNDOCUMENTED_PATHS: Record<string, string> = {
+  '/v1': 'POST to the bare base URL is rewritten to /v1/chat/completions',
+  '/v1/openapi.json': 'the spec endpoint itself',
+  '/v1/docs': 'HTML API reference viewer, not an API operation',
+  '/v1/docs.js': 'viewer script asset',
+};
+const UNDOCUMENTED_PREFIXES = [
+  { prefix: '/api/', reason: 'dashboard admin API (session-cookie auth), outside the public proxy spec' },
+];
+
+function normalizeRoutePath(routePath: string | RegExp): string {
+  // Gemini's handlers use RegExp routes; rewrite their single capture to the
+  // {model} placeholder the spec uses, without touching literal colons like
+  // `:generateContent`.
+  if (routePath instanceof RegExp) {
+    const raw = routePath.source
+      .replace(/^\^/, '')
+      .replace(/\$$/, '')
+      .replace(/\\\//g, '/')
+      .replace(/\(\.\+\)/g, '{model}');
+    return raw.length > 1 ? raw.replace(/\/+$/, '') : raw;
+  }
+  const templated = routePath
+    .replace(/:([A-Za-z0-9_]+)/g, '{$1}')
+    .replace(/\*[A-Za-z0-9_]+/g, '{id}');
+  const prefixed = templated.startsWith('/') ? templated : `/${templated}`;
+  return prefixed.length > 1 ? prefixed.replace(/\/+$/, '') : prefixed;
+}
+
+function joinMount(mount: string, routePath: string | RegExp): string {
+  const base = mount ? normalizeRoutePath(mount) : '';
+  const path = normalizeRoutePath(routePath);
+  const joined = base ? `${base}${path}` : path;
+  return joined.length > 1 ? joined.replace(/\/+$/, '') : joined;
+}
+
+function collectDocumentedRoutePaths(app: Express): Map<string, string[]> {
+  const routes = new Map<string, string[]>();
+  const add = (path: string, methods: string[]) => {
+    const existing = routes.get(path) ?? [];
+    for (const method of methods) if (!existing.includes(method)) existing.push(method);
+    routes.set(path, existing);
+  };
+  // Express 5 keeps the top-level router on app.router (Express 4: app._router).
+  const rootStack = ((app as any).router?.stack ?? (app as any)._router?.stack ?? []) as any[];
+  for (const layer of rootStack) {
+    if (layer.route) {
+      const methods = Object.keys(layer.route.methods).filter(m => layer.route.methods[m]);
+      const paths = Array.isArray(layer.route.path) ? layer.route.path : [layer.route.path];
+      for (const routePath of paths) add(joinMount('', routePath), methods);
+      continue;
+    }
+    const handle = layer.handle;
+    if (!handle || !Array.isArray(handle.stack)) continue;
+    const mount = ROUTER_MOUNTS.get(handle);
+    if (mount === undefined) {
+      throw new Error(`Unclassified router mounted in app.ts (${handle.name ?? 'anonymous'}); add it to ROUTER_MOUNTS or the spec`);
+    }
+    for (const child of handle.stack as any[]) {
+      // Nested router mounts (the /v1/t/:token aliases) reuse their parent
+      // router's routes; enumerate their own routes once, at the top level.
+      if (!child.route) continue;
+      const methods = Object.keys(child.route.methods).filter(m => child.route.methods[m]);
+      const paths = Array.isArray(child.route.path) ? child.route.path : [child.route.path];
+      for (const routePath of paths) add(joinMount(mount, routePath), methods);
+    }
+  }
+  return routes;
+}
 
 async function request(app: Express, method: string, path: string, headers: Record<string, string> = {}) {
   const server = app.listen(0, '127.0.0.1');
@@ -109,6 +250,35 @@ describe('OpenAPI docs routes', () => {
         }
       }
     }
+  });
+
+  // The reverse direction: every mounted route must be documented (or listed
+  // as intentionally undocumented). The forward test above never caught routes
+  // that were added to the app but omitted from the spec.
+  it('documents every mounted route, or lists it as intentionally undocumented', () => {
+    const routes = collectDocumentedRoutePaths(app);
+    expect(routes.size).toBeGreaterThan(0);
+    const specPaths = openapiSpec.paths as Record<string, unknown>;
+    for (const path of [...routes.keys()].sort()) {
+      if (Object.prototype.hasOwnProperty.call(UNDOCUMENTED_PATHS, path)) continue;
+      if (UNDOCUMENTED_PREFIXES.some(entry => path.startsWith(entry.prefix))) continue;
+      expect(specPaths, `${path} is mounted but missing from the OpenAPI spec`).toHaveProperty(path);
+    }
+  });
+
+  // /livez and the spec must report the running release, not a hand-typed
+  // literal that drifts from the desktop app version.
+  it('reports the real app version in the spec and /livez', async () => {
+    const appVersion = getAppVersion();
+    expect(appVersion).toBeTruthy();
+    expect(appVersion).not.toBe('0.4.1');
+
+    const specRes = await request(app, 'GET', '/v1/openapi.json');
+    const spec = JSON.parse(specRes.raw);
+    expect(spec.info.version).toBe(appVersion);
+
+    const livezRes = await request(app, 'GET', '/livez');
+    expect(JSON.parse(livezRes.raw).version).toBe(appVersion);
   });
 
   // GET /v1/usage used to be a phantom inherited from the fork's spec. It is
