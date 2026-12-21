@@ -423,6 +423,71 @@ describe('Keys API', () => {
       .get(created.id)).toEqual({ n: 0 });
   });
 
+  it('PATCH /api/keys/:id clears last_healthy_at and verification_basis on key replacement (#227)', async () => {
+    const { body: created } = await request(app, 'POST', '/api/keys', {
+      platform: 'groq',
+      key: 'gsk_stale_health_old',
+    });
+    getDb().prepare(`
+      UPDATE api_keys
+         SET status = 'healthy',
+             last_checked_at = datetime('now'),
+             last_health_error = 'old failure',
+             last_healthy_at = '2026-01-01 00:00:00',
+             verification_basis = 'inference_verified'
+       WHERE id = ?
+    `).run(created.id);
+
+    const { status } = await request(app, 'PATCH', `/api/keys/${created.id}`, {
+      key: 'gsk_stale_health_new',
+    });
+    expect(status).toBe(200);
+    const row = getDb().prepare(`
+      SELECT status, last_checked_at, last_health_error, last_healthy_at, verification_basis
+        FROM api_keys WHERE id = ?
+    `).get(created.id) as any;
+    expect(row).toEqual({
+      status: 'unknown',
+      last_checked_at: null,
+      last_health_error: null,
+      last_healthy_at: null,
+      verification_basis: null,
+    });
+
+    const listed = await request(app, 'GET', '/api/keys');
+    expect(listed.body[0].lastHealthyAt).toBeNull();
+    expect(listed.body[0].verificationBasis).toBeNull();
+  });
+
+  it('PATCH /api/keys/:id leaves health/verification trail untouched for same key or label-only edits (#227)', async () => {
+    const { body: created } = await request(app, 'POST', '/api/keys', {
+      platform: 'groq',
+      key: 'gsk_same_health_key',
+    });
+    getDb().prepare(`
+      UPDATE api_keys
+         SET status = 'healthy',
+             last_checked_at = '2026-02-02 00:00:00',
+             last_health_error = NULL,
+             last_healthy_at = '2026-01-01 00:00:00',
+             verification_basis = 'inference_verified'
+       WHERE id = ?
+    `).run(created.id);
+    const trail = () => getDb().prepare(`
+      SELECT status, last_checked_at, last_health_error, last_healthy_at, verification_basis
+        FROM api_keys WHERE id = ?
+    `).get(created.id);
+    const before = trail();
+
+    const same = await request(app, 'PATCH', `/api/keys/${created.id}`, { key: 'gsk_same_health_key' });
+    expect(same.status).toBe(200);
+    expect(trail()).toEqual(before);
+
+    const label = await request(app, 'PATCH', `/api/keys/${created.id}`, { label: 'Renamed' });
+    expect(label.status).toBe(200);
+    expect(trail()).toEqual(before);
+  });
+
   it('PATCH /api/keys/:id preserves a Cloudflare credential when a malformed replacement is submitted', async () => {
     const { body: created } = await request(app, 'POST', '/api/keys', {
       platform: 'cloudflare', key: 'old-account:old-token', label: 'Original',
