@@ -103,6 +103,30 @@ export async function readCappedErrorText(
   }
 }
 
+/** Best-effort JSON error body under the shared error cap. Oversized,
+ *  malformed and unreadable bodies yield an empty object, matching the common
+ *  `res.json().catch(() => ({}))` error classification. Response mocks that
+ *  only implement `json()` still work. */
+export async function readCappedErrorJson<T = Record<string, unknown>>(
+  res: Response,
+  maxBytes = MAX_UPSTREAM_ERROR_BODY_BYTES,
+): Promise<T> {
+  const hasText = typeof (res as { text?: unknown }).text === 'function';
+  if (!hasText && typeof (res as { json?: unknown }).json === 'function') {
+    try {
+      return await (res as Response).json() as T;
+    } catch {
+      return {} as T;
+    }
+  }
+  try {
+    const text = await readCappedErrorText(res, maxBytes);
+    return (text ? JSON.parse(text) : {}) as T;
+  } catch {
+    return {} as T;
+  }
+}
+
 /** Read and parse a JSON response under a byte cap. Oversized, unreadable and
  *  malformed bodies all yield null, matching the common
  *  `res.json().catch(() => null)` probe classification. */

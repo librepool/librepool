@@ -11,7 +11,7 @@ import { recordQuotaObservationsFromResponse, type QuotaObservationContext } fro
 import { providerTimeoutMs } from '../lib/provider-timeout.js';
 import { estimateInputTokens } from '../lib/content.js';
 import { startCloudflareCall, type CloudflareNeuronCall } from '../services/cloudflare-neurons.js';
-import { readCappedText } from '../lib/capped-body.js';
+import { readCappedErrorJson, readCappedText } from '../lib/capped-body.js';
 
 /**
  * Cloudflare Workers AI provider.
@@ -115,11 +115,14 @@ export class CloudflareProvider extends BaseProvider {
     if (!res.ok) {
       // An error answer ran no inference, so it bills no neurons.
       meter.refund();
-      const err = await res.json().catch(() => ({}));
+      const err = await readCappedErrorJson(res);
       throw providerHttpError(res, `Cloudflare API error ${res.status}: ${(err as any).error?.message ?? (err as any).errors?.[0]?.message ?? res.statusText}`, err);
     }
 
-    const data = await res.json().catch((e: unknown) => { meter.settle(null); throw e; }) as ChatCompletionResponse;
+    const data = await this.readJsonCapped<ChatCompletionResponse>(res).catch((e: unknown) => {
+      meter.settle(null);
+      throw e;
+    });
     meter.settle(data.usage
       ? { inputTokens: data.usage.prompt_tokens ?? inputTokens, outputTokens: data.usage.completion_tokens ?? 0 }
       : null);
@@ -180,7 +183,7 @@ export class CloudflareProvider extends BaseProvider {
     if (!res.ok) {
       // An error answer ran no inference, so it bills no neurons.
       meter.refund();
-      const err = await res.json().catch(() => ({}));
+      const err = await readCappedErrorJson(res);
       throw providerHttpError(res, `Cloudflare API error ${res.status}: ${(err as any).error?.message ?? (err as any).errors?.[0]?.message ?? res.statusText}`, err);
     }
 

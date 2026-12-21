@@ -6,6 +6,7 @@ import type {
   Platform,
 } from '@librepool/shared/types.js';
 import { BaseProvider, providerHttpError, readSuccessJson, type CompletionOptions, type KeyValidationResult } from './base.js';
+import { readCappedErrorJson } from '../lib/capped-body.js';
 import { recordQuotaObservationsFromResponse, type QuotaObservationContext } from '../services/provider-quota.js';
 import { providerTimeoutMs } from '../lib/provider-timeout.js';
 import { resolveMaxTokens } from '../lib/sampling-params.js';
@@ -160,7 +161,7 @@ export class AIHordeProvider extends BaseProvider {
     });
 
     if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
+      const err = await readCappedErrorJson(res);
       throw providerHttpError(res, `${this.name} API error ${res.status}: ${this.parseError(err, res.status, res.statusText)}`, err);
     }
 
