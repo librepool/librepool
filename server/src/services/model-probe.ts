@@ -204,6 +204,18 @@ export function selectProbeCandidates(
       ELSE 0
     END = 1`;
 
+  // Custom models may only be probed through their own endpoint's credential
+  // pool (#196): custom keys sharing the bound key's base_url. Legacy custom
+  // rows with no bound key keep the old any-custom-key match.
+  const endpointPoolWhere = `(m.platform <> 'custom'
+    OR m.key_id IS NULL
+    OR k.id = m.key_id
+    OR (k.platform = 'custom' AND k.base_url IS NOT NULL
+      AND k.base_url = (
+        SELECT bk.base_url FROM api_keys bk
+         WHERE bk.id = m.key_id AND bk.platform = 'custom' AND bk.base_url IS NOT NULL
+      )))`;
+
   let rows: Array<{
     modelDbId: number; platform: string; modelId: string; endpointScope: string;
     keyId: number; lastProbedAt: string;
@@ -220,11 +232,14 @@ export function selectProbeCandidates(
                  m.intelligence_rank AS intelligenceRank,
                  p.last_probed_at AS rawLastProbedAt,
                  ROW_NUMBER() OVER (
-                   PARTITION BY m.platform
+                   PARTITION BY CASE WHEN m.platform = 'custom'
+                     THEN 'custom:' || COALESCE(m.endpoint_scope, '')
+                     ELSE m.platform END
                    ORDER BY ${withinPlatformOrder}
                  ) AS platformRank
             FROM models m
             JOIN api_keys k ON k.platform = m.platform AND k.enabled = 1 AND k.status IN ('healthy', 'unknown')
+                 AND ${endpointPoolWhere}
            LEFT JOIN model_probe_status p
                   ON p.platform = m.platform AND p.model_id = m.model_id
                  AND p.endpoint_scope = m.endpoint_scope AND p.key_id = k.id
@@ -245,6 +260,7 @@ export function selectProbeCandidates(
              k.id AS keyId, COALESCE(p.last_probed_at, '') AS lastProbedAt
         FROM models m
         JOIN api_keys k ON k.platform = m.platform AND k.enabled = 1 AND k.status IN ('healthy', 'unknown')
+             AND ${endpointPoolWhere}
        LEFT JOIN model_probe_status p
               ON p.platform = m.platform AND p.model_id = m.model_id
              AND p.endpoint_scope = m.endpoint_scope AND p.key_id = k.id
@@ -295,7 +311,7 @@ async function probeChat(candidate: ProbeCandidate): Promise<void> {
   } as any, {
     platform: candidate.platform as any,
     keyId: candidate.keyId,
-    quotaPoolKey: inferQuotaPoolKey(candidate.platform as any, null),
+    quotaPoolKey: inferQuotaPoolKey(candidate.platform as any, candidate.modelId),
     endpoint: 'chat',
     origin: 'probe',
   } as any)));
