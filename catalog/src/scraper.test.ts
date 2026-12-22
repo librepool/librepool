@@ -939,10 +939,15 @@ test('seed catalog leaves unchecked capabilities unset on documented rows (#367)
   const row = (platform: string, modelId: string) =>
     seed.models.find((m) => m.platform === platform && m.modelId === modelId);
   const gemini = row('google', 'gemini-2.5-flash');
-  assert.equal(gemini?.supportsVision, null);
-  assert.equal(gemini?.supportsTools, true);
-  assert.equal(row('zhipu', 'glm-4.6v-flash')?.supportsVision, null);
-  assert.equal(row('xkiro', 'qwen/qwen3.6-27b:free')?.supportsTools, null);
+  assert.ok(gemini, 'google gemini-2.5-flash row missing from seed');
+  assert.equal(gemini.supportsVision, null);
+  assert.equal(gemini.supportsTools, true);
+  const glm = row('zhipu', 'glm-4.6v-flash');
+  assert.ok(glm, 'zhipu glm-4.6v-flash row missing from seed');
+  assert.equal(glm.supportsVision, null);
+  const qwen = row('xkiro', 'qwen/qwen3.6-27b:free');
+  assert.ok(qwen, 'xkiro qwen/qwen3.6-27b:free row missing from seed');
+  assert.equal(qwen.supportsTools, null);
 });
 
 test('applyScrapeToSeed: nothing added → version untouched', () => {
