@@ -942,10 +942,7 @@ test('seed catalog leaves unchecked capabilities unset on documented rows (#367)
   assert.equal(gemini?.supportsVision, null);
   assert.equal(gemini?.supportsTools, true);
   assert.equal(row('zhipu', 'glm-4.6v-flash')?.supportsVision, null);
-  assert.equal(
-    row('xkiro', 'deepseek/deepseek-v4.1-flash-free')?.supportsTools,
-    null,
-  );
+  assert.equal(row('xkiro', 'qwen/qwen3.6-27b:free')?.supportsTools, null);
 });
 
 test('applyScrapeToSeed: nothing added → version untouched', () => {
