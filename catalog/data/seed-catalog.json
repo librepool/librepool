@@ -11649,6 +11649,26 @@
       "speedRank": 5,
       "supportsTools": true,
       "supportsVision": true
+    },
+    {
+      "contextWindow": 256000,
+      "displayName": "DeepSeek V4.1 Flash 1214",
+      "enabled": true,
+      "intelligenceRank": 500,
+      "limits": {
+        "rpd": null,
+        "rpm": null,
+        "tpd": 4000000,
+        "tpm": null
+      },
+      "modelId": "deepseek-ai/deepseek-v4.1-flash-1214",
+      "monthlyTokenBudget": "120M",
+      "platform": "munito",
+      "premiumSince": "2026-12-23T00:00:00.000Z",
+      "sizeLabel": "Medium",
+      "speedRank": 5,
+      "supportsTools": true,
+      "supportsVision": true
     }
   ],
   "quirks": [
@@ -11824,7 +11844,7 @@
       "priority": 4
     }
   ],
-  "version": "2026.12.22.142500",
+  "version": "2026.12.23.142500",
   "videoModels": [
     {
       "displayName": "Seedance 1 Pro",
