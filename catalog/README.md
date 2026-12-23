@@ -147,7 +147,16 @@ benchmark scores into the seed and bumps the seed `version` (so routers re-apply
 their next 12h poll). The running feed reloads the seed itself when the file changes
 (`CatalogStore` mtime check), so no restart is needed. Log:
 `catalog/data/daily-rankings.log`. To remove: `launchctl bootout gui/$UID/com.librepool.rankings-daily`
-and delete the plist. Note: `launchctl bootstrap` must run from a plain terminal —
+and delete the plist.
+
+By default the job edits the seed in your checkout. With `LIBREPOOL_RANKINGS_PR=1` in
+`catalog/.env` or the repo-root `.env` it opens a pull request instead and leaves your
+checkout alone: it applies the scores to a temporary worktree of `origin/main`, force-pushes
+the `catalog-rankings` branch and keeps one open PR up to date. It never merges, and skips
+days when no score changed. The hosted feed reads its seed from `main`, so scores go live once
+that PR is merged. It needs push access and a logged-in `gh`.
+
+Note: `launchctl bootstrap` must run from a plain terminal —
 it is blocked inside some supervised agent environments (dev:full warns instead of failing).
 
 ## License store (SQLite)
