@@ -2442,7 +2442,7 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
       ? computeIdempotencyFingerprint({
           model: effectiveFusionConfig.models && effectiveFusionConfig.models.length > 0
             ? effectiveFusionConfig.models.join(',')
-            : `fusion:${effectiveFusionConfig.mode ?? 'auto'}`,
+            : 'fusion:auto',
           messages,
           temperature,
           top_p,

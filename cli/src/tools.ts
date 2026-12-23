@@ -6,6 +6,7 @@ import { chosenContextWindow } from './models.js';
 import type {
   CatalogModel,
   GenerateContext,
+  GeneratedFile,
   Generation,
   ToolDefinition,
 } from './types.js';

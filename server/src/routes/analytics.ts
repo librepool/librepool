@@ -237,11 +237,11 @@ analyticsRouter.get('/summary', (req: Request, res: Response) => {
   // Latency percentiles use nearest-rank over the non-null latency rows. Fetch
   // the sorted column once instead of running two OFFSET queries over the same
   // window. NULLs are excluded so they neither shift the offset nor get picked.
-  const latencies = db.prepare(`
+  const latencies = (db.prepare(`
     SELECT latency_ms FROM requests
     WHERE created_at >= ? AND latency_ms IS NOT NULL
     ORDER BY latency_ms ASC
-  `).pluck().all(since) as number[];
+  `).all(since) as { latency_ms: number }[]).map((row) => row.latency_ms);
   const percentileAt = (fraction: number): number | null => {
     if (latencies.length === 0) return null;
     const offset = Math.floor((latencies.length - 1) * fraction);

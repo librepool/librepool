@@ -14,6 +14,7 @@
  */
 import { getDb } from '../db/index.js';
 import { logAuxRequest } from '../lib/request-log.js';
+import { noteBudgetAlerts } from './budget-alerts.js';
 import { decrypt } from '../lib/crypto.js';
 import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
 import { readCappedErrorText, readCappedText } from '../lib/capped-body.js';

@@ -86,7 +86,7 @@ describe('BackupsSection pagination clamp (#332)', () => {
         </QueryClientProvider>,
       )
     })
-    act(() => { container.querySelector('button[aria-expanded]')!.click() })
+    act(() => { container.querySelector<HTMLButtonElement>('button[aria-expanded]')!.click() })
     await flush()
 
     const next = button('Next')!

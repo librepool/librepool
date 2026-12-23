@@ -6,6 +6,7 @@ import { parseModelScope, scopeAllows } from '../lib/model-scope.js';
 import { checkMonthlyBudget, reserveMonthlyBudget, secondsUntilNextMonth } from './key-budget.js';
 import { markKeyHealthyFromRequest } from './health.js';
 import { logAuxRequest } from '../lib/request-log.js';
+import { noteBudgetAlerts } from './budget-alerts.js';
 import { proxyFetch, withKeyProxy } from '../lib/proxy.js';
 import { decryptProxyUrl } from '../lib/key-proxy.js';
 import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';

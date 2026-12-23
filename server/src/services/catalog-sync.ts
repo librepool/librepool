@@ -1055,7 +1055,7 @@ function applyCatalogInner(db: Db, catalog: Catalog): NonNullable<SyncResult['co
            AND key_id IS NULL
            AND source = 'catalog'
       `)
-      .all() as { id: number; platform: string; model_id: string; endpoint_scope: string | null }[];
+      .all() as { id: number; platform: string; model_id: string; endpoint_scope: string }[];
     const deleteFb = db.prepare('DELETE FROM fallback_config WHERE model_db_id = ?');
     const deleteModel = db.prepare('DELETE FROM models WHERE id = ?');
     for (const c of candidates) {
@@ -1083,7 +1083,7 @@ function applyCatalogInner(db: Db, catalog: Catalog): NonNullable<SyncResult['co
     const managed = catalogPlatforms(catalog);
     const discoveredRows = db
       .prepare('SELECT id, platform, model_id, endpoint_scope FROM models WHERE source = ?')
-      .all(DISCOVERED_MODEL_SOURCE) as { id: number; platform: string; model_id: string; endpoint_scope: string | null }[];
+      .all(DISCOVERED_MODEL_SOURCE) as { id: number; platform: string; model_id: string; endpoint_scope: string }[];
     for (const d of discoveredRows) {
       if (!managed.has(d.platform)) continue;
       deleteFb.run(d.id);
@@ -1103,7 +1103,7 @@ function applyCatalogInner(db: Db, catalog: Catalog): NonNullable<SyncResult['co
     // (key_id NULL) are never touched — only key-bound rows whose key is gone.
     const orphanChat = db
       .prepare('SELECT id, platform, model_id, endpoint_scope FROM models WHERE key_id IS NOT NULL AND key_id NOT IN (SELECT id FROM api_keys)')
-      .all() as { id: number; platform: string; model_id: string; endpoint_scope: string | null }[];
+      .all() as { id: number; platform: string; model_id: string; endpoint_scope: string }[];
     for (const o of orphanChat) {
       deleteFb.run(o.id);
       deleteModel.run(o.id);

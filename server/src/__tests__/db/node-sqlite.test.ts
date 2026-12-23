@@ -20,6 +20,9 @@ import { connectDb, defaultDbFactory } from '../../db/index.js';
 import { nodeSqliteFactory } from '../../db/node-sqlite.js';
 import { runMigrationsSync } from '../../db/migrate/runner.js';
 import type { Db } from '../../db/types.js';
+import { createApp } from '../../app.js';
+import { initDb } from '../../db/index.js';
+import { mintDashboardToken } from '../helpers/auth.js';
 
 describe('node:sqlite Android fallback', () => {
   let db: Db | undefined;
@@ -59,6 +62,31 @@ describe('node:sqlite Android fallback', () => {
     expect(db.memory).toBe(false);
     expect(fs.existsSync(dbPath)).toBe(true);
     expect(db.pragma('journal_mode')).toEqual([{ journal_mode: 'wal' }]);
+  });
+
+  itWithSqlite('serves the analytics summary', async () => {
+    // This driver has only get/all/run, so better-sqlite3 extras such as
+    // pluck() throw here while every other test passes.
+    process.env.ENCRYPTION_KEY = '0'.repeat(64);
+    db = initDb(':memory:', { factory: nodeSqliteFactory });
+    const insert = db.prepare(`
+      INSERT INTO requests (platform, model_id, status, input_tokens, output_tokens, latency_ms)
+      VALUES ('test', 'test-model', 'success', 1, 1, ?)
+    `);
+    for (let ms = 10; ms <= 100; ms += 10) insert.run(ms);
+
+    const server = createApp().listen(0, '127.0.0.1');
+    try {
+      if (!server.listening) await new Promise<void>((resolve) => server.once('listening', () => resolve()));
+      const { port } = server.address() as { port: number };
+      const res = await fetch(`http://127.0.0.1:${port}/api/analytics/summary?range=24h`, {
+        headers: { Authorization: `Bearer ${mintDashboardToken()}` },
+      });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ p50LatencyMs: 50, p95LatencyMs: 90 });
+    } finally {
+      server.close();
+    }
   });
 
   itWithSqlite('supports nested transaction commit and rollback semantics', () => {

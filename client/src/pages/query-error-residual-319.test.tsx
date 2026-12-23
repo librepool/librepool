@@ -256,7 +256,7 @@ describe('BackupsSection tables query error (#319)', () => {
       return {}
     })
     await mount(<BackupsSection />)
-    act(() => { container.querySelector('button[aria-expanded]')!.click() })
+    act(() => { container.querySelector<HTMLButtonElement>('button[aria-expanded]')!.click() })
     await flush()
 
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('tables down')
@@ -287,7 +287,7 @@ describe('BackupsSection tables query error (#319)', () => {
       return {}
     })
     await mount(<BackupsSection />)
-    act(() => { container.querySelector('button[aria-expanded]')!.click() })
+    act(() => { container.querySelector<HTMLButtonElement>('button[aria-expanded]')!.click() })
     await flush()
 
     // Select a table first so selected.size > 0; only the tablesPending guard
@@ -325,7 +325,7 @@ describe('ClientProfilesSection query error (#319)', () => {
       return {}
     })
     await mount(<ClientProfilesSection />)
-    const header = container.querySelector('button[aria-expanded]')!
+    const header = container.querySelector<HTMLButtonElement>('button[aria-expanded]')!
     await act(async () => { header.click() })
     await flush()
 

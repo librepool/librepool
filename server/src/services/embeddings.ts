@@ -15,6 +15,7 @@ import { parseRetryAfterMs } from '../providers/base.js';
 import { QUOTA_LABEL_MAX, sanitizeLabel, sanitizeNullableLabel } from '../lib/label.js';
 import { RetryHintTracker, retryAfterSeconds } from '../lib/retry-hint.js';
 import { logAuxRequest } from '../lib/request-log.js';
+import { noteBudgetAlerts } from './budget-alerts.js';
 import { reserveProviderCredential } from './provider-credential.js';
 import {
   setCooldown, canMakeRequest, canUseTokens, getProviderMinuteRequestCap,

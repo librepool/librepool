@@ -166,7 +166,7 @@ describe('Playground Fusion web-search metadata (#380)', () => {
 
     const saved = puts.find(body => body.messages.some(m => m.content === 'Grounded answer.'))
     expect(saved).toBeTruthy()
-    const assistant = saved!.messages.find(m => m.role === 'assistant' && m.content === 'Grounded answer.')
+    const assistant = saved!.messages.find(m => m.role === 'assistant' && m.content === 'Grounded answer.')!
     expect(assistant.meta?.webSearch).toMatchObject({
       engine: 'Tavily',
       sources: [{ title: 'Example Source', url: 'https://example.com/page' }],
@@ -180,7 +180,7 @@ describe('Playground Fusion web-search metadata (#380)', () => {
     expect(container.textContent).toContain('1 web sources')
 
     const saved = puts.find(body => body.messages.some(m => m.content === 'Grounded answer.'))
-    const assistant = saved!.messages.find(m => m.role === 'assistant' && m.content === 'Grounded answer.')
+    const assistant = saved!.messages.find(m => m.role === 'assistant' && m.content === 'Grounded answer.')!
     expect(assistant.meta?.webSearch).toMatchObject({
       engine: 'Tavily',
       sources: [{ title: 'Example Source', url: 'https://example.com/page' }],
