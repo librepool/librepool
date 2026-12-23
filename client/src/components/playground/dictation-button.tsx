@@ -90,7 +90,8 @@ export function DictationButton({ onUnavailable, model, apiKey, disabled, onText
       stream = acquired
       streamRef.current = stream
       const mimeType = pickRecordingMimeType(type => MediaRecorder.isTypeSupported(type))
-      recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined)
+      const activeRecorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined)
+      recorder = activeRecorder
       chunksRef.current = []
       recordedBytesRef.current = 0
       limitReachedRef.current = false
@@ -107,11 +108,11 @@ export function DictationButton({ onUnavailable, model, apiKey, disabled, onText
         setTimeout(stop, 0)
       }
       recorder.onstop = () => {
-        recorder.stream.getTracks().forEach(track => track.stop())
-        if (streamRef.current === recorder.stream) streamRef.current = null
+        activeRecorder.stream.getTracks().forEach(track => track.stop())
+        if (streamRef.current === activeRecorder.stream) streamRef.current = null
         if (!mountedRef.current) return
         onStreamChange?.(null)
-        void transcribe(new Blob(chunksRef.current, { type: recorder.mimeType || mimeType || 'audio/webm' }))
+        void transcribe(new Blob(chunksRef.current, { type: activeRecorder.mimeType || mimeType || 'audio/webm' }))
       }
       recorderRef.current = recorder
       recorder.start()

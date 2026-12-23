@@ -92,7 +92,8 @@ it('records and transcribes through the gateway when a desktop user has a provid
     static isTypeSupported() { return true }
     ondataavailable!: (event: { data: Blob }) => void
     onstop!: () => void
-    constructor(public stream: MediaStream) {}
+    stream: MediaStream
+    constructor(stream: MediaStream) { this.stream = stream }
     start() {}
     stop() {
       this.ondataavailable({ data: new Blob(['test audio']) })
@@ -128,7 +129,8 @@ it('stops itself at the recording length limit, warns, and still transcribes cap
     onstop: (() => void) | null = null
     state = 'inactive'
     stopCalls = 0
-    constructor(public stream: MediaStream) { recorders.push(this) }
+    stream: MediaStream
+    constructor(stream: MediaStream) { this.stream = stream; recorders.push(this) }
     start() { this.state = 'recording' }
     stop() {
       this.state = 'inactive'

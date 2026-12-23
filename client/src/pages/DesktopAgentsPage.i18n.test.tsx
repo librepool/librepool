@@ -40,9 +40,9 @@ afterEach(() => {
 })
 
 const bridge: AgentSetupBridge = {
-  details: vi.fn(async () => ({ ok: true, files: [] })),
-  connect: vi.fn(async () => ({ ok: true, files: [{ path: '/tmp/config.json' }] })),
-  launch: vi.fn(async () => ({ ok: true, files: [] })),
+  details: vi.fn(async () => ({ ok: true as const, files: [] })),
+  connect: vi.fn(async () => ({ ok: true as const, files: [{ path: '/tmp/config.json' }] })),
+  launch: vi.fn(async () => ({ ok: true as const, files: [] })),
 }
 
 async function flush() {

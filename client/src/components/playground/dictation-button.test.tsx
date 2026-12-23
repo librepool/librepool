@@ -22,7 +22,7 @@ function deferred<T>() {
 }
 
 function fakeRecorderClass(options: { throwOnConstruct?: boolean; throwOnStart?: boolean } = {}) {
-  const instances: Array<{ stream: MediaStream; state: string; start: ReturnType<typeof vi.fn>; stop: ReturnType<typeof vi.fn> }> = []
+  const instances: Array<{ stream: MediaStream; state: string; start: ReturnType<typeof vi.fn>; stop: ReturnType<typeof vi.fn>; ondataavailable: unknown; onstop: unknown }> = []
   class FakeRecorder {
     static isTypeSupported() { return true }
     state = 'inactive'

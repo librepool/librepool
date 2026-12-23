@@ -57,7 +57,7 @@ function render() {
 }
 
 function expand() {
-  const header = container.querySelector('button[aria-expanded]')!
+  const header = container.querySelector<HTMLButtonElement>('button[aria-expanded]')!
   act(() => { header.click() })
 }
 

@@ -23,7 +23,7 @@ const apiFetchMock = vi.fn(async (url: string) => {
 
 vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/api')>()
-  return { ...actual, apiFetch: (url: string, ...args: unknown[]) => apiFetchMock(url, ...args) }
+  return { ...actual, apiFetch: (url: string) => apiFetchMock(url) }
 })
 
 let root: Root

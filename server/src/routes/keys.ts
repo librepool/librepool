@@ -55,7 +55,7 @@ import {
 import type { Db } from '../db/types.js';
 import type { Platform } from '@librepool/shared/types.js';
 import { parseModelScope } from '../lib/model-scope.js';
-import { KEY_PROXY_URL_ERROR, KEY_PROXY_URL_MAX, decryptProxyUrl, encryptProxyUrl, isValidKeyProxyUrl, maskProxyUrl } from '../lib/key-proxy.js';
+import { type EncryptedProxyColumns, KEY_PROXY_URL_ERROR, KEY_PROXY_URL_MAX, decryptProxyUrl, encryptProxyUrl, isValidKeyProxyUrl, maskProxyUrl } from '../lib/key-proxy.js';
 import { isLoopbackRequest } from '../lib/loopback.js';
 import { availableKeylessProviders, dismissAvailableKeylessProviders, enableAvailableKeylessProviders } from '../services/keyless-defaults.js';
 import { sanitizeLabel } from '../lib/label.js';
@@ -1390,7 +1390,7 @@ function proxyUrlForStoredKey(db: Db, keyId: number | null | undefined): string 
   if (keyId == null) return '';
   return decryptProxyUrl(db.prepare(
     'SELECT proxy_encrypted, proxy_iv, proxy_auth_tag FROM api_keys WHERE id = ?',
-  ).get(keyId));
+  ).get(keyId) as EncryptedProxyColumns | undefined);
 }
 
 /**
