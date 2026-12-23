@@ -393,8 +393,11 @@ const AIHORDE_FREE: ReadonlySet<string> = new Set([
 
 const CROWLLM_FREE: ReadonlySet<string> = new Set([
   'crow-roleplay:free',
+  // Zero-priced in the free group on /api/pricing, live on /v1/models 2026-12-23.
+  'deepseek-v4-flash-0731:free',
   'gemma-4-31b-uncensored:free',
   'glm-4.6v-flash:free',
+  'glm-5.3-flash:free',
   'jais-3-mova-36b-a4b:free',
   'k2-horizon-375b-a23b-uncensored:free',
   'k2-horizon-375b-a23b:free',
