@@ -420,6 +420,8 @@ const CROWLLM_FREE: ReadonlySet<string> = new Set([
  * covers chat models, so the frozen set is the chat roster). */
 const MUNITO_FREE: ReadonlySet<string> = new Set([
   'deepseek-ai/deepseek-v4.1-flash-1017',
+  // preview, served in the EU only; added 2026-12-23 on Alex's approval
+  'deepseek-ai/deepseek-v4.1-flash-1214',
   'deepseek-ai/deepseek-v4-flash',
   'zai-org/glm-5.3-flash',
   'qwen/qwen4-35b-a3b',
@@ -799,7 +801,8 @@ export const REGISTRY: Record<string, RegistryEntry> = {
     'https://bazaarlink.ai/api/v1',
     (e) => {
       const p = e.pricing as
-        { prompt?: unknown; completion?: unknown } | undefined;
+        | { prompt?: unknown; completion?: unknown }
+        | undefined;
       return p?.prompt === '0' && p?.completion === '0';
     },
     SIX_HOURS,
