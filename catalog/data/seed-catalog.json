@@ -203,8 +203,8 @@
       "supportsTools": true,
       "supportsVision": false,
       "benchmarks": {
-        "llmstats": 36.77,
-        "sourceDate": "2026-12-23T12:17:13.191851Z"
+        "llmstats": 36.75,
+        "sourceDate": "2026-12-23T17:25:15.246959Z"
       }
     },
     {
@@ -227,8 +227,8 @@
       "supportsTools": true,
       "supportsVision": false,
       "benchmarks": {
-        "llmstats": 43.20333333333334,
-        "sourceDate": "2026-12-23T12:17:13.191851Z",
+        "llmstats": 43.126666666666665,
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "aa": 26,
         "benchlm": 57.8
       }
@@ -917,8 +917,8 @@
       "supportsTools": true,
       "supportsVision": false,
       "benchmarks": {
-        "llmstats": 26.94333333333333,
-        "sourceDate": "2026-12-23T12:17:13.578001Z"
+        "llmstats": 28.98,
+        "sourceDate": "2026-12-23T17:25:15.608529Z"
       }
     },
     {
@@ -966,7 +966,7 @@
       "supportsVision": true,
       "benchmarks": {
         "aa": 13,
-        "sourceDate": "2026-12-23T12:17:06.022Z"
+        "sourceDate": "2026-12-23T17:25:29.124Z"
       }
     },
     {
@@ -990,7 +990,7 @@
       "supportsVision": false,
       "benchmarks": {
         "aa": 3,
-        "sourceDate": "2026-12-23T12:17:06.022Z"
+        "sourceDate": "2026-12-23T17:25:29.124Z"
       }
     },
     {
@@ -1053,8 +1053,8 @@
       "supportsTools": true,
       "supportsVision": false,
       "benchmarks": {
-        "llmstats": 30.072499999999998,
-        "sourceDate": "2026-12-23T12:17:13.907462Z",
+        "llmstats": 29.955,
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "benchlm": 62.8
       }
     },
@@ -1378,8 +1378,8 @@
       "supportsTools": true,
       "supportsVision": false,
       "benchmarks": {
-        "llmstats": 36.77,
-        "sourceDate": "2026-12-23T12:17:13.191851Z"
+        "llmstats": 36.75,
+        "sourceDate": "2026-12-23T17:25:15.246959Z"
       }
     },
     {
@@ -1462,8 +1462,8 @@
       "supportsTools": true,
       "supportsVision": true,
       "benchmarks": {
-        "llmstats": 39.88,
-        "sourceDate": "2026-12-23T12:17:13.907462Z",
+        "llmstats": 30.396666666666665,
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "benchlm": 70.7,
         "aa": 38
       }
@@ -1488,8 +1488,8 @@
       "supportsTools": true,
       "supportsVision": true,
       "benchmarks": {
-        "llmstats": 6.54,
-        "sourceDate": "2026-12-23T12:17:13.386179Z",
+        "llmstats": 6.19,
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "aa": 27,
         "benchlm": 62.5
       }
@@ -1514,8 +1514,8 @@
       "supportsTools": true,
       "supportsVision": true,
       "benchmarks": {
-        "llmstats": 39.88,
-        "sourceDate": "2026-12-23T12:17:13.907462Z",
+        "llmstats": 30.396666666666665,
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "benchlm": 70.7,
         "aa": 38
       }
@@ -1540,8 +1540,8 @@
       "supportsTools": true,
       "supportsVision": true,
       "benchmarks": {
-        "llmstats": 43.20333333333334,
-        "sourceDate": "2026-12-23T12:17:13.191851Z",
+        "llmstats": 43.126666666666665,
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "aa": 26,
         "benchlm": 57.8
       }
@@ -1567,7 +1567,7 @@
       "supportsVision": false,
       "benchmarks": {
         "benchlm": 51.6,
-        "sourceDate": "2026-12-23T12:17:08.067Z"
+        "sourceDate": "2026-12-23T17:25:30.051Z"
       }
     },
     {
@@ -1590,8 +1590,8 @@
       "supportsTools": false,
       "supportsVision": true,
       "benchmarks": {
-        "llmstats": 26.213333333333335,
-        "sourceDate": "2026-12-23T12:17:13.907462Z",
+        "llmstats": 26.153333333333336,
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "aa": 24,
         "benchlm": 55.9
       }
@@ -1736,8 +1736,8 @@
       "supportsTools": true,
       "supportsVision": false,
       "benchmarks": {
-        "llmstats": 26.94333333333333,
-        "sourceDate": "2026-12-23T12:17:13.578001Z",
+        "llmstats": 28.98,
+        "sourceDate": "2026-12-23T17:25:15.608529Z",
         "aa": 12
       }
     },
@@ -1762,7 +1762,7 @@
       "supportsVision": true,
       "benchmarks": {
         "aa": 20,
-        "sourceDate": "2026-12-23T12:17:08.067Z",
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "benchlm": 53.5
       }
     },
@@ -1787,7 +1787,7 @@
       "supportsVision": true,
       "benchmarks": {
         "aa": 13,
-        "sourceDate": "2026-12-23T12:17:06.022Z"
+        "sourceDate": "2026-12-23T17:25:29.124Z"
       }
     },
     {
@@ -1962,8 +1962,8 @@
       "supportsTools": true,
       "supportsVision": false,
       "benchmarks": {
-        "llmstats": 8.7,
-        "sourceDate": "2026-12-23T12:17:13.578001Z",
+        "llmstats": 8.19,
+        "sourceDate": "2026-12-23T17:25:15.608529Z",
         "aa": 6
       }
     },
@@ -2007,8 +2007,8 @@
       "supportsTools": true,
       "supportsVision": false,
       "benchmarks": {
-        "llmstats": 26.94333333333333,
-        "sourceDate": "2026-12-23T12:17:13.578001Z",
+        "llmstats": 28.98,
+        "sourceDate": "2026-12-23T17:25:15.608529Z",
         "aa": 12
       }
     },
@@ -2057,7 +2057,7 @@
       "supportsVision": true,
       "benchmarks": {
         "aa": 13,
-        "sourceDate": "2026-12-23T12:17:06.022Z"
+        "sourceDate": "2026-12-23T17:25:29.124Z"
       }
     },
     {
@@ -2081,7 +2081,7 @@
       "supportsVision": false,
       "benchmarks": {
         "aa": 3,
-        "sourceDate": "2026-12-23T12:17:06.022Z"
+        "sourceDate": "2026-12-23T17:25:29.124Z"
       }
     },
     {
@@ -2285,7 +2285,7 @@
       "supportsVision": false,
       "benchmarks": {
         "aa": 6,
-        "sourceDate": "2026-12-23T12:17:06.022Z"
+        "sourceDate": "2026-12-23T17:25:29.124Z"
       }
     },
     {
@@ -2429,7 +2429,7 @@
       "supportsVision": false,
       "benchmarks": {
         "aa": 24,
-        "sourceDate": "2026-12-23T12:17:08.067Z",
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "benchlm": 61.2
       }
     },
@@ -2453,8 +2453,8 @@
       "supportsTools": true,
       "supportsVision": false,
       "benchmarks": {
-        "llmstats": 39.88,
-        "sourceDate": "2026-12-23T12:17:13.907462Z",
+        "llmstats": 30.396666666666665,
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "benchlm": 70.7,
         "aa": 38
       }
@@ -2559,8 +2559,8 @@
       "supportsTools": true,
       "supportsVision": false,
       "benchmarks": {
-        "llmstats": 39.88,
-        "sourceDate": "2026-12-23T12:17:13.907462Z",
+        "llmstats": 30.396666666666665,
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "aa": 31,
         "benchlm": 70.7
       }
@@ -2585,8 +2585,8 @@
       "supportsTools": true,
       "supportsVision": false,
       "benchmarks": {
-        "llmstats": 39.88,
-        "sourceDate": "2026-12-23T12:17:13.907462Z",
+        "llmstats": 30.396666666666665,
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "benchlm": 70.7,
         "aa": 38
       }
@@ -2611,8 +2611,8 @@
       "supportsTools": true,
       "supportsVision": false,
       "benchmarks": {
-        "llmstats": 36.77,
-        "sourceDate": "2026-12-23T12:17:13.191851Z"
+        "llmstats": 36.75,
+        "sourceDate": "2026-12-23T17:25:15.246959Z"
       }
     },
     {
@@ -2635,8 +2635,8 @@
       "supportsTools": true,
       "supportsVision": false,
       "benchmarks": {
-        "llmstats": 36.77,
-        "sourceDate": "2026-12-23T12:17:13.191851Z"
+        "llmstats": 36.75,
+        "sourceDate": "2026-12-23T17:25:15.246959Z"
       }
     },
     {
@@ -2659,8 +2659,8 @@
       "supportsTools": true,
       "supportsVision": false,
       "benchmarks": {
-        "llmstats": 39.108000000000004,
-        "sourceDate": "2026-12-23T12:17:13.907462Z",
+        "llmstats": 39.042,
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "aa": 23,
         "benchlm": 61
       }
@@ -2686,7 +2686,7 @@
       "supportsVision": false,
       "benchmarks": {
         "aa": 23,
-        "sourceDate": "2026-12-23T12:17:08.067Z",
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "benchlm": 61
       }
     },
@@ -2934,8 +2934,8 @@
       "supportsTools": true,
       "supportsVision": false,
       "benchmarks": {
-        "llmstats": 26.213333333333335,
-        "sourceDate": "2026-12-23T12:17:13.907462Z",
+        "llmstats": 26.153333333333336,
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "aa": 24,
         "benchlm": 55.9
       }
@@ -3061,7 +3061,7 @@
       "supportsVision": false,
       "benchmarks": {
         "aa": 6,
-        "sourceDate": "2026-12-23T12:17:06.022Z"
+        "sourceDate": "2026-12-23T17:25:29.124Z"
       }
     },
     {
@@ -3289,7 +3289,7 @@
       "supportsVision": false,
       "benchmarks": {
         "benchlm": 51.6,
-        "sourceDate": "2026-12-23T12:17:08.067Z"
+        "sourceDate": "2026-12-23T17:25:30.051Z"
       }
     },
     {
@@ -3313,7 +3313,7 @@
       "supportsVision": null,
       "benchmarks": {
         "llmstats": 36.51,
-        "sourceDate": "2026-12-23T12:17:13.191851Z",
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "benchlm": 54.4
       }
     },
@@ -3337,8 +3337,8 @@
       "supportsTools": true,
       "supportsVision": false,
       "benchmarks": {
-        "llmstats": 6.54,
-        "sourceDate": "2026-12-23T12:17:13.386179Z",
+        "llmstats": 6.19,
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "aa": 27,
         "benchlm": 62.5
       }
@@ -3364,7 +3364,7 @@
       "supportsVision": false,
       "benchmarks": {
         "aa": 19,
-        "sourceDate": "2026-12-23T12:17:08.067Z",
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "benchlm": 51.8
       }
     },
@@ -3388,8 +3388,8 @@
       "supportsTools": true,
       "supportsVision": false,
       "benchmarks": {
-        "llmstats": 40.946000000000005,
-        "sourceDate": "2026-12-23T12:17:13.907462Z",
+        "llmstats": 40.86,
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "aa": 32,
         "benchlm": 63.4
       }
@@ -3414,8 +3414,8 @@
       "supportsTools": true,
       "supportsVision": false,
       "benchmarks": {
-        "llmstats": 43.20333333333334,
-        "sourceDate": "2026-12-23T12:17:13.191851Z",
+        "llmstats": 43.126666666666665,
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "aa": 26,
         "benchlm": 57.8
       }
@@ -3440,8 +3440,8 @@
       "supportsTools": true,
       "supportsVision": false,
       "benchmarks": {
-        "llmstats": 41.22,
-        "sourceDate": "2026-12-23T12:17:13.191851Z",
+        "llmstats": 40.87,
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "benchlm": 58.5
       }
     },
@@ -3466,7 +3466,7 @@
       "supportsVision": false,
       "benchmarks": {
         "benchlm": 51.7,
-        "sourceDate": "2026-12-23T12:17:08.067Z"
+        "sourceDate": "2026-12-23T17:25:30.051Z"
       }
     },
     {
@@ -3490,7 +3490,7 @@
       "supportsVision": null,
       "benchmarks": {
         "aa": 20,
-        "sourceDate": "2026-12-23T12:17:08.067Z",
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "benchlm": 53.5
       }
     },
@@ -3935,7 +3935,7 @@
       "supportsVision": null,
       "benchmarks": {
         "aa": 20,
-        "sourceDate": "2026-12-23T12:17:08.067Z",
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "benchlm": 53.5
       }
     },
@@ -4019,8 +4019,8 @@
       "supportsTools": true,
       "supportsVision": null,
       "benchmarks": {
-        "llmstats": 29.240000000000002,
-        "sourceDate": "2026-12-23T12:17:13.578001Z",
+        "llmstats": 24.13666666666667,
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "aa": 31,
         "benchlm": 67.8
       }
@@ -4046,7 +4046,7 @@
       "supportsVision": null,
       "benchmarks": {
         "benchlm": 61.7,
-        "sourceDate": "2026-12-23T12:17:08.067Z"
+        "sourceDate": "2026-12-23T17:25:30.051Z"
       }
     },
     {
@@ -4118,7 +4118,7 @@
       "supportsVision": null,
       "benchmarks": {
         "llmstats": 37.23,
-        "sourceDate": "2026-12-23T12:17:13.191851Z"
+        "sourceDate": "2026-12-23T17:25:15.246959Z"
       }
     },
     {
@@ -4181,8 +4181,8 @@
       "supportsTools": true,
       "supportsVision": false,
       "benchmarks": {
-        "llmstats": 36.77,
-        "sourceDate": "2026-12-23T12:17:13.191851Z"
+        "llmstats": 36.75,
+        "sourceDate": "2026-12-23T17:25:15.246959Z"
       }
     },
     {
@@ -4225,8 +4225,8 @@
       "supportsTools": true,
       "supportsVision": false,
       "benchmarks": {
-        "llmstats": 39.88,
-        "sourceDate": "2026-12-23T12:17:13.907462Z",
+        "llmstats": 30.396666666666665,
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "benchlm": 70.7,
         "aa": 38
       }
@@ -4251,8 +4251,8 @@
       "supportsTools": true,
       "supportsVision": false,
       "benchmarks": {
-        "llmstats": 45.915,
-        "sourceDate": "2026-12-23T12:17:10.915701Z",
+        "llmstats": 46.4,
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "aa": 28,
         "benchlm": 60
       }
@@ -4278,7 +4278,7 @@
       "supportsVision": null,
       "benchmarks": {
         "aa": 20,
-        "sourceDate": "2026-12-23T12:17:08.067Z",
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "benchlm": 53.5
       }
     },
@@ -4302,8 +4302,8 @@
       "supportsTools": true,
       "supportsVision": false,
       "benchmarks": {
-        "llmstats": 43.20333333333334,
-        "sourceDate": "2026-12-23T12:17:13.191851Z",
+        "llmstats": 43.126666666666665,
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "aa": 26,
         "benchlm": 57.8
       }
@@ -4328,8 +4328,8 @@
       "supportsTools": true,
       "supportsVision": false,
       "benchmarks": {
-        "llmstats": 6.54,
-        "sourceDate": "2026-12-23T12:17:13.386179Z",
+        "llmstats": 6.19,
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "aa": 27,
         "benchlm": 62.5
       }
@@ -4494,8 +4494,8 @@
       "supportsTools": true,
       "supportsVision": false,
       "benchmarks": {
-        "llmstats": 36.856666666666676,
-        "sourceDate": "2026-12-23T12:17:13.907462Z",
+        "llmstats": 36.64333333333333,
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "aa": 29,
         "benchlm": 67.3
       }
@@ -4560,8 +4560,8 @@
       "supportsTools": true,
       "supportsVision": false,
       "benchmarks": {
-        "llmstats": 26.94333333333333,
-        "sourceDate": "2026-12-23T12:17:13.578001Z",
+        "llmstats": 28.98,
+        "sourceDate": "2026-12-23T17:25:15.608529Z",
         "aa": 12
       }
     },
@@ -4605,8 +4605,8 @@
       "supportsTools": true,
       "supportsVision": false,
       "benchmarks": {
-        "llmstats": 4.75,
-        "sourceDate": "2026-12-23T12:17:13.578001Z"
+        "llmstats": 4.62,
+        "sourceDate": "2026-12-23T17:25:15.608529Z"
       }
     },
     {
@@ -4629,8 +4629,8 @@
       "supportsTools": true,
       "supportsVision": false,
       "benchmarks": {
-        "llmstats": 13,
-        "sourceDate": "2026-12-23T12:17:13.578001Z"
+        "llmstats": 14.42,
+        "sourceDate": "2026-12-23T17:25:15.608529Z"
       }
     },
     {
@@ -4674,7 +4674,7 @@
       "supportsVision": false,
       "benchmarks": {
         "aa": 29,
-        "sourceDate": "2026-12-23T12:17:08.067Z",
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "benchlm": 62.9
       }
     },
@@ -4698,8 +4698,8 @@
       "supportsTools": true,
       "supportsVision": false,
       "benchmarks": {
-        "llmstats": 43.20333333333334,
-        "sourceDate": "2026-12-23T12:17:13.191851Z",
+        "llmstats": 43.126666666666665,
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "aa": 26,
         "benchlm": 57.8
       }
@@ -4885,7 +4885,7 @@
       "supportsVision": false,
       "benchmarks": {
         "aa": 3,
-        "sourceDate": "2026-12-23T12:17:06.022Z"
+        "sourceDate": "2026-12-23T17:25:29.124Z"
       }
     },
     {
@@ -4989,7 +4989,7 @@
       "supportsVision": false,
       "benchmarks": {
         "aa": 13,
-        "sourceDate": "2026-12-23T12:17:06.022Z"
+        "sourceDate": "2026-12-23T17:25:29.124Z"
       }
     },
     {
@@ -5056,8 +5056,8 @@
       "supportsTools": true,
       "supportsVision": false,
       "benchmarks": {
-        "llmstats": 26.94333333333333,
-        "sourceDate": "2026-12-23T12:17:13.578001Z",
+        "llmstats": 28.98,
+        "sourceDate": "2026-12-23T17:25:15.608529Z",
         "aa": 12
       }
     },
@@ -5186,7 +5186,7 @@
       "supportsVision": true,
       "benchmarks": {
         "llmstats": 36.43,
-        "sourceDate": "2026-12-23T12:17:13.191851Z"
+        "sourceDate": "2026-12-23T17:25:15.246959Z"
       }
     },
     {
@@ -5210,7 +5210,7 @@
       "supportsVision": true,
       "benchmarks": {
         "aa": 20,
-        "sourceDate": "2026-12-23T12:17:08.067Z",
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "benchlm": 53.5
       }
     },
@@ -5602,8 +5602,8 @@
       "supportsTools": true,
       "supportsVision": false,
       "benchmarks": {
-        "llmstats": 4.75,
-        "sourceDate": "2026-12-23T12:17:13.578001Z"
+        "llmstats": 4.62,
+        "sourceDate": "2026-12-23T17:25:15.608529Z"
       }
     },
     {
@@ -5646,8 +5646,8 @@
       "supportsTools": true,
       "supportsVision": false,
       "benchmarks": {
-        "llmstats": 26.94333333333333,
-        "sourceDate": "2026-12-23T12:17:13.578001Z",
+        "llmstats": 28.98,
+        "sourceDate": "2026-12-23T17:25:15.608529Z",
         "aa": 12
       }
     },
@@ -5755,8 +5755,8 @@
       "supportsTools": true,
       "supportsVision": false,
       "benchmarks": {
-        "llmstats": 43.20333333333334,
-        "sourceDate": "2026-12-23T12:17:13.191851Z",
+        "llmstats": 43.126666666666665,
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "aa": 26,
         "benchlm": 57.8
       }
@@ -6021,8 +6021,8 @@
       "supportsTools": true,
       "supportsVision": false,
       "benchmarks": {
-        "llmstats": 36.77,
-        "sourceDate": "2026-12-23T12:17:13.191851Z"
+        "llmstats": 36.75,
+        "sourceDate": "2026-12-23T17:25:15.246959Z"
       }
     },
     {
@@ -6206,7 +6206,7 @@
       "supportsVision": false,
       "benchmarks": {
         "aa": 19,
-        "sourceDate": "2026-12-23T12:17:08.067Z",
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "benchlm": 51.8
       }
     },
@@ -6251,7 +6251,7 @@
       "supportsVision": true,
       "benchmarks": {
         "benchlm": 61.7,
-        "sourceDate": "2026-12-23T12:17:08.067Z"
+        "sourceDate": "2026-12-23T17:25:30.051Z"
       }
     },
     {
@@ -6275,7 +6275,7 @@
       "supportsVision": false,
       "benchmarks": {
         "aa": 23,
-        "sourceDate": "2026-12-23T12:17:08.067Z",
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "benchlm": 61
       }
     },
@@ -6400,7 +6400,7 @@
       "supportsVision": null,
       "benchmarks": {
         "llmstats": 36.43,
-        "sourceDate": "2026-12-23T12:17:13.191851Z"
+        "sourceDate": "2026-12-23T17:25:15.246959Z"
       }
     },
     {
@@ -6524,7 +6524,7 @@
       "supportsVision": false,
       "benchmarks": {
         "llmstats": 7.109999999999999,
-        "sourceDate": "2026-12-23T12:17:13.578001Z",
+        "sourceDate": "2026-12-23T17:25:15.608529Z",
         "benchlm": 49.9
       }
     },
@@ -6549,7 +6549,7 @@
       "supportsVision": null,
       "benchmarks": {
         "aa": 20,
-        "sourceDate": "2026-12-23T12:17:08.067Z",
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "benchlm": 53.5
       }
     },
@@ -6573,8 +6573,8 @@
       "supportsTools": true,
       "supportsVision": false,
       "benchmarks": {
-        "llmstats": 8.7,
-        "sourceDate": "2026-12-23T12:17:13.578001Z",
+        "llmstats": 8.19,
+        "sourceDate": "2026-12-23T17:25:15.608529Z",
         "aa": 6
       }
     },
@@ -6679,7 +6679,7 @@
       "supportsVision": false,
       "benchmarks": {
         "aa": 29,
-        "sourceDate": "2026-12-23T12:17:08.067Z",
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "benchlm": 62.9
       }
     },
@@ -6703,8 +6703,8 @@
       "supportsTools": true,
       "supportsVision": false,
       "benchmarks": {
-        "llmstats": 39.88,
-        "sourceDate": "2026-12-23T12:17:13.907462Z",
+        "llmstats": 30.396666666666665,
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "benchlm": 70.7,
         "aa": 38
       }
@@ -6729,8 +6729,8 @@
       "supportsTools": true,
       "supportsVision": false,
       "benchmarks": {
-        "llmstats": 26.94333333333333,
-        "sourceDate": "2026-12-23T12:17:13.578001Z"
+        "llmstats": 28.98,
+        "sourceDate": "2026-12-23T17:25:15.608529Z"
       }
     },
     {
@@ -6998,7 +6998,7 @@
       "supportsVision": true,
       "benchmarks": {
         "benchlm": 52.6,
-        "sourceDate": "2026-12-23T12:17:08.067Z"
+        "sourceDate": "2026-12-23T17:25:30.051Z"
       }
     },
     {
@@ -7162,7 +7162,7 @@
       "supportsVision": true,
       "benchmarks": {
         "aa": 13,
-        "sourceDate": "2026-12-23T12:17:06.022Z"
+        "sourceDate": "2026-12-23T17:25:29.124Z"
       }
     },
     {
@@ -7349,8 +7349,8 @@
       "supportsTools": true,
       "supportsVision": false,
       "benchmarks": {
-        "llmstats": 43.20333333333334,
-        "sourceDate": "2026-12-23T12:17:13.191851Z",
+        "llmstats": 43.126666666666665,
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "aa": 26,
         "benchlm": 57.8
       }
@@ -7436,7 +7436,7 @@
       "supportsVision": false,
       "benchmarks": {
         "aa": 3,
-        "sourceDate": "2026-12-23T12:17:06.022Z"
+        "sourceDate": "2026-12-23T17:25:29.124Z"
       }
     },
     {
@@ -7863,8 +7863,8 @@
       "supportsTools": true,
       "supportsVision": false,
       "benchmarks": {
-        "llmstats": 4.75,
-        "sourceDate": "2026-12-23T12:17:13.578001Z"
+        "llmstats": 4.62,
+        "sourceDate": "2026-12-23T17:25:15.608529Z"
       }
     },
     {
@@ -7967,8 +7967,8 @@
       "supportsTools": true,
       "supportsVision": false,
       "benchmarks": {
-        "llmstats": 36.856666666666676,
-        "sourceDate": "2026-12-23T12:17:13.907462Z",
+        "llmstats": 36.64333333333333,
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "aa": 29,
         "benchlm": 67.3
       }
@@ -8038,7 +8038,7 @@
       "supportsVision": false,
       "benchmarks": {
         "aa": 24,
-        "sourceDate": "2026-12-23T12:17:08.067Z",
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "benchlm": 61.2
       }
     },
@@ -8082,8 +8082,8 @@
       "supportsTools": true,
       "supportsVision": false,
       "benchmarks": {
-        "llmstats": 36.77,
-        "sourceDate": "2026-12-23T12:17:13.191851Z"
+        "llmstats": 36.75,
+        "sourceDate": "2026-12-23T17:25:15.246959Z"
       }
     },
     {
@@ -8107,7 +8107,7 @@
       "supportsVision": false,
       "benchmarks": {
         "aa": 23,
-        "sourceDate": "2026-12-23T12:17:08.067Z",
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "benchlm": 61
       }
     },
@@ -8131,8 +8131,8 @@
       "supportsTools": true,
       "supportsVision": false,
       "benchmarks": {
-        "llmstats": 39.108000000000004,
-        "sourceDate": "2026-12-23T12:17:13.907462Z",
+        "llmstats": 39.042,
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "aa": 23,
         "benchlm": 61
       }
@@ -8157,8 +8157,8 @@
       "supportsTools": true,
       "supportsVision": false,
       "benchmarks": {
-        "llmstats": 39.88,
-        "sourceDate": "2026-12-23T12:17:13.907462Z",
+        "llmstats": 30.396666666666665,
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "benchlm": 70.7,
         "aa": 38
       }
@@ -8183,8 +8183,8 @@
       "supportsTools": true,
       "supportsVision": false,
       "benchmarks": {
-        "llmstats": 39.88,
-        "sourceDate": "2026-12-23T12:17:13.907462Z",
+        "llmstats": 30.396666666666665,
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "aa": 31,
         "benchlm": 70.7
       }
@@ -8290,7 +8290,7 @@
       "supportsVision": false,
       "benchmarks": {
         "aa": 19,
-        "sourceDate": "2026-12-23T12:17:08.067Z",
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "benchlm": 51.8
       }
     },
@@ -8334,8 +8334,8 @@
       "supportsTools": true,
       "supportsVision": false,
       "benchmarks": {
-        "llmstats": 35.08,
-        "sourceDate": "2026-12-23T12:17:13.907462Z",
+        "llmstats": 34.917142857142856,
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "aa": 43,
         "benchlm": 70.2
       }
@@ -8521,7 +8521,7 @@
       "supportsVision": null,
       "benchmarks": {
         "llmstats": 35.96,
-        "sourceDate": "2026-12-23T12:17:13.191851Z"
+        "sourceDate": "2026-12-23T17:25:15.246959Z"
       }
     },
     {
@@ -8589,7 +8589,7 @@
       "supportsVision": null,
       "benchmarks": {
         "llmstats": 36.43,
-        "sourceDate": "2026-12-23T12:17:13.191851Z"
+        "sourceDate": "2026-12-23T17:25:15.246959Z"
       }
     },
     {
@@ -8613,7 +8613,7 @@
       "supportsVision": null,
       "benchmarks": {
         "aa": 20,
-        "sourceDate": "2026-12-23T12:17:08.067Z",
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "benchlm": 53.5
       }
     },
@@ -8637,8 +8637,8 @@
       "supportsTools": true,
       "supportsVision": false,
       "benchmarks": {
-        "llmstats": 45.915,
-        "sourceDate": "2026-12-23T12:17:10.915701Z",
+        "llmstats": 46.4,
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "aa": 28,
         "benchlm": 60
       }
@@ -8764,7 +8764,7 @@
       "supportsVision": false,
       "benchmarks": {
         "aa": 29,
-        "sourceDate": "2026-12-23T12:17:08.067Z",
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "benchlm": 62.9
       }
     },
@@ -8848,8 +8848,8 @@
       "supportsTools": true,
       "supportsVision": false,
       "benchmarks": {
-        "llmstats": 41.22,
-        "sourceDate": "2026-12-23T12:17:13.191851Z",
+        "llmstats": 40.87,
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "benchlm": 58.5
       }
     },
@@ -9134,7 +9134,7 @@
       "supportsVision": null,
       "benchmarks": {
         "llmstats": 36.43,
-        "sourceDate": "2026-12-23T12:17:13.191851Z"
+        "sourceDate": "2026-12-23T17:25:15.246959Z"
       }
     },
     {
@@ -9278,7 +9278,7 @@
       "supportsVision": false,
       "benchmarks": {
         "benchlm": 54.5,
-        "sourceDate": "2026-12-23T12:17:08.067Z"
+        "sourceDate": "2026-12-23T17:25:30.051Z"
       }
     },
     {
@@ -9302,7 +9302,7 @@
       "supportsVision": false,
       "benchmarks": {
         "llmstats": 38.93,
-        "sourceDate": "2026-12-23T12:17:13.191851Z",
+        "sourceDate": "2026-12-23T17:25:15.246959Z",
         "benchlm": 49.9
       }
     },
@@ -9346,8 +9346,8 @@
       "supportsTools": false,
       "supportsVision": false,
       "benchmarks": {
-        "llmstats": 39.4,
-        "sourceDate": "2026-12-23T12:17:13.191851Z",
+        "llmstats": 36.845,
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "benchlm": 58.3
       }
     },
@@ -9371,8 +9371,8 @@
       "supportsTools": false,
       "supportsVision": false,
       "benchmarks": {
-        "llmstats": 39.43,
-        "sourceDate": "2026-12-23T12:17:13.191851Z",
+        "llmstats": 39.36,
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "benchlm": 53.2
       }
     },
@@ -9416,8 +9416,8 @@
       "supportsTools": false,
       "supportsVision": false,
       "benchmarks": {
-        "llmstats": 39.705000000000005,
-        "sourceDate": "2026-12-23T12:17:13.907462Z",
+        "llmstats": 39.685,
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "aa": 34,
         "benchlm": 65.3
       }
@@ -9443,7 +9443,7 @@
       "supportsVision": false,
       "benchmarks": {
         "benchlm": 58.3,
-        "sourceDate": "2026-12-23T12:17:08.067Z"
+        "sourceDate": "2026-12-23T17:25:30.051Z"
       }
     },
     {
@@ -9726,8 +9726,8 @@
       "supportsTools": false,
       "supportsVision": false,
       "benchmarks": {
-        "llmstats": 3.11,
-        "sourceDate": "2026-12-23T12:17:13.386179Z",
+        "llmstats": 2.58,
+        "sourceDate": "2026-12-23T17:25:29.124Z",
         "aa": 23
       }
     },
@@ -9872,7 +9872,7 @@
       "supportsVision": false,
       "benchmarks": {
         "aa": 37,
-        "sourceDate": "2026-12-23T12:17:08.067Z",
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "benchlm": 65.7
       }
     },
@@ -9896,8 +9896,8 @@
       "supportsTools": false,
       "supportsVision": false,
       "benchmarks": {
-        "llmstats": 19.08,
-        "sourceDate": "2026-12-23T12:17:13.907462Z",
+        "llmstats": 19.055,
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "aa": 37,
         "benchlm": 68.2
       }
@@ -9962,8 +9962,8 @@
       "supportsTools": false,
       "supportsVision": false,
       "benchmarks": {
-        "llmstats": 18.98,
-        "sourceDate": "2026-12-23T12:17:13.578001Z",
+        "llmstats": 18.795,
+        "sourceDate": "2026-12-23T17:25:15.608529Z",
         "aa": 18
       }
     },
@@ -10007,8 +10007,8 @@
       "supportsTools": false,
       "supportsVision": false,
       "benchmarks": {
-        "llmstats": 36.856666666666676,
-        "sourceDate": "2026-12-23T12:17:13.907462Z",
+        "llmstats": 36.64333333333333,
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "aa": 29,
         "benchlm": 67.3
       }
@@ -10053,8 +10053,8 @@
       "supportsTools": false,
       "supportsVision": false,
       "benchmarks": {
-        "llmstats": 26.94333333333333,
-        "sourceDate": "2026-12-23T12:17:13.578001Z"
+        "llmstats": 28.98,
+        "sourceDate": "2026-12-23T17:25:15.608529Z"
       }
     },
     {
@@ -10117,8 +10117,8 @@
       "supportsTools": false,
       "supportsVision": false,
       "benchmarks": {
-        "llmstats": 4.75,
-        "sourceDate": "2026-12-23T12:17:13.578001Z"
+        "llmstats": 4.62,
+        "sourceDate": "2026-12-23T17:25:15.608529Z"
       }
     },
     {
@@ -10141,8 +10141,8 @@
       "supportsTools": false,
       "supportsVision": false,
       "benchmarks": {
-        "llmstats": 13,
-        "sourceDate": "2026-12-23T12:17:13.578001Z"
+        "llmstats": 14.42,
+        "sourceDate": "2026-12-23T17:25:15.608529Z"
       }
     },
     {
@@ -10166,7 +10166,7 @@
       "supportsVision": false,
       "benchmarks": {
         "aa": 13,
-        "sourceDate": "2026-12-23T12:17:06.022Z"
+        "sourceDate": "2026-12-23T17:25:29.124Z"
       }
     },
     {
@@ -10250,7 +10250,7 @@
       "supportsVision": false,
       "benchmarks": {
         "aa": 29,
-        "sourceDate": "2026-12-23T12:17:08.067Z",
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "benchlm": 62.9
       }
     },
@@ -10315,9 +10315,9 @@
       "supportsVision": false,
       "benchmarks": {
         "aa": 26,
-        "sourceDate": "2026-12-23T12:17:13.191851Z",
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "benchlm": 57.8,
-        "llmstats": 43.20333333333334
+        "llmstats": 43.126666666666665
       }
     },
     {
@@ -10340,8 +10340,8 @@
       "supportsTools": true,
       "supportsVision": true,
       "benchmarks": {
-        "llmstats": 39.88,
-        "sourceDate": "2026-12-23T12:17:13.907462Z",
+        "llmstats": 30.396666666666665,
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "benchlm": 70.7,
         "aa": 38
       }
@@ -10366,8 +10366,8 @@
       "supportsTools": true,
       "supportsVision": false,
       "benchmarks": {
-        "llmstats": 39.88,
-        "sourceDate": "2026-12-23T12:17:13.907462Z",
+        "llmstats": 30.396666666666665,
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "aa": 31,
         "benchlm": 70.7
       }
@@ -10412,8 +10412,8 @@
       "supportsTools": true,
       "supportsVision": true,
       "benchmarks": {
-        "llmstats": 39.88,
-        "sourceDate": "2026-12-23T12:17:13.907462Z",
+        "llmstats": 30.396666666666665,
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "aa": 31,
         "benchlm": 70.7
       }
@@ -10438,8 +10438,8 @@
       "supportsTools": true,
       "supportsVision": false,
       "benchmarks": {
-        "llmstats": 36.77,
-        "sourceDate": "2026-12-23T12:17:13.191851Z"
+        "llmstats": 36.75,
+        "sourceDate": "2026-12-23T17:25:15.246959Z"
       }
     },
     {
@@ -10462,8 +10462,8 @@
       "supportsTools": true,
       "supportsVision": true,
       "benchmarks": {
-        "llmstats": 43.20333333333334,
-        "sourceDate": "2026-12-23T12:17:13.191851Z",
+        "llmstats": 43.126666666666665,
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "aa": 26,
         "benchlm": 57.8
       }
@@ -10489,7 +10489,7 @@
       "supportsVision": false,
       "benchmarks": {
         "aa": 24,
-        "sourceDate": "2026-12-23T12:17:08.067Z",
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "benchlm": 57.6
       }
     },
@@ -10533,8 +10533,8 @@
       "supportsTools": true,
       "supportsVision": true,
       "benchmarks": {
-        "llmstats": 1.7550000000000001,
-        "sourceDate": "2026-12-23T12:17:13.578001Z",
+        "llmstats": 0.345,
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "aa": 19,
         "benchlm": 56.2
       }
@@ -10619,8 +10619,8 @@
       "supportsTools": true,
       "supportsVision": false,
       "benchmarks": {
-        "llmstats": 39.88,
-        "sourceDate": "2026-12-23T12:17:13.907462Z",
+        "llmstats": 30.396666666666665,
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "benchlm": 70.7,
         "aa": 38
       }
@@ -10745,8 +10745,8 @@
       "supportsTools": false,
       "supportsVision": false,
       "benchmarks": {
-        "llmstats": 1.49,
-        "sourceDate": "2026-12-23T12:17:13.578001Z"
+        "llmstats": 1.37,
+        "sourceDate": "2026-12-23T17:25:15.608529Z"
       }
     },
     {
@@ -10770,8 +10770,8 @@
       "supportsVision": false,
       "benchmarks": {
         "benchlm": 67.3,
-        "sourceDate": "2026-12-23T12:17:13.907462Z",
-        "llmstats": 36.856666666666676
+        "sourceDate": "2026-12-23T17:25:30.051Z",
+        "llmstats": 36.64333333333333
       }
     },
     {
@@ -10795,7 +10795,7 @@
       "supportsVision": false,
       "benchmarks": {
         "benchlm": 62.9,
-        "sourceDate": "2026-12-23T12:17:08.067Z"
+        "sourceDate": "2026-12-23T17:25:30.051Z"
       }
     },
     {
@@ -10819,9 +10819,9 @@
       "supportsVision": false,
       "benchmarks": {
         "aa": 28,
-        "sourceDate": "2026-12-23T12:17:13.907462Z",
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "benchlm": 64.3,
-        "llmstats": 39.655
+        "llmstats": 42.300000000000004
       }
     },
     {
@@ -10925,7 +10925,7 @@
       "supportsVision": false,
       "benchmarks": {
         "aa": 3,
-        "sourceDate": "2026-12-23T12:17:06.022Z"
+        "sourceDate": "2026-12-23T17:25:29.124Z"
       }
     },
     {
@@ -11129,9 +11129,9 @@
       "supportsVision": false,
       "benchmarks": {
         "aa": 31,
-        "sourceDate": "2026-12-23T12:17:13.907462Z",
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "benchlm": 70.7,
-        "llmstats": 39.88
+        "llmstats": 30.396666666666665
       }
     },
     {
@@ -11155,7 +11155,7 @@
       "supportsVision": true,
       "benchmarks": {
         "aa": 24,
-        "sourceDate": "2026-12-23T12:17:08.067Z",
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "benchlm": 57.6
       }
     },
@@ -11180,8 +11180,8 @@
       "supportsVision": false,
       "benchmarks": {
         "aa": 23,
-        "sourceDate": "2026-12-23T12:17:13.386179Z",
-        "llmstats": 3.11
+        "sourceDate": "2026-12-23T17:25:29.124Z",
+        "llmstats": 2.58
       }
     },
     {
@@ -11205,8 +11205,8 @@
       "supportsVision": false,
       "benchmarks": {
         "benchlm": 63.4,
-        "sourceDate": "2026-12-23T12:17:13.907462Z",
-        "llmstats": 40.946000000000005
+        "sourceDate": "2026-12-23T17:25:30.051Z",
+        "llmstats": 40.86
       }
     },
     {
@@ -11290,9 +11290,9 @@
       "supportsVision": false,
       "benchmarks": {
         "aa": 38,
-        "sourceDate": "2026-12-23T12:17:13.907462Z",
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "benchlm": 70.7,
-        "llmstats": 39.88
+        "llmstats": 30.396666666666665
       }
     },
     {
@@ -11316,8 +11316,8 @@
       "supportsVision": false,
       "benchmarks": {
         "benchlm": 58.5,
-        "sourceDate": "2026-12-23T12:17:13.191851Z",
-        "llmstats": 41.22
+        "sourceDate": "2026-12-23T17:25:30.051Z",
+        "llmstats": 40.87
       }
     },
     {
@@ -11341,9 +11341,9 @@
       "supportsVision": false,
       "benchmarks": {
         "aa": 26,
-        "sourceDate": "2026-12-23T12:17:13.191851Z",
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "benchlm": 57.8,
-        "llmstats": 43.20333333333334
+        "llmstats": 43.126666666666665
       }
     },
     {
@@ -11407,7 +11407,7 @@
       "supportsVision": false,
       "benchmarks": {
         "aa": 13,
-        "sourceDate": "2026-12-23T12:17:06.022Z"
+        "sourceDate": "2026-12-23T17:25:29.124Z"
       }
     },
     {
@@ -11430,8 +11430,8 @@
       "supportsTools": true,
       "supportsVision": false,
       "benchmarks": {
-        "llmstats": 26.94333333333333,
-        "sourceDate": "2026-12-23T12:17:13.578001Z"
+        "llmstats": 28.98,
+        "sourceDate": "2026-12-23T17:25:15.608529Z"
       }
     },
     {
@@ -11454,8 +11454,8 @@
       "supportsTools": true,
       "supportsVision": false,
       "benchmarks": {
-        "llmstats": 4.75,
-        "sourceDate": "2026-12-23T12:17:13.578001Z"
+        "llmstats": 4.62,
+        "sourceDate": "2026-12-23T17:25:15.608529Z"
       }
     },
     {
@@ -11479,7 +11479,7 @@
       "supportsVision": false,
       "benchmarks": {
         "benchlm": 62.9,
-        "sourceDate": "2026-12-23T12:17:08.067Z"
+        "sourceDate": "2026-12-23T17:25:30.051Z"
       }
     },
     {
@@ -11503,9 +11503,9 @@
       "supportsVision": false,
       "benchmarks": {
         "aa": 26,
-        "sourceDate": "2026-12-23T12:17:13.191851Z",
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "benchlm": 57.8,
-        "llmstats": 43.20333333333334
+        "llmstats": 43.126666666666665
       }
     },
     {
@@ -11569,9 +11569,9 @@
       "supportsVision": true,
       "benchmarks": {
         "aa": 38,
-        "sourceDate": "2026-12-23T12:17:13.907462Z",
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "benchlm": 70.7,
-        "llmstats": 39.88
+        "llmstats": 30.396666666666665
       }
     },
     {
@@ -11595,7 +11595,7 @@
       "supportsVision": true,
       "benchmarks": {
         "aa": 36,
-        "sourceDate": "2026-12-23T12:17:08.067Z",
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "benchlm": 78.8
       }
     },
@@ -11740,9 +11740,9 @@
       "supportsVision": true,
       "benchmarks": {
         "aa": 38,
-        "sourceDate": "2026-12-23T12:17:13.907462Z",
+        "sourceDate": "2026-12-23T17:25:30.051Z",
         "benchlm": 70.7,
-        "llmstats": 39.88
+        "llmstats": 30.396666666666665
       }
     }
   ],
@@ -11919,7 +11919,7 @@
       "priority": 4
     }
   ],
-  "version": "2026.12.23.164720",
+  "version": "2026.12.23.172533",
   "videoModels": [
     {
       "displayName": "Seedance 1 Pro",
