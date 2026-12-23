@@ -4497,26 +4497,6 @@
     },
     {
       "contextWindow": null,
-      "displayName": "Mistral Large 4 1T A52B",
-      "enabled": true,
-      "intelligenceRank": 500,
-      "limits": {
-        "rpd": null,
-        "rpm": null,
-        "tpd": null,
-        "tpm": null
-      },
-      "modelId": "mistralai/mistral-large-4-1t-a52b",
-      "monthlyTokenBudget": null,
-      "platform": "nvidia",
-      "premiumSince": "2026-11-09T00:00:00.000Z",
-      "sizeLabel": "Medium",
-      "speedRank": 5,
-      "supportsTools": true,
-      "supportsVision": false
-    },
-    {
-      "contextWindow": null,
       "displayName": "Cosmos Reason2 8B",
       "enabled": true,
       "intelligenceRank": 500,
@@ -9766,26 +9746,6 @@
     },
     {
       "contextWindow": null,
-      "displayName": "koboldcpp/Qwen3-1.7B",
-      "enabled": true,
-      "intelligenceRank": 500,
-      "limits": {
-        "rpd": null,
-        "rpm": null,
-        "tpd": null,
-        "tpm": null
-      },
-      "modelId": "koboldcpp/Qwen3-1.7B",
-      "monthlyTokenBudget": null,
-      "platform": "aihorde",
-      "premiumSince": "2026-12-05T00:00:00.000Z",
-      "sizeLabel": "Medium",
-      "speedRank": 5,
-      "supportsTools": false,
-      "supportsVision": false
-    },
-    {
-      "contextWindow": null,
       "displayName": "recursive/flint-v1.1:free",
       "enabled": true,
       "intelligenceRank": 500,
@@ -9911,26 +9871,6 @@
     },
     {
       "contextWindow": null,
-      "displayName": "koboldcpp/Orion-26B-A4B-v1.1",
-      "enabled": true,
-      "intelligenceRank": 500,
-      "limits": {
-        "rpd": null,
-        "rpm": null,
-        "tpd": null,
-        "tpm": null
-      },
-      "modelId": "koboldcpp/Orion-26B-A4B-v1.1",
-      "monthlyTokenBudget": null,
-      "platform": "aihorde",
-      "premiumSince": "2026-12-12T00:00:00.000Z",
-      "sizeLabel": "Medium",
-      "speedRank": 5,
-      "supportsTools": false,
-      "supportsVision": false
-    },
-    {
-      "contextWindow": null,
       "displayName": "meta/muse-ember-1.1:free",
       "enabled": true,
       "intelligenceRank": 500,
@@ -9954,26 +9894,6 @@
         "aa": 41,
         "benchlm": 67.3
       }
-    },
-    {
-      "contextWindow": null,
-      "displayName": "gemma-4-31b-uncensored:free",
-      "enabled": true,
-      "intelligenceRank": 500,
-      "limits": {
-        "rpd": null,
-        "rpm": null,
-        "tpd": null,
-        "tpm": null
-      },
-      "modelId": "gemma-4-31b-uncensored:free",
-      "monthlyTokenBudget": null,
-      "platform": "crowllm",
-      "premiumSince": "2026-12-12T00:00:00.000Z",
-      "sizeLabel": "Medium",
-      "speedRank": 5,
-      "supportsTools": false,
-      "supportsVision": false
     },
     {
       "contextWindow": null,
@@ -10342,6 +10262,46 @@
       "monthlyTokenBudget": null,
       "platform": "crowllm",
       "premiumSince": "2026-12-12T00:00:00.000Z",
+      "sizeLabel": "Medium",
+      "speedRank": 5,
+      "supportsTools": false,
+      "supportsVision": false
+    },
+    {
+      "contextWindow": null,
+      "displayName": "deepseek-v4-flash-0731:free",
+      "enabled": true,
+      "intelligenceRank": 500,
+      "limits": {
+        "rpd": null,
+        "rpm": null,
+        "tpd": null,
+        "tpm": null
+      },
+      "modelId": "deepseek-v4-flash-0731:free",
+      "monthlyTokenBudget": null,
+      "platform": "crowllm",
+      "premiumSince": "2026-12-23T00:00:00.000Z",
+      "sizeLabel": "Medium",
+      "speedRank": 5,
+      "supportsTools": false,
+      "supportsVision": false
+    },
+    {
+      "contextWindow": null,
+      "displayName": "glm-5.3-flash:free",
+      "enabled": true,
+      "intelligenceRank": 500,
+      "limits": {
+        "rpd": null,
+        "rpm": null,
+        "tpd": null,
+        "tpm": null
+      },
+      "modelId": "glm-5.3-flash:free",
+      "monthlyTokenBudget": null,
+      "platform": "crowllm",
+      "premiumSince": "2026-12-23T00:00:00.000Z",
       "sizeLabel": "Medium",
       "speedRank": 5,
       "supportsTools": false,
@@ -11844,7 +11804,7 @@
       "priority": 4
     }
   ],
-  "version": "2026.12.23.142500",
+  "version": "2026.12.23.150000",
   "videoModels": [
     {
       "displayName": "Seedance 1 Pro",
