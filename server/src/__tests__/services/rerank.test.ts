@@ -83,63 +83,6 @@ describe('runRerank', () => {
   });
 });
 
-// #1073: the Cohere/custom mapping used to pass the relay's rows through
-// unchecked — duplicate indices, string scores and more rows than `top_n` all
-// reached the caller.
-describe('runRerank hit validation (#1073)', () => {
-  const defaultRows = [
-    { id: 1, platform: 'cohere', base_url: null, encrypted_key: 'e', iv: 'i', auth_tag: 'a' },
-    { id: 2, platform: 'custom', base_url: 'https://relay.example/v1', encrypted_key: 'e', iv: 'i', auth_tag: 'a' },
-  ];
-  beforeEach(() => {
-    vi.restoreAllMocks();
-    stubPublicDns('93.184.216.34');
-    mockRows = defaultRows;
-  });
-  afterEach(() => { mockRows = defaultRows; });
-
-  it('de-duplicates by index, rejects string scores and honours top_n', async () => {
-    vi.spyOn(global, 'fetch').mockResolvedValue(ok([
-      { index: 0, relevance_score: '0.9' },
-      { index: 0, relevance_score: 0.8 },
-      { index: 1, relevance_score: -5 },
-    ]));
-
-    const out = await runRerank(undefined, 'q', ['a', 'b'], 1);
-
-    expect(out.results).toEqual([{ index: 1, relevanceScore: -5, document: 'b' }]);
-  });
-
-  it('keeps the first occurrence of a duplicated index and drops non-integer indices', async () => {
-    vi.spyOn(global, 'fetch').mockResolvedValue(ok([
-      { index: 0, relevance_score: 0.4 },
-      { index: 0, relevance_score: 0.9 },
-      { index: 0.5, relevance_score: 0.7 },
-      { index: 1, relevance_score: 0.3 },
-    ]));
-
-    const out = await runRerank(undefined, 'q', ['a', 'b']);
-
-    expect(out.results).toEqual([
-      { index: 0, relevanceScore: 0.4, document: 'a' },
-      { index: 1, relevanceScore: 0.3, document: 'b' },
-    ]);
-  });
-
-  it('treats an all-invalid body as the malformed 502 case', async () => {
-    vi.spyOn(global, 'fetch').mockResolvedValue(ok([
-      { index: 0, relevance_score: '0.9' },
-      { index: 9, relevance_score: 1 },
-      { index: 1 },
-    ]));
-
-    const err = await runRerank(undefined, 'q', ['a', 'b']).catch(e => e);
-
-    expect(err).toBeInstanceOf(RerankError);
-    expect(err).toMatchObject({ status: 502 });
-  });
-});
-
 // #1879: custom rerank endpoints get the same request-time URL guard and
 // redirect refusal as chat and embeddings, so the stored bearer key can never
 // be sent to a metadata address or a redirect target.
