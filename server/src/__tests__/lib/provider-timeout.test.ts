@@ -128,3 +128,27 @@ describe('streamStallTimeoutMs', () => {
     expect(warn).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('streamMaxDurationMs', () => {
+  it('defaults to 30 minutes', () => {
+    expect(streamMaxDurationMs()).toBe(DEFAULT_STREAM_MAX_DURATION_MS);
+  });
+
+  it('honors a configured value below the 32-bit timer ceiling', () => {
+    process.env.PROVIDER_STREAM_MAX_DURATION_MS = '600000';
+    expect(streamMaxDurationMs()).toBe(600_000);
+  });
+
+  it('honors exactly 2_147_483_647 (the largest delay setTimeout accepts)', () => {
+    process.env.PROVIDER_STREAM_MAX_DURATION_MS = '2147483647';
+    expect(streamMaxDurationMs()).toBe(2_147_483_647);
+  });
+
+  it('rejects values above the 32-bit timer ceiling back to the default (#1086)', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    // Node clamps such delays to a 1ms timer, which would abort every stream.
+    process.env.PROVIDER_STREAM_MAX_DURATION_MS = '2147483648';
+    expect(streamMaxDurationMs()).toBe(DEFAULT_STREAM_MAX_DURATION_MS);
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+});
