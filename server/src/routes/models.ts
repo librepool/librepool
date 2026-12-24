@@ -308,6 +308,7 @@ modelsRouter.delete('/custom/:id', (req: Request, res: Response) => {
   forgetFallbackLoopStateForModel(id, 'custom', row.model_id);
   forgetLearnedOutputCap('custom', row.model_id, scope);
   forgetToolCapability(toolCapabilityKey('custom', row.model_id, scope));
+  forgetDiscoveredModelFailures(id);
   res.json({ success: true });
 });
 
@@ -462,6 +463,7 @@ modelsRouter.delete('/:id', (req: Request, res: Response) => {
   forgetFallbackLoopStateForModel(id, row.platform, row.model_id);
   forgetLearnedOutputCap(row.platform, row.model_id, scope);
   forgetToolCapability(toolCapabilityKey(row.platform, row.model_id, scope));
+  forgetDiscoveredModelFailures(id);
 
   res.json({ success: true, tombstoned: isCatalogManagedModel(row) });
 });
