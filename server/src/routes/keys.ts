@@ -25,7 +25,7 @@ import {
 import { getActiveCooldownsForKeys, clearCooldownsForKey, clearApinexCheckinCooldownsForKey, recordRequest, recordTokens, forgetKeyLocality, forgetKeyRateLimitState } from '../services/ratelimit.js';
 import { logRequest } from '../lib/request-log.js';
 import { markKeyHealthyFromRequest } from '../services/health.js';
-import { nextMonthResetAt } from '../services/key-budget.js';
+import { addMonthlyUsageTokens, nextMonthResetAt } from '../services/key-budget.js';
 import { visibleHealthError, clearKeyHealthFailures, forgetKeyHealthState } from '../services/health.js';
 import { forgetCloudflareRemoteCheck } from '../services/cloudflare-neurons.js';
 import { cloudflareAccountId } from '../services/cloudflare-daily-quota.js';
