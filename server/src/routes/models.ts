@@ -23,6 +23,7 @@ import { customModelSeed } from '../services/custom-model-seed.js';
 import { routePinnedModel, diagnosePinnedModelUnavailable, failureAttributionFor, forgetRoundRobinState } from '../services/router.js';
 import { forgetModelProbeStateForModel } from '../services/model-probe-state.js';
 import { forgetModelRetirementObservations } from '../services/model-retirement-state.js';
+import { forgetDiscoveredModelFailures } from '../services/discovered-model-failures.js';
 import { forgetFallbackLoopStateForModel } from '../lib/fallback-loop-registries.js';
 import { logRequest } from '../lib/request-log.js';
 import { proxyFetch, withKeyProxy, withModelEgress } from '../lib/proxy.js';
