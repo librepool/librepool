@@ -366,6 +366,14 @@ async function openAiStyleEmbed(
     usage?: { prompt_tokens?: number; total_tokens?: number };
   }>(r, platform);
   const data = [...(Array.isArray(j?.data) ? j.data : [])].sort((a, b) => (a?.index ?? 0) - (b?.index ?? 0));
+  // Some providers tag each item with its input `index`, others omit it and rely
+  // on array order. If any item carries one, the set has to be exactly 0..n-1:
+  // duplicate or gapped indices would hand one input's vector to another (#1103).
+  // Responses that omit `index` entirely keep the positional behaviour above.
+  if (data.some(d => d?.index !== undefined) && !data.every((d, i) => d?.index === i)) {
+    const provider = platform === 'custom' ? 'custom endpoint' : platform;
+    throw new EmbeddingsError(`${provider} returned mismatched or malformed embeddings`, 502);
+  }
   if (['electronhub', 'inferbase', 'llmtr', 'jamai', 'silvr', 'gonka', 'meganova', 'voidai', 'munito'].includes(platform) && (
     j?.model !== modelId || data.length !== inputs.length ||
     data.some((d, i) => !d || d.index !== i || !Array.isArray(d.embedding) ||
