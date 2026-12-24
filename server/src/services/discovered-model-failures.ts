@@ -100,8 +100,10 @@ export function noteDiscoveredModelFailure(
       | undefined;
     if (!row || row.source !== 'discovered' || row.enabled !== 1) return false;
     pruneExpired(now);
-    if (requestTrace !== undefined && lastTrace.get(row.id) === requestTrace) return false;
-    if (requestTrace !== undefined) lastTrace.set(row.id, requestTrace);
+    if (requestTrace !== undefined) {
+      if (failureTraces.get(row.id)?.has(requestTrace)) return false;
+      rememberTrace(row.id, requestTrace, now);
+    }
     const cutoff = now - DISCOVERED_MODEL_FAILURE_WINDOW_MS;
     const times = (failureTimes.get(row.id) ?? []).filter(t => t >= cutoff && t <= now);
     times.push(now);
@@ -111,7 +113,7 @@ export function noteDiscoveredModelFailure(
     }
     db.prepare("UPDATE models SET enabled = 0 WHERE id = ? AND source = 'discovered'").run(row.id);
     failureTimes.delete(row.id);
-    lastTrace.delete(row.id);
+    failureTraces.delete(row.id);
     logger.warn(
       `[discovered-model-failures] ${row.platform}/${row.model_id} disabled after ${DISCOVERED_MODEL_FAILURE_LIMIT} model-not-found failures`,
       { provider: row.platform, model: row.model_id, event: 'discovered_model_disabled' },
