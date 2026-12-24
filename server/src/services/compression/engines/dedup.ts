@@ -16,24 +16,29 @@ function preview(text: string): string {
   return last >= 0xd800 && last <= 0xdbff ? slice.slice(0, -1) : slice;
 }
 
-const MARKER_RE = /\[repeated from earlier in this conversation: ([^\n]*?)…\]/g;
+// The marker carries a digest of the block next to the human-readable preview.
+// Matching on the preview alone breaks when the preview itself contains "…]",
+// because the lazy pattern would then stop inside it (#1062).
+const MARKER_PREFIX = '[repeated from earlier in this conversation: ';
+const MARKER_RE = /\[repeated from earlier in this conversation: [^\n]*? #([0-9a-f]{12})…\]/g;
 
 function marker(part: string): string {
-  return `[repeated from earlier in this conversation: ${preview(part)}…]`;
+  return `${MARKER_PREFIX}${preview(part)} #${hash(part).slice(0, 12)}…]`;
 }
 
 /**
  * Indexes of messages that hold the kept (first) copy of a block that a dedup
  * marker later in the conversation stands for. The marker carries no content,
  * so a lossy engine that rewrote such a message would remove the block from
- * every place (#2244). Matching is by preview, so a rare collision only keeps
- * one more message as it is.
+ * every place (#2244). Matching is by digest, so a block whose preview contains
+ * "…]" is still recovered correctly (#1062), and a collision only keeps one
+ * more message as it is.
  */
 export function dedupSourceIndexes(messages: ChatMessage[]): Set<number> {
   const lastMarkerIndex = new Map<string, number>();
   messages.forEach((message, index) => {
     const content = textContent(message);
-    if (!content?.includes('[repeated from earlier in this conversation: ')) return;
+    if (!content?.includes(MARKER_PREFIX)) return;
     for (const match of content.matchAll(MARKER_RE)) lastMarkerIndex.set(match[1], index);
   });
   const sources = new Set<number>();
@@ -42,8 +47,8 @@ export function dedupSourceIndexes(messages: ChatMessage[]): Set<number> {
     const content = textContent(message);
     if (content == null) return;
     const holdsSource = content.split(/\n{2,}/).some(part => {
-      if (!part.trim() || part.startsWith('[repeated from earlier in this conversation: ')) return false;
-      const markerIndex = lastMarkerIndex.get(preview(part));
+      if (!part.trim() || part.startsWith(MARKER_PREFIX)) return false;
+      const markerIndex = lastMarkerIndex.get(hash(part).slice(0, 12));
       return markerIndex !== undefined && markerIndex >= index;
     });
     if (holdsSource) sources.add(index);
