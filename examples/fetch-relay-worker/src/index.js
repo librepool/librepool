@@ -101,6 +101,12 @@ async function verifyBearerToken(value, expected) {
   return crypto.subtle.timingSafeEqual(providedHash, expectedHash);
 }
 
+// WHATWG keeps a trailing dot (`localhost.`) while DNS resolves it the same as
+// the dotless form, so strip it (and lowercase) before any suffix/equality check.
+function normalizeHostname(hostname) {
+  return hostname.toLowerCase().replace(/\.+$/, '');
+}
+
 function validateTarget(value, relayUrl) {
   if (value.length > 16384) throw new RelayInputError('target_too_long');
   let target;
@@ -108,8 +114,10 @@ function validateTarget(value, relayUrl) {
   if (target.protocol !== 'https:' && target.protocol !== 'http:') throw new RelayInputError('unsupported_protocol');
   if (target.username || target.password) throw new RelayInputError('target_credentials_forbidden');
   if (target.hash) throw new RelayInputError('target_fragment_forbidden');
-  const hostname = target.hostname.toLowerCase();
-  if (hostname === new URL(relayUrl).hostname.toLowerCase()) throw new RelayInputError('relay_loop_forbidden');
+  // WHATWG keeps a trailing dot (`localhost.`), which resolves the same as the
+  // dotless form but defeats suffix/equality checks, so normalize it away first.
+  const hostname = normalizeHostname(target.hostname);
+  if (hostname === normalizeHostname(new URL(relayUrl).hostname)) throw new RelayInputError('relay_loop_forbidden');
   if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(hostname) || hostname.includes(':') || /^\[.*\]$/.test(hostname)) {
     throw new RelayInputError('ip_literal_forbidden');
   }
