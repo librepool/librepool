@@ -80,8 +80,18 @@ export function transformUnprotectedText(text: string, transform: (part: string)
   // scan for those runs gives the longest colliding run and a marker one
   // character longer is free. (Testing candidates one at a time rescanned the
   // whole text per candidate, which is quadratic on long PUA runs.)
+  //
+  // The run scan is an explicit walk over maximal U+E000 runs rather than
+  // /\uE000+(?=[0-9a-z]+\uE001)/: a lookahead makes the engine retry the `+`
+  // from every start position of a run that has no placeholder-shaped tail,
+  // which is O(N²) on a long run (a single glyph-heavy message would stall
+  // the lite engine). Runs and their tails are disjoint, so this is linear.
   let longestCollidingRun = 0;
-  for (const match of text.matchAll(/\uE000+(?=[0-9a-z]+\uE001)/g)) {
+  for (const match of text.matchAll(/\uE000+/g)) {
+    const runEnd = (match.index ?? 0) + match[0].length;
+    let probe = runEnd;
+    while (probe < text.length && isBase36Code(text.charCodeAt(probe))) probe++;
+    if (probe === runEnd || text.charCodeAt(probe) !== 0xe001) continue;
     if (match[0].length > longestCollidingRun) longestCollidingRun = match[0].length;
   }
   const marker = '\uE000'.repeat(longestCollidingRun + 1);
