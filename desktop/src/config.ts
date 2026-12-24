@@ -94,15 +94,15 @@ export function loadConfig(): DesktopConfig {
     // Same reasoning for the flags and strings: a hand-edited "false" is truthy
     // and would bind the server to 0.0.0.0 (#1104), and a bogus GPU recovery
     // step would stall the recovery state machine, so drop anything mistyped.
-    for (const key of [
-      'lanAccess',
-      'showInDock',
-      'launchDashboardShown',
-      'trayHiddenNoticeVersion',
-    ] as const) {
+    for (const key of BOOLEAN_FIELDS) {
       if (cfg[key] !== undefined && !isFieldTypeValid(key, cfg[key]))
         delete cfg[key];
     }
+    if (
+      cfg.trayHiddenNoticeVersion !== undefined &&
+      !isFieldTypeValid('trayHiddenNoticeVersion', cfg.trayHiddenNoticeVersion)
+    )
+      delete cfg.trayHiddenNoticeVersion;
     if (cfg.gpuRecovery !== undefined && !isValidGpuRecovery(cfg.gpuRecovery))
       delete cfg.gpuRecovery;
     return cfg;
