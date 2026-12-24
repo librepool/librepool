@@ -81,6 +81,18 @@ describe('discovered model 404 auto-disable (#52)', () => {
     expect(enabled(id)).toBe(false);
   });
 
+  it('counts one request across sibling keys only once when requests interleave (#1097)', () => {
+    const id = seedModel();
+    const requestA = {};
+    const requestB = {};
+    // A and B both fail on the first key, then A fails over to a sibling key.
+    // A single last-trace slot would forget A here and count it again.
+    expect(noteDiscoveredModelFailure({ modelDbId: id }, notFound(), requestA)).toBe(false);
+    expect(noteDiscoveredModelFailure({ modelDbId: id }, notFound(), requestB)).toBe(false);
+    expect(noteDiscoveredModelFailure({ modelDbId: id }, notFound(), requestA)).toBe(false);
+    expect(enabled(id)).toBe(true);
+  });
+
   it('ignores non-404 errors and rows that are not discovered models', () => {
     const discovered = seedModel('discovered', 'transient-discovered');
     const catalog = seedModel('catalog', 'catalog-model');

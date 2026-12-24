@@ -29,9 +29,12 @@ export interface DiscoveredModelFailureRoute {
 }
 
 const failureTimes = new Map<number, number[]>();
-// Model id → the request trace that last counted a failure, so one request
-// failing over across sibling keys counts once.
-const lastTrace = new Map<number, unknown>();
+// Model id → the request traces that already counted a failure within the
+// window, so one request failing over across sibling keys counts once even
+// when other requests interleave with it (#1097). A single "last trace" slot
+// lost the request whose trace was overwritten by a concurrent one, which
+// double-counted that request at its next hop.
+const failureTraces = new Map<number, Map<unknown, number>>();
 
 function isPermanentModelError(err: unknown): boolean {
   if (isClientAbortError(err) || isAccountSuspendedError(err) || isKeyAuthError(err)) return false;
@@ -44,9 +47,33 @@ function pruneExpired(now: number): void {
     const live = times.filter(t => t >= cutoff && t <= now);
     if (live.length === 0) {
       failureTimes.delete(modelDbId);
-      // The trace marker only exists to dedupe failures, so it expires with them.
-      lastTrace.delete(modelDbId);
+      // The trace markers only exist to dedupe failures, so they expire too.
+      failureTraces.delete(modelDbId);
     } else failureTimes.set(modelDbId, live);
+  }
+  // Traces are pruned by their own timestamp so a trace outlives no longer
+  // than the failure it deduped.
+  for (const [modelDbId, traces] of failureTraces) {
+    for (const [trace, at] of traces) {
+      if (at < cutoff || at > now) traces.delete(trace);
+    }
+    if (traces.size === 0) failureTraces.delete(modelDbId);
+  }
+}
+
+/** Bound the per-model trace set so concurrent traffic cannot grow it forever. */
+function rememberTrace(modelDbId: number, trace: unknown, now: number): void {
+  let traces = failureTraces.get(modelDbId);
+  if (!traces) {
+    traces = new Map();
+    failureTraces.set(modelDbId, traces);
+  }
+  traces.set(trace, now);
+  while (traces.size > DISCOVERED_MODEL_FAILURE_LIMIT) {
+    // Map iteration is insertion order: drop the oldest marker.
+    const oldest = traces.keys().next();
+    if (oldest.done) break;
+    traces.delete(oldest.value);
   }
 }
 
@@ -73,8 +100,10 @@ export function noteDiscoveredModelFailure(
       | undefined;
     if (!row || row.source !== 'discovered' || row.enabled !== 1) return false;
     pruneExpired(now);
-    if (requestTrace !== undefined && lastTrace.get(row.id) === requestTrace) return false;
-    if (requestTrace !== undefined) lastTrace.set(row.id, requestTrace);
+    if (requestTrace !== undefined) {
+      if (failureTraces.get(row.id)?.has(requestTrace)) return false;
+      rememberTrace(row.id, requestTrace, now);
+    }
     const cutoff = now - DISCOVERED_MODEL_FAILURE_WINDOW_MS;
     const times = (failureTimes.get(row.id) ?? []).filter(t => t >= cutoff && t <= now);
     times.push(now);
@@ -84,7 +113,7 @@ export function noteDiscoveredModelFailure(
     }
     db.prepare("UPDATE models SET enabled = 0 WHERE id = ? AND source = 'discovered'").run(row.id);
     failureTimes.delete(row.id);
-    lastTrace.delete(row.id);
+    failureTraces.delete(row.id);
     logger.warn(
       `[discovered-model-failures] ${row.platform}/${row.model_id} disabled after ${DISCOVERED_MODEL_FAILURE_LIMIT} model-not-found failures`,
       { provider: row.platform, model: row.model_id, event: 'discovered_model_disabled' },
@@ -99,17 +128,17 @@ export function noteDiscoveredModelFailure(
 export function noteDiscoveredModelSuccess(route: DiscoveredModelFailureRoute): void {
   if (!failureTimes.has(route.modelDbId)) return;
   failureTimes.delete(route.modelDbId);
-  lastTrace.delete(route.modelDbId);
+  failureTraces.delete(route.modelDbId);
 }
 
 /** Drop the counters for a deleted model. */
 export function forgetDiscoveredModelFailures(modelDbId: number): void {
   failureTimes.delete(modelDbId);
-  lastTrace.delete(modelDbId);
+  failureTraces.delete(modelDbId);
 }
 
 /** Test hook: forget every counter between cases. */
 export function resetDiscoveredModelFailures(): void {
   failureTimes.clear();
-  lastTrace.clear();
+  failureTraces.clear();
 }
