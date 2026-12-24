@@ -171,11 +171,34 @@ for (const [label, line] of [
   });
 }
 
-test('PR mode reads the setting from the repo-root .env as well as catalog/.env', (t) => {
-  const s = setup(t, { envLine: 'LIBREPOOL_RANKINGS_PR = 1\n' });
+for (const envFile of ['.env', 'catalog/.env']) {
+  test(`PR mode reads the setting from ${envFile}`, (t) => {
+    const s = setup(t, { envLine: 'LIBREPOOL_RANKINGS_PR = 1\n', envFile });
+    const res = s.run();
+    assert.equal(res.status, 0, res.stdout + res.stderr);
+    assert.match(s.gh(), /pr create/);
+    assert.equal(s.localText(), s.localSeed);
+  });
+}
+
+test('catalog/.env wins over the repo-root .env for the setting', (t) => {
+  const s = setup(t, { prMode: false });
+  write(path.join(s.repo, '.env'), 'LIBREPOOL_RANKINGS_PR=0\n');
+  write(path.join(s.repo, 'catalog/.env'), 'LIBREPOOL_RANKINGS_PR=1\n');
   const res = s.run();
   assert.equal(res.status, 0, res.stdout + res.stderr);
   assert.match(s.gh(), /pr create/);
+  assert.equal(s.localText(), s.localSeed);
+});
+
+test('an empty catalog/.env value does not shadow the repo-root .env', (t) => {
+  const s = setup(t, { prMode: false });
+  write(path.join(s.repo, '.env'), 'LIBREPOOL_RANKINGS_PR=1\n');
+  write(path.join(s.repo, 'catalog/.env'), 'LIBREPOOL_RANKINGS_PR=""\n');
+  const res = s.run();
+  assert.equal(res.status, 0, res.stdout + res.stderr);
+  assert.match(s.gh(), /pr create/);
+  assert.equal(s.localText(), s.localSeed);
 });
 
 test('a zero value keeps the local-seed mode', (t) => {
