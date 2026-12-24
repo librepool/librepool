@@ -230,16 +230,19 @@ describe('revocable URL-token aliases', () => {
       const server = app.listen(0, '127.0.0.1');
       if (!server.listening) await new Promise<void>(resolve => server.once('listening', () => resolve()));
       const address = server.address() as { port: number };
-      const response = await fetch(`http://127.0.0.1:${address.port}${path}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body,
-      });
-      const text = await response.text();
-      server.close();
-      let json: any = null;
-      try { json = JSON.parse(text); } catch {}
-      return { status: response.status, body: json };
+      try {
+        const response = await fetch(`http://127.0.0.1:${address.port}${path}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body,
+        });
+        const text = await response.text();
+        let json: any = null;
+        try { json = JSON.parse(text); } catch {}
+        return { status: response.status, body: json };
+      } finally {
+        await new Promise<void>(resolve => server.close(() => resolve()));
+      }
     }
 
     it('authenticates bare /v1/t and /v1/t/ before the body parser', async () => {
