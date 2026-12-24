@@ -64,7 +64,9 @@ describe('Nous Portal provider', () => {
       [{ role: 'user', content: 'OK' }], model, { max_tokens: 128, temperature: 0.2 });
     expect(fetch.mock.calls[0][0]).toBe('https://inference-api.nousresearch.com/v1/chat/completions');
     expect(new Headers(fetch.mock.calls[0][1]?.headers).get('authorization')).toBe('Bearer nous-test');
-    expect(JSON.parse(String(fetch.mock.calls[0][1]?.body))).toMatchObject({ model, max_tokens: 128, temperature: 0.2 });
+    expect(JSON.parse(String(fetch.mock.calls[0][1]?.body))).toMatchObject({
+      model, max_tokens: 128, temperature: 0.2, tags: ['user=librepool'],
+    });
     expect(response.choices[0].message.content).toBe('OK');
     expect(response.usage).toEqual(completion().usage);
     expect(response._routed_via).toEqual({ platform: 'nous', model });
