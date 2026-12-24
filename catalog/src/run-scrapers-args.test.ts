@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { parseArgs } from '../scripts/cli-args.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const catalogRoot = path.resolve(here, '..');
@@ -110,10 +111,7 @@ test('a bare alias name is a value, only dashed flags are flag-like', () => {
   // must not be rejected just because `h` happens to be an alias.
   const spec = { values: ['out'], booleans: ['help'], aliases: { h: 'help' } };
   assert.equal(parseArgs(['--out', 'h'], spec).value('out'), 'h');
-  assert.throws(
-    () => parseArgs(['--out', '-h'], spec),
-    /--out needs a value/,
-  );
+  assert.throws(() => parseArgs(['--out', '-h'], spec), /--out needs a value/);
   // Negative/relative-looking values stay usable.
   assert.equal(parseArgs(['--out', '-1'], spec).value('out'), '-1');
   assert.equal(
