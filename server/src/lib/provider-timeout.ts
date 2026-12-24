@@ -74,21 +74,23 @@ export function streamStallTimeoutMs(platform?: string): number {
 export const DEFAULT_STREAM_MAX_DURATION_MS = 30 * 60 * 1000;
 export const DEFAULT_STREAM_MAX_BYTES = 32 * 1024 * 1024;
 
-function parseCeilingEnv(name: string, defaultVal: number, unit: string): number {
+function parseCeilingEnv(name: string, defaultVal: number, unit: string, max = Number.POSITIVE_INFINITY): number {
   const raw = process.env[name];
   if (raw === undefined || raw.trim() === '') return defaultVal;
   const parsed = Number(raw.trim());
-  if (!Number.isInteger(parsed) || parsed < 0) {
-    warnOnce(name, `[config] Ignoring ${name}="${raw}": expected a non-negative integer of ${unit} (0 disables the ceiling). Using the default ${defaultVal} ${unit}.`);
+  if (!Number.isInteger(parsed) || parsed < 0 || parsed > max) {
+    warnOnce(name, `[config] Ignoring ${name}="${raw}": expected a non-negative integer of ${unit} (0 disables the ceiling)${max === Number.POSITIVE_INFINITY ? '' : ` of at most ${max}`}. Using the default ${defaultVal} ${unit}.`);
     return defaultVal;
   }
   return parsed;
 }
 
 /** Total wall-clock ceiling for one committed provider stream attempt (#368).
- * Resolved per call so tests can vary the env. 0 disables the ceiling. */
+ * Resolved per call so tests can vary the env. 0 disables the ceiling.
+ * Values above MAX_TIMER_MS are rejected: Node clamps them to a 1ms timer,
+ * which would abort every stream immediately (#1086). */
 export function streamMaxDurationMs(): number {
-  return parseCeilingEnv('PROVIDER_STREAM_MAX_DURATION_MS', DEFAULT_STREAM_MAX_DURATION_MS, 'milliseconds');
+  return parseCeilingEnv('PROVIDER_STREAM_MAX_DURATION_MS', DEFAULT_STREAM_MAX_DURATION_MS, 'milliseconds', MAX_TIMER_MS);
 }
 
 /** Total provider payload byte ceiling for one stream attempt (#368).

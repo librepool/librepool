@@ -260,6 +260,50 @@ export function applyCooldownForError(route: RouteResult, err: any, skipKeys: Se
 // present (runtime-tunable), then the env var, then the default.
 export const DEFAULT_FALLBACK_TIME_BUDGET_MS = 45_000;
 
+// Node clamps setTimeout delays above 2^31-1 ms to 1 ms (TimeoutOverflowWarning),
+// which would make these timers fire immediately (#1086). Values above the cap
+// are treated as invalid and fall through to the default.
+const MAX_TIMER_MS = 2_147_483_647;
+
+// These knobs are read on the proxy hot path (per request / per attempt), so a
+// misconfigured value must not log on every call; mirror provider-timeout.ts and
+// warn once per key.
+const warnedConfig = new Set<string>();
+
+function warnOnceConfig(name: string, message: string): void {
+  if (warnedConfig.has(name)) return;
+  warnedConfig.add(name);
+  console.warn(message);
+}
+
+/** Test hook: forget which malformed timer knobs have already been warned about. */
+export function resetTimerWarnings(): void {
+  warnedConfig.clear();
+}
+
+// Shared parser for the setting → env → default precedence of the timer knobs
+// below. Values that are non-numeric, negative or above MAX_TIMER_MS are skipped
+// rather than passed to setTimeout.
+function parseTimerEnv(settingKey: string, envName: string, defaultMs: number): number {
+  let stored: string | undefined;
+  try {
+    stored = getSetting(settingKey);
+  } catch {
+    stored = undefined; // DB not ready — never throw on the proxy hot path
+  }
+  const candidates: Array<[string, string | undefined]> = [
+    [`setting ${settingKey}`, stored],
+    [envName, process.env[envName]],
+  ];
+  for (const [label, raw] of candidates) {
+    if (raw === undefined || raw.trim() === '') continue;
+    const n = Number(raw);
+    if (Number.isFinite(n) && n >= 0 && n <= MAX_TIMER_MS) return n;
+    warnOnceConfig(label, `[config] Ignoring ${label}="${raw}": expected a non-negative number of milliseconds at most ${MAX_TIMER_MS}. Skipping it.`);
+  }
+  return defaultMs;
+}
+
 // #1642: streaming surfaces hold reasoning-only output uncommitted so a dead
 // attempt fails over invisibly, but the client hears nothing meanwhile and
 // idle-watchdog clients (Claude Code) hang up. Once an attempt has been
@@ -278,19 +322,7 @@ export const HEDGE_BENCH_MIN_SILENT_FRACTION = 0.75;
 export const FALLBACK_TIME_BUDGET_SETTING = 'fallback_time_budget_ms';
 
 export function getFallbackTimeBudgetMs(): number {
-  let stored: string | undefined;
-  try {
-    stored = getSetting(FALLBACK_TIME_BUDGET_SETTING);
-  } catch {
-    stored = undefined; // DB not ready — never throw on the proxy hot path
-  }
-  const candidates = [stored, process.env.FALLBACK_TIME_BUDGET_MS];
-  for (const raw of candidates) {
-    if (raw === undefined || raw.trim() === '') continue;
-    const n = Number(raw);
-    if (Number.isFinite(n) && n >= 0) return n;
-  }
-  return DEFAULT_FALLBACK_TIME_BUDGET_MS;
+  return parseTimerEnv(FALLBACK_TIME_BUDGET_SETTING, 'FALLBACK_TIME_BUDGET_MS', DEFAULT_FALLBACK_TIME_BUDGET_MS);
 }
 
 // #1960: per-attempt silent window. A streaming upstream that answers with
@@ -324,19 +356,7 @@ export const STANDARD_FIRST_BYTE_PATIENCE_MS = 60_000;
 export const ATTEMPT_SILENT_SETTING = 'fallback_attempt_silent_ms';
 
 export function getAttemptSilentMs(): number {
-  let stored: string | undefined;
-  try {
-    stored = getSetting(ATTEMPT_SILENT_SETTING);
-  } catch {
-    stored = undefined; // DB not ready — never throw on the proxy hot path
-  }
-  const candidates = [stored, process.env.FALLBACK_ATTEMPT_SILENT_MS];
-  for (const raw of candidates) {
-    if (raw === undefined || raw.trim() === '') continue;
-    const n = Number(raw);
-    if (Number.isFinite(n) && n >= 0) return n;
-  }
-  return DEFAULT_ATTEMPT_SILENT_MS;
+  return parseTimerEnv(ATTEMPT_SILENT_SETTING, 'FALLBACK_ATTEMPT_SILENT_MS', DEFAULT_ATTEMPT_SILENT_MS);
 }
 
 // Mutable per-request skip state threaded through the loop and mutated by

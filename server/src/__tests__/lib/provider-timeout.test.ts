@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  DEFAULT_STREAM_MAX_DURATION_MS,
   DEFAULT_STREAM_STALL_TIMEOUT_MS,
   providerTimeoutEnvName,
   providerTimeoutMs,
   resetTimeoutWarnings,
+  streamMaxDurationMs,
   streamStallTimeoutMs,
 } from '../../lib/provider-timeout.js';
 
@@ -15,6 +17,7 @@ afterEach(() => {
   delete process.env.PROVIDER_STREAM_STALL_TIMEOUT_MS;
   delete process.env.PROVIDER_STREAM_STALL_TIMEOUT_NVIDIA;
   delete process.env.PROVIDER_STREAM_STALL_TIMEOUT_GROQ;
+  delete process.env.PROVIDER_STREAM_MAX_DURATION_MS;
   resetTimeoutWarnings();
   vi.restoreAllMocks();
 });
@@ -122,6 +125,30 @@ describe('streamStallTimeoutMs', () => {
     process.env.PROVIDER_STREAM_STALL_TIMEOUT_MS = '240000';
     process.env.PROVIDER_STREAM_STALL_TIMEOUT_NVIDIA = 'ninety';
     expect(streamStallTimeoutMs('nvidia')).toBe(240_000);
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('streamMaxDurationMs', () => {
+  it('defaults to 30 minutes', () => {
+    expect(streamMaxDurationMs()).toBe(DEFAULT_STREAM_MAX_DURATION_MS);
+  });
+
+  it('honors a configured value below the 32-bit timer ceiling', () => {
+    process.env.PROVIDER_STREAM_MAX_DURATION_MS = '600000';
+    expect(streamMaxDurationMs()).toBe(600_000);
+  });
+
+  it('honors exactly 2_147_483_647 (the largest delay setTimeout accepts)', () => {
+    process.env.PROVIDER_STREAM_MAX_DURATION_MS = '2147483647';
+    expect(streamMaxDurationMs()).toBe(2_147_483_647);
+  });
+
+  it('rejects values above the 32-bit timer ceiling back to the default (#1086)', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    // Node clamps such delays to a 1ms timer, which would abort every stream.
+    process.env.PROVIDER_STREAM_MAX_DURATION_MS = '2147483648';
+    expect(streamMaxDurationMs()).toBe(DEFAULT_STREAM_MAX_DURATION_MS);
     expect(warn).toHaveBeenCalledTimes(1);
   });
 });
