@@ -6,19 +6,18 @@ const RELAY_URL = 'https://relay.example.com/';
 const RELAY_TOKEN = 'test-relay-token';
 
 // Node exposes `crypto.subtle.digest` but not the Workers-only
-// `crypto.subtle.timingSafeEqual`, so shim it before importing the worker.
-const realSubtle = webcrypto.subtle;
-globalThis.crypto = {
-  randomUUID: webcrypto.randomUUID,
-  subtle: {
-    digest: realSubtle.digest.bind(realSubtle),
-    timingSafeEqual(a, b) {
-      const left = Buffer.from(a);
-      const right = Buffer.from(b);
-      return left.length === right.length && left.equals(right);
-    },
+// `crypto.subtle.timingSafeEqual`, so add it to the real webcrypto before
+// importing the worker. Augmenting (instead of replacing) `crypto` keeps the
+// rest of the platform surface available and in sync with the Workers runtime.
+globalThis.crypto ??= webcrypto;
+Object.defineProperty(globalThis.crypto.subtle, 'timingSafeEqual', {
+  value(a, b) {
+    const left = Buffer.from(a);
+    const right = Buffer.from(b);
+    return left.length === right.length && left.equals(right);
   },
-};
+  configurable: true,
+});
 
 const { default: worker } = await import('../src/index.js');
 
@@ -37,7 +36,10 @@ function relayRequest(target) {
 
 async function callWorker(target) {
   const response = await worker.fetch(relayRequest(target), { RELAY_TOKEN });
-  const body = response.status === 204 ? null : await response.json();
+  if (response.status === 204) return { status: response.status, body: null };
+  // Errors are JSON; forwarded upstream bodies are passed through verbatim.
+  const isJson = (response.headers.get('content-type') || '').includes('json');
+  const body = isJson ? await response.json() : await response.text();
   return { status: response.status, body };
 }
 
