@@ -29,9 +29,12 @@ export interface DiscoveredModelFailureRoute {
 }
 
 const failureTimes = new Map<number, number[]>();
-// Model id → the request trace that last counted a failure, so one request
-// failing over across sibling keys counts once.
-const lastTrace = new Map<number, unknown>();
+// Model id → the request traces that already counted a failure within the
+// window, so one request failing over across sibling keys counts once even
+// when other requests interleave with it (#1097). A single "last trace" slot
+// lost the request whose trace was overwritten by a concurrent one, which
+// double-counted that request at its next hop.
+const failureTraces = new Map<number, Map<unknown, number>>();
 
 function isPermanentModelError(err: unknown): boolean {
   if (isClientAbortError(err) || isAccountSuspendedError(err) || isKeyAuthError(err)) return false;
@@ -44,9 +47,33 @@ function pruneExpired(now: number): void {
     const live = times.filter(t => t >= cutoff && t <= now);
     if (live.length === 0) {
       failureTimes.delete(modelDbId);
-      // The trace marker only exists to dedupe failures, so it expires with them.
-      lastTrace.delete(modelDbId);
+      // The trace markers only exist to dedupe failures, so they expire too.
+      failureTraces.delete(modelDbId);
     } else failureTimes.set(modelDbId, live);
+  }
+  // Traces are pruned by their own timestamp so a trace outlives no longer
+  // than the failure it deduped.
+  for (const [modelDbId, traces] of failureTraces) {
+    for (const [trace, at] of traces) {
+      if (at < cutoff || at > now) traces.delete(trace);
+    }
+    if (traces.size === 0) failureTraces.delete(modelDbId);
+  }
+}
+
+/** Bound the per-model trace set so concurrent traffic cannot grow it forever. */
+function rememberTrace(modelDbId: number, trace: unknown, now: number): void {
+  let traces = failureTraces.get(modelDbId);
+  if (!traces) {
+    traces = new Map();
+    failureTraces.set(modelDbId, traces);
+  }
+  traces.set(trace, now);
+  while (traces.size > DISCOVERED_MODEL_FAILURE_LIMIT) {
+    // Map iteration is insertion order: drop the oldest marker.
+    const oldest = traces.keys().next();
+    if (oldest.done) break;
+    traces.delete(oldest.value);
   }
 }
 
