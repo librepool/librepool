@@ -106,11 +106,13 @@ pr_mode() {
   elif ! value="$(node -e '
     const fs = require("node:fs");
     const { parseEnv } = require("node:util");
+    // An empty value never shadows, so a KEY= placeholder in the first file
+    // must keep looking in the later ones instead of ending the search.
     let value = "";
     for (const file of process.argv.slice(1)) {
       if (!fs.existsSync(file)) continue;
-      const parsed = parseEnv(fs.readFileSync(file, "utf8"));
-      if (parsed.LIBREPOOL_RANKINGS_PR) { value = parsed.LIBREPOOL_RANKINGS_PR; break; }
+      const candidate = parseEnv(fs.readFileSync(file, "utf8")).LIBREPOOL_RANKINGS_PR;
+      if (candidate) { value = candidate; break; }
     }
     process.stdout.write(value);
   ' "$ROOT/catalog/.env" "$ROOT/.env")"; then

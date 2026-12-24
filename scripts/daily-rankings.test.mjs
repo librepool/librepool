@@ -201,6 +201,19 @@ test('an empty catalog/.env value does not shadow the repo-root .env', (t) => {
   assert.equal(s.localText(), s.localSeed);
 });
 
+test('an empty catalog/.env value does not shadow an unrecognized repo-root .env', (t) => {
+  // Proves the first file's empty value does not end the search: the second
+  // file is still read, and its bad value errors out instead of mutating.
+  const s = setup(t, { prMode: false });
+  write(path.join(s.repo, '.env'), 'LIBREPOOL_RANKINGS_PR=yes\n');
+  write(path.join(s.repo, 'catalog/.env'), 'LIBREPOOL_RANKINGS_PR=\n');
+  const res = s.run();
+  assert.notEqual(res.status, 0, res.stdout + res.stderr);
+  assert.match(res.stderr, /unrecognized LIBREPOOL_RANKINGS_PR/);
+  assert.equal(s.localText(), s.localSeed);
+  assert.equal(s.gh(), '');
+});
+
 test('a zero value keeps the local-seed mode', (t) => {
   const s = setup(t, { envLine: 'LIBREPOOL_RANKINGS_PR = "0"\n' });
   const res = s.run();
