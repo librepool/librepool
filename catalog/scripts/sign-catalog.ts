@@ -60,7 +60,6 @@ function main(): void {
   }
 }
 
-// No entry guard on purpose: Node resolves the main module's symlinks, so
-// `argv[1]` (left unresolved) would never match `import.meta.url` when the
-// script is run through a symlinked path and `main()` would silently not run.
-main();
+// Run only as the entry point; the realpath comparison in isEntryPoint keeps
+// a symlinked invocation working.
+if (isEntryPoint(import.meta.url)) main();

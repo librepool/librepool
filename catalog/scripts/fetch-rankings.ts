@@ -451,7 +451,7 @@ async function main(): Promise<number> {
   return failed ? 1 : 0;
 }
 
-// No entry guard on purpose: Node resolves the main module's symlinks, so
-// `argv[1]` (left unresolved) would never match `import.meta.url` when the
-// script is run through a symlinked path and `main()` would silently not run.
-process.exitCode = await main();
+// Only run when this file is the entry point. The guard compares realpaths
+// (see isEntryPoint), so a run through a symlinked path still starts main();
+// importing this module to reuse a helper does not fetch anything.
+if (isEntryPoint(import.meta.url)) process.exitCode = await main();

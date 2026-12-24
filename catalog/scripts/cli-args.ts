@@ -7,7 +7,33 @@
  * usage message and exit code 2.
  */
 
+import { realpathSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
 export class UsageError extends Error {}
+
+/**
+ * Whether a token would be parsed as a flag rather than read as a value.
+ * Deliberately narrow: only `--long` forms and known single-dash aliases
+ * (`-h`) count, so values such as `-report.json` or `-1` stay usable.
+ */
+function isFlagLike(token: string, aliases: Readonly<Record<string, string>>) {
+  return token.startsWith('--') || aliases[token] !== undefined;
+}
+
+/**
+ * True when `moduleUrl` is the process entry point. Compares realpaths so a
+ * script invoked through a symlink still runs its `main()`.
+ */
+export function isEntryPoint(moduleUrl: string): boolean {
+  const entry = process.argv[1];
+  if (!entry) return false;
+  try {
+    return realpathSync(entry) === realpathSync(fileURLToPath(moduleUrl));
+  } catch {
+    return false;
+  }
+}
 
 export interface FlagSpec {
   /** Names of flags that take a value (may be repeated with `values()`). */
@@ -83,8 +109,9 @@ export function parseArgs(argv: readonly string[], spec: FlagSpec): ParsedArgs {
     }
     // Reject empty and flag-like values in both the space and the `=` forms,
     // so `--seed --apply` and `--seed=--apply` fail the same way instead of
-    // silently treating a flag as a path.
-    if (!value || value.startsWith('-')) {
+    // silently treating a flag as a path. Only real flag shapes are refused:
+    // `-report.json` or `-1` are legitimate values.
+    if (!value.trim() || isFlagLike(value, aliases)) {
       throw new UsageError(`--${name} needs a value`);
     }
     const list = values.get(name) ?? [];
