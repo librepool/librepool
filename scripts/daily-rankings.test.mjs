@@ -22,7 +22,7 @@ function write(file, text, mode) {
  * A real git checkout, one commit behind its bare origin and with a local seed
  * edit. Only the network edges are stood in for: the leaderboard fetch and gh.
  */
-function setup(t, { prMode = true } = {}) {
+function setup(t, { prMode = true, envLine = 'LIBREPOOL_RANKINGS_PR=1\n', envFile = '.env' } = {}) {
   const dir = fs.mkdtempSync(path.join(tmpdir(), 'daily-rankings-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const repo = path.join(dir, 'repo');
@@ -76,7 +76,7 @@ exit 0
   git('reset', '-q', '--hard', 'HEAD~1');
   const localSeed = seed(1, 'local edit');
   write(path.join(repo, SEED), localSeed);
-  if (prMode) write(path.join(repo, '.env'), 'LIBREPOOL_RANKINGS_PR=1\n');
+  if (prMode) write(path.join(repo, envFile), envLine);
 
   return {
     repo, git, localSeed,
@@ -151,4 +151,58 @@ test('without the setting the job updates the local seed and opens no PR', (t) =
   assert.equal(JSON.parse(s.localText()).models[0].benchmarks.aa, 2);
   assert.equal(s.pushed(), false);
   assert.equal(s.gh(), '');
+});
+
+for (const [label, line] of [
+  ['export prefix', 'export LIBREPOOL_RANKINGS_PR=1\n'],
+  ['spaces around =', 'LIBREPOOL_RANKINGS_PR = 1\n'],
+  ['quotes around the value', 'LIBREPOOL_RANKINGS_PR="1"\n'],
+  ["single quotes around the value", "LIBREPOOL_RANKINGS_PR='1'\n"],
+  ['trailing comment', 'LIBREPOOL_RANKINGS_PR=1 # enable PRs\n'],
+  ['leading space', ' LIBREPOOL_RANKINGS_PR=1\n'],
+]) {
+  test(`PR mode accepts the dotenv spelling with ${label}`, (t) => {
+    const s = setup(t, { envLine: `# rankings\n${line}` });
+    const res = s.run();
+    assert.equal(res.status, 0, res.stdout + res.stderr);
+    assert.equal(s.branchSeed().models[0].benchmarks.aa, 2);
+    assert.match(s.gh(), /pr create/);
+    assert.equal(s.localText(), s.localSeed);
+  });
+}
+
+test('PR mode reads the setting from the repo-root .env as well as catalog/.env', (t) => {
+  const s = setup(t, { envLine: 'LIBREPOOL_RANKINGS_PR = 1\n' });
+  const res = s.run();
+  assert.equal(res.status, 0, res.stdout + res.stderr);
+  assert.match(s.gh(), /pr create/);
+});
+
+test('a zero value keeps the local-seed mode', (t) => {
+  const s = setup(t, { envLine: 'LIBREPOOL_RANKINGS_PR = "0"\n' });
+  const res = s.run();
+  assert.equal(res.status, 0, res.stdout + res.stderr);
+  assert.equal(JSON.parse(s.localText()).models[0].benchmarks.aa, 2);
+  assert.equal(s.gh(), '');
+});
+
+for (const bad of ['yes', 'true', '2']) {
+  test(`a non-empty unrecognized value (${bad}) fails instead of mutating the seed`, (t) => {
+    const s = setup(t, { envLine: `LIBREPOOL_RANKINGS_PR=${bad}\n` });
+    const res = s.run();
+    assert.notEqual(res.status, 0, res.stdout + res.stderr);
+    assert.match(res.stderr, /unrecognized LIBREPOOL_RANKINGS_PR/);
+    assert.equal(s.localText(), s.localSeed);
+    assert.equal(s.marked(), false);
+    assert.equal(s.pushed(), false);
+    assert.equal(s.gh(), '');
+  });
+}
+
+test('a non-empty unrecognized value in the shell environment fails too', (t) => {
+  const s = setup(t, { prMode: false });
+  const res = s.run({ LIBREPOOL_RANKINGS_PR: 'yes' });
+  assert.notEqual(res.status, 0, res.stdout + res.stderr);
+  assert.equal(s.localText(), s.localSeed);
+  assert.equal(s.marked(), false);
 });
