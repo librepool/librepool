@@ -70,6 +70,11 @@ export function scanProtectedSpans(text: string): ProtectedSpan[] {
   return mergeProtectedSpans(spans).map(span => ({ ...span, text: text.slice(span.start, span.end) }));
 }
 
+/** True for the lower-case base36 characters placeholders use for their index. */
+function isBase36Code(code: number): boolean {
+  return (code >= 0x30 && code <= 0x39) || (code >= 0x61 && code <= 0x7a);
+}
+
 export function transformUnprotectedText(text: string, transform: (part: string) => string): string {
   const spans = scanProtectedSpans(text);
   if (spans.length === 0) return transform(text);
