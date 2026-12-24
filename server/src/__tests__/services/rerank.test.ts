@@ -171,14 +171,13 @@ describe('runRerank upstream hit validation (#1073)', () => {
   });
 
   it('rejects non-finite scores', async () => {
+    // null is not a number and 1e999 parses to Infinity, so no hit survives
+    // validation and the (single-provider) chain fails with a 502.
     vi.spyOn(global, 'fetch').mockResolvedValue(
       new Response('{"results":[{"index":0,"relevance_score":null},{"index":1,"relevance_score":1e999}]}', { status: 200 })
-      // 1e999 parses to Infinity as JSON is not valid there, so build it directly:
     );
 
-    const out = await runRerank(undefined, 'q', ['a', 'b'], 2);
-
-    expect(out.results).toEqual([{ index: 0, relevanceScore: Infinity, document: 'a' }]);
+    await expect(runRerank(undefined, 'q', ['a', 'b'], 2)).rejects.toMatchObject({ status: 502 });
   });
 
   it('falls through to the next provider when every hit is invalid', async () => {
