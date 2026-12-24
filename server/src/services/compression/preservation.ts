@@ -75,12 +75,16 @@ export function transformUnprotectedText(text: string, transform: (part: string)
   if (spans.length === 0) return transform(text);
   // Pick a marker prefix that does not occur in the source text, so literal
   // U+E000<base36>U+E001 sequences (Nerd Font glyphs, crafted tool output)
-  // cannot be mistaken for placeholders on restore. If the text contains
-  // `marker + k + U+E001` for the current marker, doubling the marker makes
-  // any placeholder for the new marker contain the old one as a substring,
-  // so by induction none of the new placeholders occur in the text either.
-  let marker = '\uE000';
-  while (new RegExp(`${marker}[0-9a-z]+\\uE001`).test(text)) marker += '\uE000';
+  // cannot be mistaken for placeholders on restore. A marker of length k only
+  // collides with runs of k or more U+E000 followed by base36 + U+E001, so one
+  // scan for those runs gives the longest colliding run and a marker one
+  // character longer is free. (Testing candidates one at a time rescanned the
+  // whole text per candidate, which is quadratic on long PUA runs.)
+  let longestCollidingRun = 0;
+  for (const match of text.matchAll(/\uE000+(?=[0-9a-z]+\uE001)/g)) {
+    if (match[0].length > longestCollidingRun) longestCollidingRun = match[0].length;
+  }
+  const marker = '\uE000'.repeat(longestCollidingRun + 1);
   const placeholders: string[] = [];
   let masked = '';
   let cursor = 0;

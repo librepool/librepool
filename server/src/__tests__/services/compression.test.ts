@@ -160,6 +160,23 @@ describe('preservation and fidelity gate', () => {
     expect(transformUnprotectedText(`${text}   \n\n\n\nend`, liteTransform)).toBe(`${text}\n\nend`);
   });
 
+  it('picks the marker in one scan so long PUA runs stay fast (#1064)', () => {
+    const identity = (part: string) => part;
+    // A 3 KB run of U+E000 makes every short candidate marker collide; per
+    // candidate rescanning took seconds here.
+    const text = `${'\uE000'.repeat(3000)} \`a\``;
+    const started = Date.now();
+    expect(transformUnprotectedText(text, identity)).toBe(text);
+    expect(Date.now() - started).toBeLessThan(1000);
+    // A colliding run that is followed by a placeholder-shaped tail still
+    // rejects the marker lengths it covers.
+    const tail = `${'\uE000'.repeat(4)}0\uE001 \`a\``;
+    expect(transformUnprotectedText(tail, identity)).toBe(tail);
+    // Runs not followed by base36 + U+E001 do not lengthen the marker.
+    const bare = `${'\uE000'.repeat(5)} \`a\``;
+    expect(transformUnprotectedText(bare, identity)).toBe(bare);
+  });
+
   it('preserves literal U+E000/U+E001 text through lossless lite compression (#1064)', () => {
     clearCompressionStats();
     _clearPrefixFreezeForTesting();
