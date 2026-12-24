@@ -13,26 +13,37 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { loadPrivateKey, signBytes } from '../src/signing.ts';
+import { UsageError, isEntryPoint, parseArgs } from './cli-args.ts';
 
-function arg(name: string): string | undefined {
-  const i = process.argv.indexOf(`--${name}`);
-  return i !== -1 ? process.argv[i + 1] : undefined;
+function usage(): void {
+  console.error(
+    'Usage: node scripts/sign-catalog.ts --in <catalog.json> [--out <signed.json>] [--key <private-key-pem>]',
+  );
 }
 
 function main(): void {
-  const inPath = arg('in');
+  let args;
+  try {
+    args = parseArgs(process.argv.slice(2), { values: ['in', 'out', 'key'] });
+  } catch (err) {
+    if (err instanceof UsageError) {
+      console.error(`error: ${err.message}`);
+      usage();
+      process.exit(2);
+    }
+    throw err;
+  }
+  const inPath = args.value('in');
   if (!inPath) {
-    console.error(
-      'Usage: node scripts/sign-catalog.ts --in <catalog.json> [--out <signed.json>] [--key <private-key-pem>]',
-    );
+    usage();
     process.exit(2);
   }
-  if (arg('key'))
-    process.env.CATALOG_SIGNING_KEY_PATH = path.resolve(arg('key')!);
+  const keyPath = args.value('key');
+  if (keyPath) process.env.CATALOG_SIGNING_KEY_PATH = path.resolve(keyPath);
   const bytes = fs.readFileSync(inPath);
   const privateKey = loadPrivateKey();
   const signature = signBytes(privateKey, bytes);
-  const outPath = arg('out');
+  const outPath = args.value('out');
   if (outPath) {
     fs.mkdirSync(path.dirname(path.resolve(outPath)), { recursive: true });
     fs.writeFileSync(
@@ -49,4 +60,6 @@ function main(): void {
   }
 }
 
-main();
+// Run only as the entry point; the realpath comparison in isEntryPoint keeps
+// a symlinked invocation working.
+if (isEntryPoint(import.meta.url)) main();

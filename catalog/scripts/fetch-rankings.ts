@@ -64,6 +64,7 @@ import {
   type RankingSource,
   type SourceResult,
 } from '../src/ranking-fetch.ts';
+import { isEntryPoint } from './cli-args.ts';
 import type { SeedCatalog } from '../src/types.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -451,6 +452,7 @@ async function main(): Promise<number> {
   return failed ? 1 : 0;
 }
 
-if (path.resolve(process.argv[1] ?? '') === fileURLToPath(import.meta.url)) {
-  process.exitCode = await main();
-}
+// Only run when this file is the entry point. The guard compares realpaths
+// (see isEntryPoint), so a run through a symlinked path still starts main();
+// importing this module to reuse a helper does not fetch anything.
+if (isEntryPoint(import.meta.url)) process.exitCode = await main();

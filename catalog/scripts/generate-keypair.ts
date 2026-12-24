@@ -22,17 +22,36 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { generateKeypair, keyFingerprint } from '../src/signing.ts';
+import { UsageError, parseArgs } from './cli-args.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CATALOG_ROOT = path.resolve(__dirname, '..');
 
-function arg(name: string): string | undefined {
-  const i = process.argv.indexOf(`--${name}`);
-  return i !== -1 ? process.argv[i + 1] : undefined;
+let args;
+try {
+  args = parseArgs(process.argv.slice(2), {
+    values: ['out'],
+    booleans: ['force', 'help'],
+    aliases: { h: 'help' },
+  });
+} catch (err) {
+  if (err instanceof UsageError) {
+    console.error(`error: ${err.message}`);
+    process.exit(2);
+  }
+  throw err;
+}
+if (args.flag('help')) {
+  console.log(
+    'Usage: node scripts/generate-keypair.ts [--out <dir>] [--force]',
+  );
+  process.exit(0);
 }
 
-const outDir = path.resolve(arg('out') ?? path.join(CATALOG_ROOT, 'dev-keys'));
-const force = process.argv.includes('--force');
+const outDir = path.resolve(
+  args.value('out') ?? path.join(CATALOG_ROOT, 'dev-keys'),
+);
+const force = args.flag('force');
 const privatePath = path.join(outDir, 'signing-private.pem');
 const publicPath = path.join(outDir, 'signing-public.pem');
 
