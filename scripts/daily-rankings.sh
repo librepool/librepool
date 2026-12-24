@@ -93,10 +93,41 @@ if [ -s "$NVM_DIR/nvm.sh" ]; then
   nvm use --silent
 fi
 
+# Same dotenv semantics as the catalog loader (catalog/src/ranking-fetch.ts
+# applyEnvFiles, via node:util parseEnv): export prefix, spaces around "=",
+# quotes and trailing comments all count, earlier file wins per key and an
+# empty value never shadows. An unrecognized non-empty value is an error, not
+# a silent fall-through to the local-seed branch, which would look successful
+# while never reaching production.
 pr_mode() {
-  [ -n "${LIBREPOOL_RANKINGS_PR:-}" ] || LIBREPOOL_RANKINGS_PR="$(cat "$ROOT/catalog/.env" "$ROOT/.env" 2>/dev/null |
-    sed -n 's/^LIBREPOOL_RANKINGS_PR=\([01]\)[[:space:]]*$/\1/p' | head -1)"
-  [ "$LIBREPOOL_RANKINGS_PR" = "1" ]
+  local value
+  if [ -n "${LIBREPOOL_RANKINGS_PR:-}" ]; then
+    value="$LIBREPOOL_RANKINGS_PR"
+  elif ! value="$(node -e '
+    const fs = require("node:fs");
+    const { parseEnv } = require("node:util");
+    // An empty value never shadows, so a KEY= placeholder in the first file
+    // must keep looking in the later ones instead of ending the search.
+    let value = "";
+    for (const file of process.argv.slice(1)) {
+      if (!fs.existsSync(file)) continue;
+      const candidate = parseEnv(fs.readFileSync(file, "utf8")).LIBREPOOL_RANKINGS_PR;
+      if (candidate) { value = candidate; break; }
+    }
+    process.stdout.write(value);
+  ' "$ROOT/catalog/.env" "$ROOT/.env")"; then
+    echo "[$(date -u '+%Y-%m-%dT%H:%M:%SZ')] cannot read LIBREPOOL_RANKINGS_PR from $ROOT/catalog/.env or $ROOT/.env" >&2
+    exit 2
+  fi
+  case "$value" in
+    "") return 1 ;;
+    1) return 0 ;;
+    0) return 1 ;;
+    *)
+      echo "[$(date -u '+%Y-%m-%dT%H:%M:%SZ')] unrecognized LIBREPOOL_RANKINGS_PR value '$value': set it to 1 (PR mode) or 0/unset (local seed)" >&2
+      exit 2
+      ;;
+  esac
 }
 
 # Do two seeds differ in anything but the version and the fetch dates?
