@@ -13,7 +13,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { loadPrivateKey, signBytes } from '../src/signing.ts';
-import { UsageError, parseArgs } from './cli-args.ts';
+import { UsageError, isEntryPoint, parseArgs } from './cli-args.ts';
 
 function usage(): void {
   console.error(

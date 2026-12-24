@@ -18,7 +18,10 @@ export class UsageError extends Error {}
  * (`-h`) count, so values such as `-report.json` or `-1` stay usable.
  */
 function isFlagLike(token: string, aliases: Readonly<Record<string, string>>) {
-  return token.startsWith('--') || aliases[token] !== undefined;
+  return (
+    token.startsWith('--') ||
+    (token.startsWith('-') && aliases[token] !== undefined)
+  );
 }
 
 /**

@@ -64,6 +64,7 @@ import {
   type RankingSource,
   type SourceResult,
 } from '../src/ranking-fetch.ts';
+import { isEntryPoint } from './cli-args.ts';
 import type { SeedCatalog } from '../src/types.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));

@@ -105,6 +105,23 @@ test('run-scrapers still runs main() when invoked through a symlink', () => {
   assert.match(res.stderr, /unknown flag --wat/);
 });
 
+test('a bare alias name is a value, only dashed flags are flag-like', () => {
+  // `-h` is a flag, but the bare word `h` is a legitimate value: `--out h`
+  // must not be rejected just because `h` happens to be an alias.
+  const spec = { values: ['out'], booleans: ['help'], aliases: { h: 'help' } };
+  assert.equal(parseArgs(['--out', 'h'], spec).value('out'), 'h');
+  assert.throws(
+    () => parseArgs(['--out', '-h'], spec),
+    /--out needs a value/,
+  );
+  // Negative/relative-looking values stay usable.
+  assert.equal(parseArgs(['--out', '-1'], spec).value('out'), '-1');
+  assert.equal(
+    parseArgs(['--out', '-report.json'], spec).value('out'),
+    '-report.json',
+  );
+});
+
 test('other catalog scripts accept --flag=value and reject bad args', () => {
   const dir = tmpDir();
   const missing = path.join(dir, 'no.json');
