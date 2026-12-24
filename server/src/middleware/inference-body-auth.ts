@@ -123,8 +123,10 @@ export function inferenceBodyAuthGate(req: Request, res: Response, next: NextFun
   const path = req.path;
 
   // URL-token aliases are authenticated (and injected with the unified key)
-  // by the early token middleware in app.ts before this gate runs.
-  if (underPrefix(path, '/v1/t')) {
+  // by the early token middleware in app.ts before this gate runs. Only skip
+  // when the `/v1/t/:token` mount actually matched; bare `/v1/t` and `/v1/t/`
+  // never reach that middleware and must be gated like any other `/v1` path.
+  if (/^\/v1\/t\/[^/]+/.test(path)) {
     next();
     return;
   }

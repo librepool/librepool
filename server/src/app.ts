@@ -307,7 +307,7 @@ export function createApp(config?: Config) {
   // aliases have their own limiter above, so skip them here.
   const v1ProxyRateLimiter = createProxyRateLimiter(cfg.proxyRateLimitRpm);
   app.use((req, res, next) => {
-    if (req.path === '/v1/t' || req.path.startsWith('/v1/t/')) {
+    if (/^\/v1\/t\/[^/]+/.test(req.path)) {
       next();
       return;
     }
