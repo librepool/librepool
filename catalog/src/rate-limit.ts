@@ -131,7 +131,7 @@ export class TokenBucketLimiter {
     bucket.updatedAt = now;
   }
 
-  private maybePrune(now: number): void {
+  private maybePrune(now: number, currentKey?: string): void {
     const dueByTime =
       this.lastPruneAt === null ||
       now - this.lastPruneAt >= PRUNE_INTERVAL_MS ||
@@ -141,6 +141,9 @@ export class TokenBucketLimiter {
       // O(buckets), but at most once per PRUNE_INTERVAL_MS. Dropping fully
       // refilled buckets is the common case and keeps idle clients out.
       for (const [key, bucket] of this.buckets) {
+        // Never prune the bucket this call is about to spend from; dropping it
+        // would hand the caller a fresh full-capacity bucket.
+        if (key === currentKey) continue;
         this.refill(bucket, now);
         if (bucket.tokens >= bucket.capacity) this.buckets.delete(key);
       }
@@ -149,12 +152,16 @@ export class TokenBucketLimiter {
     // Flood guard, independent of the clock. Iteration order is access
     // recency (see check()), so evicting from the front drops the clients that
     // have been quiet longest and keeps active ones, including ones they have
-    // already exhausted. O(excess), no refill and no sort.
+    // already exhausted. O(excess), no refill and no sort. The current client
+    // is skipped for the same reason as above: evicting it would reset its
+    // depleted tokens and let it exceed its limit.
     if (this.buckets.size > HARD_MAX_BUCKETS) {
       let excess = this.buckets.size - MAX_BUCKETS;
       for (const key of this.buckets.keys()) {
-        if (excess-- <= 0) break;
+        if (excess <= 0) break;
+        if (key === currentKey) continue;
         this.buckets.delete(key);
+        excess -= 1;
       }
     }
   }
