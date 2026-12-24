@@ -85,6 +85,26 @@ test('root startup refuses to chown a single-component directory', (t) => {
   assert.doesNotMatch(readFileSync(log, 'utf8'), /^chown /m);
 });
 
+test('root startup refuses to chown a genuine single-component directory', (t) => {
+  // /usr stands in for a PaaS volume mounted at /srv or /data: it exists on
+  // every platform running these tests and has exactly one component. The
+  // old field-splitting guard counted the empty field before the leading
+  // slash, so it saw two components and chowned the whole top-level dir.
+  const { log, stub, run } = fixture(t, 0);
+  stub('mkdir', 'exit 0');
+  stub('stat', 'echo 0');
+  stub('chown', 'printf "chown %s\\n" "$*" >> "$TEST_LOG"');
+  stub('setpriv', 'printf "setpriv\\n" >> "$TEST_LOG"\nshift 4\nexec "$@"');
+  const result = run([process.execPath, '-e', 'process.exit(0)'], {
+    LIBREPOOL_DB_PATH: '/usr/librepool.db',
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stderr, /refusing to chown \/usr;/);
+  const calls = readFileSync(log, 'utf8');
+  assert.doesNotMatch(calls, /^chown /m);
+  assert.match(calls, /^setpriv$/m);
+});
+
 test('root startup still drops privileges when storage ownership cannot be repaired', (t) => {
   const { dir, log, stub, run } = fixture(t, 0);
   stub('mkdir', 'exit 0');
