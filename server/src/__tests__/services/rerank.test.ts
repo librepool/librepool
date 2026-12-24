@@ -119,6 +119,89 @@ describe('runRerank custom URL guard (#1879)', () => {
   });
 });
 
+// #1073: a misbehaving relay must not leak through duplicate indices, string
+// (or non-finite) scores, or more hits than the caller asked for; an answer
+// with no valid hit is a malformed response so the chain moves on.
+describe('runRerank upstream hit validation (#1073)', () => {
+  const defaultRows = [
+    { id: 1, platform: 'cohere', base_url: null, encrypted_key: 'e', iv: 'i', auth_tag: 'a' },
+    { id: 2, platform: 'custom', base_url: 'https://relay.example/v1', encrypted_key: 'e', iv: 'i', auth_tag: 'a' },
+    { id: 3, platform: 'custom', base_url: null, encrypted_key: 'e', iv: 'i', auth_tag: 'a' },
+  ];
+  beforeEach(() => { vi.restoreAllMocks(); stubPublicDns('93.184.216.34'); mockRows = defaultRows; });
+  afterEach(() => { mockRows = defaultRows; });
+
+  it('drops duplicate indices and string scores and returns at most top_n hits', async () => {
+    vi.spyOn(global, 'fetch').mockResolvedValue(ok([
+      { index: 0, relevance_score: '0.9' },
+      { index: 0, relevance_score: 0.8 },
+      { index: 1, relevance_score: -5 },
+    ]));
+
+    const out = await runRerank(undefined, 'q', ['a', 'b'], 1);
+
+    expect(out.results).toHaveLength(1);
+    // The string score is rejected, so the duplicate numeric hit wins.
+    expect(out.results[0]).toEqual({ index: 0, relevanceScore: 0.8, document: 'a' });
+  });
+
+  it('keeps the highest score per document when a relay repeats an index', async () => {
+    vi.spyOn(global, 'fetch').mockResolvedValue(ok([
+      { index: 0, relevance_score: 0.1 },
+      { index: 0, relevance_score: 0.7 },
+    ]));
+
+    const out = await runRerank(undefined, 'q', ['a'], 2);
+
+    expect(out.results).toEqual([{ index: 0, relevanceScore: 0.7, document: 'a' }]);
+  });
+
+  it('sorts by relevance before truncating so the best hit survives top_n', async () => {
+    // Custom endpoint is tried first; give it out-of-order hits.
+    const fetch = vi.spyOn(global, 'fetch').mockResolvedValueOnce(ok([
+      { index: 1, relevance_score: 0.1 },
+      { index: 0, relevance_score: 0.9 },
+    ]));
+
+    const out = await runRerank(undefined, 'q', ['a', 'b'], 1);
+
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(out.platform).toBe('custom');
+    expect(out.results).toEqual([{ index: 0, relevanceScore: 0.9, document: 'a' }]);
+  });
+
+  it('rejects non-finite scores', async () => {
+    // null is not a number and 1e999 parses to Infinity, so no hit survives
+    // validation and the (single-provider) chain fails with a 502.
+    vi.spyOn(global, 'fetch').mockResolvedValue(
+      new Response('{"results":[{"index":0,"relevance_score":null},{"index":1,"relevance_score":1e999}]}', { status: 200 })
+    );
+
+    await expect(runRerank(undefined, 'q', ['a', 'b'], 2)).rejects.toMatchObject({ status: 502 });
+  });
+
+  it('falls through to the next provider when every hit is invalid', async () => {
+    const fetch = vi.spyOn(global, 'fetch')
+      .mockResolvedValueOnce(ok([
+        { index: 0, relevance_score: 'high' },
+        { index: 9, relevance_score: 1 },
+      ]))
+      .mockResolvedValueOnce(ok([{ index: 1, relevance_score: 0.5 }]));
+
+    const out = await runRerank(undefined, 'q', ['a', 'b'], 1);
+
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(out.platform).toBe('cohere');
+    expect(out.results).toEqual([{ index: 1, relevanceScore: 0.5, document: 'b' }]);
+  });
+
+  it('fails the chain with 502 when no provider returns a valid hit', async () => {
+    vi.spyOn(global, 'fetch').mockResolvedValue(ok([{ index: 0, relevance_score: 'high' }]));
+
+    await expect(runRerank(undefined, 'q', ['a'])).rejects.toMatchObject({ status: 502 });
+  });
+});
+
 // #187: generic rerank success bodies are byte-capped so a hostile custom
 // endpoint cannot stream an unbounded JSON document into memory.
 describe('runRerank success body cap (#187)', () => {
