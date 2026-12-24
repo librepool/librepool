@@ -797,13 +797,18 @@ async function callProvider(row: EmbeddingModelRow, credential: ProviderCredenti
       return { vectors, inputTokens: null };
     }
     case 'cohere': {
+      // Cohere's /v2/embed is asymmetric: `search_query` and `search_document`
+      // land in different vector spaces, so the client's side has to travel or
+      // a query embedded here never matches an index built through the same
+      // gateway. Anything that is not the query side keeps the document
+      // default this adapter has always sent.
       const r = await proxyFetch('https://api.cohere.com/v2/embed', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
         body: JSON.stringify({
           model: row.model_id,
           texts: inputs,
-          input_type: 'search_document',
+          input_type: inputType === 'query' ? 'search_query' : 'search_document',
           embedding_types: ['float'],
         }),
         signal: fetchSignal(FETCH_TIMEOUT_MS, clientSignal),
