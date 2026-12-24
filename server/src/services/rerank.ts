@@ -156,23 +156,29 @@ async function callProvider(cand: RerankCandidate, model: string | undefined, qu
   // Validate every hit instead of trusting the relay (#1073): the index must be
   // an in-range integer and the score a finite number, one row per document,
   // and a caller that asked for `top_n` gets at most that many hits.
-  const seen = new Set<number>();
-  const results: RerankResult['results'] = [];
+  // Collect every valid hit first (a relay may repeat an index or return them
+  // out of relevance order) keeping the best score per document, then sort by
+  // score before truncating — otherwise a high-scoring hit after position
+  // `topN` would be dropped in favour of a lower one.
+  const byIndex = new Map<number, RerankResult['results'][number]>();
   for (const r of body.results) {
     const index = r?.index;
     const score = r?.relevance_score;
     if (typeof index !== 'number' || !Number.isInteger(index)) continue;
     if (index < 0 || index >= documents.length) continue;
     if (typeof score !== 'number' || !Number.isFinite(score)) continue;
-    if (seen.has(index)) continue;
-    seen.add(index);
-    results.push({
+    const prev = byIndex.get(index);
+    if (prev && prev.relevanceScore >= score) continue;
+    byIndex.set(index, {
       index,
       relevanceScore: score,
       document: typeof r.document === 'string' ? r.document : r.document?.text ?? documents[index]!,
     });
-    if (results.length >= topN) break;
   }
+  // Array#sort is stable, so equal scores keep upstream order.
+  const results = [...byIndex.values()]
+    .sort((a, b) => b.relevanceScore - a.relevanceScore)
+    .slice(0, topN);
   // An upstream answer with no valid hit serves nobody — treat it as a
   // malformed response so the chain moves on to the next provider.
   if (results.length === 0) throw new RerankError('upstream returned no valid rerank hits', 502);
