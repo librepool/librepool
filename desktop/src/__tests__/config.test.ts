@@ -45,6 +45,58 @@ describe('desktop config persistence (#255)', () => {
     }
   });
 
+  it('drops mistyped flags instead of trusting their truthiness (#1104)', () => {
+    fs.writeFileSync(
+      configFile(),
+      JSON.stringify({
+        lanAccess: 'false',
+        showInDock: 0,
+        launchDashboardShown: 'yes',
+        trayHiddenNoticeVersion: 42,
+        theme: 'dark',
+      }),
+    );
+    expect(loadConfig()).toEqual({ theme: 'dark' });
+  });
+
+  it('round-trips correctly typed flags', () => {
+    const cfg = {
+      lanAccess: true,
+      showInDock: false,
+      launchDashboardShown: false,
+      trayHiddenNoticeVersion: '1.2.3',
+    };
+    fs.writeFileSync(configFile(), JSON.stringify(cfg));
+    expect(loadConfig()).toEqual(cfg);
+  });
+
+  it('drops a gpuRecovery state with an unknown step or version', () => {
+    for (const gpuRecovery of [
+      { version: '1.2.3', step: 'bogus' },
+      { version: 1, step: 'repair' },
+      { step: 'repair' },
+      'repair',
+      ['repair'],
+      null,
+    ]) {
+      fs.writeFileSync(
+        configFile(),
+        JSON.stringify({ gpuRecovery, theme: 'light' }),
+      );
+      expect(loadConfig(), JSON.stringify(gpuRecovery)).toEqual({
+        theme: 'light',
+      });
+    }
+  });
+
+  it('keeps a valid gpuRecovery state', () => {
+    for (const step of ['repair', 'repaired', 'no-sandbox', 'no-gpu']) {
+      const gpuRecovery = { version: '1.2.3', step };
+      fs.writeFileSync(configFile(), JSON.stringify({ gpuRecovery }));
+      expect(loadConfig()).toEqual({ gpuRecovery });
+    }
+  });
+
   it('keeps a valid port and accepts the upper bound', () => {
     for (const port of [1, 4123, 65535]) {
       fs.writeFileSync(configFile(), JSON.stringify({ port, theme: 'system' }));

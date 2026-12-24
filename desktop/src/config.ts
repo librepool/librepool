@@ -56,6 +56,15 @@ const BOOLEAN_FIELDS = [
   'launchDashboardShown',
 ] as const satisfies readonly BooleanField[];
 
+function isFieldTypeValid(
+  key: BooleanField | 'trayHiddenNoticeVersion',
+  value: unknown,
+): boolean {
+  return key === 'trayHiddenNoticeVersion'
+    ? typeof value === 'string'
+    : typeof value === 'boolean';
+}
+
 const GPU_RECOVERY_STEPS = [
   'repair',
   'repaired',
