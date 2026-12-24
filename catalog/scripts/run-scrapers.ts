@@ -271,11 +271,12 @@ async function main(): Promise<void> {
   store.save();
 }
 
-if (path.resolve(process.argv[1] ?? '') === fileURLToPath(import.meta.url)) {
-  main().catch((err) => {
-    console.error(
-      `run-scrapers failed: ${err instanceof Error ? err.message : String(err)}`,
-    );
-    process.exit(1);
-  });
-}
+// No `import.meta.url === argv[1]` entry guard: Node resolves the main
+// module's symlinks, so the comparison fails when the script is invoked
+// through a symlinked path and `main()` would silently never run.
+main().catch((err) => {
+  console.error(
+    `run-scrapers failed: ${err instanceof Error ? err.message : String(err)}`,
+  );
+  process.exit(1);
+});

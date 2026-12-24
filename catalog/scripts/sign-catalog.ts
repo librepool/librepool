@@ -12,7 +12,6 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { loadPrivateKey, signBytes } from '../src/signing.ts';
 import { UsageError, parseArgs } from './cli-args.ts';
 
@@ -61,6 +60,7 @@ function main(): void {
   }
 }
 
-if (path.resolve(process.argv[1] ?? '') === fileURLToPath(import.meta.url)) {
-  main();
-}
+// No entry guard on purpose: Node resolves the main module's symlinks, so
+// `argv[1]` (left unresolved) would never match `import.meta.url` when the
+// script is run through a symlinked path and `main()` would silently not run.
+main();

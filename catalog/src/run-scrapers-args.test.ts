@@ -77,6 +77,9 @@ test('run-scrapers rejects missing, flag-like values and unknown flags', () => {
     [['--platform', '--apply'], /--platform needs a value/],
     [['--seed='], /--seed needs a value/],
     [['--platform='], /--platform needs a value/],
+    [['--seed=--apply'], /--seed needs a value/],
+    [['--out=--apply'], /--out needs a value/],
+    [['--platform=--apply'], /--platform needs a value/],
     [['--apply=yes'], /--apply does not take a value/],
     [['--wat'], /unknown flag --wat/],
     [['--wat=1'], /unknown flag --wat=1/],
@@ -86,6 +89,20 @@ test('run-scrapers rejects missing, flag-like values and unknown flags', () => {
     assert.equal(res.status, 2, `${args.join(' ')}: ${res.stderr}`);
     assert.match(res.stderr, pattern);
   }
+});
+
+test('run-scrapers still runs main() when invoked through a symlink', () => {
+  // Node resolves the main module's symlinks, so an `argv[1]` vs
+  // `import.meta.url` entry guard silently skips main() for symlinked paths.
+  const dir = tmpDir();
+  const link = path.join(dir, 'run-scrapers.ts');
+  fs.symlinkSync(path.join(scriptsDir, 'run-scrapers.ts'), link);
+  const res = spawnSync(process.execPath, [link, '--wat'], {
+    cwd: catalogRoot,
+    encoding: 'utf8',
+  });
+  assert.equal(res.status, 2, res.stderr);
+  assert.match(res.stderr, /unknown flag --wat/);
 });
 
 test('other catalog scripts accept --flag=value and reject bad args', () => {

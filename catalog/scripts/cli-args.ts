@@ -77,13 +77,16 @@ export function parseArgs(argv: readonly string[], spec: FlagSpec): ParsedArgs {
       value = inlineValue;
     } else {
       const next = argv[i + 1];
-      if (next === undefined || next.startsWith('-')) {
-        throw new UsageError(`--${name} needs a value`);
-      }
+      if (next === undefined) throw new UsageError(`--${name} needs a value`);
       value = next;
       i++;
     }
-    if (!value) throw new UsageError(`--${name} needs a value`);
+    // Reject empty and flag-like values in both the space and the `=` forms,
+    // so `--seed --apply` and `--seed=--apply` fail the same way instead of
+    // silently treating a flag as a path.
+    if (!value || value.startsWith('-')) {
+      throw new UsageError(`--${name} needs a value`);
+    }
     const list = values.get(name) ?? [];
     list.push(value);
     values.set(name, list);

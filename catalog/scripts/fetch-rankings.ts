@@ -451,6 +451,7 @@ async function main(): Promise<number> {
   return failed ? 1 : 0;
 }
 
-if (path.resolve(process.argv[1] ?? '') === fileURLToPath(import.meta.url)) {
-  process.exitCode = await main();
-}
+// No entry guard on purpose: Node resolves the main module's symlinks, so
+// `argv[1]` (left unresolved) would never match `import.meta.url` when the
+// script is run through a symlinked path and `main()` would silently not run.
+process.exitCode = await main();
