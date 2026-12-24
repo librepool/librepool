@@ -51,7 +51,7 @@ import {
   seedPlatforms,
 } from '../src/scrapers/index.ts';
 import type { SeedCatalog } from '../src/types.ts';
-import { UsageError, parseArgs } from './cli-args.ts';
+import { UsageError, isEntryPoint, parseArgs } from './cli-args.ts';
 
 const CATALOG_DIR = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -271,12 +271,15 @@ async function main(): Promise<void> {
   store.save();
 }
 
-// No `import.meta.url === argv[1]` entry guard: Node resolves the main
-// module's symlinks, so the comparison fails when the script is invoked
-// through a symlinked path and `main()` would silently never run.
-main().catch((err) => {
-  console.error(
-    `run-scrapers failed: ${err instanceof Error ? err.message : String(err)}`,
-  );
-  process.exit(1);
-});
+// Run only as the entry point: importing this module must not start a scrape
+// (it would touch the real seed/state files) or exit the importing process on
+// a bad argv. isEntryPoint compares realpaths, so a run through a symlinked
+// path still starts main().
+if (isEntryPoint(import.meta.url)) {
+  main().catch((err) => {
+    console.error(
+      `run-scrapers failed: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    process.exit(1);
+  });
+}
