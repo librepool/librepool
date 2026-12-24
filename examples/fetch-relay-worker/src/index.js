@@ -101,6 +101,12 @@ async function verifyBearerToken(value, expected) {
   return crypto.subtle.timingSafeEqual(providedHash, expectedHash);
 }
 
+// WHATWG keeps a trailing dot (`localhost.`) while DNS resolves it the same as
+// the dotless form, so strip it (and lowercase) before any suffix/equality check.
+function normalizeHostname(hostname) {
+  return hostname.toLowerCase().replace(/\.+$/, '');
+}
+
 function validateTarget(value, relayUrl) {
   if (value.length > 16384) throw new RelayInputError('target_too_long');
   let target;
