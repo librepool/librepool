@@ -265,6 +265,22 @@ export const DEFAULT_FALLBACK_TIME_BUDGET_MS = 45_000;
 // are treated as invalid and fall through to the default.
 const MAX_TIMER_MS = 2_147_483_647;
 
+// These knobs are read on the proxy hot path (per request / per attempt), so a
+// misconfigured value must not log on every call; mirror provider-timeout.ts and
+// warn once per key.
+const warnedConfig = new Set<string>();
+
+function warnOnceConfig(name: string, message: string): void {
+  if (warnedConfig.has(name)) return;
+  warnedConfig.add(name);
+  console.warn(message);
+}
+
+/** Test hook: forget which malformed timer knobs have already been warned about. */
+export function resetTimerWarnings(): void {
+  warnedConfig.clear();
+}
+
 // Shared parser for the setting → env → default precedence of the timer knobs
 // below. Values that are non-numeric, negative or above MAX_TIMER_MS are skipped
 // rather than passed to setTimeout.
@@ -283,7 +299,7 @@ function parseTimerEnv(settingKey: string, envName: string, defaultMs: number): 
     if (raw === undefined || raw.trim() === '') continue;
     const n = Number(raw);
     if (Number.isFinite(n) && n >= 0 && n <= MAX_TIMER_MS) return n;
-    console.warn(`[config] Ignoring ${label}="${raw}": expected a non-negative number of milliseconds at most ${MAX_TIMER_MS}. Skipping it.`);
+    warnOnceConfig(label, `[config] Ignoring ${label}="${raw}": expected a non-negative number of milliseconds at most ${MAX_TIMER_MS}. Skipping it.`);
   }
   return defaultMs;
 }

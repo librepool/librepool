@@ -29,6 +29,7 @@ import {
   msUntilNextUtcMidnight,
   msUntilNextPacificMidnight,
   getFallbackTimeBudgetMs,
+  resetTimerWarnings,
   DEFAULT_FALLBACK_TIME_BUDGET_MS,
   AUTH_FAILURE_COOLDOWN_MS,
   EMPTY_COMPLETION_STREAK_LIMIT,
@@ -616,6 +617,31 @@ describe('runFallbackLoop: wall-clock retry budget', () => {
       getDb().prepare("DELETE FROM settings WHERE key = 'fallback_time_budget_ms'").run();
       if (original === undefined) delete process.env.FALLBACK_TIME_BUDGET_MS;
       else process.env.FALLBACK_TIME_BUDGET_MS = original;
+    }
+  });
+
+  it('getFallbackTimeBudgetMs: values above 2^31-1 are ignored, and the warning fires once (#1086)', () => {
+    const original = process.env.FALLBACK_TIME_BUDGET_MS;
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    resetTimerWarnings();
+    try {
+      // Node clamps setTimeout delays above 2^31-1 to 1ms, so such a value must
+      // never reach the timer: it falls through to the default.
+      process.env.FALLBACK_TIME_BUDGET_MS = '3000000000';
+      expect(getFallbackTimeBudgetMs()).toBe(DEFAULT_FALLBACK_TIME_BUDGET_MS);
+      // The knob is read per request; repeated reads must not repeat the warning.
+      expect(getFallbackTimeBudgetMs()).toBe(DEFAULT_FALLBACK_TIME_BUDGET_MS);
+      expect(warn).toHaveBeenCalledTimes(1);
+      // A value at the cap is still honored.
+      process.env.FALLBACK_TIME_BUDGET_MS = '2147483647';
+      expect(getFallbackTimeBudgetMs()).toBe(2_147_483_647);
+    } finally {
+      delete process.env.FALLBACK_TIME_BUDGET_MS;
+      getDb().prepare("DELETE FROM settings WHERE key = 'fallback_time_budget_ms'").run();
+      if (original === undefined) delete process.env.FALLBACK_TIME_BUDGET_MS;
+      else process.env.FALLBACK_TIME_BUDGET_MS = original;
+      warn.mockRestore();
+      resetTimerWarnings();
     }
   });
 });
