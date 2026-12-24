@@ -14,6 +14,7 @@ import {
   hasProtectedSpan,
   mergeProtectedSpans,
   scanProtectedSpans,
+  transformUnprotectedText,
 } from '../../services/compression/preservation.js';
 import {
   compressRequest,
@@ -141,6 +142,35 @@ describe('preservation and fidelity gate', () => {
     expect(hasProtectedSpan('Error: boom at 42')).toBe(true);
     expect(hasProtectedSpan('    at run (/app/index.js:10:2)')).toBe(true);
     expect(hasProtectedSpan('Must preserve the authorization header.')).toBe(true);
+  });
+
+  it('keeps literal placeholder-shaped text intact during transform (#1064)', () => {
+    const identity = (part: string) => part;
+    const liteTransform = (part: string) => part
+      .replace(/[ \t]+$/gm, '')
+      .replace(/\n[ \t]*\n(?:[ \t]*\n)+/g, '\n\n');
+    const spans = Array.from({ length: 11 }, (_, index) => `\`c${index}\``).join(' ');
+    const text = `\uE000a\uE001 ${spans}`;
+    expect(transformUnprotectedText(text, identity)).toBe(text);
+    expect(transformUnprotectedText(text, liteTransform)).toBe(text);
+    // Collides with the first real placeholder and with a doubled marker.
+    const collisions = `\uE0000\uE001 \uE000\uE0000\uE001 ${spans}`;
+    expect(transformUnprotectedText(collisions, identity)).toBe(collisions);
+    // Unprotected text is still transformed around the literal sequence.
+    expect(transformUnprotectedText(`${text}   \n\n\n\nend`, liteTransform)).toBe(`${text}\n\nend`);
+  });
+
+  it('preserves literal U+E000/U+E001 text through lossless lite compression (#1064)', () => {
+    clearCompressionStats();
+    _clearPrefixFreezeForTesting();
+    const spans = Array.from({ length: 11 }, (_, index) => `\`c${index}\``).join(' ');
+    const content = `\uE000a\uE001 ${spans}\n\n\n\nend`;
+    const result = compressRequest([msg('user', content)], {
+      config: config('lossless'),
+      recordStats: false,
+    });
+    expect(result.stats.enginesApplied).toContain('lite');
+    expect(result.messages[0].content).toBe(`\uE000a\uE001 ${spans}\n\nend`);
   });
 
   it('rejects missing numbers, JSON keys, diff hunks, and inflation', () => {

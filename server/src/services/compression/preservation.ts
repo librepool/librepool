@@ -73,11 +73,19 @@ export function scanProtectedSpans(text: string): ProtectedSpan[] {
 export function transformUnprotectedText(text: string, transform: (part: string) => string): string {
   const spans = scanProtectedSpans(text);
   if (spans.length === 0) return transform(text);
+  // Pick a marker prefix that does not occur in the source text, so literal
+  // U+E000<base36>U+E001 sequences (Nerd Font glyphs, crafted tool output)
+  // cannot be mistaken for placeholders on restore. If the text contains
+  // `marker + k + U+E001` for the current marker, doubling the marker makes
+  // any placeholder for the new marker contain the old one as a substring,
+  // so by induction none of the new placeholders occur in the text either.
+  let marker = '\uE000';
+  while (new RegExp(`${marker}[0-9a-z]+\\uE001`).test(text)) marker += '\uE000';
   const placeholders: string[] = [];
   let masked = '';
   let cursor = 0;
   spans.forEach((span, index) => {
-    const placeholder = `\uE000${index.toString(36)}\uE001`;
+    const placeholder = `${marker}${index.toString(36)}\uE001`;
     placeholders.push(text.slice(span.start, span.end));
     masked += text.slice(cursor, span.start);
     masked += placeholder;
@@ -85,9 +93,10 @@ export function transformUnprotectedText(text: string, transform: (part: string)
   });
   masked += text.slice(cursor);
   // Restore in one pass \u2014 a per-placeholder `.replace()` rescans the whole
-  // string each time and turns span-heavy text quadratic.
+  // string each time and turns span-heavy text quadratic. Marker candidates
+  // are PUA characters, so the transform's whitespace rules never touch them.
   return transform(masked).replace(
-    /\uE000([0-9a-z]+)\uE001/g,
+    new RegExp(`${marker}([0-9a-z]+)\\uE001`, 'g'),
     (match, index: string) => placeholders[Number.parseInt(index, 36)] ?? match,
   );
 }
