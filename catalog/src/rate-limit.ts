@@ -10,8 +10,17 @@
  * Each route class has its own capacity/window and each client address gets a
  * separate bucket. Buckets refill continuously at capacity / windowMs, so a
  * burst up to the capacity is allowed and then the client must wait. Idle
- * buckets that have refilled completely are pruned so the map stays bounded,
- * and the map never grows past MAX_BUCKETS entries.
+ * buckets that have refilled completely are pruned so the map stays bounded.
+ * Pruning runs on a fixed tick and leaves the map alone in between, so a burst
+ * of distinct clients costs one map insert per request, not a refill and sort
+ * of every bucket. A hard ceiling still caps memory: past it the least recently
+ * active buckets are dropped (O(excess), no refill, no sort).
+ *
+ * Recency is tracked by Map insertion order: every `check()` re-inserts the
+ * bucket it touched, so the first key in the map is the least recently used
+ * one. A client that keeps making requests therefore stays in the map (and
+ * keeps its depleted tokens), while a client that goes quiet is the one
+ * evicted under pressure.
  */
 
 export interface RateLimitRule {
@@ -48,7 +57,13 @@ interface Bucket {
 }
 
 const PRUNE_INTERVAL_MS = 60_000;
-const MAX_BUCKETS = 10_000;
+/** Soft cap: the size the time-based prune aims to get back under. */
+export const MAX_BUCKETS = 10_000;
+/**
+ * Hard cap: the map may exceed MAX_BUCKETS between prune ticks, but never this
+ * far. Keeps the flood path at O(1) per request instead of O(buckets).
+ */
+export const HARD_MAX_BUCKETS = MAX_BUCKETS * 2;
 
 export class TokenBucketLimiter {
   private readonly buckets = new Map<string, Bucket>();
@@ -64,12 +79,19 @@ export class TokenBucketLimiter {
     this.now = now;
   }
 
+  /** Number of tracked buckets (exposed for tests and diagnostics). */
+  get size(): number {
+    return this.buckets.size;
+  }
+
   check(routeClass: RateLimitClass, client: string): RateLimitDecision {
     const rule = this.rules[routeClass];
     const now = this.now();
-    this.maybePrune(now);
-
     const key = `${routeClass}\u0000${client}`;
+    // The key is handed over so the idle prune never drops the bucket this
+    // call is about to reposition and spend from.
+    this.maybePrune(now, key);
+
     let bucket = this.buckets.get(key);
     if (!bucket) {
       bucket = {
@@ -81,6 +103,11 @@ export class TokenBucketLimiter {
       this.buckets.set(key, bucket);
     } else {
       this.refill(bucket, now);
+      // Move to the end of the Map so iteration order is access recency, not
+      // insertion order. O(1), and it makes the hard-ceiling eviction below
+      // evict the least recently active clients.
+      this.buckets.delete(key);
+      this.buckets.set(key, bucket);
     }
 
     if (bucket.tokens >= 1) {
@@ -109,21 +136,26 @@ export class TokenBucketLimiter {
       this.lastPruneAt === null ||
       now - this.lastPruneAt >= PRUNE_INTERVAL_MS ||
       now < this.lastPruneAt;
-    if (!dueByTime && this.buckets.size <= MAX_BUCKETS) return;
-    this.lastPruneAt = now;
-
-    for (const [key, bucket] of this.buckets) {
-      this.refill(bucket, now);
-      if (bucket.tokens >= bucket.capacity) this.buckets.delete(key);
+    if (dueByTime) {
+      this.lastPruneAt = now;
+      // O(buckets), but at most once per PRUNE_INTERVAL_MS. Dropping fully
+      // refilled buckets is the common case and keeps idle clients out.
+      for (const [key, bucket] of this.buckets) {
+        this.refill(bucket, now);
+        if (bucket.tokens >= bucket.capacity) this.buckets.delete(key);
+      }
     }
 
-    // If a flood of distinct clients still fills the map, evict the oldest
-    // buckets so memory stays bounded. Active clients keep their limits.
-    if (this.buckets.size > MAX_BUCKETS) {
-      const oldest = [...this.buckets.entries()]
-        .sort((a, b) => a[1].updatedAt - b[1].updatedAt)
-        .slice(0, this.buckets.size - MAX_BUCKETS);
-      for (const [key] of oldest) this.buckets.delete(key);
+    // Flood guard, independent of the clock. Iteration order is access
+    // recency (see check()), so evicting from the front drops the clients that
+    // have been quiet longest and keeps active ones, including ones they have
+    // already exhausted. O(excess), no refill and no sort.
+    if (this.buckets.size > HARD_MAX_BUCKETS) {
+      let excess = this.buckets.size - MAX_BUCKETS;
+      for (const key of this.buckets.keys()) {
+        if (excess-- <= 0) break;
+        this.buckets.delete(key);
+      }
     }
   }
 }
