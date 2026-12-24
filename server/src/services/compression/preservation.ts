@@ -70,14 +70,41 @@ export function scanProtectedSpans(text: string): ProtectedSpan[] {
   return mergeProtectedSpans(spans).map(span => ({ ...span, text: text.slice(span.start, span.end) }));
 }
 
+/** True for the lower-case base36 characters placeholders use for their index. */
+function isBase36Code(code: number): boolean {
+  return (code >= 0x30 && code <= 0x39) || (code >= 0x61 && code <= 0x7a);
+}
+
 export function transformUnprotectedText(text: string, transform: (part: string) => string): string {
   const spans = scanProtectedSpans(text);
   if (spans.length === 0) return transform(text);
+  // Pick a marker prefix that does not occur in the source text, so literal
+  // U+E000<base36>U+E001 sequences (Nerd Font glyphs, crafted tool output)
+  // cannot be mistaken for placeholders on restore. A marker of length k only
+  // collides with runs of k or more U+E000 followed by base36 + U+E001, so one
+  // scan for those runs gives the longest colliding run and a marker one
+  // character longer is free. (Testing candidates one at a time rescanned the
+  // whole text per candidate, which is quadratic on long PUA runs.)
+  //
+  // The run scan is an explicit walk over maximal U+E000 runs rather than
+  // /\uE000+(?=[0-9a-z]+\uE001)/: a lookahead makes the engine retry the `+`
+  // from every start position of a run that has no placeholder-shaped tail,
+  // which is O(N²) on a long run (a single glyph-heavy message would stall
+  // the lite engine). Runs and their tails are disjoint, so this is linear.
+  let longestCollidingRun = 0;
+  for (const match of text.matchAll(/\uE000+/g)) {
+    const runEnd = (match.index ?? 0) + match[0].length;
+    let probe = runEnd;
+    while (probe < text.length && isBase36Code(text.charCodeAt(probe))) probe++;
+    if (probe === runEnd || text.charCodeAt(probe) !== 0xe001) continue;
+    if (match[0].length > longestCollidingRun) longestCollidingRun = match[0].length;
+  }
+  const marker = '\uE000'.repeat(longestCollidingRun + 1);
   const placeholders: string[] = [];
   let masked = '';
   let cursor = 0;
   spans.forEach((span, index) => {
-    const placeholder = `\uE000${index.toString(36)}\uE001`;
+    const placeholder = `${marker}${index.toString(36)}\uE001`;
     placeholders.push(text.slice(span.start, span.end));
     masked += text.slice(cursor, span.start);
     masked += placeholder;
@@ -85,9 +112,10 @@ export function transformUnprotectedText(text: string, transform: (part: string)
   });
   masked += text.slice(cursor);
   // Restore in one pass \u2014 a per-placeholder `.replace()` rescans the whole
-  // string each time and turns span-heavy text quadratic.
+  // string each time and turns span-heavy text quadratic. Marker candidates
+  // are PUA characters, so the transform's whitespace rules never touch them.
   return transform(masked).replace(
-    /\uE000([0-9a-z]+)\uE001/g,
+    new RegExp(`${marker}([0-9a-z]+)\\uE001`, 'g'),
     (match, index: string) => placeholders[Number.parseInt(index, 36)] ?? match,
   );
 }
