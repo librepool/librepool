@@ -241,6 +241,9 @@ describe('revocable URL-token aliases', () => {
         try { json = JSON.parse(text); } catch {}
         return { status: response.status, body: json };
       } finally {
+        // fetch (undici) keeps the HTTP/1.1 socket alive, and server.close()
+        // waits for every connection to end, so drop idle sockets first.
+        server.closeAllConnections();
         await new Promise<void>(resolve => server.close(() => resolve()));
       }
     }
