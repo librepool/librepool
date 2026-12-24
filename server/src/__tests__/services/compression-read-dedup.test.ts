@@ -394,4 +394,25 @@ describe('dedup and the other lossy engines (#2244)', () => {
     expect(result.stats.enginesApplied).toEqual(expect.arrayContaining(['dedup', 'hard-budget']));
     expect(wholeCopySurvives(result.messages, PARA_C)).toBe(true);
   });
+
+  it('hard-budget does not drop the kept copy when the preview contains a "…]" marker', () => {
+    // The block starts with an omission marker, so a marker preview that is
+    // recovered by matching "…]" against the raw text would stop early.
+    const tricky = PARA_C.replace('The help page explains', '[…] The help page explains');
+    const filler = Array.from({ length: 60 }, (_, i) => `entry ${letters(i)} of the plain listing`).join('\n');
+    const messages: ChatMessage[] = [
+      user('Show me the listing.'),
+      ...toolTurn('list_things', {}, `${tricky}\n\n${filler}`),
+      ...toolTurn('read_file', { path: PATH }, tricky),
+      user('What does the help paragraph say?'),
+    ];
+    const result = compressRequest(messages, {
+      config: config('aggressive'),
+      recordStats: false,
+      targetTokens: 300,
+    });
+    expect(String(result.messages[4].content)).toContain('[repeated from earlier in this conversation:');
+    expect(result.stats.enginesApplied).toEqual(expect.arrayContaining(['dedup', 'hard-budget']));
+    expect(wholeCopySurvives(result.messages, tricky)).toBe(true);
+  });
 });
