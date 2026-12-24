@@ -402,6 +402,8 @@ const CROWLLM_FREE: ReadonlySet<string> = new Set([
   'k2-horizon-375b-a23b-uncensored:free',
   'k2-horizon-375b-a23b:free',
   'laguna-xs-2.1:free',
+  // Zero-priced in the free group on /api/pricing, live on /v1/models 2026-12-24.
+  'minimax-m2.7:free',
   'minimax-m3.1-flash:free',
   'muse-ember-1-1:free',
   'nemotron-3-ultra-550b-a55b-uncensored:free',
@@ -804,7 +806,8 @@ export const REGISTRY: Record<string, RegistryEntry> = {
     'https://bazaarlink.ai/api/v1',
     (e) => {
       const p = e.pricing as
-        { prompt?: unknown; completion?: unknown } | undefined;
+        | { prompt?: unknown; completion?: unknown }
+        | undefined;
       return p?.prompt === '0' && p?.completion === '0';
     },
     SIX_HOURS,

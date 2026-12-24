@@ -9878,32 +9878,6 @@
     },
     {
       "contextWindow": null,
-      "displayName": "meta/muse-ember-1.1:free",
-      "enabled": true,
-      "intelligenceRank": 500,
-      "limits": {
-        "rpd": null,
-        "rpm": null,
-        "tpd": null,
-        "tpm": null
-      },
-      "modelId": "meta/muse-ember-1.1:free",
-      "monthlyTokenBudget": null,
-      "platform": "xkiro",
-      "premiumSince": "2026-12-12T00:00:00.000Z",
-      "sizeLabel": "Medium",
-      "speedRank": 5,
-      "supportsTools": false,
-      "supportsVision": false,
-      "benchmarks": {
-        "llmstats": 19.055,
-        "sourceDate": "2026-12-23T17:25:30.051Z",
-        "aa": 37,
-        "benchlm": 68.2
-      }
-    },
-    {
-      "contextWindow": null,
       "displayName": "glm-4.6v-flash:free",
       "enabled": true,
       "intelligenceRank": 500,
@@ -10321,6 +10295,26 @@
       }
     },
     {
+      "contextWindow": null,
+      "displayName": "minimax-m2.7:free",
+      "enabled": true,
+      "intelligenceRank": 500,
+      "limits": {
+        "rpd": null,
+        "rpm": null,
+        "tpd": null,
+        "tpm": null
+      },
+      "modelId": "minimax-m2.7:free",
+      "monthlyTokenBudget": null,
+      "platform": "crowllm",
+      "premiumSince": "2026-12-24T00:00:00.000Z",
+      "sizeLabel": "Medium",
+      "speedRank": 5,
+      "supportsTools": false,
+      "supportsVision": false
+    },
+    {
       "contextWindow": 1000000,
       "displayName": "DeepSeek V4.1 Flash (free)",
       "enabled": true,
@@ -10469,31 +10463,6 @@
       }
     },
     {
-      "contextWindow": 256000,
-      "displayName": "Qwen4-35B-A3B",
-      "enabled": true,
-      "intelligenceRank": 500,
-      "limits": {
-        "rpd": null,
-        "rpm": null,
-        "tpd": 4000000,
-        "tpm": null
-      },
-      "modelId": "qwen/qwen4-35b-a3b",
-      "monthlyTokenBudget": "120M",
-      "platform": "munito",
-      "premiumSince": "2026-12-12T00:00:00.000Z",
-      "sizeLabel": "Medium",
-      "speedRank": 5,
-      "supportsTools": true,
-      "supportsVision": false,
-      "benchmarks": {
-        "aa": 24,
-        "sourceDate": "2026-12-23T17:25:30.051Z",
-        "benchlm": 57.6
-      }
-    },
-    {
       "contextWindow": 32000,
       "displayName": "Gemma 4 12B",
       "enabled": true,
@@ -10538,46 +10507,6 @@
         "aa": 19,
         "benchlm": 56.2
       }
-    },
-    {
-      "contextWindow": 12800,
-      "displayName": "Molmo 3 4B",
-      "enabled": true,
-      "intelligenceRank": 500,
-      "limits": {
-        "rpd": null,
-        "rpm": null,
-        "tpd": 4000000,
-        "tpm": null
-      },
-      "modelId": "allenai/molmo3-4b",
-      "monthlyTokenBudget": "120M",
-      "platform": "munito",
-      "premiumSince": "2026-12-12T00:00:00.000Z",
-      "sizeLabel": "Small",
-      "speedRank": 5,
-      "supportsTools": false,
-      "supportsVision": true
-    },
-    {
-      "contextWindow": 16000,
-      "displayName": "MechVL 4B RL",
-      "enabled": true,
-      "intelligenceRank": 500,
-      "limits": {
-        "rpd": null,
-        "rpm": null,
-        "tpd": 4000000,
-        "tpm": null
-      },
-      "modelId": "xiaofengalg/mechvl-4b-rl",
-      "monthlyTokenBudget": "120M",
-      "platform": "munito",
-      "premiumSince": "2026-12-12T00:00:00.000Z",
-      "sizeLabel": "Small",
-      "speedRank": 5,
-      "supportsTools": false,
-      "supportsVision": true
     },
     {
       "contextWindow": 128000,
@@ -11509,46 +11438,6 @@
       }
     },
     {
-      "contextWindow": 100000,
-      "displayName": "ScaleDown: Toolcall Fast (free)",
-      "enabled": true,
-      "intelligenceRank": 500,
-      "limits": {
-        "rpd": null,
-        "rpm": null,
-        "tpd": null,
-        "tpm": null
-      },
-      "modelId": "scaledown/toolcall-fast:free",
-      "monthlyTokenBudget": null,
-      "platform": "kilo",
-      "premiumSince": "2026-12-16T00:00:00.000Z",
-      "sizeLabel": "Medium",
-      "speedRank": 5,
-      "supportsTools": true,
-      "supportsVision": false
-    },
-    {
-      "contextWindow": 100000,
-      "displayName": "ScaleDown: Toolcall Fast (free)",
-      "enabled": true,
-      "intelligenceRank": 500,
-      "limits": {
-        "rpd": null,
-        "rpm": null,
-        "tpd": null,
-        "tpm": null
-      },
-      "modelId": "scaledown/toolcall-fast:free",
-      "monthlyTokenBudget": null,
-      "platform": "openrouter",
-      "premiumSince": "2026-12-16T00:00:00.000Z",
-      "sizeLabel": "Medium",
-      "speedRank": 5,
-      "supportsTools": true,
-      "supportsVision": false
-    },
-    {
       "contextWindow": 1048576,
       "displayName": "DeepSeek V4.1 Flash 1214",
       "enabled": true,
@@ -11919,7 +11808,7 @@
       "priority": 4
     }
   ],
-  "version": "2026.12.23.172533",
+  "version": "2026.12.24.142500",
   "videoModels": [
     {
       "displayName": "Seedance 1 Pro",
