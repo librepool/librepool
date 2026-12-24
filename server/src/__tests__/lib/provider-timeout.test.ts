@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  DEFAULT_STREAM_MAX_DURATION_MS,
   DEFAULT_STREAM_STALL_TIMEOUT_MS,
   providerTimeoutEnvName,
   providerTimeoutMs,
   resetTimeoutWarnings,
+  streamMaxDurationMs,
   streamStallTimeoutMs,
 } from '../../lib/provider-timeout.js';
 
@@ -15,6 +17,7 @@ afterEach(() => {
   delete process.env.PROVIDER_STREAM_STALL_TIMEOUT_MS;
   delete process.env.PROVIDER_STREAM_STALL_TIMEOUT_NVIDIA;
   delete process.env.PROVIDER_STREAM_STALL_TIMEOUT_GROQ;
+  delete process.env.PROVIDER_STREAM_MAX_DURATION_MS;
   resetTimeoutWarnings();
   vi.restoreAllMocks();
 });
