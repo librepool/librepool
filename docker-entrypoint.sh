@@ -33,16 +33,18 @@ ensure_owned() {
     echo "docker-entrypoint: refusing to chown $resolved; continuing" >&2
     return 0
   fi
-  old_ifs=$IFS
-  IFS=/
-  set -- $resolved
-  IFS=$old_ifs
-  # Refuse fewer than two components (e.g. /srv): a single top-level
-  # directory is far more likely to be a mistaken dirname result than app data.
-  if [ "$#" -lt 2 ]; then
-    echo "docker-entrypoint: refusing to chown $resolved; continuing" >&2
-    return 0
-  fi
+  # Refuse a single-component path (e.g. /srv): a top-level directory is far
+  # more likely to be a mistaken dirname result than app data. Strip the
+  # leading slash first — field splitting on IFS=/ keeps it as an empty first
+  # field, so a naive component count sees /srv as two components.
+  rest="${resolved#/}"
+  case "$rest" in
+    */*) ;;
+    *)
+      echo "docker-entrypoint: refusing to chown $resolved; continuing" >&2
+      return 0
+      ;;
+  esac
 
   # Skip the recursive walk when the tree is already node-owned: on a large
   # data dir that is the whole boot cost of this entrypoint.
