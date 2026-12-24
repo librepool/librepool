@@ -224,4 +224,53 @@ describe('revocable URL-token aliases', () => {
     expect(viaUnified.status).toBe(200);
     expect(typeof viaUnified.body.requests).toBe('number');
   });
+
+  describe('bare /v1/t paths (#1092)', () => {
+    async function rawPost(app: Express, path: string, body: string) {
+      const server = app.listen(0, '127.0.0.1');
+      if (!server.listening) await new Promise<void>(resolve => server.once('listening', () => resolve()));
+      const address = server.address() as { port: number };
+      try {
+        const response = await fetch(`http://127.0.0.1:${address.port}${path}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body,
+        });
+        const text = await response.text();
+        let json: any = null;
+        try { json = JSON.parse(text); } catch {}
+        return { status: response.status, body: json };
+      } finally {
+        // fetch (undici) keeps the HTTP/1.1 socket alive, and server.close()
+        // waits for every connection to end, so drop idle sockets first.
+        server.closeAllConnections();
+        await new Promise<void>(resolve => server.close(() => resolve()));
+      }
+    }
+
+    it('authenticates bare /v1/t and /v1/t/ before the body parser', async () => {
+      const { loadConfig } = await import('../../lib/config.js');
+      const limited = createApp({ ...loadConfig(), requestBodyLimitBytes: 1024 });
+      const oversized = JSON.stringify({ messages: [{ role: 'user', content: 'A'.repeat(2048) }] });
+      for (const path of ['/v1/t', '/v1/t/']) {
+        const big = await rawPost(limited, path, oversized);
+        expect(big.status, `${path} oversized`).toBe(401);
+        const malformed = await rawPost(limited, path, '{not json');
+        expect(malformed.status, `${path} malformed`).toBe(401);
+      }
+    });
+
+    it('applies the per-IP rate limit to bare /v1/t and /v1/t/', async () => {
+      const { loadConfig } = await import('../../lib/config.js');
+      getDb().prepare('DELETE FROM rate_limit_usage').run();
+      const throttled = createApp({ ...loadConfig(), proxyRateLimitRpm: 1 });
+      const statuses: number[] = [];
+      for (const path of ['/v1/t', '/v1/t', '/v1/t/', '/v1/t/']) {
+        statuses.push((await request(throttled, 'POST', path, { messages: [] })).status);
+      }
+      expect(statuses).not.toContain(404);
+      expect(statuses).toContain(401);
+      expect(statuses).toContain(429);
+    });
+  });
 });
