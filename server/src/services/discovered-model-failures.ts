@@ -128,17 +128,17 @@ export function noteDiscoveredModelFailure(
 export function noteDiscoveredModelSuccess(route: DiscoveredModelFailureRoute): void {
   if (!failureTimes.has(route.modelDbId)) return;
   failureTimes.delete(route.modelDbId);
-  lastTrace.delete(route.modelDbId);
+  failureTraces.delete(route.modelDbId);
 }
 
 /** Drop the counters for a deleted model. */
 export function forgetDiscoveredModelFailures(modelDbId: number): void {
   failureTimes.delete(modelDbId);
-  lastTrace.delete(modelDbId);
+  failureTraces.delete(modelDbId);
 }
 
 /** Test hook: forget every counter between cases. */
 export function resetDiscoveredModelFailures(): void {
   failureTimes.clear();
-  lastTrace.clear();
+  failureTraces.clear();
 }
