@@ -87,9 +87,11 @@ export class TokenBucketLimiter {
   check(routeClass: RateLimitClass, client: string): RateLimitDecision {
     const rule = this.rules[routeClass];
     const now = this.now();
-    this.maybePrune(now);
-
     const key = `${routeClass}\u0000${client}`;
+    // The key is handed over so the idle prune never drops the bucket this
+    // call is about to reposition and spend from.
+    this.maybePrune(now, key);
+
     let bucket = this.buckets.get(key);
     if (!bucket) {
       bucket = {
