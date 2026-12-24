@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MockedFunction } from 'vitest';
 import { initDb, getDb } from '../../db/index.js';
 import { encrypt } from '../../lib/crypto.js';
-import { runEmbeddings } from '../../services/embeddings.js';
+import { runEmbeddings, clientEmbeddingInputType } from '../../services/embeddings.js';
 import { stubPublicDns } from '../helpers/dns.js';
 
 beforeEach(() => stubPublicDns());
@@ -61,16 +61,16 @@ describe('cohere embeddings input_type (#1067)', () => {
   it.each(['query', 'search_query'])('maps the client hint %s to search_query', async (hint) => {
     const fetchMock = mockFetch(async () => cohereEmbeddingResponse(1536));
 
-    await runEmbeddings('embed-v4.0', ['how do I reset my password?'], undefined, 'query', undefined);
+    // The client speaks both dialects; proxy.ts normalises whichever arrives
+    // through clientEmbeddingInputType, so run the hint through the same door
+    // runEmbeddings is actually handed instead of hardcoding one.
+    await runEmbeddings('embed-v4.0', ['how do I reset my password?'], undefined, clientEmbeddingInputType(hint), undefined);
 
     expect(sentBody(fetchMock.mock.calls[0])).toMatchObject({
       model: 'embed-v4.0',
       texts: ['how do I reset my password?'],
       input_type: 'search_query',
     });
-    // The hint is normalised before it reaches here; the adapter only ever
-    // puts one of Cohere's two values on the wire.
-    expect(sentBody(fetchMock.mock.calls[0]).input_type).not.toBe(hint === 'query' ? 'query' : 'search_query' === 'query' ? 'query' : 'search_document');
   });
 
   it('maps the passage hint to search_document', async () => {
