@@ -51,28 +51,12 @@ import {
   seedPlatforms,
 } from '../src/scrapers/index.ts';
 import type { SeedCatalog } from '../src/types.ts';
+import { UsageError, parseArgs } from './cli-args.ts';
 
 const CATALOG_DIR = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   '..',
 );
-
-function arg(name: string): string | undefined {
-  const i = process.argv.indexOf(`--${name}`);
-  return i !== -1 ? process.argv[i + 1] : undefined;
-}
-
-function argAll(name: string): string[] {
-  const out: string[] = [];
-  process.argv.forEach((a, i) => {
-    if (a === `--${name}` && process.argv[i + 1]) out.push(process.argv[i + 1]);
-  });
-  return out;
-}
-
-function hasFlag(name: string): boolean {
-  return process.argv.includes(`--${name}`);
-}
 
 function usage(): void {
   console.log(`Usage: node scripts/run-scrapers.ts [--seed <path>] [--state <path>] [--out <path>]
@@ -95,21 +79,35 @@ function seedChatIds(seed: SeedCatalog, platform: string): string[] {
 }
 
 async function main(): Promise<void> {
-  if (hasFlag('help')) {
+  let args;
+  try {
+    args = parseArgs(process.argv.slice(2), {
+      values: ['seed', 'state', 'out', 'platform'],
+      booleans: ['apply', 'help'],
+      aliases: { h: 'help' },
+    });
+  } catch (err) {
+    if (err instanceof UsageError) {
+      console.error(`error: ${err.message}`);
+      process.exit(2);
+    }
+    throw err;
+  }
+  if (args.flag('help')) {
     usage();
     return;
   }
   const seedPath = path.resolve(
-    arg('seed') ?? path.join(CATALOG_DIR, 'data/seed-catalog.json'),
+    args.value('seed') ?? path.join(CATALOG_DIR, 'data/seed-catalog.json'),
   );
   const statePath = path.resolve(
-    arg('state') ?? path.join(CATALOG_DIR, 'data/scraper-state.json'),
+    args.value('state') ?? path.join(CATALOG_DIR, 'data/scraper-state.json'),
   );
   const outPath = path.resolve(
-    arg('out') ?? path.join(CATALOG_DIR, 'data/scraper-changes.json'),
+    args.value('out') ?? path.join(CATALOG_DIR, 'data/scraper-changes.json'),
   );
-  const onlyPlatforms = argAll('platform');
-  const apply = hasFlag('apply');
+  const onlyPlatforms = args.values('platform');
+  const apply = args.flag('apply');
 
   const seed = loadSeed(seedPath);
   const store = new ScraperStateStore(statePath);
@@ -273,9 +271,11 @@ async function main(): Promise<void> {
   store.save();
 }
 
-main().catch((err) => {
-  console.error(
-    `run-scrapers failed: ${err instanceof Error ? err.message : String(err)}`,
-  );
-  process.exit(1);
-});
+if (path.resolve(process.argv[1] ?? '') === fileURLToPath(import.meta.url)) {
+  main().catch((err) => {
+    console.error(
+      `run-scrapers failed: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    process.exit(1);
+  });
+}

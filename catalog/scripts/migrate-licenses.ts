@@ -26,22 +26,34 @@ import {
   ensureLicenseStoreSchema,
   type LicenseRecord,
 } from '../src/license-store.ts';
+import { UsageError, parseArgs } from './cli-args.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CATALOG_ROOT = path.resolve(__dirname, '..');
 
-function arg(name: string): string | undefined {
-  const i = process.argv.indexOf(`--${name}`);
-  return i !== -1 ? process.argv[i + 1] : undefined;
+let args;
+try {
+  args = parseArgs(process.argv.slice(2), { values: ['from', 'to'] });
+} catch (err) {
+  if (err instanceof UsageError) {
+    console.error(`error: ${err.message}`);
+    console.error(
+      'Usage: node scripts/migrate-licenses.ts [--from <legacy json>] [--to <sqlite db>]',
+    );
+    process.exit(2);
+  }
+  throw err;
 }
 
 function resolvePath(value: string): string {
   return path.isAbsolute(value) ? value : path.join(CATALOG_ROOT, value);
 }
 
-const fromPath = resolvePath(arg('from') ?? './data/licenses.json');
+const fromPath = resolvePath(args.value('from') ?? './data/licenses.json');
 const toPath = resolvePath(
-  arg('to') ?? process.env.CATALOG_LICENSE_DB_PATH ?? './data/licenses.db',
+  args.value('to') ??
+    process.env.CATALOG_LICENSE_DB_PATH ??
+    './data/licenses.db',
 );
 
 if (fromPath === toPath) {
