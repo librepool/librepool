@@ -844,7 +844,92 @@ async function normalizeSocksRequestBody(
   throw socksUnsupportedBodyError();
 }
 
+/** Bound on how many redirect hops `socksFetch` will follow, matching the
+ * 20-hop limit browsers and undici apply. */
+const SOCKS_MAX_REDIRECTS = 20;
+
+/** Statuses fetch refuses to carry a body for (#1085). The Response
+ * constructor throws for a non-null body on these. */
+const NULL_BODY_STATUSES = new Set([204, 205, 304]);
+
+/**
+ * `fetch()`-shaped redirect handling for the SOCKS path (#1085): http.request
+ * never follows redirects, so a SOCKS-proxied upstream answering 301/302
+ * (http→https, trailing-slash) used to hand the raw 3xx to the provider
+ * adapter while direct/HTTP-proxy egress followed it. Mirrors fetch:
+ * `follow` (default) re-requests the Location target, `manual` returns the
+ * 3xx untouched, `error` rejects.
+ */
 async function socksFetch(
+  urlStr: string,
+  init: RequestInit | undefined,
+  agent: http.Agent | undefined,
+  platform: string | undefined,
+  type: ProxyRequestType,
+  timeoutMs: number | undefined,
+): Promise<Response> {
+  const mode = init?.redirect ?? 'follow';
+  let currentUrl = urlStr;
+  let currentInit = init;
+  let hops = 0;
+
+  for (;;) {
+    const response = await socksFetchOnce(currentUrl, currentInit, agent, platform, type, timeoutMs);
+    const status = response.status;
+    if (!REDIRECT_STATUSES.has(status)) return response;
+
+    const location = response.headers.get('location');
+    // No Location means there is nothing to follow; fetch returns the 3xx.
+    if (mode === 'manual' || !location) return response;
+
+    // fetch rejects with a TypeError whose cause names the problem; keep that
+    // shape so callers and describeFetchFailure() see the usual failure.
+    if (mode === 'error' || mode === 'strict-origin' || mode === 'strict-origin-when-cross-origin') {
+      await response.body?.cancel().catch(() => undefined);
+      throw new TypeError('fetch failed', { cause: new Error('unexpected redirect') });
+    }
+    if (hops >= SOCKS_MAX_REDIRECTS) {
+      await response.body?.cancel().catch(() => undefined);
+      throw new TypeError('fetch failed', { cause: new Error('redirect count exceeded') });
+    }
+    hops += 1;
+
+    // Release the hop's socket before opening the next one.
+    await response.body?.cancel().catch(() => undefined);
+
+    const next = new URL(location, currentUrl);
+    const method = (currentInit?.method ?? 'GET').toUpperCase();
+    // 303 turns everything but HEAD into a bodyless GET; 301/302 do the same
+    // for methods other than GET/HEAD. 307/308 replay method and body.
+    const dropsBody = status === 303
+      ? method !== 'HEAD'
+      : (status === 301 || status === 302) && method !== 'GET' && method !== 'HEAD';
+    const headers = new Headers(currentInit?.headers);
+    headers.delete('host');
+    if (dropsBody || method !== (dropsBody ? 'GET' : method)) {
+      headers.delete('content-type');
+      headers.delete('content-length');
+    }
+    // Credentials and cookies do not survive a redirect to another origin,
+    // same as fetch.
+    if (`${next.protocol}//${next.host}` !== `${new URL(currentUrl).protocol}//${new URL(currentUrl).host}`) {
+      headers.delete('authorization');
+      headers.delete('cookie');
+      headers.delete('proxy-authorization');
+      headers.delete('www-authenticate');
+    }
+    currentInit = {
+      ...currentInit,
+      method: dropsBody ? 'GET' : method,
+      headers,
+      body: dropsBody ? undefined : currentInit?.body,
+    };
+    currentUrl = next.toString();
+  }
+}
+
+/** One SOCKS-proxied request/response hop, without redirect handling. */
+async function socksFetchOnce(
   urlStr: string,
   init: RequestInit | undefined,
   agent: http.Agent | undefined,
