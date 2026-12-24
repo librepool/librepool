@@ -67,6 +67,7 @@ import { forgetDecryptedKey } from '../services/decrypt-cache.js';
 import { forgetRoundRobinState } from '../services/router.js';
 import { forgetModelProbeStateForKey, forgetModelProbeStateForModel } from '../services/model-probe-state.js';
 import { forgetModelRetirementObservations } from '../services/model-retirement-state.js';
+import { forgetDiscoveredModelFailures } from '../services/discovered-model-failures.js';
 import { forgetFallbackLoopStateForKey, forgetFallbackLoopStateForModel } from '../lib/fallback-loop-registries.js';
 
 export const keysRouter = Router();
@@ -2417,6 +2418,7 @@ keysRouter.delete('/:id', (req: Request, res: Response) => {
     forgetFallbackLoopStateForModel(m.id, m.platform, m.model_id);
     forgetLearnedOutputCap(m.platform, m.model_id, m.endpoint_scope);
     forgetToolCapability(toolCapabilityKey(m.platform, m.model_id, m.endpoint_scope));
+    forgetDiscoveredModelFailures(m.id);
   }
   for (const m of legacyDoomedModels) {
     forgetModelProbeStateForModel(m.platform, m.model_id, m.endpoint_scope);
@@ -2424,6 +2426,7 @@ keysRouter.delete('/:id', (req: Request, res: Response) => {
     forgetFallbackLoopStateForModel(m.id, m.platform, m.model_id);
     forgetLearnedOutputCap(m.platform, m.model_id, m.endpoint_scope);
     forgetToolCapability(toolCapabilityKey(m.platform, m.model_id, m.endpoint_scope));
+    forgetDiscoveredModelFailures(m.id);
   }
   forgetRoundRobinState([...doomedCaps.map(m => m.id), ...legacyDoomedModels.map(m => m.id)]);
   // Registry pruning (#193): per-key caches keyed by id must not survive a

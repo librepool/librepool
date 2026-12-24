@@ -6,6 +6,7 @@ import { forgetToolCapability, toolCapabilityKey } from '../lib/tool-capability.
 import { forgetRoundRobinState } from './round-robin-state.js';
 import { forgetModelProbeStateForModel } from './model-probe-state.js';
 import { forgetModelRetirementObservations } from './model-retirement-state.js';
+import { forgetDiscoveredModelFailures } from './discovered-model-failures.js';
 import { forgetFallbackLoopStateForModel } from '../lib/fallback-loop-registries.js';
 
 export type CatalogModelKind = 'chat' | 'media';
@@ -505,6 +506,7 @@ export function deleteTombstonedCatalogModels(db: Db): number {
     forgetFallbackLoopStateForModel(row.id, row.platform, row.model_id);
     forgetLearnedOutputCap(row.platform, row.model_id, '');
     forgetToolCapability(toolCapabilityKey(row.platform, row.model_id, ''));
+    forgetDiscoveredModelFailures(row.id);
   }
   for (const row of mediaRows) {
     deleteMedia.run(row.id);

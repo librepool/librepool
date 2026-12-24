@@ -29,6 +29,7 @@ import { forgetToolCapability, toolCapabilityKey } from '../lib/tool-capability.
 import { forgetRoundRobinState } from './round-robin-state.js';
 import { forgetModelProbeStateForModel } from './model-probe-state.js';
 import { forgetModelRetirementObservations } from './model-retirement-state.js';
+import { forgetDiscoveredModelFailures } from './discovered-model-failures.js';
 import { forgetFallbackLoopStateForModel } from '../lib/fallback-loop-registries.js';
 
 // Generative-media modalities are routed into the separate media_models table
@@ -1069,6 +1070,7 @@ function applyCatalogInner(db: Db, catalog: Catalog): NonNullable<SyncResult['co
         forgetFallbackLoopStateForModel(c.id, c.platform, c.model_id);
         forgetLearnedOutputCap(c.platform, c.model_id, c.endpoint_scope);
         forgetToolCapability(toolCapabilityKey(c.platform, c.model_id, c.endpoint_scope));
+        forgetDiscoveredModelFailures(c.id);
         counts.removed++;
       }
     }
@@ -1094,6 +1096,7 @@ function applyCatalogInner(db: Db, catalog: Catalog): NonNullable<SyncResult['co
       forgetFallbackLoopStateForModel(d.id, d.platform, d.model_id);
       forgetLearnedOutputCap(d.platform, d.model_id, d.endpoint_scope);
       forgetToolCapability(toolCapabilityKey(d.platform, d.model_id, d.endpoint_scope));
+      forgetDiscoveredModelFailures(d.id);
       counts.removed++;
     }
 
@@ -1113,6 +1116,7 @@ function applyCatalogInner(db: Db, catalog: Catalog): NonNullable<SyncResult['co
       forgetFallbackLoopStateForModel(o.id, o.platform, o.model_id);
       forgetLearnedOutputCap(o.platform, o.model_id, o.endpoint_scope);
       forgetToolCapability(toolCapabilityKey(o.platform, o.model_id, o.endpoint_scope));
+      forgetDiscoveredModelFailures(o.id);
       counts.removed++;
     }
     const orphanEmbeddings = db.prepare('DELETE FROM embedding_models WHERE key_id IS NOT NULL AND key_id NOT IN (SELECT id FROM api_keys)').run().changes as number;

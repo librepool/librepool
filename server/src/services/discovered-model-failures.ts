@@ -42,8 +42,11 @@ function pruneExpired(now: number): void {
   const cutoff = now - DISCOVERED_MODEL_FAILURE_WINDOW_MS;
   for (const [modelDbId, times] of failureTimes) {
     const live = times.filter(t => t >= cutoff && t <= now);
-    if (live.length === 0) failureTimes.delete(modelDbId);
-    else failureTimes.set(modelDbId, live);
+    if (live.length === 0) {
+      failureTimes.delete(modelDbId);
+      // The trace marker only exists to dedupe failures, so it expires with them.
+      lastTrace.delete(modelDbId);
+    } else failureTimes.set(modelDbId, live);
   }
 }
 
