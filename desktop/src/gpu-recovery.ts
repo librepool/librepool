@@ -39,6 +39,15 @@ export interface GpuRecoveryState {
   step: GpuRecoveryStep;
 }
 
+export function isGpuRecoveryStep(value: unknown): value is GpuRecoveryStep {
+  return (
+    value === 'repair' ||
+    value === 'repaired' ||
+    value === 'no-sandbox' ||
+    value === 'no-gpu'
+  );
+}
+
 /** STATUS_BREAKPOINT as a signed 32-bit exit code: the LPAC/ICU CHECK failure. */
 export const GPU_SANDBOX_CRASH_EXIT_CODE = -2147483645;
 
@@ -98,6 +107,10 @@ export function launchFlags(
       };
     case 'repaired':
       return none;
+    default:
+      // Unknown step from a hand-edited or corrupted config: treat it as no
+      // recovery so callers never get undefined and dereference it (#1119).
+      return none;
   }
 }
 
@@ -132,6 +145,9 @@ export function nextStepAfterCrash(
       // Crashed with the sandbox already off: not an ACL problem.
       return 'no-gpu';
     case 'no-gpu':
+      return null;
+    default:
+      // Unknown step: nothing sane to escalate to (#1119).
       return null;
   }
 }
