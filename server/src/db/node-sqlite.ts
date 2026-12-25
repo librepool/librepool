@@ -12,9 +12,11 @@ type NodeSqliteStatement = {
   run(...params: unknown[]): NodeSqliteRunResult;
   get(...params: unknown[]): unknown;
   all(...params: unknown[]): unknown[];
-  // Not every StatementSync has a row iterator; forward it only when present so
-  // the documented `all()` fallback in the backup dump still applies.
+  // Row streaming: early node:sqlite exposes `iterate()`, the stable API is
+  // `[Symbol.iterator]()`. Both are optional so the documented `all()` fallback
+  // in the backup dump still applies when neither exists.
   iterate?(...params: unknown[]): Iterable<unknown>;
+  [Symbol.iterator]?(): Iterator<unknown>;
 };
 
 type NodeSqliteDatabase = {
@@ -46,14 +48,35 @@ function numberResult(value: number | bigint): number {
   return n;
 }
 
+function wrapStatementIterator(
+  statement: NodeSqliteStatement,
+): ((...params: unknown[]) => Iterable<unknown>) | undefined {
+  if (typeof statement.iterate === 'function') {
+    return (...params) => statement.iterate!(...params);
+  }
+  // `[Symbol.iterator]()` cannot take bound parameters; only select statements
+  // without placeholders can be streamed through it.
+  const symbolIterator = (statement as { [Symbol.iterator]?: unknown })[Symbol.iterator];
+  if (typeof symbolIterator === 'function') {
+    return (...params) => {
+      if (params.length > 0) {
+        throw new Error('cannot stream a statement with bound parameters via [Symbol.iterator]');
+      }
+      return (statement as unknown as Iterable<unknown>)[Symbol.iterator]();
+    };
+  }
+  return undefined;
+}
+
 function wrapStatement(statement: NodeSqliteStatement): DbStatement {
   return {
     get: (...params) => statement.get(...params),
     all: (...params) => statement.all(...params),
-    // node:sqlite statements are iterable; yielding rows one at a time keeps
+    // node:sqlite statements stream rows; yielding them one at a time keeps
     // streaming consumers (e.g. the backup dump, #1116) from loading a whole
-    // table into memory on Android/Termux.
-    iterate: typeof statement.iterate === 'function' ? (...params) => statement.iterate!(...params) : undefined,
+    // table into memory on Android/Termux. Newer Node exposes the rows through
+    // `iterate()`, the stable API is `[Symbol.iterator]`; accept either.
+    iterate: wrapStatementIterator(statement),
     run: (...params) => {
       const result = statement.run(...params);
       return {
