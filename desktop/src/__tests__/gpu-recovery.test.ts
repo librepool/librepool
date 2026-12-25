@@ -11,6 +11,7 @@ import {
   launchFlags,
   nextStepAfterCrash,
   type GpuRecoveryState,
+  type GpuRecoveryStep,
 } from '../gpu-recovery.js';
 
 // #1759: the Windows GPU process dies in its LPAC sandbox when the app folder

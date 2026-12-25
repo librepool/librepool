@@ -145,9 +145,9 @@ export function isGpuCrash(
 export function nextStepAfterCrash(
   state: GpuRecoveryState | null,
 ): GpuRecoveryStep | null {
-  switch (state?.step) {
-    case undefined:
-      return 'repair';
+  // No state at all is the normal first crash: start with the repair run.
+  if (!state) return 'repair';
+  switch (state.step) {
     case 'repaired':
       // The grant went through but the sandboxed GPU process still dies.
       return 'no-sandbox';
@@ -159,7 +159,7 @@ export function nextStepAfterCrash(
       return null;
     default:
       // Unknown step: nothing sane to escalate to (#1119).
-      assertNeverStep(state?.step as never);
+      assertNeverStep(state.step);
       return null;
   }
 }
