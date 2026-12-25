@@ -352,8 +352,8 @@ const DUMP_INSERT_ROWS_PER_STATEMENT = 200;
  *  worth of SQL is held in memory at a time; the rows themselves never are. */
 function sqliteDumpTableSync(db: Db, table: string, sink: (chunk: string) => void): void {
   const columns = (db.prepare(`PRAGMA table_info("${table}")`).all() as { name: string }[]).map((c) => c.name);
+  if (columns.length === 0) throw new Error(`backup dump: table "${table}" does not exist`);
   sink(`DELETE FROM "${table}";\n`);
-  if (columns.length === 0) return;
 
   const columnList = columns.map((c) => `"${c}"`).join(', ');
   const insertPrefix = `INSERT INTO "${table}" (${columnList}) VALUES\n  `;
@@ -440,8 +440,8 @@ function discardFailedDump(fd: number, tmpPath: string): void {
 /** Write a dump beside its final path and rename it into place, so a crash or
  *  full disk mid-write never leaves a partial .sql dump at a restorable path.
  *  The dump arrives chunk by chunk through `write` (#1116), so the whole file
- *  is never held in memory. This variant never yields; used where the caller
- *  is already synchronous (a transaction, a process exit).
+ *  is never held in memory. Never yields, so it is safe in synchronous
+ *  contexts (a transaction, a process exit).
  */
 function writeBackupDumpAtomic(filepath: string, dump: (write: (chunk: string) => void) => void): void {
   const tmpPath = dumpTempPath(filepath);
@@ -450,29 +450,6 @@ function writeBackupDumpAtomic(filepath: string, dump: (write: (chunk: string) =
     fd = fs.openSync(tmpPath, 'wx', 0o600);
     restrictToOwner(tmpPath);
     dump((chunk: string) => writeDumpChunk(fd, chunk));
-    fs.fsyncSync(fd);
-    fs.closeSync(fd);
-    fd = -1;
-    fs.renameSync(tmpPath, filepath);
-    restrictToOwner(filepath);
-  } catch (err) {
-    discardFailedDump(fd, tmpPath);
-    throw err;
-  }
-}
-
-/** The yielding variant (#1116, blocking half). `dump` awaits between chunks
- *  so the event loop can serve other requests while a large dump is written. */
-async function writeBackupDumpAtomicAsync(
-  filepath: string,
-  dump: (write: (chunk: string) => void | Promise<void>) => void | Promise<void>,
-): Promise<void> {
-  const tmpPath = dumpTempPath(filepath);
-  let fd = -1;
-  try {
-    fd = fs.openSync(tmpPath, 'wx', 0o600);
-    restrictToOwner(tmpPath);
-    await dump((chunk: string) => writeDumpChunk(fd, chunk));
     fs.fsyncSync(fd);
     fs.closeSync(fd);
     fd = -1;
