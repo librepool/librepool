@@ -343,29 +343,54 @@ function sqliteCreateTable(db: Db, table: string): string | null {
   return `${row.sql.replace(/^CREATE TABLE/i, 'CREATE TABLE IF NOT EXISTS')};`;
 }
 
-function sqliteDumpTable(db: Db, table: string): string {
+// #1116: rows are grouped into INSERT statements of this many rows so the
+// statement stays far below SQLite's bound-variable/expression limits while
+// still keeping the SQL small. Nothing is ever whole-table sized.
+const DUMP_INSERT_ROWS_PER_STATEMENT = 200;
+
+/** Write one table's rows to `sink` as it iterates them. Only one statement's
+ *  worth of SQL is held in memory at a time; the rows themselves never are. */
+function sqliteDumpTable(db: Db, table: string, sink: (chunk: string) => void): void {
   const columns = (db.prepare(`PRAGMA table_info("${table}")`).all() as { name: string }[]).map((c) => c.name);
-  const rows = db.prepare(`SELECT * FROM "${table}"`).all() as Record<string, unknown>[];
-  const lines: string[] = [`DELETE FROM "${table}";`];
-  if (rows.length > 0) {
-    const columnList = columns.map((c) => `"${c}"`).join(', ');
-    const valueRows = rows.map((row) => `(${columns.map((c) => sqliteEscape(row[c])).join(', ')})`);
-    lines.push(`INSERT INTO "${table}" (${columnList}) VALUES\n  ${valueRows.join(',\n  ')};`);
+  sink(`DELETE FROM "${table}";\n`);
+  if (columns.length === 0) return;
+
+  const columnList = columns.map((c) => `"${c}"`).join(', ');
+  const insertPrefix = `INSERT INTO "${table}" (${columnList}) VALUES\n  `;
+  const statement = db.prepare(`SELECT * FROM "${table}"`);
+  const iterator = statement.iterate?.() as Iterable<Record<string, unknown>> | undefined;
+  if (!iterator) {
+    // Drivers without a row iterator (test doubles) still work, just with the
+    // old whole-table read.
+    const rows = db.prepare(`SELECT * FROM "${table}"`).all() as Record<string, unknown>[];
+    for (let i = 0; i < rows.length; i += DUMP_INSERT_ROWS_PER_STATEMENT) {
+      const chunk = rows.slice(i, i + DUMP_INSERT_ROWS_PER_STATEMENT);
+      sink(insertPrefix + chunk.map((row) => `(${columns.map((c) => sqliteEscape(row[c])).join(', ')})`).join(',\n  ') + ';\n');
+    }
+    return;
   }
-  return lines.join('\n');
+
+  let buffer: string[] = [];
+  for (const row of iterator) {
+    buffer.push(`(${columns.map((c) => sqliteEscape(row[c])).join(', ')})`);
+    if (buffer.length >= DUMP_INSERT_ROWS_PER_STATEMENT) {
+      sink(insertPrefix + buffer.join(',\n  ') + ';\n');
+      buffer = [];
+    }
+  }
+  if (buffer.length > 0) sink(insertPrefix + buffer.join(',\n  ') + ';\n');
 }
 
 // No BEGIN/COMMIT in the body: restore runs the whole file inside one
 // db.transaction() so a failure halfway through rolls the database back to
 // where it started, and a nested BEGIN would abort that.
-function sqliteDump(db: Db, tables: string[], createdAt: string): string {
-  const lines = [renderHeader(db, tables, createdAt)];
+function sqliteDump(db: Db, tables: string[], createdAt: string, sink: (chunk: string) => void): void {
+  sink(`${renderHeader(db, tables, createdAt)}\n`);
   for (const table of tables) {
     const create = sqliteCreateTable(db, table);
-    if (create) lines.push(create);
-    lines.push(sqliteDumpTable(db, table));
+    if (create) sink(`${create}\n`);
+    sqliteDumpTable(db, table, sink);
   }
-  return `${lines.join('\n')}\n`;
 }
 
 /* ------------------------------------------------------------------ */
@@ -373,25 +398,31 @@ function sqliteDump(db: Db, tables: string[], createdAt: string): string {
 /* ------------------------------------------------------------------ */
 
 /** Write a dump beside its final path and rename it into place, so a crash or
- *  full disk mid-write never leaves a partial .sql dump at a restorable path. */
-function writeBackupDumpAtomic(filepath: string, contents: string): void {
+ *  full disk mid-write never leaves a partial .sql dump at a restorable path.
+ *  The dump arrives chunk by chunk through `write` (#1116), so the whole file
+ *  is never held in memory. */
+function writeBackupDumpAtomic(filepath: string, write: (chunk: string) => void): void {
   const dir = path.dirname(filepath);
   const tmpPath = path.join(
     dir,
     `.${path.basename(filepath)}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}`,
   );
+  let fd = -1;
   try {
-    fs.writeFileSync(tmpPath, contents, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+    fd = fs.openSync(tmpPath, 'wx', 0o600);
     restrictToOwner(tmpPath);
-    const fd = fs.openSync(tmpPath, 'r+');
-    try {
-      fs.fsyncSync(fd);
-    } finally {
-      fs.closeSync(fd);
-    }
+    write((chunk: string) => {
+      fs.writeSync(fd, chunk);
+    });
+    fs.fsyncSync(fd);
+    fs.closeSync(fd);
+    fd = -1;
     fs.renameSync(tmpPath, filepath);
     restrictToOwner(filepath);
   } catch (err) {
+    if (fd !== -1) {
+      try { fs.closeSync(fd); } catch { /* best effort */ }
+    }
     try { fs.rmSync(tmpPath, { force: true }); } catch { /* best effort */ }
     throw err;
   }
@@ -426,7 +457,7 @@ export function createBackup(
   const dir = resolveBackupDir(db, opts.backupPath ?? readBackupSchedule().backupPath);
   const filepath = path.join(dir, filename);
 
-  writeBackupDumpAtomic(filepath, sqliteDump(db, tables, createdAt));
+  writeBackupDumpAtomic(filepath, (write) => sqliteDump(db, tables, createdAt, write));
 
   let filesize = 0;
   let backupId = 0;

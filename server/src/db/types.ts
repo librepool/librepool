@@ -1,6 +1,9 @@
 export interface DbStatement {
   get(...params: unknown[]): unknown;
   all(...params: unknown[]): unknown[];
+  /** Stream rows one at a time (#1116). better-sqlite3 provides this; test
+   *  doubles may omit it, so callers must fall back to `all()`. */
+  iterate?(...params: unknown[]): Iterable<unknown>;
   run(...params: unknown[]): { lastInsertRowid?: number | bigint; changes: number };
 }
 
