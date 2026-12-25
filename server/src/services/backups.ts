@@ -350,7 +350,7 @@ const DUMP_INSERT_ROWS_PER_STATEMENT = 200;
 
 /** Write one table's rows to `sink` as it iterates them. Only one statement's
  *  worth of SQL is held in memory at a time; the rows themselves never are. */
-function sqliteDumpTable(db: Db, table: string, sink: (chunk: string) => void): void {
+function sqliteDumpTableSync(db: Db, table: string, sink: (chunk: string) => void): void {
   const columns = (db.prepare(`PRAGMA table_info("${table}")`).all() as { name: string }[]).map((c) => c.name);
   sink(`DELETE FROM "${table}";\n`);
   if (columns.length === 0) return;
@@ -386,61 +386,152 @@ function sqliteDumpTable(db: Db, table: string, sink: (chunk: string) => void): 
 // where it started, and a nested BEGIN would abort that.
 //
 // Rows are streamed to the sink, so peak memory is bounded by one INSERT
-// statement rather than the whole table (#1116, memory half). Row production
-// and the file write are still synchronous: a dump can still hold the event
-// loop for its duration. Making createBackup async (and every caller with it)
-// is left for a follow-up.
-function sqliteDump(db: Db, tables: string[], createdAt: string, sink: (chunk: string) => void): void {
+// statement rather than the whole table (#1116, memory half).
+function sqliteDumpSync(db: Db, tables: string[], createdAt: string, sink: (chunk: string) => void): void {
   sink(`${renderHeader(db, tables, createdAt)}\n`);
   for (const table of tables) {
     const create = sqliteCreateTable(db, table);
     if (create) sink(`${create}\n`);
-    sqliteDumpTable(db, table, sink);
+    sqliteDumpTableSync(db, table, sink);
   }
+}
+
+/** Hand control back to the event loop between chunks (#1116, blocking half).
+ *  A large dump otherwise runs for its whole duration inside one synchronous
+ *  block, stalling every in-flight inference stream on the same process. */
+function yieldToEventLoop(): Promise<void> {
+  return new Promise((resolve) => setImmediate(resolve));
+}
+
+/** Async counterpart of sqliteDumpSync: same dump, but awaits between INSERT
+ *  statements so other requests keep being served while it runs. */
+async function sqliteDump(
+  db: Db,
+  tables: string[],
+  createdAt: string,
+  sink: (chunk: string | Promise<void>) => void | Promise<void>,
+): Promise<void> {
+  await sink(`${renderHeader(db, tables, createdAt)}\n`);
+  for (const table of tables) {
+    const create = sqliteCreateTable(db, table);
+    if (create) await sink(`${create}\n`);
+    await sqliteDumpTable(db, table, sink);
+  }
+}
+
+async function sqliteDumpTable(
+  db: Db,
+  table: string,
+  sink: (chunk: string) => void | Promise<void>,
+): Promise<void> {
+  const columns = (db.prepare(`PRAGMA table_info("${table}")`).all() as { name: string }[]).map((c) => c.name);
+  await sink(`DELETE FROM "${table}";\n`);
+  if (columns.length === 0) return;
+
+  const columnList = columns.map((c) => `"${c}"`).join(', ');
+  const insertPrefix = `INSERT INTO "${table}" (${columnList}) VALUES\n  `;
+  const statement = db.prepare(`SELECT * FROM "${table}"`);
+  const iterator = statement.iterate?.() as Iterable<Record<string, unknown>> | undefined;
+  if (!iterator) {
+    // Drivers without a row iterator (test doubles) still work, just with the
+    // old whole-table read.
+    const rows = db.prepare(`SELECT * FROM "${table}"`).all() as Record<string, unknown>[];
+    for (let i = 0; i < rows.length; i += DUMP_INSERT_ROWS_PER_STATEMENT) {
+      const chunk = rows.slice(i, i + DUMP_INSERT_ROWS_PER_STATEMENT);
+      await sink(insertPrefix + chunk.map((row) => `(${columns.map((c) => sqliteEscape(row[c])).join(', ')})`).join(',\n  ') + ';\n');
+      await yieldToEventLoop();
+    }
+    return;
+  }
+
+  let buffer: string[] = [];
+  for (const row of iterator) {
+    buffer.push(`(${columns.map((c) => sqliteEscape(row[c])).join(', ')})`);
+    if (buffer.length >= DUMP_INSERT_ROWS_PER_STATEMENT) {
+      await sink(insertPrefix + buffer.join(',\n  ') + ';\n');
+      buffer = [];
+      await yieldToEventLoop();
+    }
+  }
+  if (buffer.length > 0) await sink(insertPrefix + buffer.join(',\n  ') + ';\n');
 }
 
 /* ------------------------------------------------------------------ */
 /* Backup creation                                                    */
 /* ------------------------------------------------------------------ */
 
+function dumpTempPath(filepath: string): string {
+  return path.join(
+    path.dirname(filepath),
+    `.${path.basename(filepath)}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}`,
+  );
+}
+
+/** writeSync may accept only part of a buffer (e.g. a nearly full disk); loop
+ *  until every byte of the chunk is on disk so a short write cannot silently
+ *  truncate the dump before it is renamed into place. */
+function writeDumpChunk(fd: number, chunk: string): void {
+  const buf = Buffer.from(chunk, 'utf8');
+  let offset = 0;
+  while (offset < buf.length) {
+    const written = fs.writeSync(fd, buf, offset);
+    if (written <= 0) {
+      throw new Error(`backup dump write made no progress at byte ${offset} of ${buf.length}`);
+    }
+    offset += written;
+  }
+}
+
+function discardFailedDump(fd: number, tmpPath: string): void {
+  if (fd !== -1) {
+    try { fs.closeSync(fd); } catch { /* best effort */ }
+  }
+  try { fs.rmSync(tmpPath, { force: true }); } catch { /* best effort */ }
+}
+
 /** Write a dump beside its final path and rename it into place, so a crash or
  *  full disk mid-write never leaves a partial .sql dump at a restorable path.
  *  The dump arrives chunk by chunk through `write` (#1116), so the whole file
- *  is never held in memory. */
+ *  is never held in memory. This variant never yields; used where the caller
+ *  is already synchronous (a transaction, a process exit).
+ */
 function writeBackupDumpAtomic(filepath: string, dump: (write: (chunk: string) => void) => void): void {
-  const dir = path.dirname(filepath);
-  const tmpPath = path.join(
-    dir,
-    `.${path.basename(filepath)}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}`,
-  );
+  const tmpPath = dumpTempPath(filepath);
   let fd = -1;
   try {
     fd = fs.openSync(tmpPath, 'wx', 0o600);
     restrictToOwner(tmpPath);
-    dump((chunk: string) => {
-      // writeSync may accept only part of a buffer (e.g. a nearly full disk);
-      // loop until every byte of the chunk is on disk so a short write cannot
-      // silently truncate the dump before it is renamed into place.
-      const buf = Buffer.from(chunk, 'utf8');
-      let offset = 0;
-      while (offset < buf.length) {
-        const written = fs.writeSync(fd, buf, offset);
-        if (written <= 0) {
-          throw new Error(`backup dump write made no progress at byte ${offset} of ${buf.length}`);
-        }
-        offset += written;
-      }
-    });
+    dump((chunk: string) => writeDumpChunk(fd, chunk));
     fs.fsyncSync(fd);
     fs.closeSync(fd);
     fd = -1;
     fs.renameSync(tmpPath, filepath);
     restrictToOwner(filepath);
   } catch (err) {
-    if (fd !== -1) {
-      try { fs.closeSync(fd); } catch { /* best effort */ }
-    }
-    try { fs.rmSync(tmpPath, { force: true }); } catch { /* best effort */ }
+    discardFailedDump(fd, tmpPath);
+    throw err;
+  }
+}
+
+/** The yielding variant (#1116, blocking half). `dump` awaits between chunks
+ *  so the event loop can serve other requests while a large dump is written. */
+async function writeBackupDumpAtomicAsync(
+  filepath: string,
+  dump: (write: (chunk: string) => void | Promise<void>) => void | Promise<void>,
+): Promise<void> {
+  const tmpPath = dumpTempPath(filepath);
+  let fd = -1;
+  try {
+    fd = fs.openSync(tmpPath, 'wx', 0o600);
+    restrictToOwner(tmpPath);
+    await dump((chunk: string) => writeDumpChunk(fd, chunk));
+    fs.fsyncSync(fd);
+    fs.closeSync(fd);
+    fd = -1;
+    fs.renameSync(tmpPath, filepath);
+    restrictToOwner(filepath);
+  } catch (err) {
+    discardFailedDump(fd, tmpPath);
     throw err;
   }
 }
