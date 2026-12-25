@@ -392,6 +392,7 @@ jobs:
             extra_args+=(
               "-c.win.sign.sign=./scripts/win-sign-hook.mjs"
               "-c.win.sign.publisherName=$WIN_PUBLISHER_NAME"
+              "-c.win.verifyUpdateCodeSignature=true"
             )
           fi
           # --publish never: the publish provider in electron-builder.yml exists
@@ -450,7 +451,8 @@ jobs:
           bash scripts/retry-network-step.sh npx --no-install electron-builder --win --x64 \
             --prepackaged dist-electron/win-unpacked --publish never \
             -c.win.sign.sign=./scripts/win-sign-hook.mjs \
-            "-c.win.sign.publisherName=$WIN_PUBLISHER_NAME"
+            "-c.win.sign.publisherName=$WIN_PUBLISHER_NAME" \
+            -c.win.verifyUpdateCodeSignature=true
 
       - name: Upload unsigned Windows NSIS installer for SignPath
         id: upload-win-setup

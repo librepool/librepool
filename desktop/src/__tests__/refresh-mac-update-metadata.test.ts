@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest';
-// @ts-expect-error -- plain .mjs build script, no types
 import {
   rewriteUpdateMetadata,
   describesFile,
+  // @ts-expect-error -- plain .mjs build script, no types
 } from '../../scripts/refresh-mac-update-metadata.mjs';
 
 // Stapling the notarization ticket rewrites the DMG after electron-builder has

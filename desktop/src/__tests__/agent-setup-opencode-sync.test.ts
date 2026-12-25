@@ -35,6 +35,9 @@ import { registerAgentSetup } from '../agent-setup.js';
 
 const PORT = 47831;
 const ORIGIN = `http://127.0.0.1:${PORT}`;
+const hostPlatform = process.platform;
+const setPlatform = (value: NodeJS.Platform) =>
+  Object.defineProperty(process, 'platform', { value, configurable: true });
 
 let sender: { mainFrame: { url: string } };
 let event: {
@@ -56,6 +59,7 @@ describe('desktop OpenCode connect credential sync (#486)', () => {
   let fetchSpy: ReturnType<typeof vi.spyOn>;
 
   beforeEach(() => {
+    setPlatform('darwin');
     handlers.clear();
     home = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-sync-'));
     dbPath = path.join(home, '.local', 'share', 'opencode', 'opencode.db');
@@ -84,6 +88,7 @@ describe('desktop OpenCode connect credential sync (#486)', () => {
   });
 
   afterEach(() => {
+    setPlatform(hostPlatform);
     fetchSpy.mockRestore();
     if (originalConfig === undefined) delete process.env.XDG_CONFIG_HOME;
     else process.env.XDG_CONFIG_HOME = originalConfig;
