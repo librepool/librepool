@@ -48,21 +48,24 @@ function numberResult(value: number | bigint): number {
   return n;
 }
 
-function wrapStatementIterator(
+/** Exported for tests: builds the `iterate` adapter for one statement. */
+export function wrapStatementIterator(
   statement: NodeSqliteStatement,
 ): ((...params: unknown[]) => Iterable<unknown>) | undefined {
   if (typeof statement.iterate === 'function') {
     return (...params) => statement.iterate!(...params);
   }
-  // `[Symbol.iterator]()` cannot take bound parameters; only select statements
-  // without placeholders can be streamed through it.
   const symbolIterator = (statement as { [Symbol.iterator]?: unknown })[Symbol.iterator];
   if (typeof symbolIterator === 'function') {
     return (...params) => {
-      if (params.length > 0) {
-        throw new Error('cannot stream a statement with bound parameters via [Symbol.iterator]');
-      }
-      return (statement as unknown as Iterable<unknown>)[Symbol.iterator]();
+      // `[Symbol.iterator]()` cannot take bound parameters. Rather than fail a
+      // caller that passes them, fall back to `all()`: same rows, whole-result
+      // in memory, which is exactly what callers already do when a driver has
+      // no iterator at all.
+      if (params.length > 0) return statement.all(...params);
+      // Wrap the raw iterator in an iterable so the returned value matches the
+      // `Iterable` contract (`[Symbol.iterator]()` yields an `Iterator`).
+      return { [Symbol.iterator]: () => symbolIterator.call(statement) as Iterator<unknown> };
     };
   }
   return undefined;
