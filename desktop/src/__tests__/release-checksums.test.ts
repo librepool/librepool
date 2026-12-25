@@ -11,13 +11,13 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-// @ts-expect-error -- plain .mjs build script, no types
 import {
   computeChecksums,
   formatReleaseNotesSection,
   formatSha256Sums,
   isReleaseChecksumAsset,
   mergeReleaseNotes,
+  // @ts-expect-error -- plain .mjs build script, no types
 } from '../../scripts/release-checksums.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
