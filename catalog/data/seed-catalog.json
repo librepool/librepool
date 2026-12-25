@@ -8855,106 +8855,6 @@
     },
     {
       "contextWindow": null,
-      "displayName": "ERNIE Speed 8K",
-      "enabled": true,
-      "intelligenceRank": 500,
-      "limits": {
-        "rpd": null,
-        "rpm": null,
-        "tpd": null,
-        "tpm": null
-      },
-      "modelId": "ernie-speed-8k",
-      "monthlyTokenBudget": null,
-      "platform": "qianfan",
-      "premiumSince": "2026-11-09T00:00:00.000Z",
-      "sizeLabel": "Medium",
-      "speedRank": 5,
-      "supportsTools": true,
-      "supportsVision": false
-    },
-    {
-      "contextWindow": null,
-      "displayName": "ERNIE Speed 128K",
-      "enabled": true,
-      "intelligenceRank": 500,
-      "limits": {
-        "rpd": null,
-        "rpm": null,
-        "tpd": null,
-        "tpm": null
-      },
-      "modelId": "ernie-speed-128k",
-      "monthlyTokenBudget": null,
-      "platform": "qianfan",
-      "premiumSince": "2026-11-09T00:00:00.000Z",
-      "sizeLabel": "Medium",
-      "speedRank": 5,
-      "supportsTools": true,
-      "supportsVision": false
-    },
-    {
-      "contextWindow": null,
-      "displayName": "ERNIE Lite 8K",
-      "enabled": true,
-      "intelligenceRank": 500,
-      "limits": {
-        "rpd": null,
-        "rpm": null,
-        "tpd": null,
-        "tpm": null
-      },
-      "modelId": "ernie-lite-8k",
-      "monthlyTokenBudget": null,
-      "platform": "qianfan",
-      "premiumSince": "2026-11-09T00:00:00.000Z",
-      "sizeLabel": "Medium",
-      "speedRank": 5,
-      "supportsTools": true,
-      "supportsVision": false
-    },
-    {
-      "contextWindow": null,
-      "displayName": "ERNIE Lite 128K",
-      "enabled": true,
-      "intelligenceRank": 500,
-      "limits": {
-        "rpd": null,
-        "rpm": null,
-        "tpd": null,
-        "tpm": null
-      },
-      "modelId": "ernie-lite-128k",
-      "monthlyTokenBudget": null,
-      "platform": "qianfan",
-      "premiumSince": "2026-11-09T00:00:00.000Z",
-      "sizeLabel": "Medium",
-      "speedRank": 5,
-      "supportsTools": true,
-      "supportsVision": false
-    },
-    {
-      "contextWindow": null,
-      "displayName": "ERNIE Tiny 8K",
-      "enabled": true,
-      "intelligenceRank": 500,
-      "limits": {
-        "rpd": null,
-        "rpm": null,
-        "tpd": null,
-        "tpm": null
-      },
-      "modelId": "ernie-tiny-8k",
-      "monthlyTokenBudget": null,
-      "platform": "qianfan",
-      "premiumSince": "2026-11-09T00:00:00.000Z",
-      "sizeLabel": "Medium",
-      "speedRank": 5,
-      "supportsTools": true,
-      "supportsVision": false
-    },
-    {
-      "contextWindow": null,
       "displayName": "Spark Lite",
       "enabled": true,
       "intelligenceRank": 500,
@@ -11737,7 +11637,7 @@
       "priority": 4
     }
   ],
-  "version": "2026.12.25.142500",
+  "version": "2026.12.25.152500",
   "videoModels": [
     {
       "displayName": "Seedance 1 Pro",

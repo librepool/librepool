@@ -156,7 +156,6 @@ WantedBy=timers.target
 | `api.orcarouter.ai`              | `User-agent: *` / `Allow: /` (content-signal lines only; `Disallow: /` applies to named training crawlers, not `*`)                            | Polls **run**                                                                                    |
 | `api.unorouter.com`              | `User-agent: *` / `Disallow: /`                                                                                                                | Polls **skip** by default                                                                        |
 | `api-inference.modelscope.cn`    | None (404)                                                                                                                                     | Polls **run**                                                                                    |
-| `qianfan.baidubce.com`           | None (404 — JSON `ResourceNotFound`)                                                                                                           | Polls **run** (the list itself 429s keyless — see below)                                         |
 | `spark-api-open.xf-yun.com`      | Fetch 401s (other 4xx = no restriction)                                                                                                        | Polls **run** (the list itself 401s keyless — see below)                                         |
 | `oai.aihorde.net`                | None (404)                                                                                                                                     | Polls **run**                                                                                    |
 
@@ -292,7 +291,6 @@ Notes from the probes:
 | orcarouter   | generic  | `/v1/models`, `-free` suffix + the `orcarouter/free` auto route (6 of 215 live)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | unorouter    | generic  | `/v1/models`, `:free` suffix + `openai` endpoint type, excluding embeddings / image-generation / whisper (110 chat of 180 `:free`, 341 live) — but `api.unorouter.com/robots.txt` disallows `/`, so polls skip by default                                                                                                                                                                                                                                                                                                                                                  |
 | modelscope   | generic  | `/v1/models`, frozen chat set (36 of 38 live; the 2 Qwen-Image-Edit ids are image editing, not chat)                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| qianfan      | generic  | `/v2/models`, frozen free set (5 ERNIE Speed/Lite/Tiny ids, official 2024-05-21 announcement) — but the list endpoint 429s keyless, so this entry reports errors until a list key exists; a conflicting retirement claim (single secondary source, no official notice found) is flagged in the registry entry                                                                                                                                                                                                                                                              |
 | xfyun        | generic  | `/v1/models`, frozen `{lite}` (official docs: Lite "can be used for free") — but the list endpoint 401s without a key, so this entry reports errors until a list key exists                                                                                                                                                                                                                                                                                                                                                                                                |
 | aihorde      | generic  | `/v1/models`, frozen set of models with ≥1 worker online (7 seeded; live /v1/models 2026-11-17: 24 ids — koboldcpp/Llama-3.2-1B-Instruct re-added 2026-11-17 after workers returned; koboldcpp/Orion-26B-A4B-v1.1 removed from the seed 2026-11-17 after a second consecutive daily absence, kept in the frozen set; koboldcpp/Qwen3-1.7B first absence 2026-11-17, held; mini-magnum back online 2026-11-16 after one absent run; the 2 `debug-` ids are test deployments) — the volunteer roster rotates hourly, so this entry is deliberately NOT on the 6h churn check |
 | groq         | stub     | List endpoint requires a provider key; the service holds none                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
@@ -315,6 +313,13 @@ row was removed with the registry entry. The Free plan had rotated
 emptying. Re-add the entry if the Free plan repopulates; Nara's
 210M/month cap was the largest single contributor to the published
 token floor, so the floor figure needs revisiting while it is gone.
+
+**Removed from the registry:** `qianfan` (2026-12-25) — Baidu's price
+page (https://cloud.baidu.com/doc/qianfan/s/wmh4sv6ya, updated
+2026-12-22) no longer lists a free ERNIE Speed/Lite/Tiny offer: Speed
+and Lite appear only as paid fine-tuned versions, and Tiny not at all.
+All 5 seed rows were removed with the registry entry. The router adapter
+stays for existing keys; re-add the entry if a free tier returns.
 
 ## ToS notes (from the router adapters, where known)
 
@@ -376,9 +381,7 @@ token floor, so the floor figure needs revisiting while it is gone.
   reports errors; a list key or a docs change is needed before it can poll.
   The same applies to Mixlayer, Token Harbor, Zro, SenseNova, and
   SimpleLLM (all 401 on keyless `/v1/models`, verified live 2026-11-08),
-  and to iFlytek Spark (401, verified 2026-11-09). Baidu Qianfan's
-  `/v2/models` 429s keyless ("Over rate limit", verified 2026-11-09) —
-  its entry likewise reports errors until a list key exists.
+  and to iFlytek Spark (401, verified 2026-11-09).
 - **Removal decisions.** Removals are reported, never applied. When a
   report lists a removal, the operator decides: outage, rename, or real
   retirement — then edits the seed by hand.
