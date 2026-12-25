@@ -134,6 +134,14 @@ interface EmbeddingRow {
 
 function main() {
   const dbPath = arg('db');
+  // An explicit --db that does not exist is almost always a typo. initDb()
+  // would create and migrate a fresh baseline DB there, and exporting from
+  // that empty DB yields a catalog that prunes most of the fleet's models.
+  // Refuse instead (see issue #1109); the default DB path may still be created.
+  if (dbPath !== undefined && !fs.existsSync(dbPath)) {
+    console.error(`error: database not found at ${dbPath}`);
+    process.exit(1);
+  }
   const tier = (arg('tier') as 'live' | 'monthly' | undefined) ?? 'live';
   const version = arg('version') ?? dateVersion();
 
