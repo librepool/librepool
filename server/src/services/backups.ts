@@ -513,7 +513,7 @@ export function createBackup(
   const dir = resolveBackupDir(db, opts.backupPath ?? readBackupSchedule().backupPath);
   const filepath = path.join(dir, filename);
 
-  writeBackupDumpAtomic(filepath, (write) => sqliteDump(db, tables, createdAt, write));
+  writeBackupDumpAtomic(filepath, (write) => sqliteDumpSync(db, tables, createdAt, write));
 
   let filesize = 0;
   let backupId = 0;
