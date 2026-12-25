@@ -25,7 +25,7 @@ import {
 import { getActiveCooldownsForKeys, clearCooldownsForKey, clearApinexCheckinCooldownsForKey, recordRequest, recordTokens, forgetKeyLocality, forgetKeyRateLimitState } from '../services/ratelimit.js';
 import { logRequest } from '../lib/request-log.js';
 import { markKeyHealthyFromRequest } from '../services/health.js';
-import { nextMonthResetAt } from '../services/key-budget.js';
+import { addMonthlyUsageTokens, nextMonthResetAt } from '../services/key-budget.js';
 import { visibleHealthError, clearKeyHealthFailures, forgetKeyHealthState } from '../services/health.js';
 import { forgetCloudflareRemoteCheck } from '../services/cloudflare-neurons.js';
 import { cloudflareAccountId } from '../services/cloudflare-daily-quota.js';
@@ -1828,10 +1828,27 @@ keysRouter.post('/custom/probe', async (req: Request, res: Response) => {
     // notes budget alerts) — instead of a raw INSERT that only the stats
     // cache could see.
     if (probedKeyId != null) {
+      // #1099: the ping is only ONE of the three upstream calls the probe
+      // makes. The reasoning and tool capability probes (#874) are real
+      // completions on a metered key, so their tokens must reach the ledger
+      // too — otherwise repeated "Probe now" clicks spend uncounted tokens and
+      // the key's monthly cap/reservation math undercounts real spend. The
+      // `requests` row (and the latency sample) stays ping-only: it is the
+      // sample-of-record, and the capability calls are exempted from their own
+      // stats row on purpose.
+      const probeTokens = probe.inputTokens + probe.outputTokens
+        + (probe.probeInputTokens ?? 0) + (probe.probeOutputTokens ?? 0)
+        + (probe.toolInputTokens ?? 0) + (probe.toolOutputTokens ?? 0);
       recordRequest('custom', probe.modelId, probedKeyId);
-      recordTokens('custom', probe.modelId, probedKeyId, probe.inputTokens + probe.outputTokens);
+      recordTokens('custom', probe.modelId, probedKeyId, probeTokens);
       logRequest('custom', probe.modelId, probedKeyId, 'success', probe.inputTokens, probe.outputTokens,
         probe.latencyMs, null, probe.latencyMs, probe.modelId, null, 'custom-probe');
+      // logRequest's request row settles only the ping's tokens into
+      // key_monthly_usage (via the requests trigger). Settle the capability
+      // calls' tokens into the same ledger without adding a second request.
+      const capabilityTokens = (probe.probeInputTokens ?? 0) + (probe.probeOutputTokens ?? 0)
+        + (probe.toolInputTokens ?? 0) + (probe.toolOutputTokens ?? 0);
+      if (capabilityTokens > 0) addMonthlyUsageTokens(probedKeyId, capabilityTokens);
 
       // A real completion just succeeded, which is stronger evidence than any
       // health ping — lift whatever cooldown was still holding the key back.

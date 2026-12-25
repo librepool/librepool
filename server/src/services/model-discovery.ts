@@ -585,6 +585,17 @@ export interface ProbeCapabilities {
    *  when it finished some other way; undefined when the probe errored or
    *  timed out (unknown). */
   toolCalls?: boolean;
+  /** Tokens the reasoning probe actually consumed (0 when it errored/timed
+   *  out). These are REAL upstream spend, so they ride back to the caller and
+   *  into the token ledger (#1099) even though the capability flag itself may
+   *  be undefined. */
+  probeInputTokens?: number;
+  /** Tokens the reasoning probe produced (0 when it errored/timed out). */
+  probeOutputTokens?: number;
+  /** Tokens the tool probe consumed (0 when it errored/timed out). */
+  toolInputTokens?: number;
+  /** Tokens the tool probe produced (0 when it errored/timed out). */
+  toolOutputTokens?: number;
 }
 
 export interface ProbeEndpointModelResult extends ProbeCapabilities {
@@ -758,6 +769,8 @@ export async function probeModelCapabilities(
   // `undefined` is the honest starting value: it means "we did not find out".
   // Only a completed probe may downgrade it to `false`.
   let reasoning: boolean | undefined;
+  let probeInputTokens = 0;
+  let probeOutputTokens = 0;
   try {
     const reasoningMessages: ChatMessage[] = [
       { role: 'user', content: REASONING_PROBE_PROMPT },
@@ -768,6 +781,8 @@ export async function probeModelCapabilities(
     }, context);
     const text = textOfCompletion(reasoningRes);
     reasoning = text.includes(REASONING_PROBE_ANSWER_TOKEN);
+    probeInputTokens = reasoningRes.usage?.prompt_tokens ?? 0;
+    probeOutputTokens = reasoningRes.usage?.completion_tokens ?? 0;
   } catch {
     // An error means "unknown", not "false" — leave it undefined so the caller
     // (and the UI) can tell "the model does not reason" apart from "the probe
@@ -780,6 +795,8 @@ export async function probeModelCapabilities(
   // model speaks the OpenAI tool-call protocol; anything else (stop, length,
   // content_filter, …) means "not via this protocol" and leaves the flag false.
   let toolCalls: boolean | undefined;
+  let toolInputTokens = 0;
+  let toolOutputTokens = 0;
   try {
     const toolMessages: ChatMessage[] = [
       { role: 'user', content: 'What is the weather in Paris? Use the get_weather tool.' },
@@ -792,12 +809,14 @@ export async function probeModelCapabilities(
     }, context);
     const finishReason = toolRes.choices?.[0]?.finish_reason;
     toolCalls = finishReason === 'tool_calls';
+    toolInputTokens = toolRes.usage?.prompt_tokens ?? 0;
+    toolOutputTokens = toolRes.usage?.completion_tokens ?? 0;
   } catch {
     // An error means "unknown", not "false" — see the reasoning probe above.
     toolCalls = undefined;
   }
 
-  return { reasoning, toolCalls };
+  return { reasoning, toolCalls, probeInputTokens, probeOutputTokens, toolInputTokens, toolOutputTokens };
 }
 
 /** Pull the assistant's text content out of a chat completion response, robust

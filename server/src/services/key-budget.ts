@@ -101,6 +101,21 @@ export function recordMonthlyUsage(keyId: number, tokens: number, now = Date.now
 }
 
 /**
+ * Add tokens to the CURRENT month's ledger WITHOUT counting another request.
+ * Used by the custom probe (#1099): its three upstream calls are one request
+ * on the ledger (the `requests` row) but the capability probes' tokens must
+ * still count against the cap. Same table/rounding as the requests trigger.
+ */
+export function addMonthlyUsageTokens(keyId: number, tokens: number, now = Date.now()): void {
+  if (tokens <= 0) return;
+  getDb().prepare(`
+    INSERT INTO key_monthly_usage (key_id, month, requests, tokens)
+    VALUES (?, ?, 0, ?)
+    ON CONFLICT(key_id, month) DO UPDATE SET tokens = tokens + excluded.tokens
+  `).run(keyId, new Date(now).toISOString().slice(0, 7), Math.max(0, Math.floor(tokens)));
+}
+
+/**
  * Check a key against its monthly caps, taking the current month's successful
  * usage plus the tokens THIS request would add. Returns allowed when both caps
  * are 0 (unlimited) or neither would be exceeded.

@@ -420,6 +420,69 @@ describe('median seeding for custom models (#488)', () => {
     expect(logged.model_db_id).not.toBeNull();
   });
 
+  // #1099: the ping is only ONE of the three upstream calls a probe makes.
+  // The reasoning and tool capability probes are real completions on a metered
+  // key, so their tokens must reach the monthly ledger exactly once — settled
+  // by `addMonthlyUsageTokens` on top of the `requests` trigger, never a
+  // second request — and into the rate-limit token window.
+  it('probe settles ping + capability-probe tokens into the monthly ledger once (#1099)', async () => {
+    await post(app, '/api/keys/custom', { baseUrl: ENDPOINT, model: 'relay-a', apiKey: 'relay-secret' });
+    const keyId = customKeyIds()[0]!;
+    const db = getDb();
+    const month = new Date().toISOString().slice(0, 7);
+
+    // Three distinct upstream calls, each with distinct usage, so a fix that
+    // drops a probe (or double counts one) changes the sums below.
+    const completion = (content: string, finishReason: string, prompt: number, completionTokens: number) =>
+      jsonResponse({
+        id: 'chatcmpl-probe',
+        object: 'chat.completion',
+        created: 0,
+        model: 'relay-a',
+        choices: [{ index: 0, message: { role: 'assistant', content }, finish_reason: finishReason }],
+        usage: { prompt_tokens: prompt, completion_tokens: completionTokens, total_tokens: prompt + completionTokens },
+      });
+    const mock = vi.fn(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { max_tokens?: number; tools?: unknown[] };
+      if (Array.isArray(body.tools) && body.tools.length > 0) {
+        return completion('', 'tool_calls', 7, 3);
+      }
+      if (body.max_tokens === REASONING_PROBE_MAX_TOKENS) {
+        return completion('63', 'stop', 5, 2);
+      }
+      return completion('pong', 'stop', 3, 1);
+    });
+    globalThis.fetch = mock as any;
+
+    const { status } = await post(app, '/api/keys/custom/probe', { keyId });
+    expect(status).toBe(200);
+
+    // All three calls actually fired, with the identity each one expects.
+    expect(mock.mock.calls).toHaveLength(3);
+
+    // Monthly ledger: one request, and tokens = ping (3+1) + reasoning (5+2)
+    // + tool (7+3) — counted exactly once, not seven times the capability part.
+    const ledger = db.prepare(
+      'SELECT requests, tokens FROM key_monthly_usage WHERE key_id = ? AND month = ?',
+    ).get(keyId, month) as { requests: number; tokens: number } | undefined;
+    expect(ledger).toEqual({ requests: 1, tokens: 21 });
+
+    // The rate-limit window carries the same aggregate: one request, all tokens.
+    const usage = db.prepare(
+      'SELECT kind, COUNT(*) AS count, COALESCE(SUM(tokens), 0) AS tokens FROM rate_limit_usage WHERE platform = ? AND model_id = ? AND key_id = ? GROUP BY kind ORDER BY kind',
+    ).all('custom', 'relay-a', keyId) as Array<{ kind: string; count: number; tokens: number }>;
+    expect(usage).toEqual([
+      { kind: 'request', count: 1, tokens: 0 },
+      { kind: 'tokens', count: 1, tokens: 21 },
+    ]);
+
+    // The requests row stays the ping's sample-of-record.
+    const row = db.prepare(
+      "SELECT input_tokens, output_tokens FROM requests WHERE platform = 'custom' AND model_id = 'relay-a' ORDER BY id DESC LIMIT 1",
+    ).get() as { input_tokens: number; output_tokens: number };
+    expect([row.input_tokens, row.output_tokens]).toEqual([3, 1]);
+  });
+
   it('probe marks the key healthy after success and leaves status untouched on failure (#565)', async () => {
     await post(app, '/api/keys/custom', { baseUrl: ENDPOINT, model: 'relay-a', apiKey: 'relay-secret' });
     const keyId = customKeyIds()[0]!;
