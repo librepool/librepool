@@ -334,19 +334,6 @@ const MODELSCOPE_CHAT_FREE: ReadonlySet<string> = new Set([
   'ZhipuAI/GLM-4.7-Flash',
   'ZhipuAI/GLM-5.2',
 ]);
-/** Baidu Qianfan free ERNIE models (official free-opening announcement
- *  2024-05-21, doc updated 2025-04-11: 7 preset services free, "planned
- *  to stay open long-term"). Seeded 5: the AppBuilder-only Speed variant
- *  and the dated ERNIE-Lite-8K-0922 snapshot are excluded. The 17-model
- *  new-user grant (1M tokens each, 3-month validity) is one-time credit,
- *  not a permanent tier — never seeded. */
-const QIANFAN_FREE: ReadonlySet<string> = new Set([
-  'ernie-speed-8k',
-  'ernie-speed-128k',
-  'ernie-lite-8k',
-  'ernie-lite-128k',
-  'ernie-tiny-8k',
-]);
 /** AI Horde models with at least one worker online (live keyless
  *  /v1/models 2026-11-11: 13 ids; 6 seeded). The list IS the
  *  currently-online volunteer roster — it rotates by the hour, so the
@@ -886,19 +873,6 @@ export const REGISTRY: Record<string, RegistryEntry> = {
       'frozen chat set (live keyless /v1/models 2026-11-09: 38 ids, 36 chat; the 2 Qwen-Image-Edit ids are image editing, not chat)',
       'the whole inference catalog is the free magic-grain tier (~2,000 req/day aggregate, ≤500/model/day) — the frozen set is the filter, additions need operator review',
       'calls only work after binding to an Alibaba Cloud CHINA-site account with real-name verification — unbound tokens 401',
-      'no robots.txt on the host (404, checked 2026-11-09) — polls run',
-    ],
-  ),
-  qianfan: generic(
-    'qianfan',
-    'https://qianfan.baidubce.com/v2',
-    (e) => QIANFAN_FREE.has(e.id),
-    DAY,
-    [
-      'frozen free set (official 2024-05-21 announcement, doc updated 2025-04-11: 7 preset services free, "planned to stay open long-term"; seeded 5 — AppBuilder variant + dated Lite-8K-0922 snapshot excluded)',
-      'GET /v2/models 429s keyless ("Over rate limit", checked 2026-11-09) — this entry reports errors until a list key exists',
-      'CONFLICTING SIGNAL: one secondary source claims a 2026-07-28 retirement notice lists Speed/Lite — no official notice found; AIMap notes the models are "no longer shown in the current model list (unverified)". The seed rows rest on the still-live official announcement; re-check before relying on them',
-      'the 17-model new-user grant (1M tokens each, 3 months) is one-time credit, not a permanent tier — never seeded',
       'no robots.txt on the host (404, checked 2026-11-09) — polls run',
     ],
   ),
