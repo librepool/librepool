@@ -154,11 +154,13 @@ export function ensureDevLicense({ licenseFile, openStore }) {
  */
 export function mergeLicenseIntoConfig(env, licenseKey) {
   const warnings = [];
-  const inline = env.FREEAPI_CONFIG_JSON?.trim() || env.LIBREPOOL_CONFIG_JSON?.trim();
+  // Mirror readConfigFromEnv(): LIBREPOOL_* wins over the FREEAPI alias, so a
+  // config set under both names must be read (and written back) by the name
+  // the router actually resolves.
+  const libreInline = env.LIBREPOOL_CONFIG_JSON?.trim();
+  const inline = libreInline || env.FREEAPI_CONFIG_JSON?.trim();
   if (inline) {
-    const configEnvName = env.LIBREPOOL_CONFIG_JSON?.trim()
-      ? 'LIBREPOOL_CONFIG_JSON'
-      : 'FREEAPI_CONFIG_JSON';
+    const configEnvName = libreInline ? 'LIBREPOOL_CONFIG_JSON' : 'FREEAPI_CONFIG_JSON';
     let parsed;
     try {
       parsed = JSON.parse(inline);
@@ -196,7 +198,7 @@ export function mergeLicenseIntoConfig(env, licenseKey) {
     };
   }
 
-  const configPath = env.FREEAPI_CONFIG_PATH?.trim() || env.LIBREPOOL_CONFIG_PATH?.trim();
+  const configPath = env.LIBREPOOL_CONFIG_PATH?.trim() || env.FREEAPI_CONFIG_PATH?.trim();
   if (configPath) {
     let hasLicense = false;
     try {

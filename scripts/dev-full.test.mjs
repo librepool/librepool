@@ -220,6 +220,50 @@ test('mergeLicenseIntoConfig lets a user license win', () => {
   assert.match(result.warnings[0], /already has a license/);
 });
 
+test('mergeLicenseIntoConfig prefers LIBREPOOL_CONFIG_JSON when both inline configs are set', () => {
+  const env = {
+    LIBREPOOL_CONFIG_JSON: JSON.stringify({ admin: { email: 'libre@x' }, license: 'lp_libre' }),
+    FREEAPI_CONFIG_JSON: JSON.stringify({ admin: { email: 'free@x' } }),
+  };
+  const result = mergeLicenseIntoConfig(env, 'lp_dev');
+  // The router resolves LIBREPOOL first, so the user's license must win.
+  assert.equal(result.liveTier, false);
+  assert.match(result.warnings[0], /already has a license/);
+  const resolved = { ...env, ...result.envAdditions };
+  const effective = JSON.parse(resolved.LIBREPOOL_CONFIG_JSON?.trim() || resolved.FREEAPI_CONFIG_JSON?.trim());
+  assert.deepEqual(effective, { admin: { email: 'libre@x' }, license: 'lp_libre' });
+});
+
+test('mergeLicenseIntoConfig merges into the LIBREPOOL config when both inline configs are set', () => {
+  const env = {
+    LIBREPOOL_CONFIG_JSON: JSON.stringify({ admin: { email: 'libre@x' } }),
+    FREEAPI_CONFIG_JSON: JSON.stringify({ admin: { email: 'free@x' } }),
+  };
+  const result = mergeLicenseIntoConfig(env, 'lp_dev');
+  assert.equal(result.liveTier, true);
+  const resolved = { ...env, ...result.envAdditions };
+  const effective = JSON.parse(resolved.LIBREPOOL_CONFIG_JSON?.trim() || resolved.FREEAPI_CONFIG_JSON?.trim());
+  assert.deepEqual(effective, { admin: { email: 'libre@x' }, license: 'lp_dev' });
+});
+
+test('mergeLicenseIntoConfig warns about the LIBREPOOL config file when both paths are set', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'librepool-devfull-'));
+  t.after(() => rm(dir, { force: true, recursive: true }));
+  const librePath = join(dir, 'libre.json');
+  const freePath = join(dir, 'free.json');
+  await writeFile(librePath, '{"admin":{"email":"libre@x"},"license":"lp_libre"}\n');
+  await writeFile(freePath, '{"admin":{"email":"free@x"}}\n');
+  const result = mergeLicenseIntoConfig(
+    { LIBREPOOL_CONFIG_PATH: librePath, FREEAPI_CONFIG_PATH: freePath },
+    'lp_dev',
+  );
+  assert.equal(result.liveTier, false);
+  assert.deepEqual(result.envAdditions, {});
+  // The router reads LIBREPOOL_CONFIG_PATH first; the warning must describe it.
+  assert.match(result.warnings[0], /libre\.json/);
+  assert.match(result.warnings[0], /already has a license/);
+});
+
 test('mergeLicenseIntoConfig warns instead of merging into broken JSON', () => {
   const result = mergeLicenseIntoConfig({ FREEAPI_CONFIG_JSON: '{nope' }, 'lp_dev');
   assert.equal(result.liveTier, false);
