@@ -1,5 +1,11 @@
 const DEFAULT_RPM = 120;
 
+// #340: a fat-fingered RPM above this falls back to the default instead of
+// being indistinguishable from the 0 (off) sentinel. Shared with
+// middleware/rateLimit.ts so the env path and the explicit-argument path
+// (createApp passes cfg.proxyRateLimitRpm, #1094) enforce the same ceiling.
+export const MAX_ENV_RPM = 10_000_000;
+
 /**
  * Effective Node environment label (#114). Unset or blank NODE_ENV — the
  * packaged desktop app and `librepool start` — means production, matching the
@@ -44,7 +50,10 @@ function parseRateLimitRpm(): number {
   const raw = process.env.PROXY_RATE_LIMIT_RPM;
   if (raw === undefined || raw.trim() === '') return DEFAULT_RPM;
   const n = Number(raw);
-  if (!Number.isFinite(n) || n < 0) return DEFAULT_RPM;
+  // MAX_ENV_RPM (#340, #1094): createApp() passes cfg.proxyRateLimitRpm as an
+  // explicit limiter argument, so without the ceiling here a fat-fingered
+  // value would silently disable the /v1 brute-force/flood protection.
+  if (!Number.isFinite(n) || n < 0 || n > MAX_ENV_RPM) return DEFAULT_RPM;
   return Math.floor(n);
 }
 

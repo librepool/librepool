@@ -61,6 +61,19 @@ describe('loadConfig', () => {
     expect(loadConfig().proxyRateLimitRpm).toBe(0);
   });
 
+  it('falls back to the default RPM for oversized PROXY_RATE_LIMIT_RPM (#340, #1094)', () => {
+    // #1094: createApp() passes cfg.proxyRateLimitRpm as an explicit limiter
+    // argument, so loadConfig() must apply the same MAX_ENV_RPM ceiling as
+    // middleware/rateLimit.ts or a fat-fingered value disables protection.
+    process.env.PROXY_RATE_LIMIT_RPM = '99999999';
+    expect(loadConfig().proxyRateLimitRpm).toBe(120);
+    process.env.PROXY_RATE_LIMIT_RPM = 'Infinity';
+    expect(loadConfig().proxyRateLimitRpm).toBe(120);
+    // The #340 ceiling itself is still accepted.
+    process.env.PROXY_RATE_LIMIT_RPM = '10000000';
+    expect(loadConfig().proxyRateLimitRpm).toBe(10_000_000);
+  });
+
   it('reads NODE_ENV from env', () => {
     process.env.NODE_ENV = 'production';
     expect(loadConfig().nodeEnv).toBe('production');

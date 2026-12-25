@@ -1,4 +1,7 @@
 import type { Request, Response, NextFunction } from 'express';
+// #340 ceiling shared with lib/config.ts so the env path here and the
+// explicit-argument path in createApp() (#1094) can never drift apart.
+import { MAX_ENV_RPM } from '../lib/config.js';
 
 // Per-IP fixed-window rate limiter for the public /v1 proxy (#35, item #6).
 //
@@ -37,9 +40,11 @@ interface WindowState {
   resetAt: number;
 }
 
-// #340: a fat-fingered RPM above this falls back to the default instead of
-// being indistinguishable from the 0 (off) sentinel.
-const MAX_ENV_RPM = 10_000_000;
+// #340: a fat-fingered RPM above MAX_ENV_RPM falls back to the default instead
+// of being indistinguishable from the 0 (off) sentinel. MAX_ENV_RPM is defined
+// in lib/config.ts so loadConfig()'s parseRateLimitRpm — whose value
+// createApp() passes here as an explicit argument (#1094) — enforces the same
+// ceiling.
 
 function parseEnvLimit(envVar: string, fallback: number): number {
   const raw = process.env[envVar];
