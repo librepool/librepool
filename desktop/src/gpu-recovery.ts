@@ -76,6 +76,15 @@ export interface LaunchFlags {
   repairAcl: boolean;
 }
 
+/**
+ * Compile-time exhaustiveness check for the step switches below. A new
+ * GpuRecoveryStep that a switch does not handle fails the build here instead of
+ * silently taking the unknown-step branch.
+ */
+function assertNeverStep(step: never): void {
+  void step;
+}
+
 export function launchFlags(
   platform: string,
   state: GpuRecoveryState | null,
@@ -110,6 +119,8 @@ export function launchFlags(
     default:
       // Unknown step from a hand-edited or corrupted config: treat it as no
       // recovery so callers never get undefined and dereference it (#1119).
+      // loadConfig() drops such a state, so this is belt-and-suspenders.
+      assertNeverStep(state.step);
       return none;
   }
 }
@@ -148,6 +159,7 @@ export function nextStepAfterCrash(
       return null;
     default:
       // Unknown step: nothing sane to escalate to (#1119).
+      assertNeverStep(state?.step as never);
       return null;
   }
 }
