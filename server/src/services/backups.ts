@@ -384,6 +384,12 @@ function sqliteDumpTable(db: Db, table: string, sink: (chunk: string) => void): 
 // No BEGIN/COMMIT in the body: restore runs the whole file inside one
 // db.transaction() so a failure halfway through rolls the database back to
 // where it started, and a nested BEGIN would abort that.
+//
+// Rows are streamed to the sink, so peak memory is bounded by one INSERT
+// statement rather than the whole table (#1116, memory half). Row production
+// and the file write are still synchronous: a dump can still hold the event
+// loop for its duration. Making createBackup async (and every caller with it)
+// is left for a follow-up.
 function sqliteDump(db: Db, tables: string[], createdAt: string, sink: (chunk: string) => void): void {
   sink(`${renderHeader(db, tables, createdAt)}\n`);
   for (const table of tables) {
@@ -412,7 +418,18 @@ function writeBackupDumpAtomic(filepath: string, dump: (write: (chunk: string) =
     fd = fs.openSync(tmpPath, 'wx', 0o600);
     restrictToOwner(tmpPath);
     dump((chunk: string) => {
-      fs.writeSync(fd, chunk);
+      // writeSync may accept only part of a buffer (e.g. a nearly full disk);
+      // loop until every byte of the chunk is on disk so a short write cannot
+      // silently truncate the dump before it is renamed into place.
+      const buf = Buffer.from(chunk, 'utf8');
+      let offset = 0;
+      while (offset < buf.length) {
+        const written = fs.writeSync(fd, buf, offset);
+        if (written <= 0) {
+          throw new Error(`backup dump write made no progress at byte ${offset} of ${buf.length}`);
+        }
+        offset += written;
+      }
     });
     fs.fsyncSync(fd);
     fs.closeSync(fd);
