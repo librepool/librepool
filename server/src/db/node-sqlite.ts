@@ -12,7 +12,9 @@ type NodeSqliteStatement = {
   run(...params: unknown[]): NodeSqliteRunResult;
   get(...params: unknown[]): unknown;
   all(...params: unknown[]): unknown[];
-  iterate(...params: unknown[]): Iterable<unknown>;
+  // Not every StatementSync has a row iterator; forward it only when present so
+  // the documented `all()` fallback in the backup dump still applies.
+  iterate?(...params: unknown[]): Iterable<unknown>;
 };
 
 type NodeSqliteDatabase = {
@@ -51,7 +53,7 @@ function wrapStatement(statement: NodeSqliteStatement): DbStatement {
     // node:sqlite statements are iterable; yielding rows one at a time keeps
     // streaming consumers (e.g. the backup dump, #1116) from loading a whole
     // table into memory on Android/Termux.
-    iterate: (...params) => statement.iterate(...params),
+    iterate: typeof statement.iterate === 'function' ? (...params) => statement.iterate!(...params) : undefined,
     run: (...params) => {
       const result = statement.run(...params);
       return {

@@ -401,7 +401,7 @@ function sqliteDump(db: Db, tables: string[], createdAt: string, sink: (chunk: s
  *  full disk mid-write never leaves a partial .sql dump at a restorable path.
  *  The dump arrives chunk by chunk through `write` (#1116), so the whole file
  *  is never held in memory. */
-function writeBackupDumpAtomic(filepath: string, write: (chunk: string) => void): void {
+function writeBackupDumpAtomic(filepath: string, dump: (write: (chunk: string) => void) => void): void {
   const dir = path.dirname(filepath);
   const tmpPath = path.join(
     dir,
@@ -411,7 +411,7 @@ function writeBackupDumpAtomic(filepath: string, write: (chunk: string) => void)
   try {
     fd = fs.openSync(tmpPath, 'wx', 0o600);
     restrictToOwner(tmpPath);
-    write((chunk: string) => {
+    dump((chunk: string) => {
       fs.writeSync(fd, chunk);
     });
     fs.fsyncSync(fd);
