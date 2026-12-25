@@ -378,10 +378,8 @@ export type Platform =
   // signup from outside mainland China.
   //
   // Baidu Qianfan (百度千帆) — OpenAI-compatible (https://qianfan.baidubce.com/v2).
-  // The ERNIE-Speed / ERNIE-Lite / ERNIE-Tiny series are free indefinitely via
-  // pay-as-you-go billing rather than a token pool, so the ceiling is rate
-  // limits, not a balance. Baidu calls the arrangement "long-term". Real-name
-  // auth (individual or enterprise) required.
+  // Paid: the ERNIE-Speed / Lite / Tiny offer that was free is gone (checked
+  // 2026-12-25). Real-name auth (individual or enterprise) required.
   | 'qianfan'
   // Volcengine Ark (火山方舟, ByteDance) — OpenAI-compatible
   // (https://ark.cn-beijing.volces.com/api/v3). Individual developers get a
