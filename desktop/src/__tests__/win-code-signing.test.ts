@@ -82,6 +82,9 @@ describe('Windows electron-builder metadata and config', () => {
     // Unsigned builds must not embed publisherName in app-update.yml, or unsigned -> unsigned updates fail.
     expect(ebConfig.win.sign.publisherName).toBeUndefined();
     expect(ebConfig.win.sign.sign).toBeUndefined();
+    // electron-builder v27 requires an explicit opt-out when an unsigned build
+    // writes app-update.yml without a publisherName.
+    expect(ebConfig.win.verifyUpdateCodeSignature).toBe(false);
   });
 
   it("publishes and checks for updates under the repository's current name", () => {

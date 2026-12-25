@@ -82,6 +82,11 @@ win:
   # always stamps PE version metadata (ProductName, CompanyName, LegalCopyright,
   # FileDescription) via rcedit, even for unsigned builds.
   requestedExecutionLevel: asInvoker
+  # electron-builder v27 refuses to write app-update.yml for an unsigned build
+  # unless update signature verification is explicitly disabled (there is no
+  # certificate to derive a publisherName from). Signed release builds override
+  # this back to true alongside win.sign.publisherName.
+  verifyUpdateCodeSignature: false
   # Modern Authenticode signing uses SHA-256 only (no deprecated SHA-1 dual-sign).
   # Signing itself stays off unless the workflow injects win.sign.sign and
   # win.sign.publisherName on a tagged release with SignPath secrets.
