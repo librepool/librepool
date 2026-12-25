@@ -396,65 +396,13 @@ function sqliteDumpSync(db: Db, tables: string[], createdAt: string, sink: (chun
   }
 }
 
-/** Hand control back to the event loop between chunks (#1116, blocking half).
- *  A large dump otherwise runs for its whole duration inside one synchronous
- *  block, stalling every in-flight inference stream on the same process. */
-function yieldToEventLoop(): Promise<void> {
-  return new Promise((resolve) => setImmediate(resolve));
-}
-
-/** Async counterpart of sqliteDumpSync: same dump, but awaits between INSERT
- *  statements so other requests keep being served while it runs. */
-async function sqliteDump(
-  db: Db,
-  tables: string[],
-  createdAt: string,
-  sink: (chunk: string | Promise<void>) => void | Promise<void>,
-): Promise<void> {
-  await sink(`${renderHeader(db, tables, createdAt)}\n`);
-  for (const table of tables) {
-    const create = sqliteCreateTable(db, table);
-    if (create) await sink(`${create}\n`);
-    await sqliteDumpTable(db, table, sink);
-  }
-}
-
-async function sqliteDumpTable(
-  db: Db,
-  table: string,
-  sink: (chunk: string) => void | Promise<void>,
-): Promise<void> {
-  const columns = (db.prepare(`PRAGMA table_info("${table}")`).all() as { name: string }[]).map((c) => c.name);
-  await sink(`DELETE FROM "${table}";\n`);
-  if (columns.length === 0) return;
-
-  const columnList = columns.map((c) => `"${c}"`).join(', ');
-  const insertPrefix = `INSERT INTO "${table}" (${columnList}) VALUES\n  `;
-  const statement = db.prepare(`SELECT * FROM "${table}"`);
-  const iterator = statement.iterate?.() as Iterable<Record<string, unknown>> | undefined;
-  if (!iterator) {
-    // Drivers without a row iterator (test doubles) still work, just with the
-    // old whole-table read.
-    const rows = db.prepare(`SELECT * FROM "${table}"`).all() as Record<string, unknown>[];
-    for (let i = 0; i < rows.length; i += DUMP_INSERT_ROWS_PER_STATEMENT) {
-      const chunk = rows.slice(i, i + DUMP_INSERT_ROWS_PER_STATEMENT);
-      await sink(insertPrefix + chunk.map((row) => `(${columns.map((c) => sqliteEscape(row[c])).join(', ')})`).join(',\n  ') + ';\n');
-      await yieldToEventLoop();
-    }
-    return;
-  }
-
-  let buffer: string[] = [];
-  for (const row of iterator) {
-    buffer.push(`(${columns.map((c) => sqliteEscape(row[c])).join(', ')})`);
-    if (buffer.length >= DUMP_INSERT_ROWS_PER_STATEMENT) {
-      await sink(insertPrefix + buffer.join(',\n  ') + ';\n');
-      buffer = [];
-      await yieldToEventLoop();
-    }
-  }
-  if (buffer.length > 0) await sink(insertPrefix + buffer.join(',\n  ') + ';\n');
-}
+// The dump stays synchronous on purpose. Yielding to the event loop between
+// chunks while an INSERT is still being written would mean handing control back
+// with a statement iterator open on the one connection every request shares,
+// and better-sqlite3 refuses to prepare a new statement while another one is
+// iterating ("database connection is busy executing a query"). Streaming keeps
+// memory bounded (above); unblocking the loop for the dump's duration needs a
+// second connection, which is a separate change.
 
 /* ------------------------------------------------------------------ */
 /* Backup creation                                                    */
