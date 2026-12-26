@@ -2,10 +2,7 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { app } from 'electron';
-import {
-  isGpuRecoveryState,
-  type GpuRecoveryState,
-} from './gpu-recovery.js';
+import { isGpuRecoveryState, type GpuRecoveryState } from './gpu-recovery.js';
 
 export interface DesktopConfig {
   port?: number;
