@@ -793,7 +793,8 @@ export const REGISTRY: Record<string, RegistryEntry> = {
     'https://bazaarlink.ai/api/v1',
     (e) => {
       const p = e.pricing as
-        { prompt?: unknown; completion?: unknown } | undefined;
+        | { prompt?: unknown; completion?: unknown }
+        | undefined;
       return p?.prompt === '0' && p?.completion === '0';
     },
     SIX_HOURS,
@@ -979,7 +980,7 @@ export const REGISTRY: Record<string, RegistryEntry> = {
     SIX_HOURS,
     [
       'billing_mode == "free" + available + $0/$0 pricing + chat category (live keyless GET https://api.blockrun.ai/v1/models 2026-12-13: 125 ids, 9 free; the public blockrun.ai list intermittently withholds free ids (available=false) when a provider\'s terms change)',
-      'api.blockrun.ai/robots.txt disallows /v1/ (User-agent: * — verified 2026-12-13), so polls skip by default like unorouter/aihubmix; the seed roster is hand-verified against the live list, and re-enabling the 6h churn poll needs a documented operator decision to override robots for this host',
+      'api.blockrun.ai/robots.txt disallows /v1/ but explicitly allows /v1/models (User-agent: * — checked 2026-12-26), so polls run',
       'direct-API lane only: the separate local ClawRouter proxy (platform clawrouter) routes blockrun/auto and free/* aliases itself and is not on this list',
       'the public roster also lists ~116 paid models — never seeded; free ids answer with the exact requested model or the adapter 502s (see blockrun.ts identity guard)',
     ],

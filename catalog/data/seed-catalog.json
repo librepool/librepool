@@ -9733,26 +9733,6 @@
     },
     {
       "contextWindow": null,
-      "displayName": "subquadratic/subq-savant-1.4:free",
-      "enabled": true,
-      "intelligenceRank": 500,
-      "limits": {
-        "rpd": null,
-        "rpm": null,
-        "tpd": null,
-        "tpm": null
-      },
-      "modelId": "subquadratic/subq-savant-1.4:free",
-      "monthlyTokenBudget": null,
-      "platform": "xkiro",
-      "premiumSince": "2026-12-06T00:00:00.000Z",
-      "sizeLabel": "Medium",
-      "speedRank": 5,
-      "supportsTools": false,
-      "supportsVision": false
-    },
-    {
-      "contextWindow": null,
       "displayName": "glm-5.4",
       "enabled": true,
       "intelligenceRank": 500,
@@ -10505,81 +10485,6 @@
       "benchmarks": {
         "llmstats": 1.37,
         "sourceDate": "2026-12-23T17:25:15.608529Z"
-      }
-    },
-    {
-      "contextWindow": 1048576,
-      "displayName": "MiniMax M3.1 Flash (Free)",
-      "enabled": true,
-      "intelligenceRank": 500,
-      "limits": {
-        "rpd": null,
-        "rpm": null,
-        "tpd": null,
-        "tpm": null
-      },
-      "modelId": "nvidia/minimax-m3.1-flash",
-      "monthlyTokenBudget": null,
-      "platform": "blockrun",
-      "premiumSince": "2026-12-13T00:00:00.000Z",
-      "sizeLabel": "Medium",
-      "speedRank": 5,
-      "supportsTools": false,
-      "supportsVision": false,
-      "benchmarks": {
-        "benchlm": 67.3,
-        "sourceDate": "2026-12-23T17:25:30.051Z",
-        "llmstats": 36.64333333333333
-      }
-    },
-    {
-      "contextWindow": 1048576,
-      "displayName": "Step 5 Preview (Free)",
-      "enabled": true,
-      "intelligenceRank": 500,
-      "limits": {
-        "rpd": null,
-        "rpm": null,
-        "tpd": null,
-        "tpm": null
-      },
-      "modelId": "stepfun/step-5-preview",
-      "monthlyTokenBudget": null,
-      "platform": "blockrun",
-      "premiumSince": "2026-12-13T00:00:00.000Z",
-      "sizeLabel": "Medium",
-      "speedRank": 5,
-      "supportsTools": false,
-      "supportsVision": false,
-      "benchmarks": {
-        "benchlm": 62.9,
-        "sourceDate": "2026-12-23T17:25:30.051Z"
-      }
-    },
-    {
-      "contextWindow": 1048576,
-      "displayName": "Inkling 2 Small (Free)",
-      "enabled": true,
-      "intelligenceRank": 500,
-      "limits": {
-        "rpd": null,
-        "rpm": null,
-        "tpd": null,
-        "tpm": null
-      },
-      "modelId": "thinkingmachines/inkling-2-small",
-      "monthlyTokenBudget": null,
-      "platform": "blockrun",
-      "premiumSince": "2026-12-13T00:00:00.000Z",
-      "sizeLabel": "Medium",
-      "speedRank": 5,
-      "supportsTools": false,
-      "supportsVision": false,
-      "benchmarks": {
-        "aa": 28,
-        "sourceDate": "2026-12-23T17:25:30.051Z",
-        "benchlm": 64.3,
-        "llmstats": 42.300000000000004
       }
     },
     {
@@ -11637,7 +11542,7 @@
       "priority": 4
     }
   ],
-  "version": "2026.12.25.152500",
+  "version": "2026.12.26.142500",
   "videoModels": [
     {
       "displayName": "Seedance 1 Pro",
