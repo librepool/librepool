@@ -28,7 +28,7 @@ const at = (step: GpuRecoveryState['step']): GpuRecoveryState => ({
 });
 // A step a hand-edited config can carry that no switch handles (#1119).
 const bogus = (step: string): GpuRecoveryState =>
-  ({ version: '1.0.0', step } as unknown as GpuRecoveryState);
+  ({ version: '1.0.0', step }) as unknown as GpuRecoveryState;
 const gone = (
   over: Partial<{ type: string; reason: string; exitCode: number }> = {},
 ) => ({
@@ -39,10 +39,21 @@ const gone = (
 });
 
 describe('gpu recovery state', () => {
-  it('ignores state saved by another version', () => {
+  it('ignores state saved by another version or with an unknown step', () => {
     expect(currentState(at('no-gpu'), '1.0.1')).toBeNull();
     expect(currentState(at('no-gpu'), '1.0.0')).toEqual(at('no-gpu'));
     expect(currentState(undefined, '1.0.0')).toBeNull();
+    expect(currentState(bogus('bogus'), '1.0.0')).toBeNull();
+    expect(isGpuRecoveryState(bogus('bogus'))).toBe(false);
+  });
+
+  it('treats an unknown step as no recovery and does not escalate it', () => {
+    expect(launchFlags('win32', bogus('bogus'))).toEqual({
+      disableGpuSandbox: false,
+      disableHardwareAcceleration: false,
+      repairAcl: false,
+    });
+    expect(nextStepAfterCrash(bogus('bogus'))).toBeNull();
   });
 
   it('escalates repair -> no-gpu, repaired -> no-sandbox -> no-gpu, then stops', () => {
