@@ -8855,106 +8855,6 @@
     },
     {
       "contextWindow": null,
-      "displayName": "ERNIE Speed 8K",
-      "enabled": true,
-      "intelligenceRank": 500,
-      "limits": {
-        "rpd": null,
-        "rpm": null,
-        "tpd": null,
-        "tpm": null
-      },
-      "modelId": "ernie-speed-8k",
-      "monthlyTokenBudget": null,
-      "platform": "qianfan",
-      "premiumSince": "2026-11-09T00:00:00.000Z",
-      "sizeLabel": "Medium",
-      "speedRank": 5,
-      "supportsTools": true,
-      "supportsVision": false
-    },
-    {
-      "contextWindow": null,
-      "displayName": "ERNIE Speed 128K",
-      "enabled": true,
-      "intelligenceRank": 500,
-      "limits": {
-        "rpd": null,
-        "rpm": null,
-        "tpd": null,
-        "tpm": null
-      },
-      "modelId": "ernie-speed-128k",
-      "monthlyTokenBudget": null,
-      "platform": "qianfan",
-      "premiumSince": "2026-11-09T00:00:00.000Z",
-      "sizeLabel": "Medium",
-      "speedRank": 5,
-      "supportsTools": true,
-      "supportsVision": false
-    },
-    {
-      "contextWindow": null,
-      "displayName": "ERNIE Lite 8K",
-      "enabled": true,
-      "intelligenceRank": 500,
-      "limits": {
-        "rpd": null,
-        "rpm": null,
-        "tpd": null,
-        "tpm": null
-      },
-      "modelId": "ernie-lite-8k",
-      "monthlyTokenBudget": null,
-      "platform": "qianfan",
-      "premiumSince": "2026-11-09T00:00:00.000Z",
-      "sizeLabel": "Medium",
-      "speedRank": 5,
-      "supportsTools": true,
-      "supportsVision": false
-    },
-    {
-      "contextWindow": null,
-      "displayName": "ERNIE Lite 128K",
-      "enabled": true,
-      "intelligenceRank": 500,
-      "limits": {
-        "rpd": null,
-        "rpm": null,
-        "tpd": null,
-        "tpm": null
-      },
-      "modelId": "ernie-lite-128k",
-      "monthlyTokenBudget": null,
-      "platform": "qianfan",
-      "premiumSince": "2026-11-09T00:00:00.000Z",
-      "sizeLabel": "Medium",
-      "speedRank": 5,
-      "supportsTools": true,
-      "supportsVision": false
-    },
-    {
-      "contextWindow": null,
-      "displayName": "ERNIE Tiny 8K",
-      "enabled": true,
-      "intelligenceRank": 500,
-      "limits": {
-        "rpd": null,
-        "rpm": null,
-        "tpd": null,
-        "tpm": null
-      },
-      "modelId": "ernie-tiny-8k",
-      "monthlyTokenBudget": null,
-      "platform": "qianfan",
-      "premiumSince": "2026-11-09T00:00:00.000Z",
-      "sizeLabel": "Medium",
-      "speedRank": 5,
-      "supportsTools": true,
-      "supportsVision": false
-    },
-    {
-      "contextWindow": null,
       "displayName": "Spark Lite",
       "enabled": true,
       "intelligenceRank": 500,
@@ -9898,51 +9798,6 @@
     },
     {
       "contextWindow": null,
-      "displayName": "jais-3-mova-36b-a4b:free",
-      "enabled": true,
-      "intelligenceRank": 500,
-      "limits": {
-        "rpd": null,
-        "rpm": null,
-        "tpd": null,
-        "tpm": null
-      },
-      "modelId": "jais-3-mova-36b-a4b:free",
-      "monthlyTokenBudget": null,
-      "platform": "crowllm",
-      "premiumSince": "2026-12-12T00:00:00.000Z",
-      "sizeLabel": "Medium",
-      "speedRank": 5,
-      "supportsTools": false,
-      "supportsVision": false
-    },
-    {
-      "contextWindow": null,
-      "displayName": "k2-horizon-375b-a23b:free",
-      "enabled": true,
-      "intelligenceRank": 500,
-      "limits": {
-        "rpd": null,
-        "rpm": null,
-        "tpd": null,
-        "tpm": null
-      },
-      "modelId": "k2-horizon-375b-a23b:free",
-      "monthlyTokenBudget": null,
-      "platform": "crowllm",
-      "premiumSince": "2026-12-12T00:00:00.000Z",
-      "sizeLabel": "Medium",
-      "speedRank": 5,
-      "supportsTools": false,
-      "supportsVision": false,
-      "benchmarks": {
-        "llmstats": 18.795,
-        "sourceDate": "2026-12-23T17:25:15.608529Z",
-        "aa": 18
-      }
-    },
-    {
-      "contextWindow": null,
       "displayName": "laguna-xs-2.1:free",
       "enabled": true,
       "intelligenceRank": 500,
@@ -9960,32 +9815,6 @@
       "speedRank": 5,
       "supportsTools": false,
       "supportsVision": false
-    },
-    {
-      "contextWindow": null,
-      "displayName": "minimax-m3.1-flash:free",
-      "enabled": true,
-      "intelligenceRank": 500,
-      "limits": {
-        "rpd": null,
-        "rpm": null,
-        "tpd": null,
-        "tpm": null
-      },
-      "modelId": "minimax-m3.1-flash:free",
-      "monthlyTokenBudget": null,
-      "platform": "crowllm",
-      "premiumSince": "2026-12-12T00:00:00.000Z",
-      "sizeLabel": "Medium",
-      "speedRank": 5,
-      "supportsTools": false,
-      "supportsVision": false,
-      "benchmarks": {
-        "llmstats": 36.64333333333333,
-        "sourceDate": "2026-12-23T17:25:30.051Z",
-        "aa": 29,
-        "benchlm": 67.3
-      }
     },
     {
       "contextWindow": null,
@@ -11808,7 +11637,7 @@
       "priority": 4
     }
   ],
-  "version": "2026.12.24.142500",
+  "version": "2026.12.25.152500",
   "videoModels": [
     {
       "displayName": "Seedance 1 Pro",

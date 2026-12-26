@@ -35,6 +35,10 @@ async function mount(component: ReactNode) {
   </QueryClientProvider></MemoryRouter>))
 }
 
+it('does not promise free use for Baidu Qianfan', () => {
+  expect(PLATFORMS.find(p => p.value === 'qianfan')?.label).toBe('Baidu Qianfan (paid, needs cn real-name)')
+})
+
 it.each(['aclide', 'waterfall', 'ainative'])('keeps %s metadata for saved keys but excludes it from all shared new-provider choices', platform => {
   expect(PLATFORMS.find(p => p.value === platform)).toMatchObject({ hidden: true, label: expect.any(String), url: expect.any(String) })
   expect(LISTED_PLATFORMS.some(p => p.value === platform)).toBe(false)

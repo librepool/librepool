@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { initDb, getDb } from '../../db/index.js';
-import { createBackup } from '../../services/backups.js';
+import { createBackup, restoreBackup } from '../../services/backups.js';
 
 function backupCount(): number {
   return (getDb().prepare('SELECT COUNT(*) AS n FROM backups').get() as { n: number }).n;
@@ -44,15 +44,71 @@ describe('atomic backup dumps (#256)', () => {
   });
 
   it('removes the temp file and leaves no .sql dump when the write is interrupted', () => {
-    const realWrite = fs.writeFileSync.bind(fs);
-    vi.spyOn(fs, 'writeFileSync').mockImplementationOnce(((file: fs.PathLike, data: string | Uint8Array, options?: fs.WriteFileOptions) => {
-      realWrite(file, typeof data === 'string' ? data.slice(0, 40) : data, options);
+    const realWriteSync = fs.writeSync.bind(fs);
+    let calls = 0;
+    vi.spyOn(fs, 'writeSync').mockImplementation(((fd: number, buffer: NodeJS.ArrayBufferView | string) => {
+      calls += 1;
+      if (calls === 1) {
+        const buf = typeof buffer === 'string' ? Buffer.from(buffer, 'utf8') : buffer;
+        const partial = Math.min(24, buf.byteLength);
+        return partial > 0 ? realWriteSync(fd, buf, 0, partial) : 0;
+      }
       throw new Error('ENOSPC: no space left on device');
-    }) as typeof fs.writeFileSync);
+    }) as typeof fs.writeSync);
 
     expect(() => createBackup(getDb(), { tables: ['models'], backupPath: '' })).toThrow(/ENOSPC/);
     expect(fs.readdirSync(backupDir)).toEqual([]);
     expect(backupCount()).toBe(0);
+  });
+
+  it('loops over short writes so the whole dump reaches disk', () => {
+    const realWriteSync = fs.writeSync.bind(fs);
+    vi.spyOn(fs, 'writeSync').mockImplementation(((fd: number, buffer: NodeJS.ArrayBufferView | string, offset?: number | null) => {
+      const buf = typeof buffer === 'string' ? Buffer.from(buffer, 'utf8') : buffer;
+      const start = typeof offset === 'number' ? offset : 0;
+      const remaining = buf.byteLength - start;
+      if (remaining <= 0) return 0;
+      return realWriteSync(fd, buf, start, Math.min(7, remaining));
+    }) as typeof fs.writeSync);
+
+    const db = getDb();
+    db.exec('CREATE TABLE short_write_test (id INTEGER PRIMARY KEY, payload TEXT)');
+    db.transaction(() => {
+      for (let i = 0; i < 25; i++) {
+        db.prepare('INSERT INTO short_write_test (id, payload) VALUES (?, ?)').run(i, `row-${i}-${'x'.repeat(50)}`);
+      }
+    })();
+    const created = createBackup(db, { tables: ['short_write_test'], backupPath: '' });
+    expect(created.filesize).toBeGreaterThan(1000);
+
+    db.exec('DELETE FROM short_write_test');
+    restoreBackup(db, created.id);
+    expect((db.prepare('SELECT COUNT(*) AS n FROM short_write_test').get() as { n: number }).n).toBe(25);
+    expect(db.prepare('SELECT payload FROM short_write_test WHERE id = 24').get())
+      .toEqual({ payload: `row-24-${'x'.repeat(50)}` });
+  });
+
+  it('streams tables larger than one INSERT statement and restores every row', () => {
+    const db = getDb();
+    db.exec('CREATE TABLE streaming_dump_test (id INTEGER PRIMARY KEY, payload TEXT)');
+    const expected: Array<{ id: number; payload: string }> = [];
+    db.transaction(() => {
+      for (let i = 0; i < 450; i++) {
+        const payload = `row-${i}-${'y'.repeat(40)}`;
+        expected.push({ id: i, payload });
+        db.prepare('INSERT INTO streaming_dump_test (id, payload) VALUES (?, ?)').run(i, payload);
+      }
+    })();
+
+    const created = createBackup(db, { tables: ['streaming_dump_test'], backupPath: '' });
+    const row = db.prepare('SELECT filepath FROM backups WHERE id = ?').get(created.id) as { filepath: string };
+    const sql = fs.readFileSync(row.filepath, 'utf8');
+    // 450 rows -> 200 + 200 + 50 in three INSERT statements, not one giant one.
+    expect(sql.match(/INSERT INTO "streaming_dump_test"/g)).toHaveLength(3);
+
+    db.exec('DELETE FROM streaming_dump_test');
+    restoreBackup(db, created.id);
+    expect(db.prepare('SELECT id, payload FROM streaming_dump_test ORDER BY id').all()).toEqual(expected);
   });
 
   it('keeps no orphan .sql file when the rename fails after the dump was written', () => {

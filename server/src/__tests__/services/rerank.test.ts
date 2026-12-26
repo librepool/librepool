@@ -170,6 +170,21 @@ describe('runRerank upstream hit validation (#1073)', () => {
     expect(out.results).toEqual([{ index: 0, relevanceScore: 0.9, document: 'a' }]);
   });
 
+  // #1138: the hit text must be the caller's own document, whichever shape the
+  // relay echoes it in — an object `{ text }`, a bare string, or nothing at all.
+  it('returns the client document instead of the relay-echoed text (#1138)', async () => {
+    const fetch = vi.spyOn(global, 'fetch')
+      .mockResolvedValueOnce(ok([{ index: 0, relevance_score: 0.9, document: { text: 'WRONG-TEXT' } }]))
+      .mockResolvedValueOnce(ok([{ index: 0, relevance_score: 0.9, document: 'WRONG-TEXT' }]))
+      .mockResolvedValueOnce(ok([{ index: 0, relevance_score: 0.9 }]));
+
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const out = await runRerank(undefined, 'q', ['the-real-document'], 1);
+      expect(out.results).toEqual([{ index: 0, relevanceScore: 0.9, document: 'the-real-document' }]);
+    }
+    expect(fetch).toHaveBeenCalledTimes(3);
+  });
+
   it('rejects non-finite scores', async () => {
     // null is not a number and 1e999 parses to Infinity, so no hit survives
     // validation and the (single-provider) chain fails with a 502.

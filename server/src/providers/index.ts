@@ -952,8 +952,8 @@ register(new ModelScopeProvider());
 // never in a migration, so a free user cannot pick them up from a binary
 // upgrade ahead of the premium window.
 
-// Baidu Qianfan (百度千帆). ERNIE-Speed / ERNIE-Lite / ERNIE-Tiny are free via
-// pay-as-you-go billing, bounded by rate limits rather than a token balance.
+// Baidu Qianfan (百度千帆). Paid: the ERNIE-Speed / Lite / Tiny offer that was
+// free is gone from Baidu's price list (checked 2026-12-25).
 register(new OpenAICompatProvider({
   platform: 'qianfan',
   name: 'Baidu Qianfan',

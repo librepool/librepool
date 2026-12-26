@@ -950,6 +950,38 @@ test('seed catalog leaves unchecked capabilities unset on documented rows (#367)
   assert.equal(qwen.supportsTools, null);
 });
 
+test('applyScrapeToSeed: merges verification across multiple reports for one platform', () => {
+  const seed = testSeed();
+  const changed = report(
+    'nous',
+    ['multi-report-free'],
+    [],
+    [
+      {
+        modelId: 'multi-report-free',
+        level: 'list-verified',
+        checkedAt: '2026-11-09T00:00:00.000Z',
+        detail: 'x',
+      },
+    ],
+  );
+  const unchanged: ScrapeReport = {
+    ...changed,
+    status: 'unchanged',
+    addedModelIds: [],
+    verification: [],
+  };
+  const result = applyScrapeToSeed(
+    seed,
+    [changed, unchanged],
+    Date.parse('2026-11-09T12:00:00.000Z'),
+  );
+  assert.deepEqual(result.added, [
+    { platform: 'nous', modelId: 'multi-report-free' },
+  ]);
+  assert.deepEqual(result.skipped, []);
+});
+
 test('applyScrapeToSeed: nothing added → version untouched', () => {
   const seed = testSeed();
   const result = applyScrapeToSeed(
@@ -1121,7 +1153,7 @@ test('registry: every seed platform is registered; stubs carry a reason; no plat
   const seed = JSON.parse(fs.readFileSync(seedPath, 'utf8')) as SeedCatalog;
   const platforms = seedPlatforms(seed);
   assert.deepEqual(unregisteredSeedPlatforms(seed), []);
-  assert.equal(platforms.length, 61);
+  assert.equal(platforms.length, 60);
   assert.deepEqual(registeredPlatforms(), platforms);
   for (const p of platforms) {
     const entry = REGISTRY[p];
@@ -1143,7 +1175,7 @@ test('registry: every seed platform is registered; stubs carry a reason; no plat
   }
   const kinds = Object.values(REGISTRY).map((e) => e.kind);
   assert.equal(kinds.filter((k) => k === 'concrete').length, 4);
-  assert.equal(kinds.filter((k) => k === 'generic').length, 44);
+  assert.equal(kinds.filter((k) => k === 'generic').length, 43);
   assert.equal(kinds.filter((k) => k === 'stub').length, 13);
 });
 

@@ -159,9 +159,6 @@ describe('OpenAICompatProvider', () => {
     });
   });
   describe('Nous `tags` request identity (#2598)', () => {
-    // The URL guard blocks the helper's default documentation address.
-    beforeEach(() => stubPublicDns('93.184.216.34'));
-
     /** The request body the adapter sent, parsed. */
     function captureBody(): { body: () => Record<string, unknown> } {
       let captured: Record<string, unknown> | null = null;
@@ -1848,9 +1845,6 @@ describe('Kado safety_identifier', () => {
 // rejection surfaced as "Bad Request" and the string naming the fix
 // ("additional info: missing tags") never reached the operator or the logs.
 describe('upstream error text for a top-level message body (#2598)', () => {
-  // The URL guard blocks the helper's default documentation address.
-  beforeEach(() => stubPublicDns('93.184.216.34'));
-
   const provider = () => new OpenAICompatProvider({ platform: 'custom', name: 'Nous', baseUrl: 'https://inference-api.nousresearch.com/v1' });
   const messages = [{ role: 'user' as const, content: 'hi' }];
 

@@ -70,6 +70,26 @@ test('run-scrapers accepts --seed=/--state=/--out=/--platform= forms', () => {
   );
 });
 
+test('run-scrapers: duplicate --platform flags poll only once', () => {
+  const dir = tmpDir();
+  const state = path.join(dir, 'state.json');
+  const out = path.join(dir, 'changes.json');
+  const res = run('run-scrapers.ts', [
+    `--seed=${realSeed}`,
+    `--state=${state}`,
+    `--out=${out}`,
+    '--platform=powertokens',
+    '--platform=powertokens',
+  ]);
+  assert.equal(res.status, 0, res.stderr);
+  const report = JSON.parse(fs.readFileSync(out, 'utf8'));
+  assert.deepEqual(
+    report.reports.map((r: { platform: string }) => r.platform),
+    ['powertokens'],
+  );
+  assert.equal((res.stdout.match(/skipped\s+powertokens:/g) ?? []).length, 1);
+});
+
 test('run-scrapers rejects missing, flag-like values and unknown flags', () => {
   for (const [args, pattern] of [
     [['--seed', '--apply'], /--seed needs a value/],

@@ -1124,6 +1124,16 @@ export async function fetchLlmStats(
         },
         fetchFn,
       );
+      // #1130: an HTTP 200 with an error envelope (no `models` array) is a
+      // failed category, not a good one — treat it like a fetch failure so it
+      // is excluded here, never cached, and cannot fail the whole parse.
+      if (!isRecord(payload) || !Array.isArray(payload.models)) {
+        throw new RankingFetchError(
+          'llmstats',
+          'malformed_payload',
+          `LLM Stats rankings response for "${category}" has no models array`,
+        );
+      }
       byCategory[category] = payload;
     } catch (err) {
       failures.push(`${category}: ${(err as Error).message}`);
@@ -1140,9 +1150,13 @@ export async function fetchLlmStats(
       `LLM Stats rankings succeeded in only ${Object.keys(byCategory).length}/${LLMSTATS_CATEGORIES.length} categories (need >= ${minCategories}): ${failures.join('; ')}`,
     );
   }
+  const result = parseLlmStatsRankings(byCategory, map, fetchedAt);
+  // Cache only after a successful parse, and cache only the categories that
+  // parsed, so newly written caches hold no malformed category and are safe to
+  // replay under --offline (#1130). Caches written before this fix can still
+  // hold one; fetchFromCache drops those categories too.
   const cachePath = opts.cachePath ?? defaultPaths().cacheLlmstats;
   writeCache(cachePath, { source: 'llmstats', fetchedAt, payload: byCategory });
-  const result = parseLlmStatsRankings(byCategory, map, fetchedAt);
   result.partial = failures.length > 0;
   if (failures.length > 0)
     console.warn(
@@ -1493,17 +1507,52 @@ export function fetchFromCache(
     typeof parsed.fetchedAt === 'string'
       ? parsed.fetchedAt
       : new Date().toISOString();
+  let droppedCategories = 0;
   const result =
     source === 'aa'
       ? parseAaResponse(parsed.payload, map, fetchedAt)
       : source === 'benchlm'
         ? parseBenchlmResponse(parsed.payload, map, fetchedAt)
-        : parseLlmStatsRankings(
-            parsed.payload as Record<string, unknown>,
-            map,
-            fetchedAt,
-          );
+        : (() => {
+            // #1130: a cache written before the per-category guard shipped can
+            // still hold an HTTP 200 error envelope (no `models` array).
+            // Drop those categories here too instead of failing the whole
+            // source, so --offline recovers rather than throwing.
+            // A non-record payload (null, an array, a truncated hand-edit) is
+            // structurally invalid, not an empty ranking set: reject it
+            // instead of coercing it to `{}`.
+            if (!isRecord(parsed.payload)) {
+              throw new RankingFetchError(
+                'llmstats',
+                'malformed_payload',
+                `ranking cache at ${cachePath} payload is not an object`,
+              );
+            }
+            const kept: Record<string, unknown> = {};
+            for (const [category, payload] of Object.entries(parsed.payload)) {
+              if (!isRecord(payload) || !Array.isArray(payload.models)) {
+                droppedCategories += 1;
+                continue;
+              }
+              kept[category] = payload;
+            }
+            const minCategories = Math.ceil(LLMSTATS_CATEGORIES.length / 2);
+            if (Object.keys(kept).length < minCategories) {
+              throw new RankingFetchError(
+                'llmstats',
+                'malformed_payload',
+                `ranking cache at ${cachePath} has only ${Object.keys(kept).length}/${LLMSTATS_CATEGORIES.length} usable categories (need >= ${minCategories})`,
+              );
+            }
+            if (droppedCategories > 0) {
+              console.warn(
+                `warning: dropped ${droppedCategories} malformed LLM Stats categories from the ranking cache at ${cachePath} — re-run online to refresh it`,
+              );
+            }
+            return parseLlmStatsRankings(kept, map, fetchedAt);
+          })();
   result.fromCache = true;
+  if (droppedCategories > 0) result.partial = true;
   return result;
 }
 

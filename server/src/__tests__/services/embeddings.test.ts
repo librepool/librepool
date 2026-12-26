@@ -179,6 +179,28 @@ describe('embeddings service', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  it.each([
+    { prompt_tokens: -1000 },
+    { prompt_tokens: 'bogus' },
+    { prompt_tokens: 1.5 },
+    { prompt_tokens: 1e20 },
+  ])('ignores invalid provider-reported usage %j and falls back to the estimate', async usage => {
+    const keyId = addCustomKey('https://embeddings-usage.example/v1');
+    const db = getDb();
+    db.prepare(`INSERT INTO embedding_models (family, platform, model_id, display_name, dimensions, priority, enabled, quota_label, key_id)
+      VALUES ('usage-embed', 'custom', 'usage-embed', 'Usage embedding', 2, 1, 1, '', ?)`).run(keyId);
+    mockFetch(async () => new Response(JSON.stringify({
+      data: [{ index: 0, embedding: [0.1, 0.2] }],
+      usage,
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+
+    // "hello" estimates to ceil(5 / 4) = 2 tokens.
+    await expect(runEmbeddings('usage-embed', ['hello'])).resolves.toMatchObject({ inputTokens: 2 });
+    expect(db.prepare(`SELECT input_tokens FROM requests
+      WHERE platform = 'custom' AND model_id = 'usage-embed' AND request_type = 'embedding'`).all())
+      .toEqual([{ input_tokens: 2 }]);
+  });
+
   it('tries sibling endpoint keys after an embedding authentication failure', async () => {
     const keyId = addCustomKey('https://embeddings.example/v1', 'first-key');
     addCustomKey('https://embeddings.example/v1', 'second-key');
