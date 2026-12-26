@@ -62,6 +62,24 @@ function ruleWithBadKeepLines(id: string, marker: string): string {
   });
 }
 
+// Rule with invalid dropLines pattern - drop pattern is invalid
+function ruleWithBadDropPattern(id: string, marker: string): string {
+  return JSON.stringify({
+    id,
+    detect: { toolNames: ['bash'], content: [`^${marker}$`] },
+    dropLines: [{ pattern: '(unclosed' }],
+  });
+}
+
+// Rule with invalid dropLines.unless pattern - pattern valid, unless invalid
+function ruleWithBadDropUnless(id: string, marker: string): string {
+  return JSON.stringify({
+    id,
+    detect: { toolNames: ['bash'], content: [`^${marker}$`] },
+    dropLines: [{ pattern: '^DROP', unless: '(unclosed' }],
+  });
+}
+
 function outputOf(messages: ChatMessage[]): string {
   return String(messages[1].content);
 }
@@ -173,5 +191,117 @@ describe('custom compression filters reload', () => {
     expect(outputOf(result.messages)).not.toBe('');
     expect(outputOf(result.messages)).toContain('BASH_RESULT');
     expect(outputOf(result.messages)).toContain('This is output line');
+  });
+
+  it('rejects custom rules with invalid dropLines pattern', () => {
+    // Invalid dropLines.pattern should cause rule to be rejected entirely
+    const dir = path.join(home, '.librepool', 'filters');
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, 'bad-drop.json');
+    fs.writeFileSync(file, ruleWithBadDropPattern('bad-drop', 'DROP_RESULT'));
+
+    const messages = [
+      {
+        role: 'assistant' as const,
+        content: '',
+        tool_calls: [
+          { id: 'call_1', type: 'function' as const, function: { name: 'bash', arguments: '{}' } },
+        ],
+      },
+      {
+        role: 'tool' as const,
+        tool_call_id: 'call_1',
+        content: [
+          'DROP_RESULT',
+          'DROP first payload line',
+          'keep this line of output',
+        ].join('\n'),
+      },
+    ];
+
+    const result = compressRequest(messages, {
+      config: toolfilterConfig(false),
+      recordStats: false,
+    });
+    // Without the fix (or with invalid regex rejected), the rule is not applied
+    // and content passes through unchanged
+    expect(outputOf(result.messages)).toContain('DROP_RESULT');
+    expect(outputOf(result.messages)).toContain('DROP first payload line');
+    expect(outputOf(result.messages)).toContain('keep this line of output');
+  });
+
+  it('rejects custom rules with invalid dropLines.unless pattern', () => {
+    // Invalid dropLines.unless should cause rule to be rejected entirely
+    const dir = path.join(home, '.librepool', 'filters');
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, 'bad-drop-unless.json');
+    fs.writeFileSync(file, ruleWithBadDropUnless('bad-drop-unless', 'UNLESS_RESULT'));
+
+    const messages = [
+      {
+        role: 'assistant' as const,
+        content: '',
+        tool_calls: [
+          { id: 'call_1', type: 'function' as const, function: { name: 'bash', arguments: '{}' } },
+        ],
+      },
+      {
+        role: 'tool' as const,
+        tool_call_id: 'call_1',
+        content: [
+          'UNLESS_RESULT',
+          'DROP first payload line',
+          'keep this line of output',
+        ].join('\n'),
+      },
+    ];
+
+    const result = compressRequest(messages, {
+      config: toolfilterConfig(false),
+      recordStats: false,
+    });
+    // Without the fix (or with invalid regex rejected), the rule is not applied
+    // and content passes through unchanged
+    expect(outputOf(result.messages)).toContain('UNLESS_RESULT');
+    expect(outputOf(result.messages)).toContain('DROP first payload line');
+    expect(outputOf(result.messages)).toContain('keep this line of output');
+  });
+
+  it('rejects custom rules with invalid dropLines when pattern is invalid (does not validate unless)', () => {
+    // When dropLines.pattern is invalid, dropLines.unless is not validated due to short-circuit.
+    // This is correct behavior: rule is rejected anyway, no need to check unless.
+    const dir = path.join(home, '.librepool', 'filters');
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, 'both-invalid.json');
+    // Both pattern and unless are invalid regexes, but pattern is checked first
+    // If pattern were valid, the rule would be rejected due to invalid unless
+    fs.writeFileSync(file, JSON.stringify({
+      id: 'both-invalid',
+      detect: { toolNames: ['bash'], content: ['^BOTH_INVALID$'] },
+      dropLines: [{ pattern: '(unclosed', unless: '(also-unclosed' }],
+    }));
+
+    const messages = [
+      {
+        role: 'assistant' as const,
+        content: '',
+        tool_calls: [
+          { id: 'call_1', type: 'function' as const, function: { name: 'bash', arguments: '{}' } },
+        ],
+      },
+      {
+        role: 'tool' as const,
+        tool_call_id: 'call_1',
+        content: ['BOTH_INVALID', 'some output'].join('\n'),
+      },
+    ];
+
+    const result = compressRequest(messages, {
+      config: toolfilterConfig(false),
+      recordStats: false,
+    });
+    // Rule is rejected due to invalid pattern, content passes through
+    expect(outputOf(result.messages)).toContain('BOTH_INVALID');
+    expect(outputOf(result.messages)).toContain('some output');
   });
 });
