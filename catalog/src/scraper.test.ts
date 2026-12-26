@@ -950,6 +950,38 @@ test('seed catalog leaves unchecked capabilities unset on documented rows (#367)
   assert.equal(qwen.supportsTools, null);
 });
 
+test('applyScrapeToSeed: merges verification across multiple reports for one platform', () => {
+  const seed = testSeed();
+  const changed = report(
+    'nous',
+    ['multi-report-free'],
+    [],
+    [
+      {
+        modelId: 'multi-report-free',
+        level: 'list-verified',
+        checkedAt: '2026-11-09T00:00:00.000Z',
+        detail: 'x',
+      },
+    ],
+  );
+  const unchanged: ScrapeReport = {
+    ...changed,
+    status: 'unchanged',
+    addedModelIds: [],
+    verification: [],
+  };
+  const result = applyScrapeToSeed(
+    seed,
+    [changed, unchanged],
+    Date.parse('2026-11-09T12:00:00.000Z'),
+  );
+  assert.deepEqual(result.added, [
+    { platform: 'nous', modelId: 'multi-report-free' },
+  ]);
+  assert.deepEqual(result.skipped, []);
+});
+
 test('applyScrapeToSeed: nothing added → version untouched', () => {
   const seed = testSeed();
   const result = applyScrapeToSeed(

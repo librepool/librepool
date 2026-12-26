@@ -509,7 +509,9 @@ export function applyScrapeToSeed(
     for (const modelId of report.removedModelIds) {
       removedReported.push({ platform: report.platform, modelId });
     }
-    const byId = new Map<string, VerificationLevel>();
+    const byId =
+      verifiedByPlatform.get(report.platform) ??
+      new Map<string, VerificationLevel>();
     for (const v of report.verification) byId.set(v.modelId, v.level);
     verifiedByPlatform.set(report.platform, byId);
   }
