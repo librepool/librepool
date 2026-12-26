@@ -152,13 +152,13 @@ describe('wrapStatementIterator [Symbol.iterator] adapter', () => {
 
   it('streams without parameters and throws on repeated iteration', () => {
     const { statement, calls } = legacyStatement([{ v: 1 }, { v: 2 }]);
-    const iterate = wrapStatementIterator(statement)!;
+    const iterate = wrapStatementIterator(statement as unknown as Parameters<typeof wrapStatementIterator>[0])!;
     const iterable = iterate();
 
     expect([...(iterable as Iterable<{ v: number }>)]).toEqual([{ v: 1 }, { v: 2 }]);
     // A second pass must fail loudly rather than silently yielding nothing or
     // quietly re-running the query.
-    expect(() => [...(iterable as Iterable<{ v: number }>)]).toThrow(/cannot be iterated twice/);
+    expect(() => [...(iterable as Iterable<{ v: number }>)]).toThrow(/single-use/);
     expect(calls.symbolIterator).toBe(1);
     expect(calls.all).toBe(0);
   });
