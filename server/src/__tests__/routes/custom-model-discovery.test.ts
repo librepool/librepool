@@ -401,9 +401,12 @@ describe('median seeding for custom models (#488)', () => {
     const usage = db.prepare(
       'SELECT kind, COUNT(*) AS count, COALESCE(SUM(tokens), 0) AS tokens FROM rate_limit_usage WHERE platform = ? AND model_id = ? AND key_id = ? GROUP BY kind ORDER BY kind',
     ).all('custom', 'relay-a', keyId) as Array<{ kind: string; count: number; tokens: number }>;
+    // One request, but the tokens of all three calls the probe makes (ping,
+    // reasoning, tools: 4 each here), see #1099. The aggregates below stay
+    // ping-only.
     expect(usage).toEqual([
       { kind: 'request', count: 1, tokens: 0 },
-      { kind: 'tokens', count: 1, tokens: 4 },
+      { kind: 'tokens', count: 1, tokens: 12 },
     ]);
     const after = totals();
     expect(after.n - before.hourly.n).toBe(1);
