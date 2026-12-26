@@ -158,7 +158,7 @@ function applyRule(
       if (!drop.pattern.test(line)) continue;
       if (!drop.unless || !drop.unless.test(line)) return false;
     }
-    if (rule.keepLines.length > 0) {
+    if (keepPatterns.length > 0) {
       return keepPatterns.some(pattern => pattern.test(line));
     }
     return true;

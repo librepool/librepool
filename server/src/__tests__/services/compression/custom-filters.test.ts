@@ -141,14 +141,11 @@ describe('custom compression filters reload', () => {
     expect(outputOf(second.messages)).not.toContain('DELTA_DROP');
   });
 
-  it('preserves content when keepLines contains an invalid regex', () => {
+  it('rejects custom rules with invalid regexes and preserves content', () => {
     // Issue #1066: invalid keepLines regex should not drop all content
-    // Without the fix, the invalid regex would cause keepPatterns to be empty,
-    // and since rule.keepLines.length > 0, all non-protected lines would be dropped.
     const dir = path.join(home, '.librepool', 'filters');
     fs.mkdirSync(dir, { recursive: true });
     const file = path.join(dir, 'bad-keep.json');
-    // Use a bash-detect rule with invalid keepLines - plain prose should pass through
     fs.writeFileSync(file, ruleWithBadKeepLines('bad-keep', 'BASH_RESULT'));
 
     const messages = [
@@ -162,7 +159,10 @@ describe('custom compression filters reload', () => {
       {
         role: 'tool' as const,
         tool_call_id: 'call_1',
-        content: Array.from({ length: 30 }, (_, i) => `This is output line ${i}`).join('\n'),
+        content: [
+          'BASH_RESULT',
+          ...Array.from({ length: 30 }, (_, i) => `This is output line ${i}`),
+        ].join('\n'),
       },
     ];
 
@@ -170,8 +170,8 @@ describe('custom compression filters reload', () => {
       config: toolfilterConfig(false),
       recordStats: false,
     });
-    // Without the fix, this would be empty
     expect(outputOf(result.messages)).not.toBe('');
+    expect(outputOf(result.messages)).toContain('BASH_RESULT');
     expect(outputOf(result.messages)).toContain('This is output line');
   });
 });
