@@ -53,6 +53,15 @@ function rule(id: string, marker: string, dropPrefix: string): string {
   });
 }
 
+// Rule with invalid keepLines regex - should be treated as having no keep filter
+function ruleWithBadKeepLines(id: string, marker: string): string {
+  return JSON.stringify({
+    id,
+    detect: { toolNames: ['bash'], content: [`^${marker}$`] },
+    keepLines: ['(unclosed'],  // Invalid regex - unclosed character class
+  });
+}
+
 function outputOf(messages: ChatMessage[]): string {
   return String(messages[1].content);
 }
@@ -130,5 +139,39 @@ describe('custom compression filters reload', () => {
     });
     expect(outputOf(second.messages)).toContain('DELTA_START');
     expect(outputOf(second.messages)).not.toContain('DELTA_DROP');
+  });
+
+  it('preserves content when keepLines contains an invalid regex', () => {
+    // Issue #1066: invalid keepLines regex should not drop all content
+    // Without the fix, the invalid regex would cause keepPatterns to be empty,
+    // and since rule.keepLines.length > 0, all non-protected lines would be dropped.
+    const dir = path.join(home, '.librepool', 'filters');
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, 'bad-keep.json');
+    // Use a bash-detect rule with invalid keepLines - plain prose should pass through
+    fs.writeFileSync(file, ruleWithBadKeepLines('bad-keep', 'BASH_RESULT'));
+
+    const messages = [
+      {
+        role: 'assistant' as const,
+        content: '',
+        tool_calls: [
+          { id: 'call_1', type: 'function' as const, function: { name: 'bash', arguments: '{}' } },
+        ],
+      },
+      {
+        role: 'tool' as const,
+        tool_call_id: 'call_1',
+        content: Array.from({ length: 30 }, (_, i) => `This is output line ${i}`).join('\n'),
+      },
+    ];
+
+    const result = compressRequest(messages, {
+      config: toolfilterConfig(false),
+      recordStats: false,
+    });
+    // Without the fix, this would be empty
+    expect(outputOf(result.messages)).not.toBe('');
+    expect(outputOf(result.messages)).toContain('This is output line');
   });
 });
