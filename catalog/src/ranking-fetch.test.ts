@@ -1514,6 +1514,83 @@ test('LLM Stats client: minority category failures still merge with partial=true
   assert.equal(r.scores.get('zro:deepseek-v4.1-flash')?.llmstats, 50);
 });
 
+// #1130: one category answering HTTP 200 with an error envelope (no `models`
+// array) is a failed category, not a poisoned source: the rest still merge and
+// the cache never holds the malformed category.
+test('LLM Stats client: one malformed 200 category is partial, not fatal, and never cached (#1130)', async () => {
+  const dir = tmpDir();
+  const cachePath = path.join(dir, 'c.json');
+  const fetchFn: FetchFn = (async (url: string) => {
+    const category = /category=([a-z_]+)/.exec(url)?.[1] ?? '';
+    if (category === 'math') return stubResponse(200, { error: 'rate_limited' });
+    const body = (LLMSTATS_FIXTURE as Record<string, unknown>)[category] ?? {
+      category,
+      ranked_at: '2026-12-13T00:00:00.000Z',
+      models: [],
+    };
+    return stubResponse(200, body);
+  }) as FetchFn;
+  const r = await fetchLlmStats('k', TEST_MAP, {
+    fetchFn,
+    cachePath,
+    nowMs: NOW_MS,
+  });
+  // Survivors still score the mean they always did (general 40 + reasoning 60).
+  assert.equal(r.partial, true);
+  assert.equal(r.scores.get('zro:deepseek-v4.1-flash')?.llmstats, 50);
+  const cache = JSON.parse(fs.readFileSync(cachePath, 'utf8')) as {
+    payload: Record<string, unknown>;
+  };
+  assert.ok(!('math' in cache.payload), Object.keys(cache.payload).join(','));
+  // The written cache replays offline without throwing.
+  const offline = fetchFromCache('llmstats', cachePath, TEST_MAP)!;
+  assert.equal(offline.fromCache, true);
+  assert.equal(offline.scores.get('zro:deepseek-v4.1-flash')?.llmstats, 50);
+});
+
+test('cache: fetchFromCache drops a malformed LLM Stats category in a pre-fix cache (#1130)', () => {
+  const dir = tmpDir();
+  const cachePath = path.join(dir, 'cache.json');
+  fs.writeFileSync(
+    cachePath,
+    JSON.stringify({
+      source: 'llmstats',
+      fetchedAt: FETCHED_AT,
+      payload: {
+        ...LLMSTATS_FIXTURE,
+        math: { error: 'rate_limited' },
+        science: { category: 'science', ranked_at: FETCHED_AT, models: [] },
+        coding: { category: 'coding', ranked_at: FETCHED_AT, models: [] },
+        knowledge: { category: 'knowledge', ranked_at: FETCHED_AT, models: [] },
+        writing: { category: 'writing', ranked_at: FETCHED_AT, models: [] },
+      },
+    }),
+  );
+  const r = fetchFromCache('llmstats', cachePath, TEST_MAP)!;
+  assert.equal(r.fromCache, true);
+  assert.equal(r.partial, true);
+  // The four empty-but-valid categories contribute nothing; the two good ones
+  // still average to the same mean as a clean cache.
+  assert.equal(r.scores.get('zro:deepseek-v4.1-flash')?.llmstats, 50);
+  // A cache too broken to yield half the categories still fails loudly.
+  const badPath = path.join(dir, 'bad.json');
+  fs.writeFileSync(
+    badPath,
+    JSON.stringify({
+      source: 'llmstats',
+      fetchedAt: FETCHED_AT,
+      payload: { general: { error: 'rate_limited' }, math: { nope: true } },
+    }),
+  );
+  assert.throws(
+    () => fetchFromCache('llmstats', badPath, TEST_MAP),
+    (err: unknown) =>
+      err instanceof RankingFetchError &&
+      err.code === 'malformed_payload' &&
+      /only 0\/7 usable categories/.test(err.message),
+  );
+});
+
 test('nextSeedVersion: future-dated / nonstandard current versions still strictly increase (no hang)', () => {
   const t = Date.parse('2026-12-13T04:17:00.000Z');
   for (const cur of [
