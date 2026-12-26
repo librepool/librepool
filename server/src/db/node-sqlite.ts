@@ -58,14 +58,23 @@ export function wrapStatementIterator(
   const symbolIterator = (statement as { [Symbol.iterator]?: unknown })[Symbol.iterator];
   if (typeof symbolIterator === 'function') {
     return (...params) => {
-      // `[Symbol.iterator]()` cannot take bound parameters. Rather than fail a
-      // caller that passes them, fall back to `all()`: same rows, whole-result
-      // in memory, which is exactly what callers already do when a driver has
-      // no iterator at all.
-      if (params.length > 0) return statement.all(...params);
-      // Wrap the raw iterator in an iterable so the returned value matches the
-      // `Iterable` contract (`[Symbol.iterator]()` yields an `Iterator`).
-      return { [Symbol.iterator]: () => symbolIterator.call(statement) as Iterator<unknown> };
+      // `[Symbol.iterator]()` cannot take bound parameters, and falling back to
+      // `all()` here would silently hold the whole result set in memory,
+      // defeating the streaming this adapter exists for (#1116). Throwing keeps
+      // the fallback decision visible to the caller.
+      if (params.length > 0) {
+        throw new Error('cannot stream a statement with bound parameters via [Symbol.iterator]');
+      }
+      // Capture the driver's iterator once: iterating the returned value twice
+      // must continue or fail, not silently start a second query.
+      const iterator = symbolIterator.call(statement) as Partial<Iterator<unknown>> | undefined;
+      if (!iterator || typeof iterator.next !== 'function') {
+        // Do not let a cast paper over a driver that hands back something that
+        // is not an iterator (e.g. an array-like); callers would silently see
+        // zero rows.
+        throw new Error('node:sqlite [Symbol.iterator]() did not return an iterator');
+      }
+      return { [Symbol.iterator]: () => iterator as Iterator<unknown> };
     };
   }
   return undefined;
