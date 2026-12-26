@@ -146,7 +146,7 @@ async function callProvider(cand: RerankCandidate, model: string | undefined, qu
   if (!res.ok) throw await upstreamError(res);
   const text = await readCappedText(res, MAX_RERANK_RESPONSE_BYTES, () =>
     new RerankError('upstream rerank response body too large', 502));
-  let body: { results?: { index?: unknown; relevance_score?: unknown; document?: { text?: string } | string }[] };
+  let body: { results?: { index?: unknown; relevance_score?: unknown; document?: unknown }[] };
   try {
     body = JSON.parse(text) as typeof body;
   } catch {
@@ -156,6 +156,10 @@ async function callProvider(cand: RerankCandidate, model: string | undefined, qu
   // Validate every hit instead of trusting the relay (#1073): the index must be
   // an in-range integer and the score a finite number, one row per document,
   // and a caller that asked for `top_n` gets at most that many hits.
+  // The document text always comes from the caller's own `documents` array
+  // (as in the MegaNova branch): a relay that echoes different text under a
+  // valid index must not be able to substitute content the client never sent
+  // (#1138), so the upstream `document` field is ignored entirely.
   // Collect every valid hit first (a relay may repeat an index or return them
   // out of relevance order) keeping the best score per document, then sort by
   // score before truncating — otherwise a high-scoring hit after position
@@ -172,7 +176,7 @@ async function callProvider(cand: RerankCandidate, model: string | undefined, qu
     byIndex.set(index, {
       index,
       relevanceScore: score,
-      document: typeof r.document === 'string' ? r.document : r.document?.text ?? documents[index]!,
+      document: documents[index]!,
     });
   }
   // Array#sort is stable, so equal scores keep upstream order.
