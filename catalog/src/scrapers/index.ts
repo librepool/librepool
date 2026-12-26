@@ -793,8 +793,7 @@ export const REGISTRY: Record<string, RegistryEntry> = {
     'https://bazaarlink.ai/api/v1',
     (e) => {
       const p = e.pricing as
-        | { prompt?: unknown; completion?: unknown }
-        | undefined;
+        { prompt?: unknown; completion?: unknown } | undefined;
       return p?.prompt === '0' && p?.completion === '0';
     },
     SIX_HOURS,

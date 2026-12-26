@@ -1522,7 +1522,8 @@ test('LLM Stats client: one malformed 200 category is partial, not fatal, and ne
   const cachePath = path.join(dir, 'c.json');
   const fetchFn: FetchFn = (async (url: string) => {
     const category = /category=([a-z_]+)/.exec(url)?.[1] ?? '';
-    if (category === 'math') return stubResponse(200, { error: 'rate_limited' });
+    if (category === 'math')
+      return stubResponse(200, { error: 'rate_limited' });
     const body = (LLMSTATS_FIXTURE as Record<string, unknown>)[category] ?? {
       category,
       ranked_at: '2026-12-13T00:00:00.000Z',
