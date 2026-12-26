@@ -70,6 +70,24 @@ function sendMcpAuthError(req: Request, res: Response): void {
       },
     });
   };
+  sendMcpJsonRpcId(req, reply);
+}
+
+function sendMcpDisabledError(req: Request, res: Response): void {
+  const reply = (id: number | string | null) => {
+    res.status(403).json({
+      jsonrpc: '2.0',
+      id,
+      error: {
+        code: -32000,
+        message: 'MCP server is disabled. Turn it on from the dashboard (Keys -> Agent compatibility) or with PUT /api/settings/enable-mcp {"enabled":true}.',
+      },
+    });
+  };
+  sendMcpJsonRpcId(req, reply);
+}
+
+function sendMcpJsonRpcId(req: Request, reply: (id: number | string | null) => void): void {
   const contentLength = Number(req.headers['content-length']);
   if (!Number.isFinite(contentLength) || contentLength <= 0 || contentLength > MCP_ERROR_ID_MAX_BYTES) {
     reply(null);
@@ -152,15 +170,19 @@ export function inferenceBodyAuthGate(req: Request, res: Response, next: NextFun
   }
 
   if (underPrefix(path, '/mcp')) {
-    // A disabled MCP server answers 403 "without touching auth" before its
-    // router sees the body (and echoes the JSON-RPC id from that body), so
-    // leave that path to the router rather than changing its observable shape.
-    if (isMcpServerEnabled()) {
-      const token = extractApiToken(req);
-      if (!token || !timingSafeStringEqual(token, getUnifiedApiKey())) {
-        sendMcpAuthError(req, res);
-        return;
-      }
+    // A disabled MCP server answers 403 (echoing the JSON-RPC id) before any
+    // auth check, so the gate sends it here: with the express.json mount still
+    // ahead of the router, deferring would let parser 400/413 answers — and
+    // body buffering up to the request ceiling — land first on a surface that
+    // is off (#1093).
+    if (!isMcpServerEnabled()) {
+      sendMcpDisabledError(req, res);
+      return;
+    }
+    const token = extractApiToken(req);
+    if (!token || !timingSafeStringEqual(token, getUnifiedApiKey())) {
+      sendMcpAuthError(req, res);
+      return;
     }
     next();
     return;
