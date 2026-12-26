@@ -88,4 +88,17 @@ describe('cohere embeddings input_type (#1067)', () => {
 
     expect(sentBody(fetchMock.mock.calls[0])).toMatchObject({ input_type: 'search_document' });
   });
+
+  it.each([-1000, 'bogus', 1.5, 1e20])('ignores invalid billed_units.input_tokens %j and falls back to the estimate', async badTokens => {
+    mockFetch(async () => new Response(JSON.stringify({
+      embeddings: { float: [Array(1536).fill(0.1)] },
+      meta: { billed_units: { input_tokens: badTokens } },
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+
+    // "hello" estimates to ceil(5 / 4) = 2 tokens.
+    await expect(runEmbeddings('embed-v4.0', ['hello'])).resolves.toMatchObject({ inputTokens: 2 });
+    expect(getDb().prepare(`SELECT input_tokens FROM requests
+      WHERE platform = 'cohere' AND request_type = 'embedding'`).all())
+      .toEqual([{ input_tokens: 2 }]);
+  });
 });

@@ -823,7 +823,11 @@ async function callProvider(row: EmbeddingModelRow, credential: ProviderCredenti
       }, row.platform, 'embedding', FETCH_TIMEOUT_MS);
       if (!r.ok) throw await upstreamEmbeddingsError(r);
       const j = await readEmbeddingsJson<{ embeddings?: { float?: number[][] }; meta?: { billed_units?: { input_tokens?: number } } }>(r, row.platform);
-      return { vectors: j.embeddings?.float ?? [], inputTokens: j.meta?.billed_units?.input_tokens ?? null };
+      const tokens = j.meta?.billed_units?.input_tokens;
+      return {
+        vectors: j.embeddings?.float ?? [],
+        inputTokens: typeof tokens === 'number' && Number.isSafeInteger(tokens) && tokens >= 0 ? tokens : null,
+      };
     }
     default:
       throw new EmbeddingsError(`no embeddings adapter for platform '${row.platform}'`, 500);
@@ -992,7 +996,10 @@ export async function runEmbeddings(model: string | undefined, inputs: string[],
         )) {
           throw new EmbeddingsError('upstream returned malformed embeddings', 502);
         }
-        const tokens = out.inputTokens ?? estimatedTokens;
+        const reportedTokens = out.inputTokens;
+        const tokens = typeof reportedTokens === 'number' && Number.isSafeInteger(reportedTokens) && reportedTokens >= 0
+          ? reportedTokens
+          : estimatedTokens;
         logEmbeddingRequest(row, credential.id, 'success', tokens, Date.now() - started, null);
         // A served embedding spends provider quota exactly like a served chat
         // request, so it must advance the same windows the gates above read.
