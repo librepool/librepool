@@ -1124,6 +1124,16 @@ export async function fetchLlmStats(
         },
         fetchFn,
       );
+      // #1130: an HTTP 200 with an error envelope (no `models` array) is a
+      // failed category, not a good one — treat it like a fetch failure so it
+      // is excluded here, never cached, and cannot fail the whole parse.
+      if (!isRecord(payload) || !Array.isArray(payload.models)) {
+        throw new RankingFetchError(
+          'llmstats',
+          'malformed_payload',
+          `LLM Stats rankings response for "${category}" has no models array`,
+        );
+      }
       byCategory[category] = payload;
     } catch (err) {
       failures.push(`${category}: ${(err as Error).message}`);
@@ -1140,9 +1150,11 @@ export async function fetchLlmStats(
       `LLM Stats rankings succeeded in only ${Object.keys(byCategory).length}/${LLMSTATS_CATEGORIES.length} categories (need >= ${minCategories}): ${failures.join('; ')}`,
     );
   }
+  const result = parseLlmStatsRankings(byCategory, map, fetchedAt);
+  // Cache only after a successful parse so a poisoned payload can never end
+  // up replayed by --offline runs (#1130).
   const cachePath = opts.cachePath ?? defaultPaths().cacheLlmstats;
   writeCache(cachePath, { source: 'llmstats', fetchedAt, payload: byCategory });
-  const result = parseLlmStatsRankings(byCategory, map, fetchedAt);
   result.partial = failures.length > 0;
   if (failures.length > 0)
     console.warn(
