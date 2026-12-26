@@ -115,7 +115,7 @@ async function main(): Promise<void> {
   const nowIso = new Date(nowMs).toISOString();
 
   const platforms = (
-    onlyPlatforms.length > 0 ? onlyPlatforms : registeredPlatforms()
+    onlyPlatforms.length > 0 ? [...new Set(onlyPlatforms)] : registeredPlatforms()
   ).sort();
   for (const p of platforms) {
     if (!REGISTRY[p]) {
