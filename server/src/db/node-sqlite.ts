@@ -66,7 +66,8 @@ export function wrapStatementIterator(
         throw new Error('cannot stream a statement with bound parameters via [Symbol.iterator]');
       }
       // Capture the driver's iterator once: iterating the returned value twice
-      // must continue or fail, not silently start a second query.
+      // must fail, not silently start a second query (re-running the query
+      // would be surprising) or resume an exhausted one (silent truncation).
       const iterator = symbolIterator.call(statement) as Partial<Iterator<unknown>> | undefined;
       if (!iterator || typeof iterator.next !== 'function') {
         // Do not let a cast paper over a driver that hands back something that
@@ -74,7 +75,16 @@ export function wrapStatementIterator(
         // zero rows.
         throw new Error('node:sqlite [Symbol.iterator]() did not return an iterator');
       }
-      return { [Symbol.iterator]: () => iterator as Iterator<unknown> };
+      let consumed = false;
+      return {
+        [Symbol.iterator]: () => {
+          if (consumed) {
+            throw new Error('node:sqlite streaming iterable cannot be iterated twice; call iterate() again');
+          }
+          consumed = true;
+          return iterator as Iterator<unknown>;
+        },
+      };
     };
   }
   return undefined;

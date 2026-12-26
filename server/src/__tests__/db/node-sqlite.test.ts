@@ -150,16 +150,26 @@ describe('wrapStatementIterator [Symbol.iterator] adapter', () => {
     return { statement, calls };
   }
 
-  it('streams without parameters and reuses one iterator on repeated iteration', () => {
+  it('streams without parameters and throws on repeated iteration', () => {
     const { statement, calls } = legacyStatement([{ v: 1 }, { v: 2 }]);
     const iterate = wrapStatementIterator(statement)!;
     const iterable = iterate();
 
     expect([...(iterable as Iterable<{ v: number }>)]).toEqual([{ v: 1 }, { v: 2 }]);
-    // A second pass over the same value continues the same iterator (empty)
-    // instead of silently starting a second query.
-    expect([...(iterable as Iterable<{ v: number }>)]).toEqual([]);
+    // A second pass must fail loudly rather than silently yielding nothing or
+    // quietly re-running the query.
+    expect(() => [...(iterable as Iterable<{ v: number }>)]).toThrow(/cannot be iterated twice/);
     expect(calls.symbolIterator).toBe(1);
+    expect(calls.all).toBe(0);
+  });
+
+  it('starts a fresh stream on each iterate() call', () => {
+    const { statement, calls } = legacyStatement([{ v: 1 }, { v: 2 }]);
+    const iterate = wrapStatementIterator(statement)!;
+
+    expect([...(iterate() as Iterable<{ v: number }>)]).toEqual([{ v: 1 }, { v: 2 }]);
+    expect([...(iterate() as Iterable<{ v: number }>)]).toEqual([{ v: 1 }, { v: 2 }]);
+    expect(calls.symbolIterator).toBe(2);
     expect(calls.all).toBe(0);
   });
 
