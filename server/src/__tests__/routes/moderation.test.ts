@@ -299,6 +299,44 @@ describe('POST /v1/moderations route', () => {
     expect(body.error.message).not.toMatch(/Unexpected token|Unexpected end of JSON|JSON at position/);
   });
 
+  it('rejects a misaligned results count and fails over to the next provider (#1072)', async () => {
+    insertKey('openai');
+    insertKey('openrouter');
+    const calls = mockModeration([
+      // Only one result for two inputs: aligning by position would attribute
+      // that verdict to the first input and silently drop the second.
+      { platform: 'openai', response: { results: [{ flagged: false }] }, status: 200 },
+      {
+        platform: 'openrouter',
+        response: { results: [{ flagged: false }, { flagged: true }] },
+        status: 200,
+      },
+    ]);
+    const { status, body } = await postModeration(
+      { input: ['first', 'second'] },
+      getUnifiedApiKey(),
+    );
+    expect(status).toBe(200);
+    expect(calls).toEqual(['openai', 'openrouter']);
+    expect(body._provider).toBe('openrouter');
+    expect(body.results).toHaveLength(2);
+    expect(body.results[1].flagged).toBe(true);
+  });
+
+  it('returns 502 when the only provider returns a results count that differs from the inputs (#1072)', async () => {
+    insertKey('openai');
+    mockModeration([
+      { platform: 'openai', response: { results: [{ flagged: false }] }, status: 200 },
+    ]);
+    const { status, body } = await postModeration(
+      { input: ['first', 'second'] },
+      getUnifiedApiKey(),
+    );
+    expect(status).toBe(502);
+    expect(body.results).toBeUndefined();
+    expect(body.error.message).toMatch(/malformed moderation response/i);
+  });
+
   it('returns 503 when no moderation provider has an enabled key', async () => {
     const { status, body } = await postModeration({ input: 'x' }, getUnifiedApiKey());
     expect(status).toBe(503);

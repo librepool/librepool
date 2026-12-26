@@ -217,7 +217,7 @@ async function callProvider(
   } catch {
     throw new ModerationError(`moderation provider ${row.platform} returned a non-JSON response`, 502);
   }
-  if (!json.results || !Array.isArray(json.results)) {
+  if (!json.results || !Array.isArray(json.results) || json.results.length !== inputs.length) {
     throw new ModerationError('upstream returned malformed moderation response', 502);
   }
   return json;
