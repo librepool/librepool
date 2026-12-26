@@ -75,14 +75,38 @@ export function wrapStatementIterator(
         // zero rows.
         throw new Error('node:sqlite [Symbol.iterator]() did not return an iterator');
       }
+      const driver = iterator as Iterator<unknown>;
       let consumed = false;
       return {
         [Symbol.iterator]: () => {
           if (consumed) {
-            throw new Error('node:sqlite streaming iterable cannot be iterated twice; call iterate() again');
+            throw new Error('node:sqlite streaming iterable is single-use; call iterate() again');
           }
           consumed = true;
-          return iterator as Iterator<unknown>;
+          // Hand out a wrapper rather than the driver iterator so an early exit
+          // (`break`/`return`/`throw` inside a `for...of`) can close the
+          // statement. SQLite keeps a statement mid-iteration until its
+          // iterator is released, and while it is open the driver refuses new
+          // work ("database connection is busy executing a query"), so the
+          // "call iterate() again" advice above is only safe once we have
+          // released it here. Consumers that never start iterating, or that
+          // exhaust the stream, need no cleanup: an exhausted iterator is
+          // already released by the driver.
+          let released = false;
+          return {
+            next: () => {
+              if (released) return { value: undefined, done: true };
+              const result = driver.next();
+              if (result.done) released = true;
+              return result;
+            },
+            return: (value?: unknown) => {
+              if (released) return { value, done: true };
+              released = true;
+              if (typeof driver.return === 'function') return driver.return(value);
+              return { value, done: true };
+            },
+          };
         },
       };
     };
