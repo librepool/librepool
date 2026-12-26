@@ -7,9 +7,9 @@ import path from 'node:path';
 
 const { state } = vi.hoisted(() => {
   const state = {
-    loadURL: () => Promise.resolve(),
-    openExternal: () => Promise.resolve(),
-    openPath: () => Promise.resolve(''),
+    loadURL: (..._args: unknown[]) => Promise.resolve(),
+    openExternal: (..._args: unknown[]) => Promise.resolve(),
+    openPath: (..._args: unknown[]) => Promise.resolve(''),
     destroyed: false,
     windows: [] as any[],
     userData: '',

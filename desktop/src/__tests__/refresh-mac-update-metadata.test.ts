@@ -1,5 +1,4 @@
 import { describe, it, expect } from 'vitest';
-// @ts-expect-error -- plain .mjs build script, no types
 import {
   rewriteUpdateMetadata,
   describesFile,

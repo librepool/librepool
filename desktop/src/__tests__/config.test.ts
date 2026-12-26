@@ -45,6 +45,19 @@ describe('desktop config persistence (#255)', () => {
     }
   });
 
+  it('drops a gpu recovery state with an unknown step but keeps other config', () => {
+    fs.writeFileSync(
+      configFile(),
+      JSON.stringify({
+        port: 4123,
+        theme: 'dark',
+        gpuRecovery: { version: '1.0.0', step: 'bogus' },
+      }),
+    );
+
+    expect(loadConfig()).toEqual({ port: 4123, theme: 'dark' });
+  });
+
   it('keeps a valid port and accepts the upper bound', () => {
     for (const port of [1, 4123, 65535]) {
       fs.writeFileSync(configFile(), JSON.stringify({ port, theme: 'system' }));
