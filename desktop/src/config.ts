@@ -2,7 +2,10 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { app } from 'electron';
-import type { GpuRecoveryState } from './gpu-recovery.js';
+import {
+  isGpuRecoveryState,
+  type GpuRecoveryState,
+} from './gpu-recovery.js';
 
 export interface DesktopConfig {
   port?: number;
@@ -58,6 +61,12 @@ export function loadConfig(): DesktopConfig {
     // ("abc") or an out-of-range scan start; drop it so callers fall back to
     // DEFAULT_PORT. Other fields keep their existing best-effort behaviour.
     if (cfg.port !== undefined && !isValidPort(cfg.port)) delete cfg.port;
+    // A hand-edited gpuRecovery with an unknown step would otherwise reach the
+    // step switches in gpu-recovery.ts at runtime (#1119). Drop the whole state
+    // so the app starts on the default, fully sandboxed path.
+    if (cfg.gpuRecovery !== undefined && !isGpuRecoveryState(cfg.gpuRecovery)) {
+      delete cfg.gpuRecovery;
+    }
     return cfg;
   } catch {
     return {};

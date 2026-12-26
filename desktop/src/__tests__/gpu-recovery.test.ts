@@ -8,6 +8,7 @@ import {
   aclGrantArgs,
   currentState,
   isGpuCrash,
+  isGpuRecoveryState,
   launchFlags,
   nextStepAfterCrash,
   type GpuRecoveryState,
@@ -25,6 +26,9 @@ const at = (step: GpuRecoveryState['step']): GpuRecoveryState => ({
   version: '1.0.0',
   step,
 });
+// A step a hand-edited config can carry that no switch handles (#1119).
+const bogus = (step: string): GpuRecoveryState =>
+  ({ version: '1.0.0', step } as unknown as GpuRecoveryState);
 const gone = (
   over: Partial<{ type: string; reason: string; exitCode: number }> = {},
 ) => ({

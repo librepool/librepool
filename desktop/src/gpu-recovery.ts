@@ -48,6 +48,17 @@ export function isGpuRecoveryStep(value: unknown): value is GpuRecoveryStep {
   );
 }
 
+/**
+ * A hand-edited or corrupted config can put anything in `gpuRecovery`. Validate
+ * the shape before it reaches the step switches, so an unknown step is dropped
+ * (no recovery) instead of being trusted (#1119).
+ */
+export function isGpuRecoveryState(value: unknown): value is GpuRecoveryState {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const state = value as { version?: unknown; step?: unknown };
+  return typeof state.version === 'string' && isGpuRecoveryStep(state.step);
+}
+
 /** STATUS_BREAKPOINT as a signed 32-bit exit code: the LPAC/ICU CHECK failure. */
 export const GPU_SANDBOX_CRASH_EXIT_CODE = -2147483645;
 
@@ -65,7 +76,7 @@ export function currentState(
   saved: GpuRecoveryState | undefined,
   version: string,
 ): GpuRecoveryState | null {
-  if (!saved || saved.version !== version) return null;
+  if (!isGpuRecoveryState(saved) || saved.version !== version) return null;
   return saved;
 }
 
