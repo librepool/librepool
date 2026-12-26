@@ -1518,24 +1518,33 @@ export function fetchFromCache(
             // still hold an HTTP 200 error envelope (no `models` array).
             // Drop those categories here too instead of failing the whole
             // source, so --offline recovers rather than throwing.
-            const byCategory = isRecord(parsed.payload) ? parsed.payload : {};
+            // A non-record payload (null, an array, a truncated hand-edit) is
+            // structurally invalid, not an empty ranking set: reject it
+            // instead of coercing it to `{}`.
+            if (!isRecord(parsed.payload)) {
+              throw new RankingFetchError(
+                'llmstats',
+                'malformed_payload',
+                `ranking cache at ${cachePath} payload is not an object`,
+              );
+            }
             const kept: Record<string, unknown> = {};
-            for (const [category, payload] of Object.entries(byCategory)) {
+            for (const [category, payload] of Object.entries(parsed.payload)) {
               if (!isRecord(payload) || !Array.isArray(payload.models)) {
                 droppedCategories += 1;
                 continue;
               }
               kept[category] = payload;
             }
+            const minCategories = Math.ceil(LLMSTATS_CATEGORIES.length / 2);
+            if (Object.keys(kept).length < minCategories) {
+              throw new RankingFetchError(
+                'llmstats',
+                'malformed_payload',
+                `ranking cache at ${cachePath} has only ${Object.keys(kept).length}/${LLMSTATS_CATEGORIES.length} usable categories (need >= ${minCategories})`,
+              );
+            }
             if (droppedCategories > 0) {
-              const minCategories = Math.ceil(LLMSTATS_CATEGORIES.length / 2);
-              if (Object.keys(kept).length < minCategories) {
-                throw new RankingFetchError(
-                  'llmstats',
-                  'malformed_payload',
-                  `ranking cache at ${cachePath} has only ${Object.keys(kept).length}/${LLMSTATS_CATEGORIES.length} usable categories (need >= ${minCategories})`,
-                );
-              }
               console.warn(
                 `warning: dropped ${droppedCategories} malformed LLM Stats categories from the ranking cache at ${cachePath} — re-run online to refresh it`,
               );
