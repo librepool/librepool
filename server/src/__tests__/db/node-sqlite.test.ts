@@ -17,7 +17,7 @@ const hasNodeSqlite = (() => {
 })();
 const itWithSqlite = it.skipIf(!hasNodeSqlite);
 import { connectDb, defaultDbFactory } from '../../db/index.js';
-import { nodeSqliteFactory } from '../../db/node-sqlite.js';
+import { nodeSqliteFactory, wrapStatementIterator } from '../../db/node-sqlite.js';
 import { runMigrationsSync } from '../../db/migrate/runner.js';
 import type { Db } from '../../db/types.js';
 import { createApp } from '../../app.js';
@@ -113,5 +113,84 @@ describe('node:sqlite Android fallback', () => {
 
     const rows = db.prepare('SELECT value FROM items ORDER BY id').all() as { value: string }[];
     expect(rows.map((row) => row.value)).toEqual(['outer', 'inner']);
+  });
+
+  itWithSqlite('streams rows through the [Symbol.iterator] adapter', () => {
+    db = connectDb(':memory:', { factory: nodeSqliteFactory, ensureDir: false });
+    db.exec('CREATE TABLE streamed (id INTEGER PRIMARY KEY, value TEXT NOT NULL)');
+    for (const value of ['a', 'b', 'c']) db.prepare('INSERT INTO streamed (value) VALUES (?)').run(value);
+
+    const statement = db.prepare('SELECT value FROM streamed ORDER BY id');
+    expect(typeof statement.iterate).toBe('function');
+    const values = [...(statement.iterate!() as Iterable<{ value: string }>)].map((row) => row.value);
+    expect(values).toEqual(['a', 'b', 'c']);
+  });
+});
+
+describe('wrapStatementIterator [Symbol.iterator] adapter', () => {
+  // A driver whose only row-streaming entry point is `[Symbol.iterator]()`,
+  // which cannot take bound parameters, as in early node:sqlite builds.
+  function legacyStatement(rows: unknown[]) {
+    const calls = { symbolIterator: 0, all: 0 };
+    const statement = {
+      run: () => ({ changes: 0, lastInsertRowid: 0 }),
+      get: () => rows[0],
+      all: (..._params: unknown[]) => {
+        calls.all += 1;
+        return rows;
+      },
+      [Symbol.iterator]: () => {
+        calls.symbolIterator += 1;
+        let index = 0;
+        return {
+          next: () => (index < rows.length ? { value: rows[index++], done: false } : { value: undefined, done: true }),
+        };
+      },
+    };
+    return { statement, calls };
+  }
+
+  it('streams without parameters and throws on repeated iteration', () => {
+    const { statement, calls } = legacyStatement([{ v: 1 }, { v: 2 }]);
+    const iterate = wrapStatementIterator(statement as unknown as Parameters<typeof wrapStatementIterator>[0])!;
+    const iterable = iterate();
+
+    expect([...(iterable as Iterable<{ v: number }>)]).toEqual([{ v: 1 }, { v: 2 }]);
+    // A second pass must fail loudly rather than silently yielding nothing or
+    // quietly re-running the query.
+    expect(() => [...(iterable as Iterable<{ v: number }>)]).toThrow(/single-use/);
+    expect(calls.symbolIterator).toBe(1);
+    expect(calls.all).toBe(0);
+  });
+
+  it('starts a fresh stream on each iterate() call', () => {
+    const { statement, calls } = legacyStatement([{ v: 1 }, { v: 2 }]);
+    const iterate = wrapStatementIterator(statement)!;
+
+    expect([...(iterate() as Iterable<{ v: number }>)]).toEqual([{ v: 1 }, { v: 2 }]);
+    expect([...(iterate() as Iterable<{ v: number }>)]).toEqual([{ v: 1 }, { v: 2 }]);
+    expect(calls.symbolIterator).toBe(2);
+    expect(calls.all).toBe(0);
+  });
+
+  it('throws for bound parameters instead of silently loading the whole result', () => {
+    const { statement, calls } = legacyStatement([{ v: 1 }]);
+    const iterate = wrapStatementIterator(statement)!;
+
+    expect(() => iterate('bound')).toThrow(/bound parameters/);
+    expect(calls.all).toBe(0);
+    expect(calls.symbolIterator).toBe(0);
+  });
+
+  it('throws when [Symbol.iterator]() does not return an iterator', () => {
+    const statement = {
+      run: () => ({ changes: 0, lastInsertRowid: 0 }),
+      get: () => undefined,
+      all: () => [],
+      [Symbol.iterator]: () => [{ v: 1 }],
+    };
+    const iterate = wrapStatementIterator(statement as unknown as Parameters<typeof wrapStatementIterator>[0])!;
+
+    expect(() => iterate()).toThrow(/did not return an iterator/);
   });
 });

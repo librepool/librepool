@@ -12,6 +12,11 @@ type NodeSqliteStatement = {
   run(...params: unknown[]): NodeSqliteRunResult;
   get(...params: unknown[]): unknown;
   all(...params: unknown[]): unknown[];
+  // Row streaming: early node:sqlite exposes `iterate()`, the stable API is
+  // `[Symbol.iterator]()`. Both are optional so the documented `all()` fallback
+  // in the backup dump still applies when neither exists.
+  iterate?(...params: unknown[]): Iterable<unknown>;
+  [Symbol.iterator]?(): Iterator<unknown>;
 };
 
 type NodeSqliteDatabase = {
@@ -43,10 +48,81 @@ function numberResult(value: number | bigint): number {
   return n;
 }
 
+/** Exported for tests: builds the `iterate` adapter for one statement. */
+export function wrapStatementIterator(
+  statement: NodeSqliteStatement,
+): ((...params: unknown[]) => Iterable<unknown>) | undefined {
+  if (typeof statement.iterate === 'function') {
+    return (...params) => statement.iterate!(...params);
+  }
+  const symbolIterator = (statement as { [Symbol.iterator]?: unknown })[Symbol.iterator];
+  if (typeof symbolIterator === 'function') {
+    return (...params) => {
+      // `[Symbol.iterator]()` cannot take bound parameters, and falling back to
+      // `all()` here would silently hold the whole result set in memory,
+      // defeating the streaming this adapter exists for (#1116). Throwing keeps
+      // the fallback decision visible to the caller.
+      if (params.length > 0) {
+        throw new Error('cannot stream a statement with bound parameters via [Symbol.iterator]');
+      }
+      // Capture the driver's iterator once: iterating the returned value twice
+      // must fail, not silently start a second query (re-running the query
+      // would be surprising) or resume an exhausted one (silent truncation).
+      const iterator = symbolIterator.call(statement) as Partial<Iterator<unknown>> | undefined;
+      if (!iterator || typeof iterator.next !== 'function') {
+        // Do not let a cast paper over a driver that hands back something that
+        // is not an iterator (e.g. an array-like); callers would silently see
+        // zero rows.
+        throw new Error('node:sqlite [Symbol.iterator]() did not return an iterator');
+      }
+      const driver = iterator as Iterator<unknown>;
+      let consumed = false;
+      return {
+        [Symbol.iterator]: () => {
+          if (consumed) {
+            throw new Error('node:sqlite streaming iterable is single-use; call iterate() again');
+          }
+          consumed = true;
+          // Hand out a wrapper rather than the driver iterator so an early exit
+          // (`break`/`return`/`throw` inside a `for...of`) can close the
+          // statement. SQLite keeps a statement mid-iteration until its
+          // iterator is released, and while it is open the driver refuses new
+          // work ("database connection is busy executing a query"), so the
+          // "call iterate() again" advice above is only safe once we have
+          // released it here. Consumers that never start iterating, or that
+          // exhaust the stream, need no cleanup: an exhausted iterator is
+          // already released by the driver.
+          let released = false;
+          return {
+            next: () => {
+              if (released) return { value: undefined, done: true };
+              const result = driver.next();
+              if (result.done) released = true;
+              return result;
+            },
+            return: (value?: unknown) => {
+              if (released) return { value, done: true };
+              released = true;
+              if (typeof driver.return === 'function') return driver.return(value);
+              return { value, done: true };
+            },
+          };
+        },
+      };
+    };
+  }
+  return undefined;
+}
+
 function wrapStatement(statement: NodeSqliteStatement): DbStatement {
   return {
     get: (...params) => statement.get(...params),
     all: (...params) => statement.all(...params),
+    // node:sqlite statements stream rows; yielding them one at a time keeps
+    // streaming consumers (e.g. the backup dump, #1116) from loading a whole
+    // table into memory on Android/Termux. Newer Node exposes the rows through
+    // `iterate()`, the stable API is `[Symbol.iterator]`; accept either.
+    iterate: wrapStatementIterator(statement),
     run: (...params) => {
       const result = statement.run(...params);
       return {
