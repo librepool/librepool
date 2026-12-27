@@ -290,7 +290,8 @@ describe('dedup and read-lifecycle together (#2244)', () => {
     const OTHER = 'notes/other.md';
     const OTHER_TEXT = [PARA_B, PARA_C2].join('\n\n');
     const BOTH = [FILE_V1, OTHER_TEXT].join('\n\n');
-    for (const joiner of [' && ', '; ', ' | ']) {
+    // A newline separates commands like `;`, so `cat a\ncat b` also reads both.
+    for (const joiner of [' && ', '; ', ' | ', '\n']) {
       for (const reader of ['cat', 'head']) {
         _clearPrefixFreezeForTesting();
         callId = 0;

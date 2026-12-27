@@ -30,8 +30,10 @@ const SED_READ = String.raw`sed(?=\s+-[a-zA-Z]*n)(?:\s+-[a-zA-Z0-9-]+)*\s+(?:'[^
 // The operand run after the flags runs up to the next command separator, so it
 // holds every file of `cat a b`, `cat "a" "b"` and `cat a "b c"` alike; the run
 // is tokenized afterwards because quotes (not the regex) decide the operands.
+// A newline separates commands exactly like `;` (`cat a\ncat b` reads two
+// files), so it starts a new match rather than joining one run.
 const READ_COMMAND = new RegExp(
-  String.raw`(?:^|[;&|]\s*)(?:cat|head|tail|${SED_READ})${READ_FLAGS}\s+([^|;&\n]+)`,
+  String.raw`(?:^|[;&|\n]\s*)(?:cat|head|tail|${SED_READ})${READ_FLAGS}\s+([^|;&\n]+)`,
   'g',
 );
 
