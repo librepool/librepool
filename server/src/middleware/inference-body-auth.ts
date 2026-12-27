@@ -87,10 +87,31 @@ function sendMcpDisabledError(req: Request, res: Response): void {
   sendMcpJsonRpcId(req, reply);
 }
 
+// Echoes the JSON-RPC id of an already-rejected request. This gate runs before
+// the shared express.json mount, so `req.body` is normally undefined and the id
+// comes from this helper's own bounded read; the parsed-body branch only applies
+// if the wiring ever moves the parser ahead of the gate. Errors/aborts also
+// resolve to `id: null` so the rejected request is always answered exactly once.
 function sendMcpJsonRpcId(req: Request, reply: (id: number | string | null) => void): void {
+  let replied = false;
+  const replyOnce = (id: number | string | null) => {
+    if (replied) return;
+    replied = true;
+    reply(id);
+  };
+  const idFrom = (body: unknown): number | string | null =>
+    body && typeof body === 'object' && !Array.isArray(body) && (body as { id?: unknown }).id !== undefined
+      ? (body as { id: number | string | null }).id
+      : null;
+
+  const parsed = req.body;
+  if (parsed !== undefined) {
+    replyOnce(idFrom(parsed));
+    return;
+  }
   const contentLength = Number(req.headers['content-length']);
   if (!Number.isFinite(contentLength) || contentLength <= 0 || contentLength > MCP_ERROR_ID_MAX_BYTES) {
-    reply(null);
+    replyOnce(null);
     return;
   }
   const chunks: Buffer[] = [];
@@ -102,14 +123,12 @@ function sendMcpJsonRpcId(req: Request, reply: (id: number | string | null) => v
   req.on('end', () => {
     let id: number | string | null = null;
     try {
-      const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-      if (body && typeof body === 'object' && !Array.isArray(body) && body.id !== undefined) {
-        id = body.id as number | string | null;
-      }
+      id = idFrom(JSON.parse(Buffer.concat(chunks).toString('utf8')));
     } catch { /* malformed body still gets the auth error */ }
-    reply(id);
+    replyOnce(id);
   });
-  req.on('error', () => reply(null));
+  req.on('error', () => replyOnce(null));
+  req.on('aborted', () => replyOnce(null));
 }
 
 function ollamaAuthorizeBeforeBody(req: Request, res: Response): boolean {
@@ -171,10 +190,14 @@ export function inferenceBodyAuthGate(req: Request, res: Response, next: NextFun
 
   if (underPrefix(path, '/mcp')) {
     // A disabled MCP server answers 403 (echoing the JSON-RPC id) before any
-    // auth check, so the gate sends it here: with the express.json mount still
+    // auth check — the router's own disabled middleware is mounted ahead of
+    // its `authenticate` and only reads the body for the id, so it answers
+    // 403 the same way for authenticated and anonymous callers alike. The
+    // gate therefore sends that 403 here: with the express.json mount still
     // ahead of the router, deferring would let parser 400/413 answers — and
     // body buffering up to the request ceiling — land first on a surface that
-    // is off (#1093).
+    // is off (#1093). The disabled branch below never consults credentials,
+    // which is exactly the router's ordering, not a bypass.
     if (!isMcpServerEnabled()) {
       sendMcpDisabledError(req, res);
       return;

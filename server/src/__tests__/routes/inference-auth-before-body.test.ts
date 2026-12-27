@@ -121,6 +121,25 @@ describe('inference auth runs before the body parser (#149)', () => {
     expect(body.id).toBe(5);
   });
 
+  // The router's disabled middleware is mounted before its `authenticate` and
+  // never looks at credentials, so a disabled surface must answer 403 for the
+  // same request with or without the unified key — the gate keeps that shape
+  // instead of turning a disabled /mcp into a 401 oracle for the key.
+  it('disabled MCP: anonymous and authenticated callers get the same 403', async () => {
+    setSetting('enable_mcp', '0');
+    const payload = JSON.stringify({ jsonrpc: '2.0', id: 9, method: 'tools/list' });
+    const anonymous = await rawPost(app, '/mcp', payload);
+    const authenticated = await rawPost(app, '/mcp', payload, { Authorization: `Bearer ${key}` });
+    const wrongKey = await rawPost(app, '/mcp', payload, { Authorization: 'Bearer not-the-key' });
+    expect(anonymous.status).toBe(403);
+    expect(authenticated.status).toBe(403);
+    expect(wrongKey.status).toBe(403);
+    expect(anonymous.body).toEqual(authenticated.body);
+    expect(anonymous.body).toEqual(wrongKey.body);
+    expect(anonymous.body.id).toBe(9);
+    expect(anonymous.body.error.code).toBe(-32000);
+  });
+
   it('unauthenticated oversized POST /api/chat is 401 in key-required Ollama mode', async () => {
     setSetting('ollama_emulation', 'key-required');
     const { status } = await rawPost(app, '/api/chat', JSON.stringify({
