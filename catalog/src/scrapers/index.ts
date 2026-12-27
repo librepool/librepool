@@ -67,7 +67,7 @@ export interface RegistryEntry {
 
 const SIX_HOURS = 6 * 60 * 60 * 1000;
 const DAY = 24 * 60 * 60 * 1000;
-const CHEAPLLM_FREE = new Set(['deepseek-v4.1-flash-1017', 'qwen4-35b-a3b']);
+const CHEAPLLM_FREE = new Set(['qwen4-35b-a3b']);
 
 function generic(
   platform: string,
@@ -793,7 +793,8 @@ export const REGISTRY: Record<string, RegistryEntry> = {
     'https://bazaarlink.ai/api/v1',
     (e) => {
       const p = e.pricing as
-        { prompt?: unknown; completion?: unknown } | undefined;
+        | { prompt?: unknown; completion?: unknown }
+        | undefined;
       return p?.prompt === '0' && p?.completion === '0';
     },
     SIX_HOURS,
@@ -962,7 +963,7 @@ export const REGISTRY: Record<string, RegistryEntry> = {
     (e) => CHEAPLLM_FREE.has(e.id),
     DAY,
     [
-      'frozen free set (live keyless /v1/models 2026-12-14: deepseek-v4.1-flash-1017 + qwen4-35b-a3b; own docs: free accounts get 25,000 input + 2,000 output tokens per hour on deepseek-v4.1-flash-1017, qwen4-35b-a3b free with no hourly limit); email sign-up, no card per the server adapter notes (checked 2026-11-10); serving unprobed',
+      'frozen free set (own docs 2026-12-26: qwen4-35b-a3b is free with no hourly limit; every DeepSeek model is credit only, 402 without credit, so deepseek-v4.1-flash-1017 was removed); email sign-up, no card per the server adapter notes (checked 2026-11-10); serving unprobed',
       'no robots.txt on the host (path returns the site shell, checked 2026-12-14) — polls run',
     ],
   ),
@@ -979,7 +980,7 @@ export const REGISTRY: Record<string, RegistryEntry> = {
     SIX_HOURS,
     [
       'billing_mode == "free" + available + $0/$0 pricing + chat category (live keyless GET https://api.blockrun.ai/v1/models 2026-12-13: 125 ids, 9 free; the public blockrun.ai list intermittently withholds free ids (available=false) when a provider\'s terms change)',
-      'api.blockrun.ai/robots.txt disallows /v1/ (User-agent: * — verified 2026-12-13), so polls skip by default like unorouter/aihubmix; the seed roster is hand-verified against the live list, and re-enabling the 6h churn poll needs a documented operator decision to override robots for this host',
+      'api.blockrun.ai/robots.txt disallows /v1/ but explicitly allows /v1/models (User-agent: * — checked 2026-12-26), so polls run',
       'direct-API lane only: the separate local ClawRouter proxy (platform clawrouter) routes blockrun/auto and free/* aliases itself and is not on this list',
       'the public roster also lists ~116 paid models — never seeded; free ids answer with the exact requested model or the adapter 502s (see blockrun.ts identity guard)',
     ],
