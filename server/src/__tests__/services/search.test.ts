@@ -146,6 +146,37 @@ describe('search service', () => {
     expect(out.results[0].score).toBe(0.83);
   });
 
+  describe('maxResults enforcement (#1137)', () => {
+    const ten = Array.from({ length: 10 }, (_, i) => ({ title: `T${i}`, url: `https://t/${i}`, content: 'c' }));
+
+    function payloadFor(platform: string) {
+      switch (platform) {
+        case 'exa': return json({ results: ten.map(h => ({ ...h, text: h.content })) });
+        case 'firecrawl': return json({ data: { web: ten } });
+        case 'linkup': return json({ results: ten.map(h => ({ name: h.title, url: h.url, content: h.content, type: 'text' })) });
+        default: return json({ results: ten });
+      }
+    }
+
+    it.each(['tavily', 'exa', 'firecrawl', 'linkup'])('cuts %s hits to the requested count', async platform => {
+      addKey(platform);
+      const fn = mockFetch(() => payloadFor(platform));
+      const out = await runSearch('q', { maxResults: 2 });
+      expect(calls(fn)).toHaveLength(1);
+      expect(out.provider).toBe(platform);
+      expect(out.results).toHaveLength(2);
+      expect(logRows()).toEqual([expect.objectContaining({ platform, status: 'ok', result_count: 2 })]);
+    });
+
+    it('cuts a custom Tavily-shaped relay that ignores max_results', async () => {
+      addCustomRelay('https://relay.example/v1');
+      mockFetch(() => json({ results: ten }));
+      const out = await runSearch('q', { maxResults: 2 });
+      expect(out.provider).toBe('custom');
+      expect(out.results).toHaveLength(2);
+    });
+  });
+
   it('maps Firecrawl news hits and Linkup sourced answers', async () => {
     addKey('firecrawl');
     let fn = mockFetch(() => json({ success: true, data: { news: [{ title: 'N', url: 'https://n', snippet: 'fresh' }] } }));

@@ -832,8 +832,12 @@ export async function runSearch(query: string, opts: SearchOptions = {}): Promis
       const started = Date.now();
       try {
         const out = await withKeyProxy(credential.proxyUrl, () => ADAPTERS[row.platform]!(credential, query, opts, maxResults));
-        if (out.results.length === 0) throw new SearchError('upstream returned no valid search hits', 502);
-        logSearch(row, credential.id, 'ok', Date.now() - started, out.results.length, clientAgent, null, estTokens);
+        // Enforce maxResults here rather than trusting every adapter: a custom
+        // Tavily-shaped relay may ignore the count and return its full default
+        // page (#1137).
+        const results = out.results.slice(0, maxResults);
+        if (results.length === 0) throw new SearchError('upstream returned no valid search hits', 502);
+        logSearch(row, credential.id, 'ok', Date.now() - started, results.length, clientAgent, null, estTokens);
         // A served search is the evidence the key works, the same as a served
         // chat request: it stamps last_healthy_at and lifts an 'unknown' or
         // 'error' key. For SerpSearch, Exa and Parallel it is the only evidence
@@ -842,7 +846,7 @@ export async function runSearch(query: string, opts: SearchOptions = {}): Promis
         return {
           query,
           ...(out.answer ? { answer: out.answer } : {}),
-          results: out.results,
+          results,
           provider: row.platform,
           engine: row.model_id,
         };
