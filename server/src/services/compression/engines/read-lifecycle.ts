@@ -27,11 +27,31 @@ const READ_FLAGS = String.raw`(?:\s+(?:-[ncm]\s+(?:'[^']*'|"[^"]*"|\d[\w,.$/~]*)
 // the file.
 const SED_READ = String.raw`sed(?=\s+-[a-zA-Z]*n)(?:\s+-[a-zA-Z0-9-]+)*\s+(?:'[^']*'|"[^"]*"|\d[^\s]*)`;
 
+const READ_COMMAND = new RegExp(
+  String.raw`(?:^|[;&|]\s*)(?:cat|head|tail|${SED_READ})${READ_FLAGS}\s+(["']?)([^"'|;&\n]+)\1`,
+  'g',
+);
+
+/** Every file operand of every cat/head/tail/sed read in a shell command. */
+function commandPaths(command: string): string[] {
+  const paths: string[] = [];
+  for (const match of command.matchAll(READ_COMMAND)) {
+    const operand = match[2].trim();
+    if (!operand) continue;
+    // A quoted operand may contain spaces: it is one path. An unquoted one is
+    // a whitespace-separated list: `cat a b` reads two files.
+    if (match[1]) paths.push(operand);
+    else paths.push(...operand.split(/\s+/));
+  }
+  return paths;
+}
+
 function commandPath(command: string): string | null {
-  const match = command.match(new RegExp(
-    String.raw`(?:^|[;&|]\s*)(?:cat|head|tail|${SED_READ})${READ_FLAGS}\s+["']?([^"'|;&\n]+)["']?`,
-  ));
-  return match?.[1]?.trim() ?? null;
+  const paths = [...new Set(commandPaths(command))];
+  // A command that reads more than one file returns the combined content, so
+  // no single path owns the result; attributing it to the first file would let
+  // a later re-read of that file drop the other files (#1142).
+  return paths.length === 1 ? paths[0] : null;
 }
 
 interface OriginInfo {
