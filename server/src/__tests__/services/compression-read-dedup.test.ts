@@ -285,6 +285,49 @@ describe('dedup and read-lifecycle together (#2244)', () => {
     expect(partsOnly.messages[4].content).toBe(PARA_B);
   });
 
+  it('does not supersede a multi-file shell result when only one file is re-read (#1142)', () => {
+    const shell = (command: string, content: string) => toolTurn('bash', { command }, content);
+    const OTHER = 'notes/other.md';
+    const OTHER_TEXT = [PARA_B, PARA_C2].join('\n\n');
+    const BOTH = [FILE_V1, OTHER_TEXT].join('\n\n');
+    // A newline separates commands like `;`, so `cat a\ncat b` also reads both.
+    for (const joiner of [' && ', '; ', ' | ', '\n']) {
+      for (const reader of ['cat', 'head']) {
+        _clearPrefixFreezeForTesting();
+        callId = 0;
+        const messages = [
+          user('Look at both files.'),
+          ...shell(`${reader} ${PATH}${joiner}${reader} ${OTHER}`, BOTH),
+          user('Read the guide again.'),
+          ...shell(`cat ${PATH}`, FILE_V1),
+          user('Summarise it.'),
+        ];
+        const result = compressRequest(messages, { config: config('aggressive'), recordStats: false });
+        // The first result also holds OTHER; a re-read of only PATH must not
+        // replace it, or OTHER's content is silently lost.
+        expect(result.messages[2].content, `${reader} with ${JSON.stringify(joiner)}`).toBe(BOTH);
+      }
+    }
+  });
+
+  it('does not supersede a shell result that reads two files as arguments (#1142)', () => {
+    const shell = (command: string, content: string) => toolTurn('bash', { command }, content);
+    const OTHER = 'notes/other.md';
+    const OTHER_TEXT = [PARA_B, PARA_C2].join('\n\n');
+    const BOTH = [FILE_V1, OTHER_TEXT].join('\n\n');
+    _clearPrefixFreezeForTesting();
+    callId = 0;
+    const messages = [
+      user('Look at both files.'),
+      ...shell(`cat ${PATH} ${OTHER}`, BOTH),
+      user('Read the guide again.'),
+      ...shell(`cat ${PATH}`, FILE_V1),
+      user('Summarise it.'),
+    ];
+    const result = compressRequest(messages, { config: config('aggressive'), recordStats: false });
+    expect(result.messages[2].content).toBe(BOTH);
+  });
+
   it('reads the path past the flags of head/cat -n, so a later full read supersedes them (#402)', () => {
     const shell = (command: string, content: string) => toolTurn('bash', { command }, content);
     // Distinct text in each result: read-lifecycle is what is under test, not dedup.

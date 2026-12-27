@@ -27,11 +27,62 @@ const READ_FLAGS = String.raw`(?:\s+(?:-[ncm]\s+(?:'[^']*'|"[^"]*"|\d[\w,.$/~]*)
 // the file.
 const SED_READ = String.raw`sed(?=\s+-[a-zA-Z]*n)(?:\s+-[a-zA-Z0-9-]+)*\s+(?:'[^']*'|"[^"]*"|\d[^\s]*)`;
 
+// The operand run after the flags runs up to the next command separator, so it
+// holds every file of `cat a b`, `cat "a" "b"` and `cat a "b c"` alike; the run
+// is tokenized afterwards because quotes (not the regex) decide the operands.
+// A newline separates commands exactly like `;` (`cat a\ncat b` reads two
+// files), so it starts a new match rather than joining one run.
+const READ_COMMAND = new RegExp(
+  String.raw`(?:^|[;&|\n]\s*)(?:cat|head|tail|${SED_READ})${READ_FLAGS}\s+([^|;&\n]+)`,
+  'g',
+);
+
+/** Split an operand run into shell words, honouring single and double quotes. */
+function shellWords(run: string): string[] {
+  const words: string[] = [];
+  let word = '';
+  let started = false;
+  let quote: string | null = null;
+  for (const char of run) {
+    if (quote) {
+      if (char === quote) quote = null;
+      else word += char;
+    } else if (char === '"' || char === "'") {
+      quote = char;
+      started = true;
+    } else if (/\s/.test(char)) {
+      if (started) words.push(word);
+      word = '';
+      started = false;
+    } else {
+      word += char;
+      started = true;
+    }
+  }
+  if (started) words.push(word);
+  return words;
+}
+
+/** Every file operand of every cat/head/tail/sed read in a shell command. */
+function commandPaths(command: string): string[] {
+  const paths: string[] = [];
+  for (const match of command.matchAll(READ_COMMAND)) {
+    for (const word of shellWords(match[1])) {
+      // A redirection ends the operand list (`cat f > out`, `cat f 2>/dev/null`);
+      // `out` is not read, and the tokens after it are not files.
+      if (/^\d*[<>]/.test(word)) break;
+      if (word) paths.push(word);
+    }
+  }
+  return paths;
+}
+
 function commandPath(command: string): string | null {
-  const match = command.match(new RegExp(
-    String.raw`(?:^|[;&|]\s*)(?:cat|head|tail|${SED_READ})${READ_FLAGS}\s+["']?([^"'|;&\n]+)["']?`,
-  ));
-  return match?.[1]?.trim() ?? null;
+  const paths = [...new Set(commandPaths(command))];
+  // A command that reads more than one file returns the combined content, so
+  // no single path owns the result; attributing it to the first file would let
+  // a later re-read of that file drop the other files (#1142).
+  return paths.length === 1 ? paths[0] : null;
 }
 
 interface OriginInfo {
