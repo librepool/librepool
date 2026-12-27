@@ -193,12 +193,12 @@ describe('playground attachments', () => {
     // adoption in this batch must not be revoked by the same synchronous
     // trim before its caller's continuation runs.
     release()
+    const settledBatchUrls: string[] = []
     for (let i = 0; i < batch.length; i++) {
-      await batchUrls[i]
+      settledBatchUrls.push(await batchUrls[i])
     }
     const pendingUrl = await pending
-    const batchUrlsSet = new Set<string>(batchUrls.map(u => u))
-    const adopted = new Set<string>([pendingUrl, ...batchUrlsSet])
+    const adopted = new Set<string>([pendingUrl, ...settledBatchUrls])
     for (const url of revoked) expect(adopted.has(url)).toBe(false)
     // The deferred trim ran once after the batch: nothing left to evict.
     expect(revoked).toHaveLength(0)
