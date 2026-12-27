@@ -122,7 +122,7 @@ export function attachmentObjectUrl(sha: string): Promise<string> {
   }
   const promise: Promise<string> = fetchAttachment(sha).then(blob => {
     const current = objectUrls.get(sha)
-    if (current) {
+    if (current && current !== promise) {
       // Evicted (or replaced) before the fetch settled and a newer load owns the
       // sha: hand back that live entry. Never create a URL just to revoke it,
       // and never recurse into a fresh fetch - with more images in flight than
