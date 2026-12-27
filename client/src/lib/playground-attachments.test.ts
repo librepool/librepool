@@ -167,6 +167,45 @@ describe('playground attachments', () => {
     expect(revoked).toHaveLength(1)
   })
 
+  it('settling a batch of pending loads never revokes a URL adopted by an earlier load in the same batch', async () => {
+    const revoked: string[] = []
+    vi.spyOn(URL, 'createObjectURL').mockImplementation(() => `blob:test-${++created}`)
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation((url) => { revoked.push(String(url)) })
+
+    // One pending load whose fetch can be released, then a batch of loads all
+    // pending at once: restored-conversation-with-more-images-than-the-cap.
+    const pendingSha = 'f'.repeat(64)
+    let release!: () => void
+    fetchMock.mockImplementationOnce(() => new Promise<Response>(resolve => {
+      release = () => resolve(new Response(new Blob([BYTES], { type: 'image/png' }), { status: 200 }))
+    }))
+    const pending = attachmentObjectUrl(pendingSha)
+    await Promise.resolve()
+
+    const batch = Array.from({ length: MAX_ATTACHMENT_CACHE_ENTRIES + 1 }, (_, i) =>
+      (i + 2).toString(16).padStart(64, '0'),
+    )
+    const batchUrls = batch.map(sha => attachmentObjectUrl(sha))
+
+    // Every pending load settles in the same tick. Each adoption inserts a new
+    // entry, so the cache overflows and trimming must skip the URLs the
+    // already-settled callers are about to render — a URL created by an
+    // adoption in this batch must not be revoked by the same synchronous
+    // trim before its caller's continuation runs.
+    release()
+    for (let i = 0; i < batch.length; i++) {
+      await batchUrls[i]
+    }
+    const pendingUrl = await pending
+    const batchUrlsSet = new Set<string>(batchUrls.map(u => u))
+    const adopted = new Set<string>([pendingUrl, ...batchUrlsSet])
+    for (const url of revoked) expect(adopted.has(url)).toBe(false)
+    // The deferred trim ran once after the batch: nothing left to evict.
+    expect(revoked).toHaveLength(0)
+    // Every adopted URL is still live and served from cache.
+    expect(await attachmentObjectUrl(pendingSha)).toBe(pendingUrl)
+  })
+
   it('bounds learned data-URI references alongside their sha entry', () => {
     for (let i = 0; i <= MAX_ATTACHMENT_CACHE_ENTRIES; i++) {
       const sha = (i + 1).toString(16).padStart(64, '0')
