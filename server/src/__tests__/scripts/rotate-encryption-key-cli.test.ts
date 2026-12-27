@@ -73,13 +73,17 @@ function readSecrets(): { key: [string, string, string]; profile: [string, strin
   };
 }
 
-function runScript(args: string[], extraEnv: Record<string, string> = {}): { status: number | null; stdout: string; stderr: string } {
+function runScript(
+  args: string[],
+  extraEnv: Record<string, string> = {},
+  script: string = SCRIPT,
+): { status: number | null; stdout: string; stderr: string } {
   // The script must not silently inherit the harness's own ENCRYPTION_KEY:
   // --old-key has to carry the whole story.
   const env: NodeJS.ProcessEnv = { ...process.env, ...extraEnv };
   delete env.ENCRYPTION_KEY;
   if (!('LIBREPOOL_DB_PATH' in extraEnv)) delete env.LIBREPOOL_DB_PATH;
-  const res = spawnSync(process.execPath, [TSX_CLI, SCRIPT, ...args], { encoding: 'utf8', env });
+  const res = spawnSync(process.execPath, [TSX_CLI, script, ...args], { encoding: 'utf8', env });
   return { status: res.status, stdout: res.stdout ?? '', stderr: res.stderr ?? '' };
 }
 
@@ -169,5 +173,76 @@ describe('rotate-encryption-key CLI (end to end)', () => {
     expect(run.stderr).toMatch(/cannot decrypt/);
 
     expect(readSecrets()).toEqual(before);
+  }, 60_000);
+
+  // #1110: `process.argv[1]` is the symlink path, so the old
+  // path.resolve(argv[1]) === module-path guard failed and main() never ran —
+  // exit 0, "success", nothing rotated. realpath resolves to the same file.
+  it('still runs main() when the script is invoked through a symlink', () => {
+    const link = path.join(tmpDir, 'rotate-encryption-key-link');
+    fs.symlinkSync(SCRIPT, link);
+
+    const run = runScript(['--old-key', OLD_HEX, '--new-key', NEW_HEX, '--db', dbPath], {}, link);
+    expect(run.stderr).toBe('');
+    expect(run.status).toBe(0);
+    expect(run.stdout).toContain('Rotated 3 value(s)');
+
+    const after = readSecrets();
+    expect(decryptWith(NEW_KEY, ...after.key)).toBe(API_KEY_SECRET);
+    expect(decryptWith(NEW_KEY, ...after.relay)).toBe(RELAY_TOKEN);
+  }, 60_000);
+
+  // A valueless `--db` used to make arg() return undefined, so the script
+  // silently rotated LIBREPOOL_DB_PATH or the default DB instead of the one
+  // the operator named. The strict parser must exit 2 before touching any DB.
+  it('exits 2 on a valueless --db and names the offending flag', () => {
+    const before = readSecrets();
+
+    const run = runScript(['--old-key', OLD_HEX, '--new-key', NEW_HEX, '--db']);
+    expect(run.status).toBe(2);
+    expect(run.stderr).toMatch(/--db needs a value/);
+    expect(run.stderr).toContain('Usage:');
+
+    // It must not have fallen back to the seeded DB (or any DB).
+    expect(readSecrets()).toEqual(before);
+  }, 60_000);
+
+  it('exits 2 on a flag-like --db value in both the space and = forms', () => {
+    const before = readSecrets();
+
+    for (const value of ['--dry-run', '--dry-run=--db']) {
+      const run = runScript(['--old-key', OLD_HEX, '--new-key', NEW_HEX, '--db', value]);
+      expect(run.status, value).toBe(2);
+      expect(run.stderr).toMatch(/--db needs a value/);
+    }
+    // `--flag=value` with a flag-like value is refused the same way.
+    const run = runScript([`--db=${'--dry-run'}`, '--old-key', OLD_HEX, '--new-key', NEW_HEX]);
+    expect(run.status).toBe(2);
+    expect(run.stderr).toMatch(/--db needs a value/);
+
+    expect(readSecrets()).toEqual(before);
+  }, 60_000);
+
+  it('exits 2 on an unknown flag instead of ignoring it', () => {
+    const before = readSecrets();
+
+    const run = runScript(['--old-key', OLD_HEX, '--new-key', NEW_HEX, '--db', dbPath, '--dr-run']);
+    expect(run.status).toBe(2);
+    expect(run.stderr).toMatch(/unknown flag/);
+
+    expect(readSecrets()).toEqual(before);
+  }, 60_000);
+
+  it('accepts --flag=value forms and exits 2 on a stray positional', () => {
+    const ok = runScript([`--old-key=${OLD_HEX}`, `--new-key=${NEW_HEX}`, `--db=${dbPath}`]);
+    expect(ok.stderr).toBe('');
+    expect(ok.status).toBe(0);
+    expect(ok.stdout).toContain('Rotated 3 value(s)');
+
+    const stray = runScript([`--old-key=${OLD_HEX}`, `--new-key=${NEW_HEX}`, '--db', dbPath, 'extra']);
+    expect(stray.status).toBe(2);
+    expect(stray.stderr).toMatch(/unexpected argument extra/);
+    // The rotate in `ok` already happened; re-seed for the assertion.
+    expect(readSecrets().key[0]).not.toBe(before.key[0]);
   }, 60_000);
 });
