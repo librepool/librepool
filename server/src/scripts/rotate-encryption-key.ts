@@ -35,7 +35,9 @@
  *   --db       SQLite path (default: LIBREPOOL_DB_PATH, else the server's data/librepool.db).
  *   --dry-run  decrypt + print every affected row WITHOUT writing anything.
  *
- * Exits 0 on success (or a clean dry run), 1 on any decrypt/validation error.
+ * Exits 0 on success (or a clean dry run), 1 on any decrypt/validation error,
+ * 2 on a usage error (unknown flag, valueless flag, stray argument) so a typo
+ * can never rotate the wrong database with a value the parser guessed.
  * Nothing is written unless EVERY row decrypts — a partial rotate would leave
  * the DB in a mixed-key state that is exactly the failure this script exists
  * to prevent.
@@ -45,6 +47,8 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { UsageError, isEntryPoint, parseArgs } from './cli-args.js';
+import type { ParsedArgs } from './cli-args.js';
 
 const ALGORITHM = 'aes-256-gcm';
 const KEY_HEX_LEN = 64;
@@ -53,12 +57,40 @@ const AUTH_TAG_BYTES = 16;
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_DB = path.resolve(__dirname, '../../data/librepool.db');
 
-function arg(name: string): string | undefined {
-  const i = process.argv.indexOf(`--${name}`);
-  return i !== -1 ? process.argv[i + 1] : undefined;
+function usage(): void {
+  console.error(
+    'Usage: rotate-encryption-key --old-key <64hex> --new-key <64hex> [--db <path>] [--dry-run]',
+  );
 }
-function flag(name: string): boolean {
-  return process.argv.includes(`--${name}`);
+
+/**
+ * Strict argv parse: `--flag value` and `--flag=value` both work, an unknown
+ * flag, a missing value or a stray positional exits 2 rather than silently
+ * falling back to ENCRYPTION_KEY/LIBREPOOL_DB_PATH. Exported so tests can
+ * assert it without spawning.
+ */
+export function parseCliArgs(argv: readonly string[]): ParsedArgs {
+  try {
+    return parseArgs(argv, { values: ['old-key', 'new-key', 'db'], booleans: ['dry-run'] });
+  } catch (err) {
+    if (err instanceof UsageError) {
+      console.error(`error: ${err.message}`);
+      usage();
+      process.exit(2);
+    }
+    throw err;
+  }
+}
+
+export function resolveConfig(args: ParsedArgs) {
+  return {
+    oldKeyHex: args.value('old-key') ?? process.env.ENCRYPTION_KEY,
+    newKeyHex: args.value('new-key'),
+    // Same resolution as the server's getDefaultDbPath(): an install that moved
+    // its database with LIBREPOOL_DB_PATH must not get a stale default rotated.
+    dbPath: args.value('db') ?? (process.env.LIBREPOOL_DB_PATH?.trim() || DEFAULT_DB),
+    dryRun: args.flag('dry-run'),
+  };
 }
 
 function parseHexKey(value: string, source: string): Buffer {
@@ -269,12 +301,8 @@ export function applyRotation(
 }
 
 function main(): void {
-  const oldKeyHex = arg('old-key') ?? process.env.ENCRYPTION_KEY;
-  const newKeyHex = arg('new-key');
-  // Same resolution as the server's getDefaultDbPath(): an install that moved
-  // its database with LIBREPOOL_DB_PATH must not get a stale default rotated.
-  const dbPath = arg('db') ?? (process.env.LIBREPOOL_DB_PATH?.trim() || DEFAULT_DB);
-  const dryRun = flag('dry-run');
+  const args = parseCliArgs(process.argv.slice(2));
+  const { oldKeyHex, newKeyHex, dbPath, dryRun } = resolveConfig(args);
 
   if (!oldKeyHex) {
     console.error('error: --old-key is required (or set ENCRYPTION_KEY)');
@@ -343,8 +371,12 @@ function main(): void {
   }
 }
 
-// Only run when invoked directly (`tsx src/scripts/rotate-encryption-key.ts`),
-// not when the module is imported by tests for `rotateSecrets`/`encryptWith`.
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// Only run when invoked directly (`tsx src/scripts/rotate-encryption-key.ts`,
+// including through a symlink to it), not when the module is imported by tests
+// for `rotateSecrets`/`encryptWith`. Compares realpaths, so the #1110 symlink
+// invocation (bin/rotate-encryption-key -> scripts/rotate-encryption-key.ts)
+// resolves to this file and still runs main() — the old path.resolve() guard
+// compared the symlink path and exited 0 without doing anything.
+if (isEntryPoint(import.meta.url)) {
   main();
 }
