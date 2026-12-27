@@ -121,15 +121,23 @@ export function attachmentObjectUrl(sha: string): Promise<string> {
     return hit
   }
   const promise: Promise<string> = fetchAttachment(sha).then(blob => {
-    const url = URL.createObjectURL(blob)
-    if (objectUrls.get(sha) !== promise) {
-      // Evicted (or replaced) before the fetch settled: this URL is orphaned, so
-      // revoke it and adopt a live load instead of handing the caller a URL that
-      // is already dead. Re-inserting the sha also makes it most-recently-used.
-      URL.revokeObjectURL(url)
-      return attachmentObjectUrl(sha)
+    const current = objectUrls.get(sha)
+    if (current) {
+      // Evicted (or replaced) before the fetch settled and a newer load owns the
+      // sha: hand back that live entry. Never create a URL just to revoke it,
+      // and never recurse into a fresh fetch - with more images in flight than
+      // the cap every pending entry is evicted by the next insertion, so a
+      // retry would refetch forever.
+      return current
     }
+    // Nothing owns the sha any more: adopt the URL for these bytes we already
+    // have and re-insert the entry as most-recently-used. Adopting is a single
+    // step, so a long queue of pending entries settles without extra fetches.
+    const url = URL.createObjectURL(blob)
+    objectUrls.set(sha, promise)
     resolvedObjectUrls.set(sha, { promise, url })
+    touchSha(sha)
+    trimCaches()
     return url
   })
   objectUrls.set(sha, promise)

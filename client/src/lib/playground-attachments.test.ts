@@ -117,7 +117,8 @@ describe('playground attachments', () => {
     expect(revoked.slice(revokedBeforeFresh)).not.toContain(freshUrl)
 
     // Now the stale fetch settles: its orphaned URL is revoked and the caller
-    // gets a live URL instead, never one revoked in the same tick.
+    // gets the still-live fresh URL instead, never one revoked in the same
+    // tick. Adopting the live entry costs no additional fetch.
     releaseOldest()
     const staleUrl = await stalePromise
     expect(staleUrl).toBe(freshUrl)
@@ -126,6 +127,44 @@ describe('playground attachments', () => {
     const callsBeforeHit = fetchMock.mock.calls.length
     expect(await attachmentObjectUrl(oldestSha)).toBe(freshUrl)
     expect(fetchMock).toHaveBeenCalledTimes(callsBeforeHit)
+  })
+
+  it('resolves a purely evicted pending load to its own adopted, unrevoked URL without refetching', async () => {
+    const revoked: string[] = []
+    vi.spyOn(URL, 'createObjectURL').mockImplementation(() => `blob:test-${++created}`)
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation((url) => { revoked.push(String(url)) })
+
+    const pendingSha = 'f'.repeat(64)
+    let release!: () => void
+    fetchMock.mockImplementationOnce(() => new Promise<Response>(resolve => {
+      release = () => resolve(new Response(new Blob([BYTES], { type: 'image/png' }), { status: 200 }))
+    }))
+    // Start the object URL but leave its fetch pending.
+    const pending = attachmentObjectUrl(pendingSha)
+    await Promise.resolve()
+
+    // Fill the cache with unrelated images: the pending entry is evicted and
+    // nothing re-inserts it, so nothing owns the sha when the fetch settles.
+    // This is the restored-conversation-with-more-images-than-the-cap case.
+    const filler = Array.from({ length: MAX_ATTACHMENT_CACHE_ENTRIES }, (_, i) => (i + 2).toString(16).padStart(64, '0'))
+    for (const sha of filler) await attachmentObjectUrl(sha)
+    expect(revoked).toEqual([])
+
+    const callsBeforeSettle = fetchMock.mock.calls.length
+    release()
+    const url = await pending
+    // The URL created for these bytes is adopted: no additional fetch, and the
+    // caller is never handed a revoked URL.
+    expect(fetchMock).toHaveBeenCalledTimes(callsBeforeSettle)
+    expect(revoked).not.toContain(url)
+    // The one revocation is the oldest filler evicted by the re-insertion, not
+    // the caller's URL.
+    expect(revoked).toHaveLength(1)
+    expect(revoked[0]).not.toBe(url)
+    // The adopted entry is live and most-recently-used.
+    expect(await attachmentObjectUrl(pendingSha)).toBe(url)
+    expect(fetchMock).toHaveBeenCalledTimes(callsBeforeSettle)
+    expect(revoked).toHaveLength(1)
   })
 
   it('bounds learned data-URI references alongside their sha entry', () => {
