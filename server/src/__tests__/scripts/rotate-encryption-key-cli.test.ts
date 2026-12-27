@@ -234,6 +234,8 @@ describe('rotate-encryption-key CLI (end to end)', () => {
   }, 60_000);
 
   it('accepts --flag=value forms and exits 2 on a stray positional', () => {
+    const before = readSecrets();
+
     const ok = runScript([`--old-key=${OLD_HEX}`, `--new-key=${NEW_HEX}`, `--db=${dbPath}`]);
     expect(ok.stderr).toBe('');
     expect(ok.status).toBe(0);
@@ -242,7 +244,10 @@ describe('rotate-encryption-key CLI (end to end)', () => {
     const stray = runScript([`--old-key=${OLD_HEX}`, `--new-key=${NEW_HEX}`, '--db', dbPath, 'extra']);
     expect(stray.status).toBe(2);
     expect(stray.stderr).toMatch(/unexpected argument extra/);
-    // The rotate in `ok` already happened; re-seed for the assertion.
-    expect(readSecrets().key[0]).not.toBe(before.key[0]);
+    // The rotate in `ok` really happened: the stored ciphertext changed and the
+    // new key opens it.
+    const after = readSecrets();
+    expect(after.key[0]).not.toBe(before.key[0]);
+    expect(decryptWith(NEW_KEY, ...after.key)).toBe(API_KEY_SECRET);
   }, 60_000);
 });
