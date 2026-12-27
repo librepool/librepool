@@ -91,6 +91,55 @@ describe('inference auth runs before the body parser (#149)', () => {
     expect(body.id).toBeNull();
   });
 
+  // #1093: with MCP off (the fresh-install default) the gate deferred to the
+  // router, so the shared express.json ran first and its parser errors
+  // (400 invalid_json / 413 request_too_large) answered before the 403 —
+  // letting an anonymous caller buffer and parse a body on a disabled surface.
+  it('disabled MCP: unauthenticated malformed JSON on POST /mcp is 403, not 400', async () => {
+    setSetting('enable_mcp', '0');
+    const { status, body } = await rawPost(app, '/mcp', '{"jsonrpc": ');
+    expect(status).toBe(403);
+    expect(body.error.code).toBe(-32000);
+  });
+
+  it('disabled MCP: oversized POST /mcp is 403 without buffering the body for an id', async () => {
+    setSetting('enable_mcp', '0');
+    const { status, body } = await rawPost(app, '/mcp', JSON.stringify({
+      jsonrpc: '2.0', id: 4, method: 'tools/list', params: { pad: 'x'.repeat(120_000) },
+    }));
+    expect(status).toBe(403);
+    expect(body.error.code).toBe(-32000);
+    expect(body.id).toBeNull();
+  });
+
+  it('disabled MCP: a small well-formed body still echoes the JSON-RPC id', async () => {
+    setSetting('enable_mcp', '0');
+    const { status, body } = await rawPost(app, '/mcp', JSON.stringify({
+      jsonrpc: '2.0', id: 5, method: 'ping',
+    }), { Authorization: `Bearer ${key}` });
+    expect(status).toBe(403);
+    expect(body.id).toBe(5);
+  });
+
+  // The router's disabled middleware is mounted before its `authenticate` and
+  // never looks at credentials, so a disabled surface must answer 403 for the
+  // same request with or without the unified key — the gate keeps that shape
+  // instead of turning a disabled /mcp into a 401 oracle for the key.
+  it('disabled MCP: anonymous and authenticated callers get the same 403', async () => {
+    setSetting('enable_mcp', '0');
+    const payload = JSON.stringify({ jsonrpc: '2.0', id: 9, method: 'tools/list' });
+    const anonymous = await rawPost(app, '/mcp', payload);
+    const authenticated = await rawPost(app, '/mcp', payload, { Authorization: `Bearer ${key}` });
+    const wrongKey = await rawPost(app, '/mcp', payload, { Authorization: 'Bearer not-the-key' });
+    expect(anonymous.status).toBe(403);
+    expect(authenticated.status).toBe(403);
+    expect(wrongKey.status).toBe(403);
+    expect(anonymous.body).toEqual(authenticated.body);
+    expect(anonymous.body).toEqual(wrongKey.body);
+    expect(anonymous.body.id).toBe(9);
+    expect(anonymous.body.error.code).toBe(-32000);
+  });
+
   it('unauthenticated oversized POST /api/chat is 401 in key-required Ollama mode', async () => {
     setSetting('ollama_emulation', 'key-required');
     const { status } = await rawPost(app, '/api/chat', JSON.stringify({
