@@ -122,12 +122,14 @@ export function attachmentObjectUrl(sha: string): Promise<string> {
   }
   const promise: Promise<string> = fetchAttachment(sha).then(blob => {
     const url = URL.createObjectURL(blob)
-    if (objectUrls.get(sha) === promise) {
-      resolvedObjectUrls.set(sha, { promise, url })
-    } else {
-      // Evicted (or replaced) before the fetch settled: do not leak the URL.
+    if (objectUrls.get(sha) !== promise) {
+      // Evicted (or replaced) before the fetch settled: this URL is orphaned, so
+      // revoke it and adopt a live load instead of handing the caller a URL that
+      // is already dead. Re-inserting the sha also makes it most-recently-used.
       URL.revokeObjectURL(url)
+      return attachmentObjectUrl(sha)
     }
+    resolvedObjectUrls.set(sha, { promise, url })
     return url
   })
   objectUrls.set(sha, promise)

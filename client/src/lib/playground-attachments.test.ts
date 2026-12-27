@@ -116,12 +116,13 @@ describe('playground attachments', () => {
     expect(revoked.slice(revokedBeforeFresh)).toHaveLength(1)
     expect(revoked.slice(revokedBeforeFresh)).not.toContain(freshUrl)
 
-    // Now the stale fetch settles: its URL is revoked, the active one is kept.
+    // Now the stale fetch settles: its orphaned URL is revoked and the caller
+    // gets a live URL instead, never one revoked in the same tick.
     releaseOldest()
     const staleUrl = await stalePromise
-    expect(staleUrl).not.toBe(freshUrl)
-    expect(revoked).toContain(staleUrl)
-    expect(revoked).not.toContain(freshUrl)
+    expect(staleUrl).toBe(freshUrl)
+    expect(revoked).not.toContain(staleUrl)
+    expect(revoked).toHaveLength(revokedBeforeFresh + 1)
     const callsBeforeHit = fetchMock.mock.calls.length
     expect(await attachmentObjectUrl(oldestSha)).toBe(freshUrl)
     expect(fetchMock).toHaveBeenCalledTimes(callsBeforeHit)
