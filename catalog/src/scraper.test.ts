@@ -103,6 +103,11 @@ test('hashModelList: order-independent, stable, and sensitive to membership', ()
   assert.notEqual(a, hashModelList(['a-free', 'b-free', 'c:free', 'd-free']));
 });
 
+test('hashModelList: a newline inside one id no longer collides with two ids (#1134)', () => {
+  assert.notEqual(hashModelList(['a\nb']), hashModelList(['a', 'b']));
+  assert.notEqual(hashModelList(['a\nb', 'x']), hashModelList(['x', 'a', 'b']));
+});
+
 // ---------- robots.txt ----------
 
 test('robots parser: AIHubMix/LLMTR/Airforce shape disallows /v1/models, allows /', () => {
@@ -623,6 +628,41 @@ test('generic scraper: robots-disallowed list throws RobotsDisallowedError; HTTP
     fetchImpl: malformed.fetchImpl,
   });
   await assert.rejects(() => scraper3.poll(null, []), /no usable "data" array/);
+});
+
+test('generic scraper: a pass-through filter still drops blank, whitespace and duplicate ids (#1134)', async () => {
+  const { fetchImpl } = listFetch([
+    { id: '' },
+    { id: ' ' },
+    { id: 'a\nb' },
+    { id: 'dup' },
+    { id: 'dup' },
+    { id: 'good' },
+  ]);
+  const scraper = new OpenAICompatibleScraper({
+    platform: 'demo',
+    baseUrl: 'https://example.com/v1',
+    freeFilter: () => true, // the most permissive registry filters do this
+    fetchImpl,
+  });
+  const { freeIds, entries } = await (
+    scraper as unknown as {
+      fetchFreeList: () => Promise<{
+        entries: ModelListEntry[];
+        freeIds: string[];
+      }>;
+    }
+  ).fetchFreeList();
+  // Blank/whitespace ids and the id with an embedded newline are dropped;
+  // the duplicate id appears once (first occurrence kept).
+  assert.deepEqual(freeIds, ['dup', 'good']);
+  assert.deepEqual(
+    entries.map((e) => e.id),
+    ['dup', 'good'],
+  );
+  assert.equal(await scraper.verify(''), false);
+  assert.equal(await scraper.verify('a\nb'), false);
+  assert.equal(await scraper.verify('good'), true);
 });
 
 // ---------- ScraperStateStore ----------

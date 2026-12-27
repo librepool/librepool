@@ -246,7 +246,9 @@ export function writeSeedAtomic(seedPath: string, seed: SeedCatalog): void {
 }
 
 export function hashModelList(modelIds: string[]): string {
-  const normalized = [...modelIds].sort().join('\n');
+  // JSON encodes the list unambiguously: joining with '\n' made ['a\nb']
+  // and ['a', 'b'] hash identically (#1134).
+  const normalized = JSON.stringify([...modelIds].sort());
   return crypto.createHash('sha256').update(normalized).digest('hex');
 }
 

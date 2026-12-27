@@ -73,6 +73,12 @@ export interface OpenAICompatibleScraperOptions {
   timeoutMs?: number;
 }
 
+/** A usable model id is non-blank and contains no whitespace or control
+ *  characters; anything else is dropped at the parse boundary (#1134). */
+function isUsableModelId(id: string): boolean {
+  return id.trim() !== '' && !/[\s\u0000-\u001f\u007f]/.test(id);
+}
+
 const LIST_CACHE_TTL_MS = 5 * 60 * 1000;
 const DEFAULT_TIMEOUT_MS = 20_000;
 
@@ -163,13 +169,21 @@ export class OpenAICompatibleScraper implements CatalogScraper {
       );
     }
     const entries: ModelListEntry[] = [];
+    const seenIds = new Set<string>();
     for (const item of data) {
       if (
         item &&
         typeof item === 'object' &&
         typeof (item as { id?: unknown }).id === 'string'
       ) {
-        entries.push(item as ModelListEntry);
+        const entry = item as ModelListEntry;
+        // Drop ids that cannot be a real model token (blank, whitespace or
+        // control characters) and duplicates (keep the first occurrence):
+        // the list is a trust boundary, and bad ids would poison the
+        // hash/diff and the seeded catalog (#1134).
+        if (!isUsableModelId(entry.id) || seenIds.has(entry.id)) continue;
+        seenIds.add(entry.id);
+        entries.push(entry);
       }
     }
     const freeIds = entries
