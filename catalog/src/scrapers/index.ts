@@ -67,7 +67,7 @@ export interface RegistryEntry {
 
 const SIX_HOURS = 6 * 60 * 60 * 1000;
 const DAY = 24 * 60 * 60 * 1000;
-const CHEAPLLM_FREE = new Set(['deepseek-v4.1-flash-1017', 'qwen4-35b-a3b']);
+const CHEAPLLM_FREE = new Set(['qwen4-35b-a3b']);
 
 function generic(
   platform: string,
@@ -963,7 +963,7 @@ export const REGISTRY: Record<string, RegistryEntry> = {
     (e) => CHEAPLLM_FREE.has(e.id),
     DAY,
     [
-      'frozen free set (live keyless /v1/models 2026-12-14: deepseek-v4.1-flash-1017 + qwen4-35b-a3b; own docs: free accounts get 25,000 input + 2,000 output tokens per hour on deepseek-v4.1-flash-1017, qwen4-35b-a3b free with no hourly limit); email sign-up, no card per the server adapter notes (checked 2026-11-10); serving unprobed',
+      'frozen free set (own docs 2026-12-26: qwen4-35b-a3b is free with no hourly limit; every DeepSeek model is credit only, 402 without credit, so deepseek-v4.1-flash-1017 was removed); email sign-up, no card per the server adapter notes (checked 2026-11-10); serving unprobed',
       'no robots.txt on the host (path returns the site shell, checked 2026-12-14) — polls run',
     ],
   ),

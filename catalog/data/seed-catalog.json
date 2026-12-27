@@ -10772,32 +10772,6 @@
       "supportsVision": false
     },
     {
-      "contextWindow": 262144,
-      "displayName": "DeepSeek V4.1 Flash 1017",
-      "enabled": true,
-      "intelligenceRank": 500,
-      "limits": {
-        "rpd": null,
-        "rpm": null,
-        "tpd": null,
-        "tpm": null
-      },
-      "modelId": "deepseek-v4.1-flash-1017",
-      "monthlyTokenBudget": null,
-      "platform": "cheapllm",
-      "premiumSince": "2026-12-14T00:00:00.000Z",
-      "sizeLabel": "Medium",
-      "speedRank": 5,
-      "supportsTools": true,
-      "supportsVision": false,
-      "benchmarks": {
-        "aa": 31,
-        "sourceDate": "2026-12-23T17:25:30.051Z",
-        "benchlm": 70.7,
-        "llmstats": 30.396666666666665
-      }
-    },
-    {
       "contextWindow": 1048576,
       "displayName": "Qwen4 35B A3B",
       "enabled": true,
@@ -11542,7 +11516,7 @@
       "priority": 4
     }
   ],
-  "version": "2026.12.26.142500",
+  "version": "2026.12.26.152500",
   "videoModels": [
     {
       "displayName": "Seedance 1 Pro",
