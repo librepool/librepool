@@ -69,9 +69,35 @@ function evictSha(sha: string): void {
   }
 }
 
+// Shas whose adopted object URL a caller has not observed yet. Trimming skips
+// them and runs again one macrotask later, after every settling pending load and
+// every waiting caller continuation in this batch has run. Without the pin, a
+// batch of more than MAX_ATTACHMENT_CACHE_ENTRIES settling loads (a restored
+// conversation longer than the cap) lets each adoption evict and revoke the URL
+// an earlier caller is about to render.
+const pinnedShas = new Set<string>()
+let trimScheduled = false
+
+function pinAdoptedSha(sha: string): void {
+  pinnedShas.add(sha)
+  if (trimScheduled) return
+  trimScheduled = true
+  setTimeout(() => {
+    trimScheduled = false
+    pinnedShas.clear()
+    trimCaches()
+  }, 0)
+}
+
 function trimCaches(): void {
   while (recentShas.size > MAX_ATTACHMENT_CACHE_ENTRIES) {
-    const oldest = recentShas.keys().next().value
+    let oldest: string | undefined
+    for (const sha of recentShas.keys()) {
+      if (!pinnedShas.has(sha)) {
+        oldest = sha
+        break
+      }
+    }
     if (oldest === undefined) break
     evictSha(oldest)
   }
@@ -127,7 +153,9 @@ export function attachmentObjectUrl(sha: string): Promise<string> {
       // sha: hand back that live entry. Never create a URL just to revoke it,
       // and never recurse into a fresh fetch - with more images in flight than
       // the cap every pending entry is evicted by the next insertion, so a
-      // retry would refetch forever.
+      // retry would refetch forever. Pin it so a later adoption in this same
+      // batch cannot revoke the URL this caller is about to render.
+      pinAdoptedSha(sha)
       return current
     }
     // Nothing owns the sha any more: adopt the URL for these bytes we already
@@ -137,6 +165,9 @@ export function attachmentObjectUrl(sha: string): Promise<string> {
     objectUrls.set(sha, promise)
     resolvedObjectUrls.set(sha, { promise, url })
     touchSha(sha)
+    // Keep this URL alive until the caller (and its promise reactions) has run;
+    // deferred trimming runs after the batch.
+    pinAdoptedSha(sha)
     trimCaches()
     return url
   })
