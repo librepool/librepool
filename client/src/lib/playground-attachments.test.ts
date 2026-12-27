@@ -116,9 +116,9 @@ describe('playground attachments', () => {
     expect(revoked.slice(revokedBeforeFresh)).toHaveLength(1)
     expect(revoked.slice(revokedBeforeFresh)).not.toContain(freshUrl)
 
-    // Now the stale fetch settles: its orphaned URL is revoked and the caller
-    // gets the still-live fresh URL instead, never one revoked in the same
-    // tick. Adopting the live entry costs no additional fetch.
+    // Now the stale fetch settles: no URL is created or revoked, and the caller
+    // gets the still-live fresh URL that owns the sha, never one revoked in the
+    // same tick. Returning the owning promise costs no additional fetch.
     releaseOldest()
     const staleUrl = await stalePromise
     expect(staleUrl).toBe(freshUrl)
