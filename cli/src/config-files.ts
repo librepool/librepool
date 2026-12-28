@@ -518,15 +518,30 @@ interface PlannedWrite extends ApplyResult {
 // A dangling symlink has existsSync() === false but must still be written
 // through, so dotfiles setups that link first and let the tool create the
 // target keep their link (#1203). Relative link targets resolve against the
-// link's directory.
+// link's directory, and chains are followed hop by hop so a link to a link to
+// a file updates the final target instead of replacing an intermediate link.
+const MAX_SYMLINK_HOPS = 40;
+
 function resolveDestination(filePath: string): string {
-  try {
-    if (!fs.lstatSync(filePath).isSymbolicLink()) return filePath;
-    const target = fs.readlinkSync(filePath);
-    return path.resolve(path.dirname(filePath), target);
-  } catch {
-    return filePath;
+  let current = filePath;
+  for (let hop = 0; hop < MAX_SYMLINK_HOPS; hop++) {
+    let stats: fs.Stats;
+    try {
+      stats = fs.lstatSync(current);
+    } catch {
+      // Missing target: write here so the link keeps pointing at it.
+      return current;
+    }
+    if (!stats.isSymbolicLink()) return current;
+    try {
+      current = path.resolve(path.dirname(current), fs.readlinkSync(current));
+    } catch {
+      return current;
+    }
   }
+  // A cycle or an absurdly long chain: leave the path alone rather than
+  // replacing one of its links with a regular file.
+  return filePath;
 }
 
 function planGeneratedFile(file: GeneratedFile): PlannedWrite {
