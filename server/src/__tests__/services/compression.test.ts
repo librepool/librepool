@@ -466,6 +466,45 @@ describe('compression engines', () => {
     expect(result.messages[1].content).not.toContain('[[json-table:v1');
   });
 
+  it('scans duplicate keys correctly when string values contain structural characters', () => {
+    // A naive scan stops at ':' or ',' inside a string value and loses track of
+    // which object it is in; these rows must still compact losslessly.
+    const rows = Array.from({ length: 12 }, (_, index) => ({
+      id: index,
+      stamp: `a:b,${index}`,
+      note: `x"y{${index}}[z]`,
+    }));
+    const content = JSON.stringify(rows, null, 2);
+    const result = compressRequest([
+      msg('assistant', null as unknown as string, {
+        content: null,
+        tool_calls: [{
+          id: 'call_structural',
+          type: 'function',
+          function: { name: 'fetch_rows', arguments: '{}' },
+        }],
+      }),
+      msg('tool', content, { tool_call_id: 'call_structural' }),
+    ], { config: config('lossless'), recordStats: false });
+    expect(result.messages[1].content).toContain('[[json-table:v1');
+    expect(JSON.parse(decodeJsonTables(result.messages[1].content as string))).toEqual(rows);
+  });
+
+  it('still skips duplicate-key arrays whose other strings contain structural characters', () => {
+    const content = '[\n' + Array.from({ length: 12 }, (_, index) => [
+      '  {',
+      `    "note": "a:b,c {not: structure}",`,
+      `    "name": "alpha-${index}",`,
+      `    "name": "beta-${index}"`,
+      '  }',
+    ].join('\n')).join(',\n') + '\n]';
+    const result = compressRequest([
+      msg('tool', content),
+    ], { config: config('lossless'), recordStats: false });
+    expect(result.messages[0].content).toBe(content);
+    expect(result.messages[0].content).not.toContain('[[json-table:v1');
+  });
+
   it('compacts pretty tabular JSON only when smaller and passes the trust gate', () => {
     const rows = Array.from({ length: 20 }, (_, index) => ({
       id: index,
