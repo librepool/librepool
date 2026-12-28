@@ -377,6 +377,102 @@ test('updateBySubscription: terminal states cannot be resurrected and stale even
   assert.ok(record.keyHash);
 });
 
+test('updateBySubscription: a same-second canceled still applies after a same-second active update (#1188)', () => {
+  const { store } = tmpStore();
+  const { key } = store.issue({
+    stripeCustomerId: 'cus_1188',
+    stripeSubscriptionId: 'sub_1188',
+  });
+  // customer.subscription.updated: active, cancel at period end, second T.
+  assert.equal(
+    store.updateBySubscription('sub_1188', {
+      status: 'active',
+      cancelAtPeriodEnd: true,
+      eventCreated: 1700000000,
+    }),
+    true,
+  );
+  // customer.subscription.deleted arrives in the same created second:
+  // it must still cancel the license, not be silently dropped.
+  assert.equal(
+    store.updateBySubscription('sub_1188', {
+      status: 'canceled',
+      eventCreated: 1700000000,
+    }),
+    true,
+  );
+  const rec = store.findByStripeSubscriptionId('sub_1188')!;
+  assert.equal(rec.status, 'canceled');
+  assert.equal(rec.lastStripeEventCreated, 1700000000);
+  assert.equal(store.activate(key).valid, false);
+  // A same-second active delivery after the cancellation cannot revive it.
+  assert.equal(
+    store.updateBySubscription('sub_1188', {
+      status: 'active',
+      eventCreated: 1700000000,
+    }),
+    true,
+  );
+  assert.equal(
+    store.findByStripeSubscriptionId('sub_1188')!.status,
+    'canceled',
+  );
+  // A non-terminal same-second tie still cannot regress stored fields.
+  store.issue({
+    stripeCustomerId: 'cus_1189',
+    stripeSubscriptionId: 'sub_1189',
+  });
+  store.updateBySubscription('sub_1189', {
+    status: 'active',
+    cancelAtPeriodEnd: true,
+    eventCreated: 1700000000,
+  });
+  assert.equal(
+    store.updateBySubscription('sub_1189', {
+      status: 'active',
+      cancelAtPeriodEnd: false,
+      eventCreated: 1700000000,
+    }),
+    true,
+  );
+  assert.equal(
+    store.findByStripeSubscriptionId('sub_1189')!.cancelAtPeriodEnd,
+    true,
+  );
+});
+
+test('pending subscription patches: a same-second cancellation wins the tie when the license is issued (#1188)', () => {
+  const { store, dir } = tmpStore();
+  try {
+    // Both webhook events land before the checkout issues the license.
+    assert.equal(
+      store.updateBySubscription('sub_pend_1188', {
+        status: 'active',
+        cancelAtPeriodEnd: true,
+        eventCreated: 1700000000,
+      }),
+      false,
+    );
+    assert.equal(
+      store.updateBySubscription('sub_pend_1188', {
+        status: 'canceled',
+        eventCreated: 1700000000,
+      }),
+      false,
+    );
+    const { key, record } = store.issue({
+      stripeCustomerId: 'cus_pend_1188',
+      stripeSubscriptionId: 'sub_pend_1188',
+    });
+    assert.equal(record.status, 'canceled');
+    assert.equal(record.lastStripeEventCreated, 1700000000);
+    assert.equal(store.activate(key).valid, false);
+  } finally {
+    store.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('pending subscription patches persist across reopen and apply when issue() creates the license (#371)', () => {
   const { store, dir, file } = tmpStore();
   try {

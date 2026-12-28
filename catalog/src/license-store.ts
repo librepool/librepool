@@ -608,7 +608,9 @@ export class LicenseStore {
 
   /** Persist a subscription patch for a license that has not been issued yet
    *  (#371). Newer event timestamps win; terminal states cannot be revived by
-   *  an older/late active update, mirroring updateBySubscription(). */
+   *  an older/late active update, mirroring updateBySubscription(). A
+   *  same-second tie applies only for a transition to a terminal status,
+   *  since Stripe's `created` has 1-second resolution (#1188). */
   private mergePendingSubscriptionPatch(
     subscriptionId: string,
     patch: SubscriptionPatch,
@@ -616,19 +618,25 @@ export class LicenseStore {
     const existing = this.getPendingSubscriptionPatch(subscriptionId);
     if (existing) {
       const existingCreated = existing.last_stripe_event_created;
-      if (
-        patch.eventCreated !== undefined &&
-        existingCreated !== null &&
-        patch.eventCreated <= existingCreated
-      ) {
-        return;
-      }
       const existingStatus = existing.status as LicenseStatusValue | null;
       const terminal =
         existingStatus === 'canceled' ||
         existingStatus === 'refunded' ||
         existingStatus === 'expired';
       if (terminal && patch.status === 'active') return;
+      const incomingTerminal =
+        patch.status === 'canceled' ||
+        patch.status === 'refunded' ||
+        patch.status === 'expired';
+      if (
+        patch.eventCreated !== undefined &&
+        existingCreated !== null &&
+        (patch.eventCreated < existingCreated ||
+          (patch.eventCreated === existingCreated &&
+            (terminal || !incomingTerminal)))
+      ) {
+        return;
+      }
       const status = patch.status ?? existingStatus;
       const cancelAtPeriodEnd =
         patch.cancelAtPeriodEnd !== undefined
@@ -697,9 +705,13 @@ export class LicenseStore {
    *
    * Terminal licenses (canceled/refunded/expired) cannot be moved back to
    * active by a late subscription.updated (#676), and when `eventCreated`
-   * is supplied (the Stripe event's Unix-seconds `created`) events at or
-   * older than the stored watermark are ignored so an out-of-order
-   * delivery cannot regress expiry/flags either.
+   * is supplied (the Stripe event's Unix-seconds `created`) events older
+   * than the stored watermark are ignored so an out-of-order delivery
+   * cannot regress expiry/flags. An event from the *same second* as the
+   * watermark applies only when it moves the license to a terminal state:
+   * `created` has 1-second resolution, so a cancel-at-period-end
+   * `updated` and the `deleted` that follows it in the same second share
+   * a timestamp, and the cancellation must not be dropped (#1188).
    */
   updateBySubscription(
     subscriptionId: string,
@@ -721,10 +733,22 @@ export class LicenseStore {
         rec.status === 'refunded' ||
         rec.status === 'expired';
       if (terminal && patch.status === 'active') return;
+      // Stripe's event.created has 1-second resolution: a
+      // customer.subscription.updated (active, cancel_at_period_end) and the
+      // customer.subscription.deleted that follows it in the same second can
+      // share a timestamp. A terminal transition must still apply on that
+      // tie (#1188); any other same-second event is dropped like an older
+      // one, so a stale delivery cannot regress expiry or flags.
+      const incomingTerminal =
+        patch.status === 'canceled' ||
+        patch.status === 'refunded' ||
+        patch.status === 'expired';
       if (
         patch.eventCreated !== undefined &&
         rec.lastStripeEventCreated !== undefined &&
-        patch.eventCreated <= rec.lastStripeEventCreated
+        (patch.eventCreated < rec.lastStripeEventCreated ||
+          (patch.eventCreated === rec.lastStripeEventCreated &&
+            (terminal || !incomingTerminal)))
       ) {
         return;
       }

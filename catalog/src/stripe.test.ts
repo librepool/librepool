@@ -147,17 +147,23 @@ class FakeStore {
     if (!rec) {
       const existing = this.pendingBySub.get(subscriptionId);
       if (existing) {
-        if (
-          patch.eventCreated !== undefined &&
-          existing.eventCreated !== undefined &&
-          patch.eventCreated <= existing.eventCreated
-        )
-          return false;
         const terminal =
           existing.status === 'canceled' ||
           existing.status === 'refunded' ||
           existing.status === 'expired';
         if (terminal && patch.status === 'active') return false;
+        const incomingTerminal =
+          patch.status === 'canceled' ||
+          patch.status === 'refunded' ||
+          patch.status === 'expired';
+        if (
+          patch.eventCreated !== undefined &&
+          existing.eventCreated !== undefined &&
+          (patch.eventCreated < existing.eventCreated ||
+            (patch.eventCreated === existing.eventCreated &&
+              (terminal || !incomingTerminal)))
+        )
+          return false;
         this.pendingBySub.set(subscriptionId, {
           status: patch.status ?? existing.status,
           cancelAtPeriodEnd:
@@ -175,10 +181,16 @@ class FakeStore {
       rec.status === 'refunded' ||
       rec.status === 'expired';
     if (terminal && patch.status === 'active') return true;
+    const incomingTerminal =
+      patch.status === 'canceled' ||
+      patch.status === 'refunded' ||
+      patch.status === 'expired';
     if (
       patch.eventCreated !== undefined &&
       rec.lastStripeEventCreated !== undefined &&
-      patch.eventCreated <= rec.lastStripeEventCreated
+      (patch.eventCreated < rec.lastStripeEventCreated ||
+        (patch.eventCreated === rec.lastStripeEventCreated &&
+          (terminal || !incomingTerminal)))
     )
       return true;
     if (patch.status !== undefined) rec.status = patch.status;
@@ -1239,6 +1251,91 @@ test('handleStripeWebhook customer.subscription.deleted: cancels the license', a
   const after = store.findByStripeSubscriptionId('sub_test_1')!;
   assert.equal(after.status, 'canceled');
   assert.equal(after.expiresAt, beforeStale.expiresAt);
+});
+
+test('handleStripeWebhook: a same-second deleted still cancels after a same-second updated (#1188)', async () => {
+  const store = new FakeStore();
+  store.issue({
+    stripeCustomerId: 'cus_test_1',
+    stripeSubscriptionId: 'sub_test_1',
+  });
+  const fake = makeFakeStripe({
+    event: subscriptionEvent(
+      'customer.subscription.updated',
+      {
+        id: 'sub_test_1',
+        customer: 'cus_test_1',
+        status: 'active',
+        cancel_at_period_end: true,
+        items: { data: [{ current_period_end: 1924992000 }] },
+      },
+      1700000000,
+    ),
+  });
+  const updated = await handleStripeWebhook(
+    Buffer.from('{}'),
+    'sig_valid',
+    store.asLicenseStore(),
+    testConfig(),
+    { client: fake.client },
+  );
+  assert.equal(updated.status, 200);
+  assert.equal(updated.body.updated, true);
+  assert.equal(
+    store.findByStripeSubscriptionId('sub_test_1')!.cancelAtPeriodEnd,
+    true,
+  );
+
+  // Stripe emits the deletion in the same created second: it must still win.
+  fake.event = subscriptionEvent(
+    'customer.subscription.deleted',
+    {
+      id: 'sub_test_1',
+      customer: 'cus_test_1',
+      status: 'canceled',
+      cancel_at_period_end: false,
+      items: { data: [{ current_period_end: 1924992000 }] },
+    },
+    1700000000,
+  );
+  const deleted = await handleStripeWebhook(
+    Buffer.from('{}'),
+    'sig_valid',
+    store.asLicenseStore(),
+    testConfig(),
+    { client: fake.client },
+  );
+  assert.equal(deleted.status, 200);
+  assert.equal(deleted.body.updated, true);
+  assert.equal(deleted.body.status, 'canceled');
+  assert.equal(
+    store.findByStripeSubscriptionId('sub_test_1')!.status,
+    'canceled',
+  );
+
+  // A same-second active delivery after the cancellation cannot resurrect it.
+  fake.event = subscriptionEvent(
+    'customer.subscription.updated',
+    {
+      id: 'sub_test_1',
+      customer: 'cus_test_1',
+      status: 'active',
+      cancel_at_period_end: false,
+      items: { data: [{ current_period_end: 1924992000 }] },
+    },
+    1700000000,
+  );
+  await handleStripeWebhook(
+    Buffer.from('{}'),
+    'sig_valid',
+    store.asLicenseStore(),
+    testConfig(),
+    { client: fake.client },
+  );
+  assert.equal(
+    store.findByStripeSubscriptionId('sub_test_1')!.status,
+    'canceled',
+  );
 });
 
 test('handleStripeWebhook with the REAL LicenseStore: deleted then stale updated stays canceled (#676)', async () => {
