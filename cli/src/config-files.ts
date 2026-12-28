@@ -32,7 +32,10 @@ function mergeJson(existing: string, value: Record<string, unknown>, arrays: Rec
     allowTrailingComma: true,
     disallowComments: false,
   });
-  if (errors.length || !isRecord(parsed)) {
+  // A blank or comment-only document parses to `undefined`, which is a safe
+  // empty base; the comments survive because `modify` edits the raw text.
+  const base = parsed === undefined && !errors.length ? {} : parsed;
+  if (errors.length || !isRecord(base)) {
     throw new Error('Existing JSON/JSONC cannot be parsed safely');
   }
 
@@ -65,7 +68,7 @@ function mergeJson(existing: string, value: Record<string, unknown>, arrays: Rec
       ));
     }
   };
-  applyPatch(parsed, value);
+  applyPatch(base, value);
   return rendered.endsWith('\n') ? rendered : `${rendered}\n`;
 }
 
