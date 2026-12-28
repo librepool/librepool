@@ -10380,26 +10380,6 @@
       "supportsVision": false
     },
     {
-      "contextWindow": 1000000,
-      "displayName": "Nemotron 3 Ultra 550B (Free)",
-      "enabled": true,
-      "intelligenceRank": 500,
-      "limits": {
-        "rpd": null,
-        "rpm": null,
-        "tpd": null,
-        "tpm": null
-      },
-      "modelId": "nvidia/nemotron-3-ultra-550b",
-      "monthlyTokenBudget": null,
-      "platform": "blockrun",
-      "premiumSince": "2026-12-13T00:00:00.000Z",
-      "sizeLabel": "Medium",
-      "speedRank": 5,
-      "supportsTools": false,
-      "supportsVision": false
-    },
-    {
       "contextWindow": 131072,
       "displayName": "Poolside Laguna XS 2.1 (Free)",
       "enabled": true,
@@ -11492,7 +11472,7 @@
       "priority": 4
     }
   ],
-  "version": "2026.12.27.142500",
+  "version": "2026.12.28.142500",
   "videoModels": [
     {
       "displayName": "Seedance 1 Pro",
