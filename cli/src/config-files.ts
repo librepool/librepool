@@ -509,7 +509,8 @@ export interface ApplyResult {
 
 interface PlannedWrite extends ApplyResult {
   file: GeneratedFile;
-  exists: boolean;
+  /** Whether `destination` exists: a dangling symlink's target does not yet. */
+  destinationExists: boolean;
   /** Path actually written to: the symlink target when `path` is a link. */
   destination: string;
 }
@@ -529,14 +530,13 @@ function resolveDestination(filePath: string): string {
 }
 
 function planGeneratedFile(file: GeneratedFile): PlannedWrite {
-  const exists = fs.existsSync(file.path);
   const destination = resolveDestination(file.path);
-  const targetExists = destination !== file.path ? fs.existsSync(destination) : exists;
-  const previous = exists || targetExists ? fs.readFileSync(destination, 'utf8') : '';
+  const destinationExists = destination === file.path ? fs.existsSync(file.path) : fs.existsSync(destination);
+  const previous = destinationExists ? fs.readFileSync(destination, 'utf8') : '';
   const rendered = renderFile(file, previous);
   return {
     file,
-    exists: exists || targetExists,
+    destinationExists,
     destination,
     path: file.path,
     changed: rendered !== previous,
@@ -562,15 +562,16 @@ export function applyGeneratedFiles(files: GeneratedFile[], dryRun: boolean): Ap
   try {
     for (const plan of plans) {
       if (dryRun || !plan.changed) continue;
-      // Preserve symlinked dotfiles and the permission mode of existing files.
-      const destination = plan.exists ? fs.realpathSync(plan.path) : plan.path;
-      const mode = plan.file.sensitive ? 0o600 : plan.exists ? fs.statSync(destination).mode & 0o777 : 0o644;
+      // Preserve symlinked dotfiles (including dangling ones, #1203) and the
+      // permission mode of existing files.
+      const destination = plan.destination;
+      const mode = plan.file.sensitive ? 0o600 : plan.destinationExists ? fs.statSync(destination).mode & 0o777 : 0o644;
       fs.mkdirSync(path.dirname(destination), { recursive: true, mode: 0o700 });
       const temporary = destination + '.librepool-' + randomUUID() + '.tmp';
       const write: StagedWrite = { plan, destination, temporary, mode };
       staged.push(write);
       fs.writeFileSync(temporary, plan.rendered, { flag: 'wx', mode });
-      if (plan.exists) {
+      if (plan.destinationExists) {
         const backup = plan.path + '.backup-' + timestamp() + '-' + randomUUID().slice(0, 8);
         fs.copyFileSync(destination, backup, fs.constants.COPYFILE_EXCL);
         write.backup = backup;
@@ -579,14 +580,14 @@ export function applyGeneratedFiles(files: GeneratedFile[], dryRun: boolean): Ap
     }
     for (const write of staged) {
       const { plan, destination } = write;
-      if (plan.exists ? fs.readFileSync(destination, 'utf8') !== plan.previous : fs.existsSync(destination)) {
+      if (plan.destinationExists ? fs.readFileSync(destination, 'utf8') !== plan.previous : fs.existsSync(destination)) {
         throw new Error('Configuration changed during setup: ' + plan.path);
       }
       fs.renameSync(write.temporary, destination);
       committed.push(write);
       plan.backupPath = write.backup;
     }
-    return plans.map(({ file: _file, exists: _exists, ...result }) => result);
+    return plans.map(({ file: _file, destination: _destination, destinationExists: _destinationExists, ...result }) => result);
   } catch (error) {
     const rollbackFailures: string[] = [];
     for (const { plan, destination, temporary, mode, backup } of committed.reverse()) {
