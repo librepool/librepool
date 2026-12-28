@@ -25,19 +25,31 @@ function mergeJsonArray(current: unknown[], next: unknown[], rule: JsonArrayMerg
   return [...current.filter(item => !owned(item)), ...next];
 }
 
+// jsonc-parser reports a comment-only or blank document as a parse error at
+// EOF (it expects a value), so the text has to be classified before parsing.
+// Those documents are an empty object, not a broken file: the comments below
+// the base survive because `modify` edits the raw text in place (#1204).
+function isBlankOrCommentsOnly(text: string): boolean {
+  return text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '').trim() === '';
+}
+
 function mergeJson(existing: string, value: Record<string, unknown>, arrays: Record<string, JsonArrayMerge> = {}): string {
-  let rendered = existing.trim() ? existing : '{}\n';
+  // A BOM is not part of the document, but jsonc-parser counts it as a stray
+  // token and refuses the whole file; drop it so both the parse and `modify`
+  // start at the real text (a UTF-8 BOM is re-added only by tools that want it).
+  const source = existing.charCodeAt(0) === 0xfeff ? existing.slice(1) : existing;
+  let rendered = isBlankOrCommentsOnly(source) ? '{}\n' : source;
+  // Keep the comments of a comment-only document above the object they become.
+  const comments = rendered === '{}\n' && source.trim() ? source.replace(/\s*$/, '\n') : '';
   const errors: ParseError[] = [];
   const parsed = parse(rendered, errors, {
     allowTrailingComma: true,
     disallowComments: false,
   });
-  // A blank or comment-only document parses to `undefined`, which is a safe
-  // empty base; the comments survive because `modify` edits the raw text.
-  const base = parsed === undefined && !errors.length ? {} : parsed;
-  if (errors.length || !isRecord(base)) {
+  if (errors.length || !isRecord(parsed)) {
     throw new Error('Existing JSON/JSONC cannot be parsed safely');
   }
+  const base = parsed;
 
   const formattingOptions = {
     insertSpaces: true,
@@ -69,6 +81,7 @@ function mergeJson(existing: string, value: Record<string, unknown>, arrays: Rec
     }
   };
   applyPatch(base, value);
+  if (comments) rendered = `${comments}${rendered}`;
   return rendered.endsWith('\n') ? rendered : `${rendered}\n`;
 }
 
