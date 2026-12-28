@@ -333,8 +333,20 @@ function sqliteEscape(value: unknown): string {
   if (typeof value === 'number') return Number.isFinite(value) ? String(value) : 'NULL';
   if (typeof value === 'bigint') return value.toString();
   if (value instanceof Uint8Array) return `X'${Buffer.from(value).toString('hex')}'`;
-  const s = String(value);
-  return `'${s.replace(/'/g, "''")}'`;
+  const s = String(value).replace(/'/g, "''");
+  // #1171: a raw U+0000 in the dump truncates the statement text at restore
+  // time ("unrecognized token"), so a NUL is written as a `char(0)` splice
+  // instead. Text without NUL bytes stays a single quoted literal.
+  if (!s.includes('\u0000')) return `'${s}'`;
+  const parts = s.split('\u0000');
+  const segments: string[] = [];
+  parts.forEach((part, i) => {
+    if (i > 0) segments.push('char(0)');
+    if (part !== '' || parts.length === 1) segments.push(`'${part}'`);
+  });
+  // Leading/trailing NULs leave the literal list starting or ending with the
+  // splice; SQLite evaluates `char(0) || 'b'`, which is valid as-is.
+  return segments.length === 1 ? segments[0] : segments.join(' || ');
 }
 
 function sqliteCreateTable(db: Db, table: string): string | null {
