@@ -123,7 +123,10 @@ describe('Backups API', () => {
     const created = createBackup(db, { tables: ['requests'] });
     const file = dumpPath(created.id);
     const sql = fs.readFileSync(file, 'utf8');
-    fs.writeFileSync(file, sql.replace('-- tables: requests', '-- tables: Requests'), 'utf8');
+    const rewritten = sql.replace('-- tables: requests', '-- tables: Requests');
+    expect(rewritten).not.toBe(sql);
+    expect(rewritten).toContain('-- tables: Requests');
+    fs.writeFileSync(file, rewritten, 'utf8');
 
     restoreBackup(db, created.id);
     expect(usage()).toEqual({ requests: 1, tokens: 150 });
