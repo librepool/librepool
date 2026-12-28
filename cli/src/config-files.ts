@@ -510,15 +510,34 @@ export interface ApplyResult {
 interface PlannedWrite extends ApplyResult {
   file: GeneratedFile;
   exists: boolean;
+  /** Path actually written to: the symlink target when `path` is a link. */
+  destination: string;
+}
+
+// A dangling symlink has existsSync() === false but must still be written
+// through, so dotfiles setups that link first and let the tool create the
+// target keep their link (#1203). Relative link targets resolve against the
+// link's directory.
+function resolveDestination(filePath: string): string {
+  try {
+    if (!fs.lstatSync(filePath).isSymbolicLink()) return filePath;
+    const target = fs.readlinkSync(filePath);
+    return path.resolve(path.dirname(filePath), target);
+  } catch {
+    return filePath;
+  }
 }
 
 function planGeneratedFile(file: GeneratedFile): PlannedWrite {
   const exists = fs.existsSync(file.path);
-  const previous = exists ? fs.readFileSync(file.path, 'utf8') : '';
+  const destination = resolveDestination(file.path);
+  const targetExists = destination !== file.path ? fs.existsSync(destination) : exists;
+  const previous = exists || targetExists ? fs.readFileSync(destination, 'utf8') : '';
   const rendered = renderFile(file, previous);
   return {
     file,
-    exists,
+    exists: exists || targetExists,
+    destination,
     path: file.path,
     changed: rendered !== previous,
     rendered,

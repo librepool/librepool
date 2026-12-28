@@ -899,6 +899,35 @@ describe('safe config writes', () => {
     expect(fs.readFileSync(locked, 'utf8')).toBe('KEY=old\n');
   });
 
+  // #1203: a dotfiles setup links first and lets the tool create the target, so
+  // a dangling symlink must be followed instead of being replaced by a file.
+  it('writes through a dangling relative symlink and keeps the link', () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'librepool-cli-'));
+    temporary.push(directory);
+    const target = path.join(directory, 'dotfiles', 'nested', 'config.toml');
+    const link = path.join(directory, 'config.toml');
+    fs.symlinkSync(path.join('dotfiles', 'nested', 'config.toml'), link);
+    const result = applyGeneratedFile({ path: link, format: 'toml', content: 'model = "x"\n' }, false);
+    expect(fs.lstatSync(link).isSymbolicLink()).toBe(true);
+    expect(fs.readlinkSync(link)).toBe(path.join('dotfiles', 'nested', 'config.toml'));
+    expect(fs.readFileSync(target, 'utf8')).toBe('model = "x"\n');
+    expect(result.changed).toBe(true);
+    expect(result.previous).toBe('');
+  });
+
+  it('writes through a symlink whose target already exists', () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'librepool-cli-'));
+    temporary.push(directory);
+    const target = path.join(directory, 'dotfiles', 'config.toml');
+    const link = path.join(directory, 'config.toml');
+    fs.mkdirSync(path.dirname(target));
+    fs.writeFileSync(target, 'model = "old"\n');
+    fs.symlinkSync(target, link);
+    applyGeneratedFile({ path: link, format: 'toml', content: 'model = "new"\n' }, false);
+    expect(fs.lstatSync(link).isSymbolicLink()).toBe(true);
+    expect(fs.readFileSync(target, 'utf8')).toContain('model = "new"');
+  });
+
   it('does not write in dry-run mode', () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'librepool-cli-'));
     temporary.push(directory);
