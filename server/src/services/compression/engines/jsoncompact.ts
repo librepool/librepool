@@ -44,6 +44,74 @@ interface ArrayCandidate {
   value: unknown;
 }
 
+// JSON.parse keeps only the last value for a duplicated key, so encoding the
+// parsed rows would drop the earlier ones. Scan the raw span instead, before
+// parsing, and refuse to compact any array that contains duplicate keys.
+function hasDuplicateKeys(span: string): boolean {
+  type Frame = { kind: 'object' | 'array'; keys: Set<string> | null; expectKey: boolean };
+  const stack: Frame[] = [];
+  let index = 0;
+
+  while (index < span.length) {
+    const char = span[index];
+    if (char === ' ' || char === '\n' || char === '\r' || char === '\t') {
+      index += 1;
+      continue;
+    }
+    if (char === '{' || char === '[') {
+      stack.push({ kind: char === '{' ? 'object' : 'array', keys: char === '{' ? new Set() : null, expectKey: char === '{' });
+      index += 1;
+      continue;
+    }
+    if (char === '}' || char === ']') {
+      stack.pop();
+      const parent = stack[stack.length - 1];
+      if (parent) parent.expectKey = false;
+      index += 1;
+      continue;
+    }
+    if (char === ',') {
+      const top = stack[stack.length - 1];
+      if (top) top.expectKey = top.kind === 'object';
+      index += 1;
+      continue;
+    }
+    if (char === ':') {
+      const top = stack[stack.length - 1];
+      if (top) top.expectKey = false;
+      index += 1;
+      continue;
+    }
+    if (char === '"') {
+      const start = index;
+      index += 1;
+      while (index < span.length) {
+        const current = span[index];
+        if (current === '\\') {
+          index += 2;
+          continue;
+        }
+        index += 1;
+        if (current === '"') break;
+      }
+      const top = stack[stack.length - 1];
+      if (top?.kind === 'object' && top.expectKey) {
+        const key = JSON.parse(span.slice(start, index)) as string;
+        if (top.keys!.has(key)) return true;
+        top.keys!.add(key);
+        top.expectKey = false;
+      } else if (top) {
+        top.expectKey = false;
+      }
+      continue;
+    }
+    while (index < span.length && !',:[]{}" \n\r\t'.includes(span[index])) index += 1;
+    const top = stack[stack.length - 1];
+    if (top) top.expectKey = false;
+  }
+  return false;
+}
+
 function jsonArrayCandidates(text: string): ArrayCandidate[] {
   const spans: Array<{ start: number; end: number }> = [];
   const stack: Array<{ opener: '[' | '{'; start: number }> = [];
