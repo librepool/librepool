@@ -34,14 +34,10 @@ function isBlankOrCommentsOnly(text: string): boolean {
 }
 
 function mergeJson(existing: string, value: Record<string, unknown>, arrays: Record<string, JsonArrayMerge> = {}): string {
-  // A BOM is not part of the document, but jsonc-parser counts it as a stray
-  // token and refuses the whole file; drop it so both the parse and `modify`
-  // start at the real text (a UTF-8 BOM is re-added only by tools that want it).
-  const source = existing.charCodeAt(0) === 0xfeff ? existing.slice(1) : existing;
-  const blankOrCommentsOnly = isBlankOrCommentsOnly(source);
-  let rendered = blankOrCommentsOnly ? '{}\n' : source;
+  const blankOrCommentsOnly = isBlankOrCommentsOnly(existing);
+  let rendered = blankOrCommentsOnly ? '{}\n' : existing;
   // Keep the comments of a comment-only document above the object they become.
-  const comments = blankOrCommentsOnly && source.trim() ? source.replace(/\s*$/, '\n') : '';
+  const comments = blankOrCommentsOnly && existing.trim() ? existing.replace(/\s*$/, '\n') : '';
   const errors: ParseError[] = [];
   const parsed = parse(rendered, errors, {
     allowTrailingComma: true,
@@ -501,15 +497,20 @@ function mergeEnv(existing: string, generated: string): string {
 }
 
 export function renderFile(file: GeneratedFile, existing = ''): string {
-  if (file.format === 'json') return mergeJson(existing, file.value ?? {}, file.arrays);
-  if (file.format === 'env') return mergeEnv(existing, file.content ?? '');
-  if (file.format === 'yaml-entries') return mergeYamlDocument(existing, file.value ?? {}, true);
+  // A UTF-8 BOM is not part of any document, but every parser here treats it as
+  // content: jsonc-parser sees a stray token, and the line-based YAML merges no
+  // longer recognise a key on the first line, so they append a duplicate
+  // (#1204). Strip it once for every format; the written file has no BOM.
+  const source = existing.charCodeAt(0) === 0xfeff ? existing.slice(1) : existing;
+  if (file.format === 'json') return mergeJson(source, file.value ?? {}, file.arrays);
+  if (file.format === 'env') return mergeEnv(source, file.content ?? '');
+  if (file.format === 'yaml-entries') return mergeYamlDocument(source, file.value ?? {}, true);
   if (file.format === 'yaml') {
     return file.value
-      ? mergeYamlDocument(existing, file.value)
-      : mergeYaml(existing, file.content ?? '');
+      ? mergeYamlDocument(source, file.value)
+      : mergeYaml(source, file.content ?? '');
   }
-  return mergeToml(existing, file.content ?? '');
+  return mergeToml(source, file.content ?? '');
 }
 
 function timestamp(): string {
