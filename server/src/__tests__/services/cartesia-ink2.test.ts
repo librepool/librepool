@@ -21,8 +21,9 @@ class Socket extends EventTarget {
   emit(data: unknown) { this.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(data) })); }
 }
 function connection() {
+  // Real openProviderWebSocket fires `open` before resolving (#1156).
   const socket = new Socket(); const mock = vi.spyOn(proxy, 'openProviderWebSocket').mockImplementation(async () => {
-    setTimeout(() => socket.dispatchEvent(new Event('open')), 0); return socket as unknown as Awaited<ReturnType<typeof proxy.openProviderWebSocket>>;
+    socket.dispatchEvent(new Event('open')); return socket as unknown as Awaited<ReturnType<typeof proxy.openProviderWebSocket>>;
   }); return { socket, mock };
 }
 const params = { file: wav(), filename: 'speech.wav', responseFormat: 'json' };

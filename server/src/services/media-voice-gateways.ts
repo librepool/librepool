@@ -156,7 +156,9 @@ async function cartesiaInk2(key: string, p: TranscriptionParams, clientSignal?: 
         pump = setTimeout(send, 100);
       } catch { finish(new VoiceGatewayMediaError('Cartesia Ink 2 upload failed', 502)); }
     };
-    socket.addEventListener('open', send);
+    // The awaited socket is already open (#1156); a late `open` listener would
+    // never fire, so begin the upload now.
+    send();
     socket.addEventListener('error', () => finish(new VoiceGatewayMediaError('Cartesia Ink 2 connection or authentication failed', 502)));
     socket.addEventListener('close', () => finish(new VoiceGatewayMediaError('Cartesia Ink 2 closed before completion', 502)));
     socket.addEventListener('message', event => {
