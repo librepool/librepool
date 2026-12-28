@@ -38,9 +38,10 @@ function mergeJson(existing: string, value: Record<string, unknown>, arrays: Rec
   // token and refuses the whole file; drop it so both the parse and `modify`
   // start at the real text (a UTF-8 BOM is re-added only by tools that want it).
   const source = existing.charCodeAt(0) === 0xfeff ? existing.slice(1) : existing;
-  let rendered = isBlankOrCommentsOnly(source) ? '{}\n' : source;
+  const blankOrCommentsOnly = isBlankOrCommentsOnly(source);
+  let rendered = blankOrCommentsOnly ? '{}\n' : source;
   // Keep the comments of a comment-only document above the object they become.
-  const comments = rendered === '{}\n' && source.trim() ? source.replace(/\s*$/, '\n') : '';
+  const comments = blankOrCommentsOnly && source.trim() ? source.replace(/\s*$/, '\n') : '';
   const errors: ParseError[] = [];
   const parsed = parse(rendered, errors, {
     allowTrailingComma: true,
