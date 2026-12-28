@@ -442,12 +442,15 @@ describe('compression engines', () => {
     // JSON.parse keeps only the last value for a repeated key; compacting would
     // silently drop the alpha values. The engine must refuse to compact the
     // array and leave the tool result byte-for-byte unchanged.
-    const rows = Array.from({ length: 12 }, (_, index) => ({
-      name: `alpha-${index}`,
-      name: `beta-${index}`,
-      word: `gamma-${index}`,
-    }));
-    const content = JSON.stringify(rows, null, 2);
+    // Built by hand: an object literal with a repeated key collapses at
+    // construction time, so the raw text would not actually contain duplicates.
+    const content = '[\n' + Array.from({ length: 12 }, (_, index) => [
+      '  {',
+      `    "name": "alpha-${index}",`,
+      `    "name": "beta-${index}",`,
+      `    "word": "gamma-${index}"`,
+      '  }',
+    ].join('\n')).join(',\n') + '\n]';
     const result = compressRequest([
       msg('assistant', null as unknown as string, {
         content: null,
