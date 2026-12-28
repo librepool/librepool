@@ -25,8 +25,19 @@ function mergeJsonArray(current: unknown[], next: unknown[], rule: JsonArrayMerg
   return [...current.filter(item => !owned(item)), ...next];
 }
 
+// jsonc-parser reports a comment-only or blank document as a parse error at
+// EOF (it expects a value), so the text has to be classified before parsing.
+// Those documents are an empty object, not a broken file: the comments below
+// the base survive because `modify` edits the raw text in place (#1204).
+function isBlankOrCommentsOnly(text: string): boolean {
+  return text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '').trim() === '';
+}
+
 function mergeJson(existing: string, value: Record<string, unknown>, arrays: Record<string, JsonArrayMerge> = {}): string {
-  let rendered = existing.trim() ? existing : '{}\n';
+  const blankOrCommentsOnly = isBlankOrCommentsOnly(existing);
+  let rendered = blankOrCommentsOnly ? '{}\n' : existing;
+  // Keep the comments of a comment-only document above the object they become.
+  const comments = blankOrCommentsOnly && existing.trim() ? existing.replace(/\s*$/, '\n') : '';
   const errors: ParseError[] = [];
   const parsed = parse(rendered, errors, {
     allowTrailingComma: true,
@@ -35,6 +46,7 @@ function mergeJson(existing: string, value: Record<string, unknown>, arrays: Rec
   if (errors.length || !isRecord(parsed)) {
     throw new Error('Existing JSON/JSONC cannot be parsed safely');
   }
+  const base = parsed;
 
   const formattingOptions = {
     insertSpaces: true,
@@ -65,7 +77,8 @@ function mergeJson(existing: string, value: Record<string, unknown>, arrays: Rec
       ));
     }
   };
-  applyPatch(parsed, value);
+  applyPatch(base, value);
+  if (comments) rendered = `${comments}${rendered}`;
   return rendered.endsWith('\n') ? rendered : `${rendered}\n`;
 }
 
@@ -484,15 +497,20 @@ function mergeEnv(existing: string, generated: string): string {
 }
 
 export function renderFile(file: GeneratedFile, existing = ''): string {
-  if (file.format === 'json') return mergeJson(existing, file.value ?? {}, file.arrays);
-  if (file.format === 'env') return mergeEnv(existing, file.content ?? '');
-  if (file.format === 'yaml-entries') return mergeYamlDocument(existing, file.value ?? {}, true);
+  // A UTF-8 BOM is not part of any document, but every parser here treats it as
+  // content: jsonc-parser sees a stray token, and the line-based YAML merges no
+  // longer recognise a key on the first line, so they append a duplicate
+  // (#1204). Strip it once for every format; the written file has no BOM.
+  const source = existing.charCodeAt(0) === 0xfeff ? existing.slice(1) : existing;
+  if (file.format === 'json') return mergeJson(source, file.value ?? {}, file.arrays);
+  if (file.format === 'env') return mergeEnv(source, file.content ?? '');
+  if (file.format === 'yaml-entries') return mergeYamlDocument(source, file.value ?? {}, true);
   if (file.format === 'yaml') {
     return file.value
-      ? mergeYamlDocument(existing, file.value)
-      : mergeYaml(existing, file.content ?? '');
+      ? mergeYamlDocument(source, file.value)
+      : mergeYaml(source, file.content ?? '');
   }
-  return mergeToml(existing, file.content ?? '');
+  return mergeToml(source, file.content ?? '');
 }
 
 function timestamp(): string {

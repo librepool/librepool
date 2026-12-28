@@ -940,6 +940,72 @@ describe('safe config writes', () => {
     expect(result.changed).toBe(true);
     expect(fs.existsSync(target)).toBe(false);
   });
+
+  // #1204: a BOM is not document content, but every parser here read it as one
+  // (jsonc-parser rejected the JSON, the line-based YAML merges duplicated the
+  // first key because it no longer started with `key:`).
+  describe('existing files that start with a UTF-8 BOM', () => {
+    const bom = '\uFEFF';
+
+    it('merges JSON without rejecting the file or keeping the BOM', () => {
+      const file = { path: '/unused/settings.json', format: 'json' as const, value: { key: 'new' } };
+      const merged = renderFile(file, `${bom}{\n  "key": "old",\n  "keep": true\n}\n`);
+      expect(merged).toBe('{\n  "key": "new",\n  "keep": true\n}\n');
+      expect(renderFile(file, merged)).toBe(merged);
+    });
+
+    it('merges a marked YAML block without duplicating its first key', () => {
+      const file = {
+        path: '/unused/config.yaml',
+        format: 'yaml' as const,
+        content: '# librepool:start\nGOOSE_PROVIDER: librepool\n# librepool:end\n',
+      };
+      const merged = renderFile(file, `${bom}GOOSE_PROVIDER: old\nkeep: true\n`);
+      expect(merged).not.toContain(bom);
+      expect(merged.match(/^GOOSE_PROVIDER:/gm)).toHaveLength(1);
+      expect(merged).toContain('GOOSE_PROVIDER: librepool');
+      expect(merged).toContain('keep: true');
+      expect(renderFile(file, merged)).toBe(merged);
+    });
+
+    it('merges a Continue YAML list without duplicating the header keys', () => {
+      const existing = `${bom}name: Personal\nversion: 2.0.0\nschema: v1\nmodels: []\nrules:\n  - Keep this rule\n`;
+      const merged = renderFile(continueFile, existing);
+      expect(merged).not.toContain(bom);
+      expect(merged.match(/^name:/gm)).toHaveLength(1);
+      expect(merged.match(/^models:/gm)).toHaveLength(1);
+      const config = parseYaml(merged);
+      expect(config.name).toBe('Personal');
+      expect(config.models.map((model: { name: string }) => model.name)).toEqual(['LibrePool']);
+      expect(renderFile(continueFile, merged)).toBe(merged);
+    });
+
+    it('merges structured YAML and TOML', () => {
+      const yamlFile = {
+        path: '/unused/settings.yaml',
+        format: 'yaml' as const,
+        value: { 'llm-pi-ai': { providers: { librepool: { baseURL: 'http://localhost:3001/v1' } } } },
+      };
+      const yaml = renderFile(yamlFile, `${bom}# mine\nllm-pi-ai:\n  other: 1\n`);
+      expect(yaml).not.toContain(bom);
+      expect(yaml).toContain('# mine');
+      expect(yaml).toContain('other: 1');
+      expect(yaml).toContain('baseURL: http://localhost:3001/v1');
+      expect(renderFile(yamlFile, yaml)).toBe(yaml);
+
+      const tomlFile = {
+        path: '/unused/config.toml',
+        format: 'toml' as const,
+        content: '[model_providers.librepool]\nname = "LibrePool"\n',
+      };
+      const toml = renderFile(tomlFile, `${bom}model = "old"\n\n[model_providers.librepool]\nname = "Old"\n`);
+      expect(toml).not.toContain(bom);
+      expect(toml.match(/^\[model_providers\.librepool\]$/gm)).toHaveLength(1);
+      expect(toml).toContain('name = "LibrePool"');
+      expect(toml).not.toContain('name = "Old"');
+      expect(renderFile(tomlFile, toml)).toBe(toml);
+    });
+  });
 });
 
 describe('printDryRunDiff (#481)', () => {
