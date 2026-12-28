@@ -438,6 +438,31 @@ describe('compression engines', () => {
     }
   });
 
+  it('skips compacting arrays that contain duplicate JSON keys so earlier values survive', () => {
+    // JSON.parse keeps only the last value for a repeated key; compacting would
+    // silently drop the alpha values. The engine must refuse to compact the
+    // array and leave the tool result byte-for-byte unchanged.
+    const rows = Array.from({ length: 12 }, (_, index) => ({
+      name: `alpha-${index}`,
+      name: `beta-${index}`,
+      word: `gamma-${index}`,
+    }));
+    const content = JSON.stringify(rows, null, 2);
+    const result = compressRequest([
+      msg('assistant', null as unknown as string, {
+        content: null,
+        tool_calls: [{
+          id: 'call_dup',
+          type: 'function',
+          function: { name: 'fetch_rows', arguments: '{}' },
+        }],
+      }),
+      msg('tool', content, { tool_call_id: 'call_dup' }),
+    ], { config: config('lossless'), recordStats: false });
+    expect(result.messages[1].content).toBe(content);
+    expect(result.messages[1].content).not.toContain('[[json-table:v1');
+  });
+
   it('compacts pretty tabular JSON only when smaller and passes the trust gate', () => {
     const rows = Array.from({ length: 20 }, (_, index) => ({
       id: index,

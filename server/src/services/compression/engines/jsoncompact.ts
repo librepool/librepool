@@ -96,7 +96,15 @@ function hasDuplicateKeys(span: string): boolean {
       }
       const top = stack[stack.length - 1];
       if (top?.kind === 'object' && top.expectKey) {
-        const key = JSON.parse(span.slice(start, index)) as string;
+        // A malformed escape (or a truncated string at the span end) makes the
+        // key unparseable; we can't prove there are no duplicates, so refuse to
+        // compact rather than let the exception abort the whole scan.
+        let key: string;
+        try {
+          key = JSON.parse(span.slice(start, index)) as string;
+        } catch {
+          return true;
+        }
         if (top.keys!.has(key)) return true;
         top.keys!.add(key);
         top.expectKey = false;
