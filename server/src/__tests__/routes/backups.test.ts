@@ -112,6 +112,31 @@ describe('Backups API', () => {
     expect(usage()).toEqual({ requests: 2, tokens: 30 });
   });
 
+  it('round-trips a text row containing an embedded NUL byte (#1171)', () => {
+    const db = getDb();
+    const platform = 'nul-byte-test';
+    const modelId = 'model\u0000with-nul';
+    const displayName = 'a\u0000b';
+    db.prepare(`INSERT INTO models (platform, model_id, display_name, intelligence_rank, speed_rank)
+      VALUES (?, ?, ?, 1, 1)`).run(platform, modelId, displayName);
+
+    const created = createBackup(db, { tables: ['models'] });
+    const sql = fs.readFileSync(dumpPath(created.id), 'utf8');
+    // The dump is written as text: a raw NUL would truncate the statement at
+    // restore time.
+    expect(sql).not.toContain('\u0000');
+    expect(sql).toContain("char(0)");
+
+    // Change the row, then restore and check the NUL value came back intact.
+    db.prepare('UPDATE models SET model_id = ?, display_name = ? WHERE platform = ?')
+      .run('overwritten', 'overwritten', platform);
+    restoreBackup(db, created.id);
+
+    const row = db.prepare('SELECT model_id, display_name FROM models WHERE platform = ?').get(platform) as
+      { model_id: string; display_name: string };
+    expect(row).toEqual({ model_id: modelId, display_name: displayName });
+  });
+
   it('does not double-charge ledgers when the header table case differs from the schema (#1191)', () => {
     const db = getDb();
     const keyId = 851_903;
