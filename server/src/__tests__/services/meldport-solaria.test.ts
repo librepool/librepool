@@ -54,7 +54,8 @@ describe('Solaria live transcription', () => {
       else socket.dispatchEvent(Object.assign(new Event('close'), {code:1006}));
     }) });
     vi.spyOn(proxy, 'openProviderWebSocket').mockImplementation(async () => {
-      setTimeout(() => socket.dispatchEvent(new Event('open')),0);
+      // Real openProviderWebSocket fires `open` before resolving (#1156).
+      socket.dispatchEvent(new Event('open'));
       return socket as unknown as Awaited<ReturnType<typeof proxy.openProviderWebSocket>>;
     });
     if (complete) expect(await solariaTranscription(params)).toMatchObject({text:'Hello',language:'en'});
@@ -78,7 +79,8 @@ describe('Solaria live transcription', () => {
     const socket = Object.assign(new EventTarget(), { bufferedAmount: 0, close: vi.fn(), send: vi.fn() });
     const open = vi.spyOn(proxy, 'openProviderWebSocket').mockResolvedValue(socket as never);
     socket.addEventListener('open', () => socket.dispatchEvent(Object.assign(new Event('close'), {code:1006})));
-    setTimeout(() => socket.dispatchEvent(new Event('open')), 0);
+    // Real openProviderWebSocket fires `open` before resolving (#1156).
+    queueMicrotask(() => socket.dispatchEvent(new Event('open')));
     await expect(solariaTranscription(params)).rejects.toThrow('Incomplete');
     expect(open).toHaveBeenCalledTimes(1);
   });

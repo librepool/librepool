@@ -21,7 +21,8 @@ describe('file transcription over Google Live',()=>{
       });
     }});
     vi.spyOn(proxy,'openProviderWebSocket').mockImplementation(async()=>{
-      setTimeout(()=>events.dispatchEvent(new Event('open')),0);
+      // Real openProviderWebSocket fires `open` before resolving (#1156).
+      events.dispatchEvent(new Event('open'));
       return socket as unknown as Awaited<ReturnType<typeof proxy.openProviderWebSocket>>;
     });
     const req=googleLiveTranscription('test',params);

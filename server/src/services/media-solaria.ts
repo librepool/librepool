@@ -59,7 +59,9 @@ export async function solariaTranscription(p: TranscriptionParams, clientSignal?
         pump = setTimeout(send, chunk.length / 32);
       } catch { fail(); }
     };
-    socket.addEventListener('open', send, { once: true });
+    // The awaited socket is already open (#1156); a late `open` listener would
+    // never fire, so start uploading now.
+    send();
     socket.addEventListener('error', fail);
     socket.addEventListener('close', e => { if (ended && e.code === 1000 && parts.length) finish(); else fail(); });
     socket.addEventListener('message', e => {

@@ -42,8 +42,9 @@ function seed(model: string, modality: string) {
   getDb().prepare("INSERT INTO media_models (platform,model_id,display_name,modality,priority,enabled) VALUES ('rime',?,?,?,1,1)").run(model, model, modality);
 }
 function connection(socket = new Socket()) {
+  // Real openProviderWebSocket fires `open` before resolving (#1156).
   const mock = vi.spyOn(proxy, 'openProviderWebSocket').mockImplementation(async () => {
-    setTimeout(() => socket.dispatchEvent(new Event('open')), 0);
+    socket.dispatchEvent(new Event('open'));
     return socket as unknown as Awaited<ReturnType<typeof proxy.openProviderWebSocket>>;
   });
   return { socket, mock };

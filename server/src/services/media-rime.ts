@@ -107,7 +107,11 @@ export async function rimeTranscription(model: string, key: string | null, p: Tr
     };
     const timer = setTimeout(() => finish(new RimeMediaError('Rime transcription timed out', 504)), 115_000);
     clientSignal?.addEventListener('abort', onAbort, { once: true });
-    socket.addEventListener('open', () => socket.send(JSON.stringify({ start: { language, outputContract: 'STREAMING_OUTPUT_CONTRACT_APPEND_FRAGMENTS' } })));
+    // The awaited socket is already open (#1156); a late `open` listener would
+    // never fire, so send the start frame now.
+    try {
+      socket.send(JSON.stringify({ start: { language, outputContract: 'STREAMING_OUTPUT_CONTRACT_APPEND_FRAGMENTS' } }));
+    } catch { finish(new RimeMediaError('Rime transcription connection or authentication failed', 502)); }
     socket.addEventListener('error', () => finish(new RimeMediaError('Rime transcription connection or authentication failed', 502)));
     socket.addEventListener('close', () => finish(new RimeMediaError('Rime closed before a final transcript', 502)));
     socket.addEventListener('message', event => {

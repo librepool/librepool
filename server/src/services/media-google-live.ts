@@ -27,7 +27,8 @@ export async function googleLiveTranscription(key:string|null,p:TranscriptionPar
       const chunk=pcm.subarray(offset,offset+3200);offset+=chunk.length;
       socket.send(JSON.stringify({realtimeInput:{audio:{mimeType:'audio/pcm;rate=16000',data:chunk.toString('base64')}}}));pump=setTimeout(send,chunk.length/32);
     }catch{finish();}};
-    socket.addEventListener('open',()=>socket.send(JSON.stringify({setup:{model:'models/gemini-3.5-transcribe-live',generationConfig:{responseModalities:['TEXT']},realtimeInputConfig:{automaticActivityDetection:{disabled:true}},inputAudioTranscription:{languageCodes:[lang],mode:'VERBATIM'}}})),{once:true});
+    // The awaited socket is already open (#1156); a late `open` listener would never fire.
+    try{socket.send(JSON.stringify({setup:{model:'models/gemini-3.5-transcribe-live',generationConfig:{responseModalities:['TEXT']},realtimeInputConfig:{automaticActivityDetection:{disabled:true}},inputAudioTranscription:{languageCodes:[lang],mode:'VERBATIM'}}}))}catch{finish()}
     socket.addEventListener('error',()=>finish());
     socket.addEventListener('close',e=>finish(e.code===1000));
     socket.addEventListener('message',e=>{if(complete)return;try{
