@@ -79,8 +79,9 @@ describe('Solaria live transcription', () => {
     const socket = Object.assign(new EventTarget(), { bufferedAmount: 0, close: vi.fn(), send: vi.fn() });
     const open = vi.spyOn(proxy, 'openProviderWebSocket').mockResolvedValue(socket as never);
     socket.addEventListener('open', () => socket.dispatchEvent(Object.assign(new Event('close'), {code:1006})));
-    // Real openProviderWebSocket fires `open` before resolving (#1156).
-    queueMicrotask(() => socket.dispatchEvent(new Event('open')));
+    // Real openProviderWebSocket fires `open` before resolving (#1156). Use a
+    // macrotask so the event lands after the adapter has attached its listeners.
+    setTimeout(() => socket.dispatchEvent(new Event('open')), 0);
     await expect(solariaTranscription(params)).rejects.toThrow('Incomplete');
     expect(open).toHaveBeenCalledTimes(1);
   });
