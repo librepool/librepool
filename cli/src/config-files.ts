@@ -509,16 +509,61 @@ export interface ApplyResult {
 
 interface PlannedWrite extends ApplyResult {
   file: GeneratedFile;
-  exists: boolean;
+  /** Whether `destination` exists: a dangling symlink's target does not yet. */
+  destinationExists: boolean;
+  /** Path actually written to: the symlink target when `path` is a link. */
+  destination: string;
+}
+
+// A dangling symlink has existsSync() === false but must still be written
+// through, so dotfiles setups that link first and let the tool create the
+// target keep their link (#1203). Relative link targets resolve against the
+// link's directory, and chains are followed hop by hop so a link to a link to
+// a file updates the final target instead of replacing an intermediate link.
+const MAX_SYMLINK_HOPS = 40;
+
+function resolveDestination(filePath: string): string {
+  const seen = new Set<string>();
+  let current = filePath;
+  for (let hop = 0; hop < MAX_SYMLINK_HOPS; hop++) {
+    let stats: fs.Stats;
+    try {
+      stats = fs.lstatSync(current);
+    } catch {
+      // Missing target: write here so the link keeps pointing at it.
+      return current;
+    }
+    if (!stats.isSymbolicLink()) return current;
+    if (seen.has(current)) {
+      // Nothing can be written through a cycle, and renaming over one of its
+      // links would destroy the user's setup, so refuse instead (#1203).
+      throw new Error(`Cannot write ${filePath}: symlink cycle through ${current}`);
+    }
+    seen.add(current);
+    let target: string;
+    try {
+      target = fs.readlinkSync(current);
+    } catch (error) {
+      // `current` was just confirmed to be a link, so a failing readlink leaves
+      // an unresolved link; never return one as a write destination.
+      throw new Error(`Cannot write ${filePath}: cannot read symlink ${current}: ${(error as Error).message}`);
+    }
+    current = path.resolve(path.dirname(current), target);
+  }
+  // A chain this long is pathological and `current` is still a link, so refuse
+  // as for a cycle instead of renaming over it (#1203).
+  throw new Error(`Cannot write ${filePath}: symlink chain longer than ${MAX_SYMLINK_HOPS} hops at ${current}`);
 }
 
 function planGeneratedFile(file: GeneratedFile): PlannedWrite {
-  const exists = fs.existsSync(file.path);
-  const previous = exists ? fs.readFileSync(file.path, 'utf8') : '';
+  const destination = resolveDestination(file.path);
+  const destinationExists = destination === file.path ? fs.existsSync(file.path) : fs.existsSync(destination);
+  const previous = destinationExists ? fs.readFileSync(destination, 'utf8') : '';
   const rendered = renderFile(file, previous);
   return {
     file,
-    exists,
+    destinationExists,
+    destination,
     path: file.path,
     changed: rendered !== previous,
     rendered,
@@ -543,15 +588,16 @@ export function applyGeneratedFiles(files: GeneratedFile[], dryRun: boolean): Ap
   try {
     for (const plan of plans) {
       if (dryRun || !plan.changed) continue;
-      // Preserve symlinked dotfiles and the permission mode of existing files.
-      const destination = plan.exists ? fs.realpathSync(plan.path) : plan.path;
-      const mode = plan.file.sensitive ? 0o600 : plan.exists ? fs.statSync(destination).mode & 0o777 : 0o644;
+      // Preserve symlinked dotfiles (including dangling ones, #1203) and the
+      // permission mode of existing files.
+      const destination = plan.destination;
+      const mode = plan.file.sensitive ? 0o600 : plan.destinationExists ? fs.statSync(destination).mode & 0o777 : 0o644;
       fs.mkdirSync(path.dirname(destination), { recursive: true, mode: 0o700 });
       const temporary = destination + '.librepool-' + randomUUID() + '.tmp';
       const write: StagedWrite = { plan, destination, temporary, mode };
       staged.push(write);
       fs.writeFileSync(temporary, plan.rendered, { flag: 'wx', mode });
-      if (plan.exists) {
+      if (plan.destinationExists) {
         const backup = plan.path + '.backup-' + timestamp() + '-' + randomUUID().slice(0, 8);
         fs.copyFileSync(destination, backup, fs.constants.COPYFILE_EXCL);
         write.backup = backup;
@@ -560,14 +606,14 @@ export function applyGeneratedFiles(files: GeneratedFile[], dryRun: boolean): Ap
     }
     for (const write of staged) {
       const { plan, destination } = write;
-      if (plan.exists ? fs.readFileSync(destination, 'utf8') !== plan.previous : fs.existsSync(destination)) {
+      if (plan.destinationExists ? fs.readFileSync(destination, 'utf8') !== plan.previous : fs.existsSync(destination)) {
         throw new Error('Configuration changed during setup: ' + plan.path);
       }
       fs.renameSync(write.temporary, destination);
       committed.push(write);
       plan.backupPath = write.backup;
     }
-    return plans.map(({ file: _file, exists: _exists, ...result }) => result);
+    return plans.map(({ file: _file, destination: _destination, destinationExists: _destinationExists, ...result }) => result);
   } catch (error) {
     const rollbackFailures: string[] = [];
     for (const { plan, destination, temporary, mode, backup } of committed.reverse()) {
