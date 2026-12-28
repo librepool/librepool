@@ -438,6 +438,73 @@ describe('compression engines', () => {
     }
   });
 
+  it('skips compacting arrays that contain duplicate JSON keys so earlier values survive', () => {
+    // JSON.parse keeps only the last value for a repeated key; compacting would
+    // silently drop the alpha values. The engine must refuse to compact the
+    // array and leave the tool result byte-for-byte unchanged.
+    // Built by hand: an object literal with a repeated key collapses at
+    // construction time, so the raw text would not actually contain duplicates.
+    const content = '[\n' + Array.from({ length: 12 }, (_, index) => [
+      '  {',
+      `    "name": "alpha-${index}",`,
+      `    "name": "beta-${index}",`,
+      `    "word": "gamma-${index}"`,
+      '  }',
+    ].join('\n')).join(',\n') + '\n]';
+    const result = compressRequest([
+      msg('assistant', null as unknown as string, {
+        content: null,
+        tool_calls: [{
+          id: 'call_dup',
+          type: 'function',
+          function: { name: 'fetch_rows', arguments: '{}' },
+        }],
+      }),
+      msg('tool', content, { tool_call_id: 'call_dup' }),
+    ], { config: config('lossless'), recordStats: false });
+    expect(result.messages[1].content).toBe(content);
+    expect(result.messages[1].content).not.toContain('[[json-table:v1');
+  });
+
+  it('scans duplicate keys correctly when string values contain structural characters', () => {
+    // A naive scan stops at ':' or ',' inside a string value and loses track of
+    // which object it is in; these rows must still compact losslessly.
+    const rows = Array.from({ length: 12 }, (_, index) => ({
+      id: index,
+      stamp: `a:b,${index}`,
+      note: `x"y{${index}}[z]`,
+    }));
+    const content = JSON.stringify(rows, null, 2);
+    const result = compressRequest([
+      msg('assistant', null as unknown as string, {
+        content: null,
+        tool_calls: [{
+          id: 'call_structural',
+          type: 'function',
+          function: { name: 'fetch_rows', arguments: '{}' },
+        }],
+      }),
+      msg('tool', content, { tool_call_id: 'call_structural' }),
+    ], { config: config('lossless'), recordStats: false });
+    expect(result.messages[1].content).toContain('[[json-table:v1');
+    expect(JSON.parse(decodeJsonTables(result.messages[1].content as string))).toEqual(rows);
+  });
+
+  it('still skips duplicate-key arrays whose other strings contain structural characters', () => {
+    const content = '[\n' + Array.from({ length: 12 }, (_, index) => [
+      '  {',
+      `    "note": "a:b,c {not: structure}",`,
+      `    "name": "alpha-${index}",`,
+      `    "name": "beta-${index}"`,
+      '  }',
+    ].join('\n')).join(',\n') + '\n]';
+    const result = compressRequest([
+      msg('tool', content),
+    ], { config: config('lossless'), recordStats: false });
+    expect(result.messages[0].content).toBe(content);
+    expect(result.messages[0].content).not.toContain('[[json-table:v1');
+  });
+
   it('compacts pretty tabular JSON only when smaller and passes the trust gate', () => {
     const rows = Array.from({ length: 20 }, (_, index) => ({
       id: index,
