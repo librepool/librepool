@@ -540,15 +540,19 @@ function resolveDestination(filePath: string): string {
       throw new Error(`Cannot write ${filePath}: symlink cycle through ${current}`);
     }
     seen.add(current);
+    let target: string;
     try {
-      current = path.resolve(path.dirname(current), fs.readlinkSync(current));
-    } catch {
-      return current;
+      target = fs.readlinkSync(current);
+    } catch (error) {
+      // `current` was just confirmed to be a link, so a failing readlink leaves
+      // an unresolved link; never return one as a write destination.
+      throw new Error(`Cannot write ${filePath}: cannot read symlink ${current}: ${(error as Error).message}`);
     }
+    current = path.resolve(path.dirname(current), target);
   }
-  // A chain this long is pathological, but `current` is still the best-known
-  // target; returning it keeps a link from being renamed over.
-  return current;
+  // A chain this long is pathological and `current` is still a link, so refuse
+  // as for a cycle instead of renaming over it (#1203).
+  throw new Error(`Cannot write ${filePath}: symlink chain longer than ${MAX_SYMLINK_HOPS} hops at ${current}`);
 }
 
 function planGeneratedFile(file: GeneratedFile): PlannedWrite {
