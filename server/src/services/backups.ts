@@ -916,8 +916,8 @@ export function restoreBackup(db: Db, id: number): RestoreResult {
       const triggers = header.tables.length === 0
         ? []
         : db.prepare(
-          `SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND tbl_name IN (${header.tables.map(() => '?').join(', ')})`,
-        ).all(...header.tables) as { name: string; sql: string }[];
+          `SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND LOWER(tbl_name) IN (${[...allowedTables].map(() => '?').join(', ')})`,
+        ).all(...allowedTables) as { name: string; sql: string }[];
       for (const t of triggers) db.exec(`DROP TRIGGER "${t.name}"`);
       db.exec(sql);
       for (const t of triggers) db.exec(t.sql);

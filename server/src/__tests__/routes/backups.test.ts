@@ -112,6 +112,26 @@ describe('Backups API', () => {
     expect(usage()).toEqual({ requests: 2, tokens: 30 });
   });
 
+  it('does not double-charge ledgers when the header table case differs from the schema (#1191)', () => {
+    const db = getDb();
+    const keyId = 851_903;
+    db.prepare(`INSERT INTO requests (platform, model_id, key_id, status, input_tokens, output_tokens, latency_ms)
+      VALUES ('groq', 'backup-ledger-case-test', ?, 'success', 100, 50, 1)`).run(keyId);
+    const usage = () => db.prepare('SELECT requests, tokens FROM key_monthly_usage WHERE key_id = ?').get(keyId);
+    expect(usage()).toEqual({ requests: 1, tokens: 150 });
+
+    const created = createBackup(db, { tables: ['requests'] });
+    const file = dumpPath(created.id);
+    const sql = fs.readFileSync(file, 'utf8');
+    const rewritten = sql.replace('-- tables: requests', '-- tables: Requests');
+    expect(rewritten).not.toBe(sql);
+    expect(rewritten).toContain('-- tables: Requests');
+    fs.writeFileSync(file, rewritten, 'utf8');
+
+    restoreBackup(db, created.id);
+    expect(usage()).toEqual({ requests: 1, tokens: 150 });
+  });
+
   it('round-trips the schedule setting', async () => {
     const put = await request(app, 'PUT', '/api/backups/schedule', {
       enabled: true,
