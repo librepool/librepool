@@ -523,6 +523,7 @@ interface PlannedWrite extends ApplyResult {
 const MAX_SYMLINK_HOPS = 40;
 
 function resolveDestination(filePath: string): string {
+  const seen = new Set<string>();
   let current = filePath;
   for (let hop = 0; hop < MAX_SYMLINK_HOPS; hop++) {
     let stats: fs.Stats;
@@ -533,15 +534,21 @@ function resolveDestination(filePath: string): string {
       return current;
     }
     if (!stats.isSymbolicLink()) return current;
+    if (seen.has(current)) {
+      // Nothing can be written through a cycle, and renaming over one of its
+      // links would destroy the user's setup, so refuse instead (#1203).
+      throw new Error(`Cannot write ${filePath}: symlink cycle through ${current}`);
+    }
+    seen.add(current);
     try {
       current = path.resolve(path.dirname(current), fs.readlinkSync(current));
     } catch {
       return current;
     }
   }
-  // A cycle or an absurdly long chain: leave the path alone rather than
-  // replacing one of its links with a regular file.
-  return filePath;
+  // A chain this long is pathological, but `current` is still the best-known
+  // target; returning it keeps a link from being renamed over.
+  return current;
 }
 
 function planGeneratedFile(file: GeneratedFile): PlannedWrite {
