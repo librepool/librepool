@@ -5038,31 +5038,6 @@
     },
     {
       "contextWindow": null,
-      "displayName": "Nemotron 3 Ultra",
-      "enabled": true,
-      "intelligenceRank": 500,
-      "limits": {
-        "rpd": null,
-        "rpm": null,
-        "tpd": null,
-        "tpm": null
-      },
-      "modelId": "nvidia/nemotron-3-ultra-550b-a55b:free",
-      "monthlyTokenBudget": null,
-      "platform": "kilo",
-      "premiumSince": "2026-11-09T00:00:00.000Z",
-      "sizeLabel": "Medium",
-      "speedRank": 5,
-      "supportsTools": true,
-      "supportsVision": false,
-      "benchmarks": {
-        "llmstats": 28.98,
-        "sourceDate": "2026-12-23T17:25:15.608529Z",
-        "aa": 12
-      }
-    },
-    {
-      "contextWindow": null,
       "displayName": "Nemotron 3 Nano Omni",
       "enabled": true,
       "intelligenceRank": 500,
@@ -9934,66 +9909,6 @@
     },
     {
       "contextWindow": null,
-      "displayName": "particle-1-uncensored:free",
-      "enabled": true,
-      "intelligenceRank": 500,
-      "limits": {
-        "rpd": null,
-        "rpm": null,
-        "tpd": null,
-        "tpm": null
-      },
-      "modelId": "particle-1-uncensored:free",
-      "monthlyTokenBudget": null,
-      "platform": "crowllm",
-      "premiumSince": "2026-12-12T00:00:00.000Z",
-      "sizeLabel": "Medium",
-      "speedRank": 5,
-      "supportsTools": false,
-      "supportsVision": false
-    },
-    {
-      "contextWindow": null,
-      "displayName": "particle-1:free",
-      "enabled": true,
-      "intelligenceRank": 500,
-      "limits": {
-        "rpd": null,
-        "rpm": null,
-        "tpd": null,
-        "tpm": null
-      },
-      "modelId": "particle-1:free",
-      "monthlyTokenBudget": null,
-      "platform": "crowllm",
-      "premiumSince": "2026-12-12T00:00:00.000Z",
-      "sizeLabel": "Medium",
-      "speedRank": 5,
-      "supportsTools": false,
-      "supportsVision": false
-    },
-    {
-      "contextWindow": null,
-      "displayName": "solar-mini4:free",
-      "enabled": true,
-      "intelligenceRank": 500,
-      "limits": {
-        "rpd": null,
-        "rpm": null,
-        "tpd": null,
-        "tpm": null
-      },
-      "modelId": "solar-mini4:free",
-      "monthlyTokenBudget": null,
-      "platform": "crowllm",
-      "premiumSince": "2026-12-12T00:00:00.000Z",
-      "sizeLabel": "Medium",
-      "speedRank": 5,
-      "supportsTools": false,
-      "supportsVision": false
-    },
-    {
-      "contextWindow": null,
       "displayName": "step-5-preview:free",
       "enabled": true,
       "intelligenceRank": 500,
@@ -11472,7 +11387,7 @@
       "priority": 4
     }
   ],
-  "version": "2026.12.28.142500",
+  "version": "2026.12.29.142500",
   "videoModels": [
     {
       "displayName": "Seedance 1 Pro",
