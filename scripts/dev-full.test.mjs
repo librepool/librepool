@@ -286,6 +286,13 @@ test('mergeLicenseIntoConfig never rewrites a user config file', async (t) => {
 test('isLocalCatalogUrl recognises only this feed', () => {
   assert.equal(isLocalCatalogUrl('http://127.0.0.1:8080', 8080), true);
   assert.equal(isLocalCatalogUrl('http://localhost:8080/', 8080), true);
+  // FQDN spellings that resolve to the same local feed: WHATWG URL keeps the
+  // trailing dot, and 0.0.0.0 binds every interface including loopback.
+  assert.equal(isLocalCatalogUrl('http://localhost.:8080', 8080), true);
+  assert.equal(isLocalCatalogUrl('http://0.0.0.0:8080', 8080), true);
+  assert.equal(isLocalCatalogUrl('http://[::1]:8080', 8080), true);
+  assert.equal(isLocalCatalogUrl('http://localhost.:9999', 8080), false);
+  assert.equal(isLocalCatalogUrl('http://0.0.0.0:9999', 8080), false);
   assert.equal(isLocalCatalogUrl('http://127.0.0.1:9999', 8080), false);
   assert.equal(isLocalCatalogUrl('https://api.librepool.com', 8080), false);
   assert.equal(isLocalCatalogUrl('not a url', 8080), false);

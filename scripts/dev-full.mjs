@@ -225,7 +225,11 @@ export function mergeLicenseIntoConfig(env, licenseKey) {
 export function isLocalCatalogUrl(url, port) {
   try {
     const parsed = new URL(url);
-    const loopback = ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(parsed.hostname);
+    // Mirror the host guard's normalization (server/src/lib/url-guard.ts):
+    // strip a trailing dot (`localhost.` is the same FQDN) and count 0.0.0.0
+    // as loopback, since the dev feed bound to it still serves this machine.
+    const host = parsed.hostname.replace(/\.$/, '');
+    const loopback = ['127.0.0.1', '0.0.0.0', 'localhost', '::1', '[::1]'].includes(host);
     const urlPort = parsed.port ? Number(parsed.port) : (parsed.protocol === 'https:' ? 443 : 80);
     return loopback && urlPort === port;
   } catch {
