@@ -1343,6 +1343,20 @@ async function runSyncPass(force: boolean): Promise<SyncResult> {
     const res = await catalogFetch(url, { headers, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
 
     if (res.status === 304) {
+      // #1178: if keyless defaults are still pending, retry them against the
+      // cached verified catalog instead of leaving the install on 'No models
+      // configured' until the next version/tier change.
+      if (getSetting('keyless_defaults') === 'pending') {
+        const cached = getSetting(SETTING_APPLIED_JSON);
+        if (cached) {
+          try {
+            const parsed = JSON.parse(cached);
+            applyKeylessDefaults(parsed, db);
+          } catch (err) {
+            console.warn(`[keyless] could not enable no-key providers on 304: ${(err as Error).message}`);
+          }
+        }
+      }
       setSetting(SETTING_LAST_SYNC_MS, String(Date.now()));
       setSetting(SETTING_LAST_ERROR, '');
       return { ok: true, action: 'up_to_date', version: applied };
@@ -1670,6 +1684,12 @@ export function reapplyCachedCatalog(): { reapplied: boolean; version?: string }
     const parsed: unknown = JSON.parse(raw);
     if (!isCatalog(parsed) || parsed.version < MIN_CATALOG_VERSION) return { reapplied: false };
     applyCatalog(getDb(), parsed);
+    // #1178: also retry pending keyless defaults on boot re-apply
+    if (getSetting('keyless_defaults') === 'pending') {
+      try { applyKeylessDefaults(parsed, getDb()); } catch (err) {
+        console.warn(`[keyless] could not enable no-key providers on boot re-apply: ${(err as Error).message}`);
+      }
+    }
     console.log(`[catalog-sync] re-applied cached ${parsed.tier} v${parsed.version} after boot`);
     return { reapplied: true, version: parsed.version };
   } catch (err) {
