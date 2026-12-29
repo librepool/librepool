@@ -577,7 +577,7 @@ async function callImageProvider(
         method: 'POST', redirect: 'error',
         headers: { 'Content-Type': 'application/json', ...bearerAuthHeader(key) },
         body: JSON.stringify({ model: row.model_id, prompt: p.prompt, n: p.n ?? 1, ...(blaze ? (p.size ? { size: p.size } : {}) : { size: p.size ?? '1024x1024' }), response_format: 'b64_json' }),
-      }, 180_000);
+      }, 180_000, clientSignal);
       // Request inline images only: never fetch an untrusted or expiring URL
       // or forward credentials to a provider-supplied download location.
       const body = await boundedMediaJson(r, 32 * 1024 * 1024) as { model?: unknown; data?: { b64_json?: unknown }[]; error?: unknown } | null;
@@ -608,7 +608,7 @@ async function callImageProvider(
     case 'apify':
       return nativeMediaResult(apifyImage(row.model_id, key, p));
     case 'novai':
-      return callNovaiImage(row, key, p);
+      return callNovaiImage(row, key, p, clientSignal);
     case 'plugsky': {
       // Both routes share the monthly image allowance. dall-e-3 is Plugsky's
       // compatibility alias for FLUX Dev, NOT OpenAI DALL-E (catalog label).
@@ -620,7 +620,7 @@ async function callImageProvider(
         headers: { 'Content-Type': 'application/json', ...bearerAuthHeader(key) },
         body: JSON.stringify({ model: row.model_id, prompt: p.prompt, n: p.n ?? 1,
           ...(p.size ? { size: p.size } : {}), response_format: 'b64_json' }),
-      });
+      }, undefined, clientSignal);
       const j = await boundedMediaJson(r, MAX_IMAGE_JSON_BYTES) as { data?: { b64_json?: unknown }[]; error?: unknown } | null;
       if (j?.error || !Array.isArray(j?.data) || !j.data.length ||
           j.data.some(i => !i || typeof i.b64_json !== 'string' || !i.b64_json.trim())) {
@@ -636,7 +636,7 @@ async function callImageProvider(
         headers: { 'Content-Type': 'application/json', ...bearerAuthHeader(key) },
         body: JSON.stringify({ model: row.model_id, prompt: p.prompt, n: p.n ?? 1,
           size: p.size ?? '1024x1024', response_format: 'b64_json' }),
-      });
+      }, undefined, clientSignal);
       const j = await boundedMediaJson(r, MAX_IMAGE_JSON_BYTES) as { data?: { b64_json?: unknown }[]; error?: unknown } | null;
       if (j?.error || !Array.isArray(j?.data) || !j.data.length ||
           j.data.some(i => !i || typeof i.b64_json !== 'string' || !i.b64_json.trim())) {
@@ -653,7 +653,7 @@ async function callImageProvider(
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...bearerAuthHeader(key) },
         body: JSON.stringify(body),
-      });
+      }, undefined, clientSignal);
       const j = (await boundedMediaJson(r, MAX_IMAGE_JSON_BYTES)) as { data?: { b64_json?: string; url?: string }[] };
       return (j.data ?? []).map(i => ({ b64_json: i.b64_json, url: i.url }));
     }
@@ -685,14 +685,14 @@ async function callImageProvider(
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: `Bearer ${key}` },
         body: JSON.stringify(body),
-      });
+      }, undefined, clientSignal);
       const j = (await boundedMediaJson(r, MAX_IMAGE_JSON_BYTES)) as { artifacts?: { base64?: string }[] };
       return (j.artifacts ?? []).map(a => ({ b64_json: a.base64 }));
     }
     case 'pollinations': {
       // Keyless GET image endpoint returns raw image bytes.
       const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(p.prompt)}?width=${w}&height=${h}&nologo=true&model=${encodeURIComponent(row.model_id)}`;
-      const r = await mediaFetch(url, 'pollinations', 'image', { method: 'GET' });
+      const r = await mediaFetch(url, 'pollinations', 'image', { method: 'GET' }, undefined, clientSignal);
       const buf = await boundedMediaBody(r, MAX_IMAGE_DOWNLOAD_BYTES);
       return [{ b64_json: buf.toString('base64') }];
     }
@@ -736,7 +736,7 @@ async function callImageProvider(
       }
       const imageUsage = { tiles: Math.ceil(w / 512) * Math.ceil(h / 512) };
       const r = await meterCloudflare(`${accountId}:${token}`, row.model_id, imageUsage,
-        () => mediaFetch(url, 'cloudflare', 'image', init), () => imageUsage, capAsMediaError);
+        () => mediaFetch(url, 'cloudflare', 'image', init, undefined, clientSignal), () => imageUsage, capAsMediaError);
       // FLUX returns JSON { result: { image: <b64> } }; SDXL returns raw PNG bytes.
       const ct = r.headers.get('content-type') ?? '';
       if (ct.includes('application/json')) {
@@ -753,7 +753,7 @@ async function callImageProvider(
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
         body: JSON.stringify({ model: row.model_id, prompt: p.prompt, image_size: `${w}x${h}` }),
-      });
+      }, undefined, clientSignal);
       const j = (await boundedMediaJson(r, MAX_IMAGE_JSON_BYTES)) as { images?: { url?: string }[]; data?: { url?: string }[] };
       return (j.images ?? j.data ?? []).map(i => ({ url: i.url }));
     }
@@ -934,7 +934,7 @@ async function queuedImage(platform:'aihorde'|'xkiro',model:string,key:string|nu
     throw error;
   }
 }
-async function callNovaiImage(row: MediaModelRow, key: string | null, p: ImageParams): Promise<Array<{ b64_json: string }>> {
+async function callNovaiImage(row: MediaModelRow, key: string | null, p: ImageParams, clientSignal?: AbortSignal): Promise<Array<{ b64_json: string }>> {
   if (!key) throw new MediaError('NovAI API key required', 401);
   if (row.model_id !== 'cogview-3-flash') throw new MediaError('NovAI images support only the tested free CogView 3 Flash route', 400);
   if ((p.n !== undefined && p.n !== 1) || (p.size !== undefined && p.size !== '1024x1024')) {
@@ -950,6 +950,7 @@ async function callNovaiImage(row: MediaModelRow, key: string | null, p: ImagePa
   catch { throw new MediaError('NovAI images require the optional image decoder', 502); }
   const deadline = Date.now() + FETCH_TIMEOUT_MS;
   const remaining = () => {
+    throwIfClientGone(clientSignal);
     if (Date.now() >= deadline) throw new MediaError('NovAI image generation timed out', 504);
     return Math.max(1, deadline - Date.now());
   };
@@ -957,7 +958,7 @@ async function callNovaiImage(row: MediaModelRow, key: string | null, p: ImagePa
     method: 'POST', redirect: 'error',
     headers: { 'Content-Type': 'application/json', ...bearerAuthHeader(key) },
     body: JSON.stringify({ model: row.model_id, prompt: p.prompt, size: '1024x1024', n: 1 }),
-  }, remaining());
+  }, remaining(), clientSignal);
   const body = await boundedMediaJson(response, MAX_MEDIA_JOB_JSON_BYTES) as { error?: unknown; model?: unknown; data?: { url?: unknown }[] } | null;
   if (body?.error || (body?.model !== undefined && body.model !== row.model_id) || !Array.isArray(body?.data)
       || body.data.length !== 1 || typeof body.data[0]?.url !== 'string') {
@@ -972,7 +973,7 @@ async function callNovaiImage(row: MediaModelRow, key: string | null, p: ImagePa
   }
   // No authorization on output downloads; redirects cannot move the request
   // outside the allowlist or turn a signed URL into a private-network fetch.
-  const image = await mediaFetch(url.href, 'novai', 'image', { method: 'GET', redirect: 'error' }, remaining());
+  const image = await mediaFetch(url.href, 'novai', 'image', { method: 'GET', redirect: 'error' }, remaining(), clientSignal);
   const maxBytes = 16 * 1024 * 1024;
   if (!image.body || Number(image.headers.get('content-length')) > maxBytes) {
     await image.body?.cancel(); throw new MediaError('NovAI image output is missing or too large', 502);

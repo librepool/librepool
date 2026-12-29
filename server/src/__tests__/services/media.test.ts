@@ -139,6 +139,34 @@ describe('media service', () => {
       expect(calls).toBe(1);
     });
 
+    it('aborts the upstream image fetch when the client disconnects and skips failover (#1136)', async () => {
+      addMedia('nvidia', 'black-forest-labs/flux.1-schnell', 'image', 1);
+      addKey('nvidia', 'nv-key-a');
+      addMedia('siliconflow', 'sensenova/sensenova-u1.5-lite', 'image', 2);
+      addKey('siliconflow', 'sf-key-b');
+      const controller = new AbortController();
+      // Hang the first upstream request until the client's own controller
+      // aborts it, and record the signal the upstream fetch actually got.
+      let upstreamSignal: AbortSignal | undefined;
+      const fetchMock = vi.fn((_input: unknown, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+        upstreamSignal = init?.signal ?? undefined;
+        const rejectAborted = () => reject(Object.assign(new Error('The operation was aborted'), { name: 'AbortError' }));
+        if (controller.signal.aborted) rejectAborted();
+        else controller.signal.addEventListener('abort', rejectAborted, { once: true });
+      }));
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+      const work = runImageGeneration('black-forest-labs/flux.1-schnell', { prompt: 'a cat' }, controller.signal);
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+      controller.abort();
+      await expect(work).rejects.toMatchObject({ status: 499 });
+      // The second provider in the chain is never attempted.
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      // The upstream fetch saw the client's abort folded into its signal, so
+      // the in-flight request (and its quota spend) is dropped immediately
+      // instead of running out the timeout clock.
+      expect(upstreamSignal?.aborted).toBe(true);
+    });
+
     it.each([[false, '0000000000'], [true, 'registered-horde-key']] as const)('uses the proper Horde image credential (registered=%s)', async (registered, expected) => {
       addMedia('aihorde', 'AIO Pixel Art', 'image');
       addKey('nvidia', 'unrelated-key');
