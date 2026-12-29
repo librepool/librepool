@@ -185,6 +185,23 @@ describe('tool generators', () => {
     expect(generation.notes.join('\n')).toContain('codex --profile work');
   });
 
+  it('names the Codex profile file with the exact validated profile so --profile can load it (#1202)', () => {
+    // Codex selects `$CODEX_HOME/<profile>.config.toml` for `codex --profile
+    // <profile>` by that exact name. `validateProfile` already forbids `/`, `\`
+    // and leading dots, so the profile is safe to use verbatim as a filename —
+    // sanitising it writes a file Codex never loads, and collapses distinct
+    // profiles (team.work / team-work) onto one file.
+    const codex = tools.find(tool => tool.id === 'codex')!;
+    for (const profile of ['team.work', 'a..b', 'UPPER.case_1']) {
+      const generation = codex.generate({ ...context, profile });
+      expect(asPosix(generation.files[1].path), profile).toBe(`/home/tester/.codex/${profile}.config.toml`);
+      expect(generation.notes.join('\n')).toContain(`codex --profile ${profile}`);
+    }
+    const dotted = codex.generate({ ...context, profile: 'team.work' }).files.map(file => file.path);
+    const hyphenated = codex.generate({ ...context, profile: 'team-work' }).files.map(file => file.path);
+    expect(dotted).not.toEqual(hyphenated);
+  });
+
   it('preserves user keys in a Codex profile file when setup runs again', () => {
     const codexHome = fs.mkdtempSync(path.join(os.tmpdir(), 'librepool-codex-profile-'));
     try {
