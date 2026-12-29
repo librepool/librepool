@@ -40,6 +40,8 @@
 
 export type EmailTransportName = 'log' | 'resend';
 
+import { readCappedJsonOrNull } from './capped-body.ts';
+
 export interface EmailConfig {
   transport: EmailTransportName;
   /** Null when EMAIL_FROM is unset. Required for the `resend` transport. */
@@ -59,6 +61,11 @@ export const DEFAULT_EMAIL_TIMEOUT_MS = 20_000;
  *  characters are shown, so 8 KiB keeps status/diagnostics while cutting off
  *  an oversized or hostile stream. */
 const MAX_EMAIL_ERROR_BODY_BYTES = 8 * 1024;
+
+/** Cap on the success body accepted from the email API. Resend's {id} reply
+ *  is tiny (~100 bytes), so 16 KiB is ample headroom while still bounding
+ *  a hostile stream. */
+const MAX_EMAIL_SUCCESS_BODY_BYTES = 16 * 1024;
 
 async function readErrorBodyPrefix(
   res: Response,
@@ -278,13 +285,13 @@ export async function sendPurchaseEmail(
       `Email provider error (HTTP ${res.status} from ${config.resendApiUrl}): ${body.slice(0, 500)}`,
     );
   }
-  let data: unknown;
-  try {
-    data = await raceAbort(res.json(), signal);
-  } catch (err) {
+  const data = await raceAbort(
+    readCappedJsonOrNull(res, MAX_EMAIL_SUCCESS_BODY_BYTES),
+    signal,
+  ).catch((err: unknown) => {
     if (isAbortReason(signal, err)) throw err;
-    data = {};
-  }
+    return null;
+  });
   const messageId =
     data &&
     typeof data === 'object' &&

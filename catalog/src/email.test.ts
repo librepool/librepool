@@ -326,3 +326,55 @@ test('sendPurchaseEmail caps an oversized error body and cancels the stream (#93
   assert.equal(cancelled, true);
   assert.ok(pulls < 5, `expected early cancel, pulled ${pulls} times`);
 });
+
+test('sendPurchaseEmail caps an oversized success body and cancels the stream', async () => {
+  let pulls = 0;
+  let cancelled = false;
+  // Stream a large JSON body that looks like a valid Resend response but with huge padding
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(encoder.encode('{"id":"re_123","padding":"'));
+    },
+    pull(controller) {
+      pulls += 1;
+      if (pulls > 20) {
+        controller.enqueue(encoder.encode('"}'));
+        controller.close();
+        return;
+      }
+      controller.enqueue(encoder.encode('x'.repeat(4096)));
+    },
+    cancel() {
+      cancelled = true;
+    },
+  });
+  const successFetch = (async () =>
+    new Response(stream, {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    })) as unknown as typeof fetch;
+  const result = await sendPurchaseEmail(
+    {
+      transport: 'resend',
+      from: 'LibrePool <billing@librepool.com>',
+      resendApiKey: 're_test_key',
+      resendApiUrl: 'https://api.resend.com/emails',
+      replyTo: null,
+    },
+    {
+      to: 'buyer@example.com',
+      key: 'lp_key_once',
+      expiresAt: '2027-11-07T00:00:00.000Z',
+    },
+    { fetchFn: successFetch, timeoutMs: 5_000 },
+  );
+  // Currently this test will pass but pulls ALL chunks (unbounded read)
+  // After fix: should cancel early and return empty messageId (fallback to {})
+  assert.equal(result.transport, 'resend');
+  assert.equal(cancelled, true);
+  // Cap is 16 KiB, chunks are 4 KiB + ~24 byte prefix → ~4-5 pulls before cap
+  assert.ok(pulls <= 6, `expected early cancel, pulled ${pulls} times`);
+  // Oversized body should be treated as invalid JSON → no messageId
+  assert.equal(result.messageId, undefined);
+});
