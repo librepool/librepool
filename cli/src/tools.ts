@@ -144,6 +144,11 @@ function codex(ctx: GenerateContext): Generation {
   // profile is `$CODEX_HOME/<profile>.config.toml`, overlaid on config.toml,
   // with top-level keys selected by `codex --profile NAME`; config.toml keeps
   // the shared provider table only so the profile does not hijack the default.
+  // The profile reaches us already validated (letters, digits, dots,
+  // underscores, hyphens; no leading dot), so it is safe to use verbatim as
+  // the filename — Codex matches the file to `--profile NAME` by exact name,
+  // and sanitising it would write a file it never loads and could collide
+  // with another profile's (team.work ≠ team-work).
   const modelKeys = [
     `model = ${JSON.stringify(model.id)}`,
     'model_provider = "librepool"',
@@ -176,7 +181,7 @@ function codex(ctx: GenerateContext): Generation {
         '',
       ].join('\n'),
     }, {
-      path: path.join(codexHome, `${ctx.profile.replace(/[^A-Za-z0-9_-]/g, '-') || 'profile'}.config.toml`),
+      path: path.join(codexHome, `${ctx.profile}.config.toml`),
       format: 'toml',
       content: [
         '# librepool:start',
