@@ -156,7 +156,15 @@ export class CatalogStore {
       this.brokenFingerprint = null;
       this.seedFingerprint =
         CatalogStore.fingerprint(this.seedPath) === fp ? fp : null;
-    } catch {
+    } catch (err) {
+      // A broken rewrite is retried every 5s until the file changes; warn
+      // once per fingerprint so a persistent failure is observable without
+      // spamming the log on every throttled retry of the same file (#1195).
+      if (this.brokenFingerprint !== fp) {
+        console.warn(
+          `[catalog] seed reload failed for ${this.seedPath} (${err instanceof Error ? err.message : String(err)}); serving last good seed`,
+        );
+      }
       this.brokenFingerprint = fp;
       this.nextRetryMs = Date.now() + 5_000;
     }

@@ -502,3 +502,83 @@ test('CatalogStore reloads the seed when its file changes (daily rankings job)',
     ['after'],
   );
 });
+
+test('CatalogStore warns once per broken seed fingerprint while serving the last good seed', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'catalog-store-broken-'));
+  const seedPath = path.join(dir, 'seed.json');
+  const limits = { rpm: null, rpd: null, tpm: null, tpd: null };
+  const model = (modelId: string) => ({
+    platform: 'groq',
+    modelId,
+    displayName: modelId,
+    intelligenceRank: 100,
+    speedRank: 1,
+    sizeLabel: 'Small',
+    limits,
+    monthlyTokenBudget: null,
+    contextWindow: null,
+    enabled: true,
+    supportsVision: false,
+    supportsTools: true,
+  });
+  const writeGood = (version: string) => {
+    fs.writeFileSync(
+      seedPath,
+      JSON.stringify({
+        version,
+        generatedAt: '2026-11-06T00:00:00.000Z',
+        tier: 'live',
+        models: [model('good')],
+        quirks: [],
+      }),
+    );
+  };
+  writeGood('2026.11.06');
+  const store = new CatalogStore(loadSeed(seedPath), seedPath);
+
+  // Drive the 5s retry throttle deterministically.
+  const realNow = Date.now.bind(Date);
+  let fakeNow = realNow();
+  Date.now = () => fakeNow;
+  const warns: string[] = [];
+  const realWarn = console.warn;
+  console.warn = (...args: unknown[]) => {
+    warns.push(args.join(' '));
+  };
+  try {
+    // A broken rewrite keeps the last good seed and warns exactly once.
+    fs.writeFileSync(seedPath, '{broken');
+    fakeNow += 2000;
+    fs.utimesSync(seedPath, new Date(fakeNow), new Date(fakeNow));
+    assert.deepEqual(
+      store.liveDocument(NOW).models.map((m) => m.modelId),
+      ['good'],
+    );
+    assert.equal(warns.length, 1);
+    assert.match(warns[0], /seed reload failed for .*/);
+    assert.match(warns[0], /serving last good seed/);
+
+    // Throttled retries of the same broken file fail again but stay quiet.
+    fakeNow += 6000;
+    store.liveDocument(NOW);
+    assert.equal(warns.length, 1);
+
+    // A different broken rewrite (new fingerprint) warns again.
+    fs.writeFileSync(seedPath, '{broken-again');
+    fakeNow += 2000;
+    fs.utimesSync(seedPath, new Date(fakeNow), new Date(fakeNow));
+    store.liveDocument(NOW);
+    assert.equal(warns.length, 2);
+
+    // Recovery to a good seed is silent.
+    writeGood('2026.11.07');
+    fakeNow += 2000;
+    fs.utimesSync(seedPath, new Date(fakeNow), new Date(fakeNow));
+    assert.equal(store.liveDocument(NOW).version, '2026.11.07');
+    assert.equal(warns.length, 2);
+  } finally {
+    console.warn = realWarn;
+    Date.now = realNow;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
