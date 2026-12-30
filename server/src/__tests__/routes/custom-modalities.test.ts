@@ -38,6 +38,23 @@ async function get(app: Express, path: string) {
   return { status: res.status, body: data };
 }
 
+async function put(app: Express, path: string, body: unknown) {
+  const server = app.listen(0, '127.0.0.1');
+  if (!server.listening) await new Promise<void>(resolve => server.once('listening', () => resolve()));
+  const addr = server.address() as any;
+  const res = await realFetch(`http://127.0.0.1:${addr.port}${path}`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(isGatedApiPath(path) ? { Authorization: `Bearer ${dashToken}` } : {}),
+    },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => null);
+  server.close();
+  return { status: res.status, body: data };
+}
+
 async function del(app: Express, path: string) {
   const server = app.listen(0, '127.0.0.1');
   if (!server.listening) await new Promise<void>(resolve => server.once('listening', () => resolve()));
@@ -584,6 +601,31 @@ describe('custom provider modalities', () => {
     expect(list.status).toBe(200);
     expect(list.body.families).toEqual([]);
     expect(list.body.defaultFamily).toBe('gemini-embedding-001');
+  });
+
+  it('repairs the default embedding family when PUT disables it or selects a disabled-only family (#1238)', async () => {
+    const db = getDb();
+    db.prepare('DELETE FROM embedding_models').run();
+    const insert = db.prepare(
+      "INSERT INTO embedding_models (family, platform, model_id, display_name, dimensions, priority, enabled) VALUES (?, 'custom', ?, ?, 3, 1, ?)",
+    );
+    insert.run('fam-a', 'model-a', 'A', 1);
+    insert.run('fam-b', 'model-b', 'B', 1);
+    insert.run('fam-c', 'model-c', 'C', 0);
+    const famA = db.prepare("SELECT id FROM embedding_models WHERE family = 'fam-a'").get() as { id: number };
+    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('embeddings_default_family', 'fam-a')").run();
+
+    const disabled = await put(app, '/api/embeddings', {
+      providers: [{ id: famA.id, priority: 1, enabled: false }],
+    });
+    expect(disabled.status).toBe(200);
+    const afterDisable = db.prepare("SELECT value FROM settings WHERE key = 'embeddings_default_family'").get() as { value: string };
+    expect(afterDisable.value).toBe('fam-b');
+
+    const selectedDisabled = await put(app, '/api/embeddings', { defaultFamily: 'fam-c' });
+    expect(selectedDisabled.status).toBe(200);
+    const afterSelect = db.prepare("SELECT value FROM settings WHERE key = 'embeddings_default_family'").get() as { value: string };
+    expect(afterSelect.value).toBe('fam-b');
   });
 
   it('picks an enabled family as replacement, never a disabled-only one (#398)', async () => {
