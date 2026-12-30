@@ -295,8 +295,10 @@ export async function sendPurchaseEmail(
   let data: unknown;
   try {
     data = await raceAbort(
-      readCappedJson(res, MAX_EMAIL_SUCCESS_BODY_BYTES, () =>
-        SUCCESS_BODY_OVERFLOW,
+      readCappedJson(
+        res,
+        MAX_EMAIL_SUCCESS_BODY_BYTES,
+        () => SUCCESS_BODY_OVERFLOW,
       ),
       signal,
     );

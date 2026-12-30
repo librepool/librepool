@@ -440,10 +440,7 @@ test('sendPurchaseEmail propagates a stream failure while reading the success bo
       { fetchFn: failingFetch, timeoutMs: 5_000 },
     ),
     (err: unknown) => {
-      assert.match(
-        String((err as Error).message),
-        /network dropped mid-body/,
-      );
+      assert.match(String((err as Error).message), /network dropped mid-body/);
       return true;
     },
   );
