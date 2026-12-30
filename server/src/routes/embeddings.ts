@@ -337,6 +337,10 @@ embeddingsRouter.put('/', (req: Request, res: Response) => {
     apply(parsed.data.providers);
   }
 
+  // Disabling or selecting a family with no enabled rows would leave `auto`
+  // pointing at a family that cannot serve.
+  repairDefaultEmbeddingFamily();
+
   res.json({ success: true });
 });
 
