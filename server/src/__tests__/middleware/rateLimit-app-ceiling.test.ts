@@ -18,7 +18,7 @@ afterEach(() => {
   ENV_KEYS.forEach(k => delete process.env[k]);
 });
 
-let servers: Server[] = [];
+const servers: Server[] = [];
 
 async function boot(): Promise<string> {
   const server = createApp().listen(0, '127.0.0.1');
