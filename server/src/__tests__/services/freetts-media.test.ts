@@ -18,6 +18,12 @@ function mp3() {
   for (const offset of [0, 192]) audio.set([0xff, 0xf3, 0x84, 0xc0], offset);
   return audio;
 }
+function mp3LowBand() {
+  // Two complete MPEG-2.5 Layer III frames, 48 kb/s at 8 kHz, mono: 72 * 48000 / 8000 = 432 bytes each.
+  const audio = Buffer.alloc(864);
+  for (const offset of [0, 432]) audio.set([0xff, 0xeb, 0x68, 0x00], offset);
+  return audio;
+}
 beforeEach(() => {
   process.env.ENCRYPTION_KEY = '0'.repeat(64); initDb(':memory:');
   clearAllCooldowns(Number.MAX_SAFE_INTEGER);
@@ -88,6 +94,13 @@ describe('FreeTTS personal BYOK speech', () => {
     const audio = Buffer.concat([id3, mp3()]);
     vi.spyOn(global, 'fetch').mockResolvedValueOnce(metadata()).mockResolvedValueOnce(new Response(audio));
     expect((await freeTtsSpeech('neural-tts', 'synthetic-key', { input: 'Hi' })).audio).toEqual(audio);
+  });
+  it('accepts real MPEG-2.5 low-bandwidth frames instead of rejecting valid 8 kHz TTS audio', async () => {
+    const audio = mp3LowBand();
+    vi.spyOn(global, 'fetch').mockResolvedValueOnce(metadata()).mockResolvedValueOnce(new Response(audio, { headers: { 'Content-Type': 'audio/mpeg' } }));
+    const result = await freeTtsSpeech('neural-tts', 'synthetic-key', { input: 'Hi' });
+    expect(result.audio).toEqual(audio);
+    expect(result.contentType).toBe('audio/mpeg');
   });
   it('bounds JSON bodies even without Content-Length and bounds downloads before reading them', async () => {
     const fetch = vi.spyOn(global, 'fetch').mockResolvedValueOnce(new Response('x'.repeat(65537)));
