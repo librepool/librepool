@@ -73,7 +73,8 @@ export function rimePcm(file: Buffer, provider = 'Rime'): Buffer {
   if (outputFrames < 1 || outputFrames * 2 > 16 * 1024 * 1024) throw new RimeMediaError(provider + ' transcription exceeds the 16 MiB decoded-audio limit', 413);
   const output = Buffer.alloc(outputFrames * 2);
   const sample = (index: number) => {
-    const start = Math.min(index, frames - 1) * align;
+    if (index >= frames) return 0; // finite signal: silence beyond the last frame
+    const start = index * align;
     return channels === 1 ? data.readInt16LE(start) : (data.readInt16LE(start) + data.readInt16LE(start + 2)) / 2;
   };
   for (let i = 0; i < outputFrames; i++) {

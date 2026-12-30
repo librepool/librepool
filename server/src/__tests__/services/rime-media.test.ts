@@ -81,6 +81,12 @@ describe('Rime integration', () => {
   it.each([[16000, 1], [24000, 1], [48000, 2]])('converts %d Hz/%d channels to 16k mono without ffmpeg', (rate, channels) => {
     const output = rimePcm(wav(rate, channels)); expect(output.length).toBe(3200); expect(output.every(byte => byte === 0)).toBe(true);
   });
+  it.each([[8000, 15000], [12000, 22500]])('interpolates the final %d Hz sample toward silence instead of holding it', (rate, expected) => {
+    const input = wav(rate, 1), frames = (input.length - 44) / 2;
+    input.writeInt16LE(30000, 44 + (frames - 1) * 2);
+    const output = Buffer.from(rimePcm(input));
+    expect(output.readInt16LE(output.length - 2)).toBe(expected);
+  });
   it('accepts a streaming WAV sentinel but rejects compressed, truncated and float uploads', () => {
     const streaming = wav(); streaming.writeUInt32LE(0xffffffff, 4); streaming.writeUInt32LE(0xffffffff, 40); expect(rimePcm(streaming).length).toBe(3200);
     const floating = wav(); floating.writeUInt16LE(3, 20);
