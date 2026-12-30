@@ -39,6 +39,8 @@ function isMp3(audio: Buffer): boolean {
     if (offset + 4 > audio.length || audio[offset] !== 255 || (audio[offset + 1] & 0xe0) !== 0xe0) return false;
     const version = (audio[offset + 1] >> 3) & 3, layer = (audio[offset + 1] >> 1) & 3;
     const bitrateIndex = audio[offset + 2] >> 4, sampleIndex = (audio[offset + 2] >> 2) & 3;
+    // version: 0 MPEG-2.5, 1 reserved, 2 MPEG-2, 3 MPEG-1. Reject only the reserved one so
+    // real 8/11.025/12 kHz TTS audio validates; the MPEG-2 table and 72 multiplier below cover 2.5.
     if (version === 1 || layer !== 1 || bitrateIndex === 0 || bitrateIndex === 15 || sampleIndex === 3) return false;
     const rates = version === 3 ? [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320] : [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160];
     const sampleRate = [44100, 48000, 32000][sampleIndex] / (version === 3 ? 1 : version === 2 ? 2 : 4);
