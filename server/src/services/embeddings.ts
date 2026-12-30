@@ -768,6 +768,9 @@ async function callProvider(row: EmbeddingModelRow, credential: ProviderCredenti
       }
       return openAiStyleEmbed(`${GONKA_BASE_URL}/embeddings`, row.platform, key, row.model_id, inputs, {}, undefined, row.dimensions, undefined, undefined, clientSignal);
     case 'cloudflare': {
+      if (row.model_id !== '@cf/google/embeddinggemma-2' && dimensions !== undefined && dimensions !== row.dimensions) {
+        throw new EmbeddingsError('Cloudflare does not support an embedding dimension override', 400);
+      }
       // Key is stored as "account_id:token".
       const sep = key.indexOf(':');
       if (sep === -1) throw new EmbeddingsError('cloudflare key is not in account_id:token form', 500);
@@ -788,6 +791,9 @@ async function callProvider(row: EmbeddingModelRow, credential: ProviderCredenti
       );
     }
     case 'huggingface': {
+      if (dimensions !== undefined && dimensions !== row.dimensions) {
+        throw new EmbeddingsError('Hugging Face does not support an embedding dimension override', 400);
+      }
       // HF serves embeddings as the feature-extraction task, not /v1/embeddings.
       const r = await proxyFetch(
         `https://router.huggingface.co/hf-inference/models/${row.model_id}/pipeline/feature-extraction`,
@@ -805,6 +811,9 @@ async function callProvider(row: EmbeddingModelRow, credential: ProviderCredenti
       return { vectors, inputTokens: null };
     }
     case 'cohere': {
+      if (dimensions !== undefined && dimensions !== row.dimensions) {
+        throw new EmbeddingsError('Cohere does not support an embedding dimension override', 400);
+      }
       // Cohere's /v2/embed is asymmetric: `search_query` and `search_document`
       // land in different vector spaces, so the client's side has to travel or
       // a query embedded here never matches an index built through the same
