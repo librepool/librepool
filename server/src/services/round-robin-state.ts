@@ -55,6 +55,22 @@ export function forgetRoundRobinState(modelDbIds?: readonly number[]): void {
   }
 }
 
+/** #1235: drop cursors whose owner model row was deleted or disabled outside
+ *  the cleanup paths that call `forgetRoundRobinState`, e.g. direct DB edits.
+ *  `existingModelIds` lists the ids that are still active; everything else is
+ *  stale. Returns how many entries were dropped. */
+export function pruneRoundRobinState(existingModelIds: Iterable<number>): number {
+  const existing = new Set(existingModelIds);
+  let dropped = 0;
+  for (const [ownerId, key] of roundRobinModelKey) {
+    if (!existing.has(ownerId)) {
+      dropRoundRobinKey(key);
+      dropped++;
+    }
+  }
+  return dropped;
+}
+
 /** Test seam for the round-robin cursor map (#126). */
 export function roundRobinStateSizeForTests(): number {
   return roundRobinIndex.size;

@@ -16,6 +16,7 @@ import { applyDeclarativeConfigFromEnv } from './services/declarative-config.js'
 import { restoreDbBackupIfNeeded, startDbBackupPump } from './lib/db-backup.js';
 import { startBackupScheduler } from './services/backups.js';
 import { startRetentionSweep } from './services/request-retention.js';
+import { startRoundRobinSweep } from './services/round-robin-sweep.js';
 import { userCount } from './services/auth.js';
 import { generateSetupCode } from './lib/setup-code.js';
 import { warnOnEnvDrift } from './lib/env-drift.js';
@@ -112,6 +113,9 @@ async function main() {
     // logged request, so an idle server still prunes (server_logs, quota
     // observations and the other bounded logs).
     pushStop(startRetentionSweep(scheduler));
+    // Drop round-robin cursors owned by model rows deleted outside the
+    // cleanup paths (#1235).
+    pushStop(startRoundRobinSweep(scheduler));
 
     // Post-sleep recovery: while the host was suspended (laptop lid, VM
     // pause) timers and keep-alive sockets froze, so the first requests after
