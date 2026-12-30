@@ -1350,8 +1350,18 @@ async function runSyncPass(force: boolean): Promise<SyncResult> {
         const cached = getSetting(SETTING_APPLIED_JSON);
         if (cached) {
           try {
-            const parsed = JSON.parse(cached);
-            applyKeylessDefaults(parsed, db);
+            const parsed: unknown = JSON.parse(cached);
+            // The 304 token is version:tier, so the cached document must
+            // be exactly the one the 304 confirms is still current. A cache
+            // out of sync with the applied state (or below the minimum
+            // version) is the wrong catalog to grant providers from.
+            if (isCatalog(parsed) &&
+                parsed.version === applied && parsed.tier === appliedTier &&
+                compareCatalogVersions(parsed.version, MIN_CATALOG_VERSION) >= 0) {
+              applyKeylessDefaults(parsed, db);
+            } else {
+              console.warn('[keyless] cached catalog does not match the applied state; leaving keyless defaults pending');
+            }
           } catch (err) {
             console.warn(`[keyless] could not enable no-key providers on 304: ${(err as Error).message}`);
           }
@@ -1684,8 +1694,13 @@ export function reapplyCachedCatalog(): { reapplied: boolean; version?: string }
     const parsed: unknown = JSON.parse(raw);
     if (!isCatalog(parsed) || parsed.version < MIN_CATALOG_VERSION) return { reapplied: false };
     applyCatalog(getDb(), parsed);
-    // #1178: also retry pending keyless defaults on boot re-apply
-    if (getSetting('keyless_defaults') === 'pending') {
+    // #1178: also retry pending keyless defaults on boot re-apply, but only
+    // against a cache consistent with the recorded applied state: a cache
+    // older than the recorded version/tier must not grant providers from a
+    // downgraded document (the full-fetch paths validate before applying).
+    if (getSetting('keyless_defaults') === 'pending' &&
+        parsed.version === getSetting(SETTING_APPLIED_VERSION) &&
+        parsed.tier === getSetting(SETTING_APPLIED_TIER)) {
       try { applyKeylessDefaults(parsed, getDb()); } catch (err) {
         console.warn(`[keyless] could not enable no-key providers on boot re-apply: ${(err as Error).message}`);
       }
