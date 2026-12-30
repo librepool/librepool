@@ -19,9 +19,9 @@ function mp3() {
   return audio;
 }
 function mp3LowBand() {
-  // Two complete MPEG-2.5 Layer III frames, 48 kb/s at 8 kHz, mono: 72 * 48000 / 8000 = 432 bytes each.
+  // Two complete MPEG-2.5 Layer III frames, 48 kb/s at 8 kHz, stereo: 72 * 48000 / 8000 = 432 bytes each.
   const audio = Buffer.alloc(864);
-  for (const offset of [0, 432]) audio.set([0xff, 0xeb, 0x68, 0x00], offset);
+  for (const offset of [0, 432]) audio.set([0xff, 0xe2, 0x68, 0x00], offset);
   return audio;
 }
 beforeEach(() => {
