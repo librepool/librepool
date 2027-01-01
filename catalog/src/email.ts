@@ -40,6 +40,8 @@
 
 export type EmailTransportName = 'log' | 'resend';
 
+import { readCappedJson } from './capped-body.ts';
+
 export interface EmailConfig {
   transport: EmailTransportName;
   /** Null when EMAIL_FROM is unset. Required for the `resend` transport. */
@@ -59,6 +61,18 @@ export const DEFAULT_EMAIL_TIMEOUT_MS = 20_000;
  *  characters are shown, so 8 KiB keeps status/diagnostics while cutting off
  *  an oversized or hostile stream. */
 const MAX_EMAIL_ERROR_BODY_BYTES = 8 * 1024;
+
+/** Cap on the success body accepted from the email API. Resend's {id} reply
+ *  is tiny (~100 bytes), so 16 KiB is ample headroom while still bounding
+ *  a hostile stream. */
+const MAX_EMAIL_SUCCESS_BODY_BYTES = 16 * 1024;
+
+/** Sentinel thrown when the success body exceeds the cap. Kept distinct from
+ *  any other read failure so only overflow (and malformed JSON) fall back to
+ *  no `messageId`, while transport errors propagate to the caller. */
+const SUCCESS_BODY_OVERFLOW = new Error(
+  `Email success body exceeded ${MAX_EMAIL_SUCCESS_BODY_BYTES} byte cap`,
+);
 
 async function readErrorBodyPrefix(
   res: Response,
@@ -280,10 +294,25 @@ export async function sendPurchaseEmail(
   }
   let data: unknown;
   try {
-    data = await raceAbort(res.json(), signal);
-  } catch (err) {
+    data = await raceAbort(
+      readCappedJson(
+        res,
+        MAX_EMAIL_SUCCESS_BODY_BYTES,
+        () => SUCCESS_BODY_OVERFLOW,
+      ),
+      signal,
+    );
+  } catch (err: unknown) {
     if (isAbortReason(signal, err)) throw err;
-    data = {};
+    if (err === SUCCESS_BODY_OVERFLOW || err instanceof SyntaxError) {
+      // Oversized or malformed success body: the send still happened, it just
+      // has no usable messageId.
+      data = null;
+    } else {
+      // Unexpected transport failure while reading the body: fail loudly
+      // rather than reporting a successful send.
+      throw err;
+    }
   }
   const messageId =
     data &&

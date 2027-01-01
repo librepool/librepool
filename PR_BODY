@@ -1,0 +1,28 @@
+## Problem
+
+In `catalog/src/email.ts`, the Resend error path was carefully byte-capped using `readErrorBodyPrefix` with `MAX_EMAIL_ERROR_BODY_BYTES = 8 KiB` (lines 61-96 and 268-279), but the success path at line 283 used `await raceAbort(res.json(), signal)`. The `res.json()` method buffers the entire response body in memory with no byte limit; the only bound was the 20 s `AbortSignal.timeout`, which bounds time, not bytes.
+
+Since the endpoint is operator-overridable via `RESEND_API_URL` and is a third-party service in the same process that handles Stripe webhooks, a compromised or misbehaving endpoint could force unbounded buffering/OOM within the timeout window. Verified with a fake 200 endpoint streaming junk: `sendPurchaseEmail` pulled all 32 MiB offered, then swallowed the JSON SyntaxError and returned success.
+
+## Solution
+
+Read the success body through the same capped reader pattern used elsewhere in the codebase (`readCappedJsonOrNull` from `capped-body.ts`) with a 16 KiB cap — ample for Resend's tiny `{id}` reply (~100 bytes) — and treat overflow/malformed JSON as `data = {}` (no `messageId`), matching the existing non-JSON-200 fallback behavior.
+
+## Changes
+
+- Added `MAX_EMAIL_SUCCESS_BODY_BYTES = 16 * 1024` constant
+- Imported `readCappedJsonOrNull` from `./capped-body.ts`
+- Replaced `raceAbort(res.json(), signal)` with `raceAbort(readCappedJsonOrNull(res, MAX_EMAIL_SUCCESS_BODY_BYTES), signal)`
+- Added test `sendPurchaseEmail caps an oversized success body and cancels the stream` that verifies:
+  - Stream is cancelled early (not all 20 chunks pulled)
+  - Oversized body returns no `messageId` (treated as invalid JSON)
+
+## Testing
+
+```bash
+cd catalog && npm test
+# All 12 email tests pass
+# All 266 catalog tests pass
+npm run typecheck  # passes
+npx prettier --check src/email.ts  # passes
+```
