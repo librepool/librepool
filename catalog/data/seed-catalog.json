@@ -123,25 +123,6 @@
       "supportsVision": false
     },
     {
-      "contextWindow": 131072,
-      "displayName": "Mistral Small 3.1 24B",
-      "enabled": true,
-      "intelligenceRank": 250,
-      "limits": {
-        "rpd": null,
-        "rpm": null,
-        "tpd": null,
-        "tpm": null
-      },
-      "modelId": "mistral-small-3.1-24b-instruct-2503",
-      "monthlyTokenBudget": null,
-      "platform": "mistral",
-      "sizeLabel": "Medium",
-      "speedRank": 4,
-      "supportsTools": true,
-      "supportsVision": true
-    },
-    {
       "contextWindow": null,
       "displayName": "FLUX.1 [schnell]",
       "enabled": true,
@@ -11273,7 +11254,7 @@
       "priority": 4
     }
   ],
-  "version": "2026.12.31.142500",
+  "version": "2027.01.01.142500",
   "videoModels": [
     {
       "displayName": "Seedance 1 Pro",
