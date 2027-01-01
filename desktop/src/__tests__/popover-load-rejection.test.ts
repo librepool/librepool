@@ -5,8 +5,8 @@ import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 
 const { state, windows } = vi.hoisted(() => {
   const state = {
-    loadFile: () => Promise.resolve(),
-    executeJavaScript: () => Promise.resolve(),
+    loadFile: (..._args: unknown[]) => Promise.resolve(),
+    executeJavaScript: (..._args: unknown[]) => Promise.resolve(),
     destroyed: false,
   };
   const windows: unknown[] = [];

@@ -204,7 +204,7 @@ export function initUpdater(options: UpdaterHooks): void {
     platform: process.platform,
     execPath: process.execPath,
     appImage: process.env.APPIMAGE,
-    feed,
+    feed: feed ?? undefined,
     productName: app.getName(),
     // Electron sets this when the app runs from an MSIX/AppX package.
     windowsStore: process.windowsStore === true,

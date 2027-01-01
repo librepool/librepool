@@ -11,13 +11,13 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
-// @ts-expect-error -- plain .mjs build script, no types
 import sign, {
   applySignedInnerFiles,
   collectSignableFile,
   injectSignedFile,
   isSetupInstaller,
   isUninstaller,
+  // @ts-expect-error -- plain .mjs build script, no types
 } from '../../scripts/win-sign-hook.mjs';
 
 const require = createRequire(import.meta.url);
@@ -82,6 +82,9 @@ describe('Windows electron-builder metadata and config', () => {
     // Unsigned builds must not embed publisherName in app-update.yml, or unsigned -> unsigned updates fail.
     expect(ebConfig.win.sign.publisherName).toBeUndefined();
     expect(ebConfig.win.sign.sign).toBeUndefined();
+    // electron-builder v27 requires an explicit opt-out when an unsigned build
+    // writes app-update.yml without a publisherName.
+    expect(ebConfig.win.verifyUpdateCodeSignature).toBe(false);
   });
 
   it("publishes and checks for updates under the repository's current name", () => {

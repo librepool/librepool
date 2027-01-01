@@ -48,6 +48,39 @@ function isValidPort(value: unknown): value is number {
   );
 }
 
+type BooleanField = 'lanAccess' | 'showInDock' | 'launchDashboardShown';
+
+const BOOLEAN_FIELDS = [
+  'lanAccess',
+  'showInDock',
+  'launchDashboardShown',
+] as const satisfies readonly BooleanField[];
+
+function isFieldTypeValid(
+  key: BooleanField | 'trayHiddenNoticeVersion',
+  value: unknown,
+): boolean {
+  return key === 'trayHiddenNoticeVersion'
+    ? typeof value === 'string'
+    : typeof value === 'boolean';
+}
+
+const GPU_RECOVERY_STEPS = [
+  'repair',
+  'repaired',
+  'no-sandbox',
+  'no-gpu',
+] as const;
+
+function isValidGpuRecovery(value: unknown): value is GpuRecoveryState {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const state = value as Record<string, unknown>;
+  return (
+    typeof state.version === 'string' &&
+    (GPU_RECOVERY_STEPS as readonly unknown[]).includes(state.step)
+  );
+}
+
 export function loadConfig(): DesktopConfig {
   try {
     const parsed: unknown = JSON.parse(fs.readFileSync(configPath(), 'utf8'));
@@ -58,6 +91,20 @@ export function loadConfig(): DesktopConfig {
     // ("abc") or an out-of-range scan start; drop it so callers fall back to
     // DEFAULT_PORT. Other fields keep their existing best-effort behaviour.
     if (cfg.port !== undefined && !isValidPort(cfg.port)) delete cfg.port;
+    // Same reasoning for the flags and strings: a hand-edited "false" is truthy
+    // and would bind the server to 0.0.0.0 (#1104), and a bogus GPU recovery
+    // step would stall the recovery state machine, so drop anything mistyped.
+    for (const key of BOOLEAN_FIELDS) {
+      if (cfg[key] !== undefined && !isFieldTypeValid(key, cfg[key]))
+        delete cfg[key];
+    }
+    if (
+      cfg.trayHiddenNoticeVersion !== undefined &&
+      !isFieldTypeValid('trayHiddenNoticeVersion', cfg.trayHiddenNoticeVersion)
+    )
+      delete cfg.trayHiddenNoticeVersion;
+    if (cfg.gpuRecovery !== undefined && !isValidGpuRecovery(cfg.gpuRecovery))
+      delete cfg.gpuRecovery;
     return cfg;
   } catch {
     return {};
