@@ -3,6 +3,22 @@ import os from 'node:os';
 import path from 'node:path';
 import { filterRuleSchema, type ToolFilterRule } from './filter-definitions.js';
 
+function hasValidRegexes(rule: ToolFilterRule): boolean {
+  const check = (pattern: string, flags = 'i'): boolean => {
+    try {
+      new RegExp(pattern, flags);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  return (
+    rule.detect.content.every(p => check(p, 'im')) &&
+    rule.dropLines.every(d => check(d.pattern) && (!d.unless || check(d.unless))) &&
+    rule.keepLines.every(p => check(p))
+  );
+}
+
 let cacheKey = '';
 let cachedFingerprint = '';
 let cached: ToolFilterRule[] = [];
@@ -17,7 +33,7 @@ function readFilterFile(file: string): ToolFilterRule[] {
           : [parsed]);
     return values.flatMap(value => {
       const result = filterRuleSchema.safeParse(value);
-      return result.success ? [result.data] : [];
+      return result.success && hasValidRegexes(result.data) ? [result.data] : [];
     });
   } catch {
     return [];
