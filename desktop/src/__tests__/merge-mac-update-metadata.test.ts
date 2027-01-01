@@ -9,9 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createRequire } from 'node:module';
-// @ts-expect-error -- plain .mjs build script, no types
 import { mergeMacUpdateMetadata } from '../../scripts/merge-mac-update-metadata.mjs';
-// @ts-expect-error -- plain .mjs build script, no types
 import {
   hashFile,
   rewriteUpdateMetadata,

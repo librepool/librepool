@@ -39,6 +39,26 @@ export interface GpuRecoveryState {
   step: GpuRecoveryStep;
 }
 
+export function isGpuRecoveryStep(value: unknown): value is GpuRecoveryStep {
+  return (
+    value === 'repair' ||
+    value === 'repaired' ||
+    value === 'no-sandbox' ||
+    value === 'no-gpu'
+  );
+}
+
+/**
+ * A hand-edited or corrupted config can put anything in `gpuRecovery`. Validate
+ * the shape before it reaches the step switches, so an unknown step is dropped
+ * (no recovery) instead of being trusted (#1119).
+ */
+export function isGpuRecoveryState(value: unknown): value is GpuRecoveryState {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const state = value as { version?: unknown; step?: unknown };
+  return typeof state.version === 'string' && isGpuRecoveryStep(state.step);
+}
+
 /** STATUS_BREAKPOINT as a signed 32-bit exit code: the LPAC/ICU CHECK failure. */
 export const GPU_SANDBOX_CRASH_EXIT_CODE = -2147483645;
 
@@ -56,7 +76,7 @@ export function currentState(
   saved: GpuRecoveryState | undefined,
   version: string,
 ): GpuRecoveryState | null {
-  if (!saved || saved.version !== version) return null;
+  if (!isGpuRecoveryState(saved) || saved.version !== version) return null;
   return saved;
 }
 
@@ -65,6 +85,15 @@ export interface LaunchFlags {
   disableHardwareAcceleration: boolean;
   /** Grant the ACL in the background this run. */
   repairAcl: boolean;
+}
+
+/**
+ * Compile-time exhaustiveness check for the step switches below. A new
+ * GpuRecoveryStep that a switch does not handle fails the build here instead of
+ * silently taking the unknown-step branch.
+ */
+function assertNeverStep(step: never): void {
+  void step;
 }
 
 export function launchFlags(
@@ -98,6 +127,12 @@ export function launchFlags(
       };
     case 'repaired':
       return none;
+    default:
+      // Unknown step from a hand-edited or corrupted config: treat it as no
+      // recovery so callers never get undefined and dereference it (#1119).
+      // loadConfig() drops such a state, so this is belt-and-suspenders.
+      assertNeverStep(state.step);
+      return none;
   }
 }
 
@@ -121,9 +156,9 @@ export function isGpuCrash(
 export function nextStepAfterCrash(
   state: GpuRecoveryState | null,
 ): GpuRecoveryStep | null {
-  switch (state?.step) {
-    case undefined:
-      return 'repair';
+  // No state at all is the normal first crash: start with the repair run.
+  if (!state) return 'repair';
+  switch (state.step) {
     case 'repaired':
       // The grant went through but the sandboxed GPU process still dies.
       return 'no-sandbox';
@@ -132,6 +167,10 @@ export function nextStepAfterCrash(
       // Crashed with the sandbox already off: not an ACL problem.
       return 'no-gpu';
     case 'no-gpu':
+      return null;
+    default:
+      // Unknown step: nothing sane to escalate to (#1119).
+      assertNeverStep(state.step);
       return null;
   }
 }

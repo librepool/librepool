@@ -48,6 +48,10 @@ function connect(): Promise<any> {
   return handler!(event, 'opencode');
 }
 
+const hostPlatform = process.platform;
+const setPlatform = (value: NodeJS.Platform) =>
+  Object.defineProperty(process, 'platform', { value, configurable: true });
+
 describe('desktop OpenCode connect credential sync (#486)', () => {
   let home: string;
   let dbPath: string;
@@ -56,6 +60,7 @@ describe('desktop OpenCode connect credential sync (#486)', () => {
   let fetchSpy: ReturnType<typeof vi.spyOn>;
 
   beforeEach(() => {
+    setPlatform('darwin');
     handlers.clear();
     home = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-sync-'));
     dbPath = path.join(home, '.local', 'share', 'opencode', 'opencode.db');
@@ -84,6 +89,7 @@ describe('desktop OpenCode connect credential sync (#486)', () => {
   });
 
   afterEach(() => {
+    setPlatform(hostPlatform);
     fetchSpy.mockRestore();
     if (originalConfig === undefined) delete process.env.XDG_CONFIG_HOME;
     else process.env.XDG_CONFIG_HOME = originalConfig;
