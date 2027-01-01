@@ -22,9 +22,6 @@
     "Llama 3.3 70B Instruct": [
       "groq:llama-3.3-70b-versatile",
       "cloudflare:@cf/meta/llama-3.3-70b-instruct-fp8-fast"
-    ],
-    "Mistral Small 3.1 24B Instruct": [
-      "mistral:mistral-small-3.1-24b-instruct-2503"
     ]
   },
   "benchlm": {
@@ -46,9 +43,6 @@
     "MiniMax M2.7": [
       "gonka:MiniMaxAI/MiniMax-M2.7",
       "aihubmix:coding-minimax-m2.7-free"
-    ],
-    "Mistral Small 3.1 24B Instruct": [
-      "mistral:mistral-small-3.1-24b-instruct-2503"
     ],
     "Nemotron 3 Ultra": [
       "llmtr:nvidia/nemotron-3-ultra-550b-a55b",
