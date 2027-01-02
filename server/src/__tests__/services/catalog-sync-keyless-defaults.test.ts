@@ -128,7 +128,8 @@ describe('syncCatalog keyless defaults gating (#309)', () => {
     setSetting('catalog_applied_version', '2099.01.04');
     setSetting('catalog_applied_tier', 'monthly');
     // Cache the applied catalog so the 304 path has something to run keyless defaults against
-    setSetting('catalog_applied_json', JSON.stringify(catalog('2099.01.04', ['kilo', 'aihorde'])));
+    const cachedJson = JSON.stringify(catalog('2099.01.04', ['kilo', 'aihorde']));
+    setSetting('catalog_applied_json', cachedJson);
 
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       if (!String(input).includes('/v1/latest')) return new Response('{}', { status: 404 });
@@ -141,6 +142,10 @@ describe('syncCatalog keyless defaults gating (#309)', () => {
     // After the fix, pending keyless defaults should be consumed on 304
     expect(getSetting('keyless_defaults')).toBe('done');
     expect(sentinelPlatforms()).toEqual(['aihorde', 'kilo']);
+    // The 304 retry must not rewrite the cached catalog state
+    expect(getSetting('catalog_applied_json')).toBe(cachedJson);
+    expect(getSetting('catalog_applied_version')).toBe('2099.01.04');
+    expect(getSetting('catalog_applied_tier')).toBe('monthly');
   });
 
   it('retries pending keyless defaults on boot cached catalog re-apply', () => {
