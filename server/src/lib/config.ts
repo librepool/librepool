@@ -160,11 +160,44 @@ function parseAllowedHosts(): string[] {
     .filter(Boolean);
 }
 
+// #1280: a real proxy chain is one or two hops; anything past this is a
+// fat-fingered value, and Express treats a huge hop count as trust-all — a
+// direct caller's spoofed X-Forwarded-For would become req.ip and defeat the
+// per-IP rate limiters. Same guard rail idea as MAX_ENV_RPM (#340).
+export const MAX_TRUST_PROXY_HOPS = 16;
+
+// The named ranges proxy-addr expands for `trust proxy` (keys of its internal
+// IP_RANGES map). They are valid TRUST_PROXY entries and must keep working.
+const TRUST_PROXY_NAMED_RANGES = new Set(['loopback', 'linklocal', 'uniquelocal']);
+
+/** Whether `entry` is an address/CIDR proxy-addr accepts: a bare IP, or an IP
+ *  with a prefix in range (1..32 for IPv4, 1..128 for IPv6 — proxy-addr
+ *  rejects /0 too). Returns the reason when it is not. */
+function trustProxyEntryError(entry: string): string | null {
+  const slash = entry.lastIndexOf('/');
+  const address = slash === -1 ? entry : entry.slice(0, slash);
+  const version = net.isIP(address);
+  if (version === 0) return `"${entry}" is not an IP address or CIDR range`;
+  if (slash === -1) return null;
+  const prefix = entry.slice(slash + 1);
+  const max = version === 6 ? 128 : 32;
+  if (!/^\d+$/.test(prefix) || Number(prefix) < 1 || Number(prefix) > max) {
+    return `"${entry}" has an out-of-range prefix (expected /1-${max} for IPv${version})`;
+  }
+  return null;
+}
+
 // Parse TRUST_PROXY (#1024). unset/empty/false → false (do not trust forwarded
 // headers); true → trust all proxies; a non-negative integer → that many hops
 // from the socket peer (so `TRUST_PROXY=1` means "one proxy in front", the
 // Express idiom, not "trust everything"); otherwise a comma-separated list of
 // proxy addresses/CIDRs → trust only those hops.
+//
+// #1280: every value is validated here, before it reaches `app.set('trust
+// proxy', …)`. proxy-addr compiles the setting eagerly, so an unvalidated
+// hostname or a bad CIDR used to crash boot with "invalid IP address: …" and
+// no mention of TRUST_PROXY, and a huge hop count silently meant trust-all.
+// Errors name the variable, like parseListenPort does for PORT (#235).
 function parseTrustProxy(): boolean | number | string[] {
   const raw = process.env.TRUST_PROXY;
   if (raw === undefined || raw.trim() === '') return false;
@@ -173,9 +206,26 @@ function parseTrustProxy(): boolean | number | string[] {
   if (lower === 'false' || lower === 'no') return false;
   if (/^\d+$/.test(lower)) {
     const hops = Number(lower);
+    if (hops > MAX_TRUST_PROXY_HOPS) {
+      throw new Error(
+        `TRUST_PROXY=${raw.trim()} is not a valid hop count (expected an integer between 0 and ` +
+          `${MAX_TRUST_PROXY_HOPS}; a count that large would trust every hop, so set TRUST_PROXY=true ` +
+          `if that is really what you want)`,
+      );
+    }
     return hops > 0 ? hops : false;
   }
   const addrs = raw.split(',').map(s => s.trim()).filter(Boolean);
+  for (const entry of addrs) {
+    if (TRUST_PROXY_NAMED_RANGES.has(entry.toLowerCase())) continue;
+    const problem = trustProxyEntryError(entry);
+    if (problem) {
+      throw new Error(
+        `TRUST_PROXY contains an invalid entry: ${problem} (expected a comma-separated list of IP ` +
+          `addresses or CIDR ranges, e.g. "100.64.0.0/10,192.168.1.10")`,
+      );
+    }
+  }
   return addrs.length > 0 ? addrs : false;
 }
 
